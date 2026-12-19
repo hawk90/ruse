@@ -3,26 +3,39 @@
 //!
 //! 1. **Every test scratch directory is a `TestDir`** (fresh, short, removed on drop). No Rust source in
 //!    the repository names a temp base by hand ([`TEMP_BASES`]: `temp_dir`, `CARGO_TARGET_TMPDIR`, the
-//!    `"TMPDIR"`, `"TMP"` and `"TEMP"` variables, a `"/tmp…"`, `"/private/tmp…"` or `"/var/tmp…"` literal),
-//!    unless [`ALLOWED`] names the file, with how many such sites it holds and why (the helper itself,
-//!    product code, a path string never touched on disk). Test code is scanned too: it is where the
-//!    hand-rolled dirs were.
-//! 2. **No test child outlives a killed run.** A script that ignores SIGHUP (`trap '' … HUP …`, by name or
-//!    number, `nohup`) is not ended by the hangup a dead test's PTY gives it, and an endless loop
-//!    (`while :`, `while true`, over lines too) on pipes gets no hangup at all, so such a statement names
-//!    `UNTIL_ORPHANED`, the wait that ends when the process that started the script dies.
+//!    `"TMPDIR"`, `"TMP"` and `"TEMP"` variables, `$TMPDIR` and `${TMPDIR` in a script, `mktemp`; and
+//!    [`TEMP_PATHS`]: `/tmp`, `/private/tmp` or `/var/tmp` in a string literal, at its start or after a
+//!    blank, `=`, a quote or `:`, as in `"mkdir -p /tmp/x"`), unless [`ALLOWED`] names the file, with how
+//!    many such sites it holds and why (the helper itself, product code, a path string never touched on
+//!    disk). Test code is scanned too: it is where the hand-rolled dirs were.
+//! 2. **No test child outlives a killed run.** A script that ignores SIGHUP (`trap '' … HUP …`, also
+//!    `trap -- ''`, by name or number, `nohup`) is not ended by the hangup a dead test's PTY gives it, and
+//!    an endless loop (`while :`, `while true`, `until false`, its `do` on the same line or the next) on
+//!    pipes gets no hangup at all, so such a statement names `UNTIL_ORPHANED`, the wait that ends when the
+//!    process that started the script dies.
 //!
 //! Every `.rs` file under the repository root is scanned, except `target/` and hidden directories (a
 //! worktree under `.claude/`), so a new crate is covered without a list; the trees this gate was written
-//! for must exist ([`REQUIRED`]). Comment lines (`//`, `//!`, `///`) are skipped, so prose may name what
-//! it forbids; string literals are not, since the forbidden names are literals.
+//! for must exist ([`REQUIRED`]). A small lexer ([`lex`]) blanks comments first (`//` to the line end, also
+//! after code, and `/* */`), so prose may name what it forbids; string literals are kept, since the
+//! forbidden names are literals.
 //!
-//! **Blind spots** (the scan reads text, it does not resolve names): an alias (`use std::env::temp_dir as
-//! t;` is caught at the `use`, but not a re-export from another crate), a path assembled from parts
-//! (`["/", "tmp"].concat()`), a signal list built at run time, and a statement split so that its
-//! `UNTIL_ORPHANED` lands in a later one. clippy's `disallowed-methods` cannot carry rule 1: the crate
-//! root allows that lint in unit tests and the integration tests that spawn children allow it file-wide
-//! (RFC-0049 R3), so it would miss exactly the test code this rule is about.
+//! **Blind spots** (the scan reads text, it does not resolve names or run shell):
+//! - an alias (`use std::env::temp_dir as t;` is caught at the `use`, but not a re-export from another
+//!   crate), and a path assembled from parts (`["/", "tmp"].concat()`) or after another character
+//!   (`${TMPDIR:-/tmp}` is caught by its `${TMPDIR`, a bare `-/tmp` or `,/tmp` is not);
+//! - a loop whose condition never changes but is not `:`, `true` or `false` (`while sleep 1; do`,
+//!   `while [ 1 ]; do`): whether a condition changes is the script's meaning, not its text;
+//! - a signal list built at run time, and a statement split so that its `UNTIL_ORPHANED` lands in a later
+//!   one.
+//!
+//! **Accepted false positives:** a string literal is read as a script whatever it is, so a message whose
+//! prose reads as one (`"then nohup it"`, `"trap '' HUP"`) is flagged; reword it. Prose with a loop word is
+//! not, since a loop needs its `do` (`"retry while true; then give up"` passes).
+//!
+//! clippy's `disallowed-methods` cannot carry rule 1: the crate root allows that lint in unit tests and
+//! the integration tests that spawn children allow it file-wide (RFC-0049 R3), so it would miss exactly
+//! the test code this rule is about.
 
 #[allow(
     dead_code,
@@ -80,8 +93,13 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "apps/tui/src/org.rs",
+        3,
+        "link target strings, never touched on disk",
+    ),
+    (
+        "apps/tui/src/remote/transport.rs",
         1,
-        "a link target string, never touched on disk",
+        "an SSH argument string the transport refuses, never run",
     ),
     (
         "apps/tui/src/app/ex_more.rs",
@@ -109,17 +127,22 @@ const REQUIRED: &[&str] = &[
 /// This file: it names what it forbids.
 const SELF: &str = "apps/tui/tests/no_stray_scratch_dirs.rs";
 
-/// What names a temp base by hand. An identifier must end there (`temp_dirs` is another name).
+/// What names a temp base by hand anywhere in code, strings included. An identifier pattern must end
+/// there (`temp_dirs` is another name).
 const TEMP_BASES: &[&str] = &[
     "temp_dir",
     "CARGO_TARGET_TMPDIR",
     "\"TMPDIR\"",
     "\"TMP\"",
     "\"TEMP\"",
-    "\"/tmp",
-    "\"/private/tmp",
-    "\"/var/tmp",
+    "$TMPDIR",
+    "${TMPDIR",
+    "mktemp",
 ];
+
+/// The temp dirs a string literal names by path: at its start or after a blank, `=`, a quote or `:`
+/// (`"mkdir -p /tmp/x"`, `"TMPDIR=/tmp"`, `"file:/tmp/x"`), not inside another path (`/a/tmp`).
+const TEMP_PATHS: &[&str] = &["/tmp", "/private/tmp", "/var/tmp"];
 
 /// The wait a script that would outlive a killed run must use (`hygiene::UNTIL_ORPHANED`).
 const UNTIL_ORPHANED: &str = "UNTIL_ORPHANED";
@@ -128,17 +151,138 @@ fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// `src`'s lines, a comment line blanked (line numbers kept).
-fn code_lines(src: &str) -> Vec<&str> {
-    src.lines()
-        .map(|l| {
-            if l.trim_start().starts_with("//") {
-                ""
-            } else {
-                l
+/// `src` lexed: its text with every comment blanked (`//` to the line end and nested `/* */`, newlines
+/// kept so line numbers hold; a `//` inside a string is no comment), and its string literals, plain and
+/// raw: (line, content with escapes undone). A char literal (`'"'`) opens no string.
+fn lex(src: &str) -> (String, Vec<(usize, String)>) {
+    let s: Vec<char> = src.chars().collect();
+    let mut code = String::with_capacity(src.len());
+    let mut strings = Vec::new();
+    let mut line = 1;
+    let mut i = 0;
+    let at = |i: usize| s.get(i).copied();
+    // An `r` opens a raw string unless it ends a name; `br` does too.
+    let raw_prefix = |i: usize| {
+        let before = |k: usize| k > 0 && is_ident(s[k - 1]);
+        !before(i) || (s[i - 1] == 'b' && !before(i - 1))
+    };
+    while i < s.len() {
+        let c = s[i];
+        if c == '/' && at(i + 1) == Some('/') {
+            while i < s.len() && s[i] != '\n' {
+                i += 1;
             }
-        })
-        .collect()
+        } else if c == '/' && at(i + 1) == Some('*') {
+            let mut depth = 0;
+            while i < s.len() {
+                if s[i] == '/' && at(i + 1) == Some('*') {
+                    depth += 1;
+                    i += 2;
+                } else if s[i] == '*' && at(i + 1) == Some('/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    if s[i] == '\n' {
+                        code.push('\n');
+                        line += 1;
+                    }
+                    i += 1;
+                }
+            }
+        } else if c == '"' {
+            let start = line;
+            let mut content = String::new();
+            code.push(c);
+            i += 1;
+            while i < s.len() && s[i] != '"' {
+                code.push(s[i]);
+                if s[i] == '\n' {
+                    line += 1;
+                }
+                if s[i] == '\\' && i + 1 < s.len() {
+                    let e = s[i + 1];
+                    code.push(e);
+                    i += 2;
+                    match e {
+                        'n' => content.push('\n'),
+                        't' => content.push('\t'),
+                        '\n' => {
+                            line += 1;
+                            content.push(' ');
+                            while i < s.len() && s[i].is_whitespace() {
+                                if s[i] == '\n' {
+                                    line += 1;
+                                }
+                                code.push(s[i]);
+                                i += 1;
+                            }
+                        }
+                        e => content.push(e),
+                    }
+                } else {
+                    content.push(s[i]);
+                    i += 1;
+                }
+            }
+            code.push('"');
+            i += 1;
+            strings.push((start, content));
+        } else if c == 'r' && raw_prefix(i) && {
+            let mut j = i + 1;
+            while at(j) == Some('#') {
+                j += 1;
+            }
+            at(j) == Some('"')
+        } {
+            let start = line;
+            let mut j = i + 1;
+            while s[j] == '#' {
+                j += 1;
+            }
+            let hashes = j - i - 1;
+            code.extend(&s[i..=j]);
+            i = j + 1;
+            let closes = |k: usize| s[k] == '"' && (1..=hashes).all(|h| at(k + h) == Some('#'));
+            let mut content = String::new();
+            while i < s.len() && !closes(i) {
+                if s[i] == '\n' {
+                    line += 1;
+                }
+                content.push(s[i]);
+                code.push(s[i]);
+                i += 1;
+            }
+            let end = (i + 1 + hashes).min(s.len());
+            code.extend(&s[i.min(s.len())..end]);
+            i = end;
+            strings.push((start, content));
+        } else if c == '\'' && (at(i + 1) == Some('\\') || at(i + 2) == Some('\'')) {
+            // A char literal, not a lifetime: copied whole, so its quote opens nothing.
+            code.push(c);
+            i += 1;
+            if at(i) == Some('\\') {
+                code.extend(&s[i..(i + 2).min(s.len())]);
+                i += 2;
+            }
+            while i < s.len() {
+                code.push(s[i]);
+                i += 1;
+                if s[i - 1] == '\'' {
+                    break;
+                }
+            }
+        } else {
+            if c == '\n' {
+                line += 1;
+            }
+            code.push(c);
+            i += 1;
+        }
+    }
+    (code, strings)
 }
 
 /// How many times `pat` occurs in `line` as a whole name: an identifier pattern must not run on into one.
@@ -153,16 +297,39 @@ fn occurrences(line: &str, pat: &str) -> usize {
         .count()
 }
 
+/// How many times `pat` starts a path in `s`: at its start or after a blank, `=`, a quote or `:`.
+fn path_occurrences(s: &str, pat: &str) -> usize {
+    s.match_indices(pat)
+        .filter(|(i, _)| {
+            s[..*i]
+                .chars()
+                .next_back()
+                .is_none_or(|c| c.is_whitespace() || matches!(c, '=' | '"' | '\'' | ':'))
+        })
+        .count()
+}
+
 /// The temp-base sites in `src`: (line, the line).
 fn temp_bases(src: &str) -> Vec<(usize, String)> {
+    let (code, strings) = lex(src);
+    let lines: Vec<&str> = code.lines().collect();
     let mut out = Vec::new();
-    for (n, line) in code_lines(src).into_iter().enumerate() {
+    for (n, line) in lines.iter().enumerate() {
         for pat in TEMP_BASES {
             for _ in 0..occurrences(line, pat) {
                 out.push((n + 1, line.trim().to_string()));
             }
         }
     }
+    for (n, s) in strings {
+        for pat in TEMP_PATHS {
+            for _ in 0..path_occurrences(&s, pat) {
+                let line = lines.get(n - 1).map_or("", |l| l.trim());
+                out.push((n, line.to_string()));
+            }
+        }
+    }
+    out.sort();
     out
 }
 
@@ -172,7 +339,8 @@ fn statements(src: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut start = 1;
-    for (n, line) in code_lines(src).into_iter().enumerate() {
+    let (code, _) = lex(src);
+    for (n, line) in code.lines().enumerate() {
         if cur.is_empty() {
             start = n + 1;
         }
@@ -218,9 +386,9 @@ fn shell_words(stmt: &str) -> Vec<String> {
     words
 }
 
-/// Whether a statement's words make a script that outlives a killed run: `trap '' <signals>` whose
-/// signals name SIGHUP (`HUP`, `SIGHUP`, `1`), `nohup`, or `while`/`until` with a condition that never
-/// changes (`while :`, `while true`, `until false`).
+/// Whether a statement's words make a script that outlives a killed run: `trap [--] '' <signals>` whose
+/// signals name SIGHUP (`HUP`, `SIGHUP`, `1`), `nohup`, or a `while`/`until` loop (its `do` follows) with
+/// a condition that never changes (`while :`, `while true`, `until false`).
 fn outlives(words: &[String]) -> bool {
     let bare = |w: &str| {
         w.trim_matches(|c| c == '"' || c == '\'' || c == '`')
@@ -231,9 +399,11 @@ fn outlives(words: &[String]) -> bool {
         let w = bare(w);
         match w.as_str() {
             "trap" => {
-                let action = words.get(i + 1).map(String::as_str);
+                // `trap -- '' HUP`: `--` only ends the options.
+                let a = i + 1 + usize::from(words.get(i + 1).is_some_and(|s| s == "--"));
+                let action = words.get(a).map(String::as_str);
                 if matches!(action, Some("''" | "\"\"")) {
-                    let hup = words[i + 2..]
+                    let hup = words[a + 1..]
                         .iter()
                         .take_while(|s| !ends(s))
                         .any(|s| matches!(bare(s).as_str(), "HUP" | "SIGHUP" | "1"));
@@ -249,7 +419,15 @@ fn outlives(words: &[String]) -> bool {
                     (w.as_str(), cond.as_deref()),
                     ("while", Some(":" | "true")) | ("until", Some("false"))
                 );
-                if forever && words.get(i + 2).is_none_or(|s| ends(s) || bare(s) == "do") {
+                // The loop's `do` follows (after a `;` or a line end), or the statement ends: prose
+                // in a message (`"retry while true; then give up"`) has no `do`.
+                let next = |k: usize| words.get(i + k).map(|s| bare(s));
+                let is_loop = match next(2).as_deref() {
+                    None | Some("do") => true,
+                    Some(";") => next(3).as_deref() == Some("do"),
+                    _ => false,
+                };
+                if forever && is_loop {
                     return true;
                 }
             }
@@ -395,9 +573,36 @@ fn the_scan_finds_planted_violations() {
         ("e.temp_dirs = vec![];", 0),
         ("let t = my_temp_dir_name();", 0),
         ("    // std::env::temp_dir() in prose", 0),
+        // Round 2: a temp path inside a script, `mktemp`, `$TMPDIR`.
+        ("sh(\"mkdir -p /tmp/x && cd /tmp/x\");", 2),
+        ("let s = \"TMPDIR=/tmp sh -c true\";", 1),
+        ("let u = \"file:/tmp/pic.png\";", 1),
+        ("sh(\"cp a '/tmp/b'\");", 1),
+        ("sh(\"echo a\\n/tmp/b\");", 1),
+        ("const S: &str = r#\"cd /tmp\"#;", 1),
+        ("sh(\"d=$(mktemp -d)\");", 1),
+        ("sh(\"cd $TMPDIR\");", 1),
+        ("sh(\"cd ${TMPDIR}/x\");", 1),
+        ("let p = \"/a/tmp/b\";", 0),
+        ("let u = \"http://x/tmp\";", 0),
+        // Comments go first, wherever they are; a `//` or quote inside a literal is no comment.
+        ("let c = '\"'; // std::env::temp_dir()", 0),
+        (
+            "let x = 1; /* std::env::temp_dir()\n \"/tmp\" /* nested */ */ let y = 2;",
+            0,
+        ),
+        ("let u = \"http://a\"; let t = std::env::temp_dir();", 1),
+        ("let q = '\\''; let t = std::env::temp_dir();", 1),
+        ("fn f<'a>(s: &'a str) { std::env::temp_dir(); }", 1),
     ] {
         assert_eq!(temp_bases(line).len(), sites, "{line}");
     }
+    // The lexer keeps line numbers across a block comment and a raw string.
+    let src = "/* a\nb */ let s = r#\"x\ny\"#;\nlet d = std::env::temp_dir();\n";
+    assert_eq!(
+        temp_bases(src),
+        [(4, "let d = std::env::temp_dir();".to_string())]
+    );
 
     for script in [
         "    let s = \"trap '' HUP; echo READY; sleep 300\";\n",
@@ -410,6 +615,7 @@ fn the_scan_finds_planted_violations() {
         "const S: &str = r#\"echo READY\nwhile :\ndo\n  sleep 1\ndone\n\"#;\n",
         "const S: &str = r#\"while true\ndo sleep 1; done\n\"#;\n",
         "    sh(\"until false; do sleep 1; done\");\n",
+        "    let s = \"trap -- '' HUP; echo READY; sleep 300\";\n",
     ] {
         assert_eq!(unbounded_hup_ignorers(script).len(), 1, "{script}");
     }
@@ -420,6 +626,17 @@ fn the_scan_finds_planted_violations() {
         "    sh(\"while [ ! -f go ]; do sleep 1; done\");\n",
         "    while let Some(x) = it.next() {\n",
         "    while true_flag {\n",
+        // Round 2: a comment after code, a block comment, prose with a loop word.
+        "    let s = \"echo hi\"; // trap '' HUP; sleep 300\n",
+        "    /* trap '' HUP;\n       nohup sleep 300 */\n",
+        "    bail!(\"retry while true; then give up\");\n",
+    ] {
+        assert!(unbounded_hup_ignorers(script).is_empty(), "{script}");
+    }
+    // The blind spots the module doc names: a fix that catches one updates the doc and moves it up.
+    for script in [
+        "    sh(\"while sleep 1; do :; done\");\n",
+        "    sh(\"while [ 1 ]; do sleep 1; done\");\n",
     ] {
         assert!(unbounded_hup_ignorers(script).is_empty(), "{script}");
     }

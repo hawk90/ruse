@@ -273,18 +273,34 @@ mod tests {
     }
 
     /// #2498: with the longest tag the path leaves room in `sun_path` (104 bytes on macOS) for a socket name,
-    /// whatever `$TMPDIR` the environment sets, and it is owner-only. Under `/tmp` (no override) it is at
-    /// most 61 bytes.
+    /// whatever `$TMPDIR` the environment sets, and it is owner-only. Under `/tmp` it is at most 61 bytes;
+    /// under the fallback or an override, [`super::hygiene::MAX_PATH`] (review round 2).
     #[test]
     fn a_test_dir_is_short_and_owner_only() {
         let dir = TestDir::new(&"t".repeat(32));
         let len = dir.as_os_str().len();
         assert!(len <= super::hygiene::MAX_PATH, "{}", dir.display());
-        if std::env::var_os(super::hygiene::BASE_ENV).is_none() {
+        if dir.parent() == Some(std::path::Path::new(super::hygiene::UNIX_BASE)) {
             assert!(len <= 61, "{}", dir.display());
         }
         let mode = std::fs::metadata(&*dir).expect("stat").permissions().mode() & 0o777;
         assert_eq!(mode, 0o700, "{mode:o}");
+    }
+
+    /// A relative `RUSE_TEST_TMP` is refused, not taken against whatever the working directory is
+    /// (review round 2); an absolute one is the base.
+    #[test]
+    #[should_panic(expected = "is not an absolute path")]
+    fn a_relative_base_override_is_refused() {
+        super::hygiene::TestDir::override_base("scratch".into());
+    }
+
+    #[test]
+    fn an_absolute_base_override_is_the_base() {
+        assert_eq!(
+            super::hygiene::TestDir::override_base("/var/t".into()),
+            std::path::Path::new("/var/t")
+        );
     }
 
     /// #2311: a script waiting with `UNTIL_ORPHANED` ends once the process that started it is gone, as a

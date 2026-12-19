@@ -106,13 +106,14 @@ pub fn current() -> Option<&'static Journals> {
 
 /// The unit tests' state home: one fresh [`crate::TestDir`] for the whole process (#2554). A static is
 /// never dropped, so it is removed at exit instead: the test harness returns from `main`, which runs the
-/// `atexit` handlers.
+/// `atexit` handlers. The removal is [`crate::TestDir::remove`], what a drop does: it also outlasts a
+/// detached writer thread still adding a journal (`ENOTEMPTY`) and a read-only tree.
 #[cfg(test)]
 fn test_state_home() -> PathBuf {
     static DIR: OnceLock<crate::TestDir> = OnceLock::new();
     extern "C" fn remove() {
         if let Some(d) = DIR.get() {
-            let _ = std::fs::remove_dir_all(&**d);
+            d.remove();
         }
     }
     DIR.get_or_init(|| {

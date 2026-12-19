@@ -29,6 +29,12 @@ const MAX_TAG: usize = 32;
 /// (104 bytes with its NUL on macOS, 108 on Linux) with a 23-byte name.
 pub const MAX_PATH: usize = 80;
 
+/// The first base [`TestDir::new`] tries on Unix.
+pub const UNIX_BASE: &str = "/tmp";
+
+/// How many rounds [`TestDir::remove`] tries before it leaves the dir: at most about 0.2 s.
+const REMOVE_TRIES: usize = 20;
+
 /// Names the base of every [`TestDir`], overriding `/tmp`: for a host whose `/tmp` is noexec (a test
 /// running a script from its dir fails there) or not writable. It must be short: see [`MAX_PATH`].
 pub const BASE_ENV: &str = "RUSE_TEST_TMP";
@@ -41,8 +47,8 @@ pub const BASE_ENV: &str = "RUSE_TEST_TMP";
 ///   So two tests, two threads or two processes never share one, and none starts with another's files.
 /// - **Short.** Under `/tmp` on Unix, not under `$TMPDIR`, whose length is the environment's (#2498): the
 ///   path fits `sun_path`, and a prompt or `:ls` line that shows it is as wide in every environment. Where
-///   `/tmp` is no writable dir the OS temp dir is the fallback, and [`BASE_ENV`] overrides both; any base
-///   must keep the path within [`MAX_PATH`].
+///   `/tmp` is no writable dir the OS temp dir is the fallback, and [`BASE_ENV`] (an absolute path)
+///   overrides both; any base must keep the path within [`MAX_PATH`].
 /// - **Owner-only** (`0700`) on Unix, as the base is shared.
 pub struct TestDir(PathBuf);
 
@@ -75,14 +81,42 @@ impl TestDir {
     /// The bases to try in turn: [`BASE_ENV`] alone when set, else `/tmp` then the OS temp dir.
     fn bases() -> Vec<PathBuf> {
         if let Some(b) = std::env::var_os(BASE_ENV) {
-            return vec![PathBuf::from(b)];
+            return vec![Self::override_base(b)];
         }
         let mut out = Vec::new();
         if cfg!(unix) {
-            out.push(PathBuf::from("/tmp"));
+            out.push(PathBuf::from(UNIX_BASE));
         }
         out.push(std::env::temp_dir());
         out
+    }
+
+    /// The base [`BASE_ENV`] names, which must be absolute: a relative one would name a different dir
+    /// in a test that changes its working directory, and its drop would remove the wrong one.
+    pub fn override_base(b: std::ffi::OsString) -> PathBuf {
+        let b = PathBuf::from(b);
+        assert!(
+            b.is_absolute(),
+            "{BASE_ENV}={:?} is not an absolute path: name the base dir from `/`",
+            b.display()
+        );
+        b
+    }
+
+    /// Remove this dir and everything in it, also a tree a test left read-only, and also while a thread
+    /// the test started still writes into it (`remove_dir_all` then fails with `ENOTEMPTY`): each failed
+    /// round makes the tree writable and tries again, at most [`REMOVE_TRIES`] rounds 10 ms apart. What
+    /// [`Drop`] does; for a dir that is never dropped (a `static`) at exit.
+    pub fn remove(&self) {
+        for round in 0..REMOVE_TRIES {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            Self::make_writable(&self.0);
+            if round > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
     }
 
     /// A fresh dir for `tag` in `base`, or why `base` takes none.
@@ -207,9 +241,6 @@ impl AsRef<Path> for TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        if std::fs::remove_dir_all(&self.0).is_err() && self.0.exists() {
-            Self::make_writable(&self.0);
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+        self.remove();
     }
 }
