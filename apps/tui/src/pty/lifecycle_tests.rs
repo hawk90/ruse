@@ -718,14 +718,14 @@ fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
     // #2297: the cut is judged by when the reaper sent SIGTERM, from its trace, not by how long the whole
     // quit took (which load stretches at every step): uncut, SIGTERM comes no sooner than the hangup grace
     // after `Drop`. The reap is waited for by its event, bounded by the hang guard.
-    let (end, events) = crate::reap::trace::wait_end(pid, start, HANG_GUARD);
+    let (end, events) = crate::child::reap::trace::wait_end(pid, start, HANG_GUARD);
     assert!(end.is_some(), "the child was never reaped: {events:?}");
     let term = events
         .iter()
         .find_map(|&(at, e)| {
             matches!(
                 e,
-                crate::reap::trace::Event::Signal {
+                crate::child::reap::trace::Event::Signal {
                     sig: libc::SIGTERM,
                     sent: true
                 }

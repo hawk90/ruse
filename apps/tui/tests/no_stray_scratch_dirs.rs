@@ -107,7 +107,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "a `:cd -` target string, never touched on disk",
     ),
     (
-        "apps/tui/src/child_env/tests.rs",
+        "apps/tui/src/child/env/tests.rs",
         1,
         "an environment value string, never touched on disk",
     ),

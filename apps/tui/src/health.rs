@@ -54,7 +54,7 @@ pub struct HealthInputs {
     /// ([`crate::config::health_issue`]: `safe-mode (…)` or `degraded (…)`).
     pub config: Option<String>,
     /// Per started language server, the names its environment was reported by (D-077).
-    pub lsp_env: Vec<(String, crate::child_env::EnvReport)>,
+    pub lsp_env: Vec<(String, crate::child::env::EnvReport)>,
     /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass`.
     pub lsp_env_acknowledged: bool,
     /// Per started language server, how its documents are synced (RFC-0044).
@@ -519,7 +519,7 @@ fn freshness_row(kind: &str, c: &ruse_core::FreshnessCounts) -> HealthRow {
 
 /// One started language server's environment (D-077): the credential-shaped names it received, `WARN`
 /// until the user sets `lsp.env.drop` / `lsp.env.pass`, and the names `lsp.env.drop` held back.
-fn lsp_env_row(server: &str, r: &crate::child_env::EnvReport, acknowledged: bool) -> HealthRow {
+fn lsp_env_row(server: &str, r: &crate::child::env::EnvReport, acknowledged: bool) -> HealthRow {
     let mut parts = Vec::new();
     if !r.received.is_empty() {
         parts.push(format!(
@@ -779,8 +779,8 @@ mod tests {
         assert!(summary_line(&report(&i)).contains("recovery journal WARN"));
     }
 
-    fn env_report(received: &[&str], held_back: &[&str]) -> crate::child_env::EnvReport {
-        crate::child_env::EnvReport {
+    fn env_report(received: &[&str], held_back: &[&str]) -> crate::child::env::EnvReport {
+        crate::child::env::EnvReport {
             received: received.iter().map(|s| (*s).to_string()).collect(),
             held_back: held_back.iter().map(|s| (*s).to_string()).collect(),
         }

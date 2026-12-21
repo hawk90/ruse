@@ -315,7 +315,7 @@ impl LspCoordinator {
     pub(in crate::app::lsp_coordinator) fn note_env(
         &mut self,
         key: &str,
-        report: crate::child_env::EnvReport,
+        report: crate::child::env::EnvReport,
         status: &mut Status,
     ) {
         if !report.received.is_empty() && !self.env_acknowledged && !self.env_notice_shown {

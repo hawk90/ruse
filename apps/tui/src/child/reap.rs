@@ -70,7 +70,7 @@ const POLL: Duration = Duration::from_millis(2);
 /// its own group.
 #[expect(
     clippy::disallowed_methods,
-    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
 pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
     let held = held(pid);
@@ -106,7 +106,7 @@ fn held(pid: libc::pid_t) -> bool {
 /// longer) our child.
 #[expect(
     clippy::disallowed_methods,
-    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
 fn try_reap(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
     loop {
@@ -169,7 +169,7 @@ pub(crate) fn end(pid: libc::pid_t, escalation: &Escalation) -> Option<ExitStatu
 /// signalled safely afterwards. `Ok(None)` while it runs; `Err` when it is not (or no longer) our child.
 #[expect(
     clippy::disallowed_methods,
-    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
 pub(crate) fn peek(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
     let id = libc::id_t::try_from(pid).map_err(|_| io::Error::from_raw_os_error(libc::ECHILD))?;

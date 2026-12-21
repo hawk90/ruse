@@ -1253,7 +1253,7 @@ items:
     evidence:
       - apps/tui/src/term_grid.rs::Grid
       - apps/tui/src/pty.rs
-      - apps/tui/src/child_env.rs::build_workspace
+      - apps/tui/src/child/env.rs::build_workspace
       - apps/tui/src/lsp/client.rs::a_server_gets_its_environment_from_the_policy
     legacy_ids:
       - DR-TRUST-3

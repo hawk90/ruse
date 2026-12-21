@@ -203,18 +203,18 @@ impl Outgoing {
 /// 2 s after that. This is nvim's `proc_stop` / `children_kill_cb` schedule for a PTY job
 /// (`KILL_TIMEOUT_MS`), so a child that handles SIGTERM but not SIGHUP (a server saving its state) gets to
 /// clean up.
-const HANGUP: &crate::reap::Escalation = &[
-    crate::reap::Step {
+const HANGUP: &crate::child::reap::Escalation = &[
+    crate::child::reap::Step {
         signal: libc::SIGHUP,
         grace: Duration::from_secs(2),
     },
-    crate::reap::Step {
+    crate::child::reap::Step {
         signal: libc::SIGTERM,
         grace: Duration::from_secs(2),
     },
-    crate::reap::Step {
+    crate::child::reap::Step {
         signal: libc::SIGKILL,
-        grace: crate::reap::KILL_GRACE,
+        grace: crate::child::reap::KILL_GRACE,
     },
 ];
 
@@ -245,14 +245,14 @@ impl UnixPty {
     /// killed it. `None` while it runs. Like [`UnixPty::has_exited`] it does not reap the child.
     pub fn exit_code(&self) -> Option<i32> {
         use std::os::unix::process::ExitStatusExt;
-        let status = crate::reap::peek(self.child_pid).ok()??;
+        let status = crate::child::reap::peek(self.child_pid).ok()??;
         status.code().or_else(|| status.signal().map(|s| 128 + s))
     }
 
     /// Whether the child has exited (#1738), whatever output it left queued. It is not reaped here: its
     /// zombie stays for `Drop` to hand to the reaper, so the pid cannot be reused while this handle lives.
     pub fn has_exited(&self) -> bool {
-        !matches!(crate::reap::peek(self.child_pid), Ok(None))
+        !matches!(crate::child::reap::peek(self.child_pid), Ok(None))
     }
 
     /// Fork `argv` (`argv[0]` looked up on `PATH`; `:terminal` builds it from `'shell'`, #628) on a fresh
@@ -285,8 +285,8 @@ impl UnixPty {
             .collect();
         // The child's own TERM, COLORTERM and nested marker (#1804), and the paths `execvp` would try for
         // `argv[0]` on the child's PATH: `execve` takes an explicit environment but searches no PATH.
-        let env = crate::child_env::build(
-            crate::child_env::ChildClass::Terminal {
+        let env = crate::child::env::build(
+            crate::child::env::ChildClass::Terminal {
                 pid: std::process::id(),
             },
             std::env::vars_os(),
@@ -304,7 +304,7 @@ impl UnixPty {
             .collect();
         // The reader's wake pipe (close-on-exec), made before the fork like everything else that allocates.
         let (wake_rx, wake_tx) = wake_pipe()?;
-        let empty_mask = crate::child_signals::empty_sigset();
+        let empty_mask = crate::child::signals::empty_sigset();
 
         let (master, slave) = open_pty(rows, cols)?;
         let slave_fd = slave.as_raw_fd();
@@ -319,10 +319,10 @@ impl UnixPty {
             // `forkpty` does in its child; the master and the wake pipe are close-on-exec, so the exec'd
             // program holds neither. `c_args`/`c_argv` live at the same COW addresses as the parent.
             // SAFETY: c_argv and c_envp are NULL-terminated and point at valid CStrings, as do the c_progs;
-            // on success execve never returns. `child_signals::reset` makes only async-signal-safe calls on a
+            // on success execve never returns. `child::signals::reset` makes only async-signal-safe calls on a
             // mask built before the fork.
             unsafe {
-                crate::child_signals::reset(&empty_mask);
+                crate::child::signals::reset(&empty_mask);
                 if libc::login_tty(slave_fd) != 0 {
                     libc::_exit(1); // as forkpty's child does
                 }
@@ -446,7 +446,7 @@ impl Drop for UnixPty {
         let escalation = TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(HANGUP);
         #[cfg(not(test))]
         let escalation = HANGUP;
-        crate::reap::end_in_background(self.child_pid, escalation);
+        crate::child::reap::end_in_background(self.child_pid, escalation);
     }
 }
 
@@ -454,7 +454,7 @@ impl Drop for UnixPty {
 thread_local! {
     /// The escalation a PTY dropped on this thread is ended by, in place of [`HANGUP`]: a test seam
     /// (#2297), so a probe can give the hangup a grace no load outlasts and cut it once `Drop` returned.
-    static TEST_HANGUP: std::cell::Cell<Option<&'static crate::reap::Escalation>> =
+    static TEST_HANGUP: std::cell::Cell<Option<&'static crate::child::reap::Escalation>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -469,8 +469,8 @@ const EXIT_HANGUP_GRACE: Duration = Duration::from_millis(100);
 /// non-PTY job: about 2 s for a child that ignores both signals, 2 s more at most for one that SIGKILL
 /// cannot end. Closing a terminal before exit keeps the full [`HANGUP`] schedule.
 pub fn finish_reaping() {
-    crate::reap::hurry_background(libc::SIGHUP, EXIT_HANGUP_GRACE);
-    crate::reap::finish_background(exit_wait_limit());
+    crate::child::reap::hurry_background(libc::SIGHUP, EXIT_HANGUP_GRACE);
+    crate::child::reap::finish_background(exit_wait_limit());
 }
 
 /// The longest [`finish_reaping`] waits: the cut hangup grace, the rest of [`HANGUP`], and slack.
@@ -708,7 +708,7 @@ const EXIT_RETRY: Duration = Duration::from_millis(2);
 
 /// Whether child `pid` has exited (not reaped: `Drop` hands it to the reaper).
 fn child_exited(pid: libc::pid_t) -> bool {
-    !matches!(crate::reap::peek(pid), Ok(None))
+    !matches!(crate::child::reap::peek(pid), Ok(None))
 }
 
 /// Read the PTY master in a dedicated thread (the terminal's ingest lane, RFC-0038): forward output chunks
@@ -1287,9 +1287,11 @@ mod tests {
         let start = Instant::now();
         drop(pty);
         let took = start.elapsed();
-        let (end, events) = crate::reap::trace::wait_end(pid, start, REAP_CEILING);
+        let (end, events) = crate::child::reap::trace::wait_end(pid, start, REAP_CEILING);
         let (gone_after, status) = match end {
-            Some((at, crate::reap::trace::Event::Reaped(status))) => (Some(at - start), status),
+            Some((at, crate::child::reap::trace::Event::Reaped(status))) => {
+                (Some(at - start), status)
+            }
             _ => (None, None),
         };
         let mut trace = format!(
@@ -1301,7 +1303,10 @@ mod tests {
         }
         if gone_after.is_none() {
             // Whether the child still runs, is an unreaped zombie, or is no longer ours.
-            trace.push_str(&format!("\n  now: peek = {:?}", crate::reap::peek(pid)));
+            trace.push_str(&format!(
+                "\n  now: peek = {:?}",
+                crate::child::reap::peek(pid)
+            ));
         }
         Some(Teardown {
             took,
@@ -1349,7 +1354,7 @@ mod tests {
     ///
     /// #2297: the PTY is dropped with a [`HANG_GUARD`]-long hangup grace ([`TEST_HANGUP`]), so a `Drop` that
     /// waited out the grace takes at least that long, whatever the load, and one that hands the child off
-    /// returns long before. Only once `Drop` returned is the grace cut ([`crate::reap::hurry_background`]),
+    /// returns long before. Only once `Drop` returned is the grace cut ([`crate::child::reap::hurry_background`]),
     /// and the reaper's SIGTERM comes no sooner than the cut's floor after it. The cut is process-wide, so
     /// this runs alone in a fresh copy of the test binary.
     #[test]
@@ -1359,16 +1364,16 @@ mod tests {
         }) {
             return;
         }
-        const PATIENT_HANGUP: &crate::reap::Escalation = &[
-            crate::reap::Step {
+        const PATIENT_HANGUP: &crate::child::reap::Escalation = &[
+            crate::child::reap::Step {
                 signal: libc::SIGHUP,
                 grace: HANG_GUARD,
             },
-            crate::reap::Step {
+            crate::child::reap::Step {
                 signal: libc::SIGTERM,
                 grace: Duration::from_secs(2),
             },
-            crate::reap::Step {
+            crate::child::reap::Step {
                 signal: libc::SIGKILL,
                 grace: Duration::from_secs(2),
             },
@@ -1392,17 +1397,17 @@ mod tests {
         );
         let floor = Duration::from_millis(100);
         let hurried = start.elapsed();
-        crate::reap::hurry_background(libc::SIGHUP, floor);
-        let (end, events) = crate::reap::trace::wait_end(pid, start, REAP_CEILING);
+        crate::child::reap::hurry_background(libc::SIGHUP, floor);
+        let (end, events) = crate::child::reap::trace::wait_end(pid, start, REAP_CEILING);
         let trace = format!("Drop took {took:?}, hurried at {hurried:?}; events: {events:?}");
         assert!(
-            matches!(end, Some((_, crate::reap::trace::Event::Reaped(_)))),
+            matches!(end, Some((_, crate::child::reap::trace::Event::Reaped(_)))),
             "the reaper never reaped the child: {trace}"
         );
         let term = events.iter().find_map(|(at, e)| {
             matches!(
                 e,
-                crate::reap::trace::Event::Signal {
+                crate::child::reap::trace::Event::Signal {
                     sig: libc::SIGTERM,
                     sent: true,
                     ..
@@ -1527,7 +1532,7 @@ mod tests {
     /// default and unblocked, as in nvim.
     #[test]
     fn the_child_starts_with_default_dispositions_and_no_blocked_signals() {
-        use crate::child_signals::{
+        use crate::child::signals::{
             has_perl, ignored_in, with_usr2_ignored_and_usr1_blocked, DISPOSITIONS_PL,
         };
         if !has_perl() {

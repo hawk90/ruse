@@ -17,7 +17,7 @@ use std::process::Command;
     unix,
     expect(
         clippy::disallowed_methods,
-        reason = "INV-CHILD: the spawn policy's signal reset (`pre_exec`); moves into child/ (#2470)"
+        reason = "INV-CHILD: the spawn policy's signal reset (`pre_exec`) in child/"
     )
 )]
 pub(crate) fn reset_in_child(command: &mut Command) {
@@ -47,7 +47,7 @@ pub(crate) fn reset_in_child(command: &mut Command) {
     unix,
     expect(
         clippy::disallowed_methods,
-        reason = "INV-CHILD: the spawn policy's own session (`pre_exec`, `setsid`); moves into child/ (#2470)"
+        reason = "INV-CHILD: the spawn policy's own session (`pre_exec`, `setsid`) in child/"
     )
 )]
 pub(crate) fn new_session(command: &mut Command) {

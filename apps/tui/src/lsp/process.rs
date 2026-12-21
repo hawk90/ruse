@@ -67,7 +67,7 @@ pub(crate) fn unregister(pid: libc::pid_t) {
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|&p| p != pid);
     #[cfg(test)]
-    crate::reap::trace::record(pid, crate::reap::trace::Event::Unregistered);
+    crate::child::reap::trace::record(pid, crate::child::reap::trace::Event::Unregistered);
 }
 
 /// Send `sig` to every live server group, waiting for the registry: the reaper thread holds it only for a
@@ -90,7 +90,7 @@ fn signal_all_now(sig: libc::c_int) {
 #[cfg(unix)]
 pub(crate) fn signal_each(leaders: &[libc::pid_t], sig: libc::c_int) {
     for &pid in leaders {
-        crate::reap::signal(pid, sig);
+        crate::child::reap::signal(pid, sig);
     }
 }
 
@@ -125,6 +125,6 @@ pub(crate) fn hang_up_all() {
 #[cfg(unix)]
 pub(crate) fn exited(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
     #[cfg(test)]
-    crate::reap::trace::record(pid, crate::reap::trace::Event::Peeked);
-    crate::reap::peek(pid).ok().flatten()
+    crate::child::reap::trace::record(pid, crate::child::reap::trace::Event::Peeked);
+    crate::child::reap::peek(pid).ok().flatten()
 }

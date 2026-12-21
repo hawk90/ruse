@@ -15,7 +15,7 @@
 //! dead X server, a selection owner that never answers) or floods is ended and the read yields `None`, so
 //! `"+p` never freezes the UI. A write is bounded too ([`WRITE_TIMEOUT`]): a tool that stops reading its
 //! stdin or never exits is ended and the copy dropped (#1735). Tools run in their own process group and
-//! are ended through `crate::reap` (`SIGTERM`, then `SIGKILL`); on unix the pipes are driven with `poll`
+//! are ended through `crate::child::reap` (`SIGTERM`, then `SIGKILL`); on unix the pipes are driven with `poll`
 //! on the calling thread, so no thread outlives a call. A read whose bytes are not UTF-8 also yields
 //! `None` rather than a lossily altered copy.
 //!
@@ -54,14 +54,14 @@ pub const MAX_READ: usize = 64 << 20;
 /// How a clipboard tool that ran out of time is ended (#1774): `SIGTERM`, then `SIGKILL` after 100 ms. The
 /// grace is short because the user is already waiting on `"+p`.
 #[cfg(unix)]
-const TOOL_END: &crate::reap::Escalation = &[
-    crate::reap::Step {
+const TOOL_END: &crate::child::reap::Escalation = &[
+    crate::child::reap::Step {
         signal: libc::SIGTERM,
         grace: Duration::from_millis(100),
     },
-    crate::reap::Step {
+    crate::child::reap::Step {
         signal: libc::SIGKILL,
-        grace: crate::reap::KILL_GRACE,
+        grace: crate::child::reap::KILL_GRACE,
     },
 ];
 
@@ -250,8 +250,8 @@ fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<Child> {
         .stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    crate::child_signals::reset_in_child(&mut command); // #1819
-    crate::child_env::apply(&mut command, crate::child_env::ChildClass::Helper); // #1934
+    crate::child::signals::reset_in_child(&mut command); // #1819
+    crate::child::env::apply(&mut command, crate::child::env::ChildClass::Helper); // #1934
     command.spawn().ok()
 }
 
@@ -271,13 +271,13 @@ fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
         .take()
         .and_then(|mut out| pipe_io::read_until(&mut out, deadline, cap));
     let Some(bytes) = bytes else {
-        let _ = crate::reap::end(pid, TOOL_END);
+        let _ = crate::child::reap::end(pid, TOOL_END);
         return None;
     };
     // Stdout hit EOF; the tool normally exits right after. Wait for it within what is left of the
     // deadline, ending it if it does not exit.
     let left = deadline.saturating_duration_since(Instant::now());
-    crate::reap::wait_or_end(pid, left, TOOL_END)?
+    crate::child::reap::wait_or_end(pid, left, TOOL_END)?
         .success()
         .then_some(bytes)
 }
@@ -297,11 +297,11 @@ fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
         .take()
         .is_some_and(|mut stdin| pipe_io::write_until(&mut stdin, bytes, deadline));
     if !written {
-        let _ = crate::reap::end(pid, TOOL_END);
+        let _ = crate::child::reap::end(pid, TOOL_END);
         return false;
     }
     let left = deadline.saturating_duration_since(Instant::now());
-    crate::reap::wait_or_end(pid, left, TOOL_END).is_some_and(|s| s.success())
+    crate::child::reap::wait_or_end(pid, left, TOOL_END).is_some_and(|s| s.success())
 }
 
 /// The pid of a child spawned by [`spawn`], which leads its own process group.
@@ -497,7 +497,7 @@ fn has(program: &str) -> bool {
         c
     };
     // The same environment, so the same `PATH`, as the tool it probes for (#1934).
-    crate::child_env::apply(&mut cmd, crate::child_env::ChildClass::Helper);
+    crate::child::env::apply(&mut cmd, crate::child::env::ChildClass::Helper);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -514,7 +514,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_clipboard_tool_starts_with_default_dispositions() {
-        use crate::child_signals::{
+        use crate::child::signals::{
             has_perl, ignored_in, with_usr2_ignored_and_usr1_blocked, DISPOSITIONS_PL,
         };
         if !has_perl() {

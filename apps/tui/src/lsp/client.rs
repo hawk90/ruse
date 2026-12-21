@@ -126,7 +126,7 @@ impl LspClient {
         root_uri: &str,
         bound: usize,
     ) -> Option<LspClient> {
-        let policy = crate::child_env::EnvPolicy::default();
+        let policy = crate::child::env::EnvPolicy::default();
         let pump = Pump::detached();
         let roots = (root_uri, None);
         Self::spawn_lane(command, roots, &policy, std::env::vars_os(), pump, bound).0
@@ -140,10 +140,10 @@ impl LspClient {
     pub fn spawn_with(
         command: Command,
         roots: (&str, Option<Vec<Folder>>),
-        policy: &crate::child_env::EnvPolicy,
+        policy: &crate::child::env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         pump: Pump,
-    ) -> (Option<LspClient>, crate::child_env::EnvReport) {
+    ) -> (Option<LspClient>, crate::child::env::EnvReport) {
         let bound = crate::sched::LSP_IN_BYTES;
         Self::spawn_lane(command, roots, policy, outer, pump, bound)
     }
@@ -152,19 +152,19 @@ impl LspClient {
     fn spawn_lane(
         mut command: Command,
         roots: (&str, Option<Vec<Folder>>),
-        policy: &crate::child_env::EnvPolicy,
+        policy: &crate::child::env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         pump: Pump,
         bound: usize,
-    ) -> (Option<LspClient>, crate::child_env::EnvReport) {
+    ) -> (Option<LspClient>, crate::child::env::EnvReport) {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        crate::child_signals::reset_in_child(&mut command); // #1819
+        crate::child::signals::reset_in_child(&mut command); // #1819
         super::process::own_group(&mut command); // #1923
                                                  // A program started on the workspace's behalf: the user's policy decides its environment (D-077).
-        let report = crate::child_env::apply_workspace(&mut command, policy, outer);
+        let report = crate::child::env::apply_workspace(&mut command, policy, outer);
         let server = Path::new(command.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -1266,7 +1266,7 @@ struct Stopping<C> {
     report: bool,
     /// The reaper's job that ends its process.
     #[cfg(unix)]
-    job: crate::reap::ServerJob,
+    job: crate::child::reap::ServerJob,
     /// The process was killed (off Unix, in `Ending`).
     #[cfg(not(unix))]
     killed: bool,
@@ -1541,7 +1541,7 @@ fn schedule(now: Instant, grace: Duration, flush: Duration) -> (Instant, Instant
     #[cfg(unix)]
     {
         let watch = now + grace + flush + super::process::EXIT_GRACE;
-        let end = watch + super::process::TERM_GRACE + crate::reap::KILL_GRACE;
+        let end = watch + super::process::TERM_GRACE + crate::child::reap::KILL_GRACE;
         (watch, end + READER_GRACE)
     }
     #[cfg(not(unix))]
@@ -1562,7 +1562,7 @@ impl<C: BorrowMut<LspClient>> Stopping<C> {
         let shutdown = c.ask_shutdown();
         c.stopped = true;
         #[cfg(unix)]
-        let job = crate::reap::end_server(server_pid(&c.child), watch, wake);
+        let job = crate::child::reap::end_server(server_pid(&c.child), watch, wake);
         Stopping {
             kind,
             client,
@@ -1819,7 +1819,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_server_gets_its_environment_from_the_policy() {
-        use crate::child_env::EnvPolicy;
+        use crate::child::env::EnvPolicy;
         let dir = crate::TestDir::new("lsp-env");
         let sh = std::env::var_os("PATH").unwrap_or_default();
         let outer = || {
@@ -1972,7 +1972,7 @@ mod tests {
             .args(["--method-log", "methods"])
             .args(extra)
             .current_dir(dir);
-        let policy = crate::child_env::EnvPolicy::default();
+        let policy = crate::child::env::EnvPolicy::default();
         let (c, _) =
             LspClient::spawn_with(cmd, ("file:///", None), &policy, std::env::vars_os(), pump);
         let mut c = c.expect("python3 starts");
@@ -2221,7 +2221,7 @@ mod tests {
             + flush
             + super::super::process::EXIT_GRACE
             + super::super::process::TERM_GRACE
-            + crate::reap::KILL_GRACE
+            + crate::child::reap::KILL_GRACE
             + READER_GRACE;
         assert_eq!(stop.phase(), Phase::Ending { look });
         assert_eq!(stop.next_deadline(), Some(look));
@@ -2258,9 +2258,12 @@ mod tests {
             stop.phase()
         );
         // No more steps: the reaper alone ends the server.
-        let (end, events) = crate::reap::trace::wait_end(pid, since, HANG_GUARD);
+        let (end, events) = crate::child::reap::trace::wait_end(pid, since, HANG_GUARD);
         assert!(
-            matches!(end, Some((_, crate::reap::trace::Event::Reaped(Some(_))))),
+            matches!(
+                end,
+                Some((_, crate::child::reap::trace::Event::Reaped(Some(_))))
+            ),
             "the server outlived the cut watch: {events:?}"
         );
     }
@@ -2284,11 +2287,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(matches!(stop.phase(), Phase::Asking { .. }));
-        let (_, events) = crate::reap::trace::wait_end(pid, since, Duration::ZERO);
+        let (_, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
         assert!(
             !events
                 .iter()
-                .any(|&(_, e)| matches!(e, crate::reap::trace::Event::Peeked)),
+                .any(|&(_, e)| matches!(e, crate::child::reap::trace::Event::Peeked)),
             "the loop peeked a stopping server's pid: {events:?}"
         );
         stop.stops[0].job.hurry(Instant::now());
@@ -2297,7 +2300,7 @@ mod tests {
     /// Whether `c`'s server was reaped (it is no longer our child).
     #[cfg(unix)]
     fn stop_is_reaped(c: &LspClient) -> bool {
-        crate::reap::peek(server_pid(&c.child)).is_err()
+        crate::child::reap::peek(server_pid(&c.child)).is_err()
     }
 
     /// RFC-0050 T14: a stop dropped mid-flight (`Asking`) is finished by its drop: when the drop returns the
@@ -2313,9 +2316,9 @@ mod tests {
         let stop = ServerStop::begin([&mut c], HANG_GUARD, since, None);
         assert!(matches!(stop.phase(), Phase::Asking { .. }));
         drop(stop);
-        let (end, events) = crate::reap::trace::wait_end(pid, since, Duration::ZERO);
+        let (end, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
         assert!(
-            matches!(end, Some((_, crate::reap::trace::Event::Reaped(_)))),
+            matches!(end, Some((_, crate::child::reap::trace::Event::Reaped(_)))),
             "the drop returned before the reap: {events:?}"
         );
         let got = methods(&dir);

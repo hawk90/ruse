@@ -75,7 +75,7 @@ pub fn install() {
 /// child is spawned or any thread started. An ignored SIGCHLD survives `execve`, so a parent can hand it
 /// down; on Linux the kernel then reaps every child by itself (macOS keeps the ignored disposition but
 /// drops that at exec), `waitpid`/`waitid` fail with `ECHILD`, and an exited child keeps neither its exit
-/// status nor its pid and group id for ruse (`crate::reap` relies on both). A no-op off unix.
+/// status nor its pid and group id for ruse (`crate::child::reap` relies on both). A no-op off unix.
 pub fn reset_child_reaping() {
     #[cfg(unix)]
     // SAFETY: a zeroed sigaction is a valid starting value on every unix libc; SIG_DFL with no flags and
@@ -357,7 +357,7 @@ mod tests {
         }
     }
 
-    /// Spawn `sh -c script` leading its own group. The `Child` is never waited on: `crate::reap` waits by pid.
+    /// Spawn `sh -c script` leading its own group. The `Child` is never waited on: `crate::child::reap` waits by pid.
     fn spawn_sh(script: &str) -> (Child, libc::pid_t) {
         let child = Command::new("sh")
             .args(["-c", script])
@@ -381,9 +381,10 @@ mod tests {
         start_ignored();
         let (_child, pid) = spawn_sh("exit 3");
         // A hang guard on the child's exit, which must come (#2297).
-        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(60)), || {
-            false
-        });
+        let got =
+            crate::child::reap::wait(pid, Some(Instant::now() + Duration::from_secs(60)), || {
+                false
+            });
         assert_eq!(
             got.as_ref().map_err(std::io::Error::raw_os_error).err(),
             Some(Some(libc::ECHILD)),
@@ -403,9 +404,10 @@ mod tests {
         assert!(!sigchld_ignored());
         let (_child, pid) = spawn_sh("exit 3");
         // A hang guard on the child's exit, which must come (#2297).
-        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(60)), || {
-            false
-        });
+        let got =
+            crate::child::reap::wait(pid, Some(Instant::now() + Duration::from_secs(60)), || {
+                false
+            });
         assert_eq!(
             got.as_ref().ok().copied().flatten().and_then(|s| s.code()),
             Some(3),
@@ -413,7 +415,8 @@ mod tests {
         );
         // It outlives any stall, so only the SIGTERM can end it (#2297).
         let (_child, pid) = spawn_sh("exec sleep 300");
-        let status = crate::reap::end(pid, crate::reap::SHELL).expect("signalled and reaped");
+        let status =
+            crate::child::reap::end(pid, crate::child::reap::SHELL).expect("signalled and reaped");
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(libc::SIGTERM),

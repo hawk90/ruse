@@ -32,7 +32,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "the signal watchdog: process infrastructure, out of INV-SCHED-1's v0 scope (D-079)",
     ),
     (
-        "apps/tui/src/reap.rs",
+        "apps/tui/src/child/reap.rs",
         1,
         "the child reaper: process infrastructure, out of INV-SCHED-1's v0 scope (D-079)",
     ),
@@ -283,8 +283,8 @@ fn ctx() -> U {
     assert!(violations(&[file("apps/tui/src/sched/pool.rs", one)]).is_empty());
     assert!(violations(&[file("apps/tui/src/pty/lifecycle_tests.rs", one)]).is_empty());
     // An allowed file may hold its count, not one more.
-    assert!(violations(&[file("apps/tui/src/reap.rs", one)]).is_empty());
-    let over = violations(&[file("apps/tui/src/reap.rs", two)]);
+    assert!(violations(&[file("apps/tui/src/child/reap.rs", one)]).is_empty());
+    let over = violations(&[file("apps/tui/src/child/reap.rs", two)]);
     assert_eq!(over.len(), 1);
-    assert!(over[0].contains("apps/tui/src/reap.rs:2"), "{over:?}");
+    assert!(over[0].contains("apps/tui/src/child/reap.rs:2"), "{over:?}");
 }

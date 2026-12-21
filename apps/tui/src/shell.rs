@@ -14,9 +14,9 @@
 //! user-interrupt checkpoint ([`ruse_core::interrupt::breakcheck`], CTRL-C in the TUI). On an interrupt the
 //! shell's whole process group (it runs in its own session, so its own group with no controlling terminal:
 //! a read of `/dev/tty` fails at once, as in nvim, #1837) gets `SIGTERM`, then `SIGKILL` if it is still there
-//! after 2 s, as in nvim (#1748), and is reaped ([`crate::reap::SHELL`]). Unlike nvim, a group member
+//! after 2 s, as in nvim (#1748), and is reaped ([`crate::child::reap::SHELL`]). Unlike nvim, a group member
 //! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
-//! cancel waiting for it ([`crate::reap::end_group`], #1787). A cancelled filter or `:r !` read keeps what
+//! cancel waiting for it ([`crate::child::reap::end_group`], #1787). A cancelled filter or `:r !` read keeps what
 //! the command wrote before it was stopped, as nvim's `do_filter` does (#1747): through a pipe, exactly the
 //! bytes in it once the shell is gone (plus one reap poll of at most 2 ms), taken at once, whatever the
 //! reader thread has got to, and nothing a surviving group member writes after that (#2507), as nvim: what
@@ -651,18 +651,18 @@ fn run(
         .stderr(writer_err);
     // Its own session, so no controlling terminal: `/dev/tty` fails at once, as in nvim (#1837). That is
     // its own process group too, so an interrupt also kills what the shell started (`a | b`, `x &`).
-    crate::child_signals::new_session(&mut command);
+    crate::child::signals::new_session(&mut command);
     // Default signal dispositions, not the ones ruse ignores (#1819).
-    crate::child_signals::reset_in_child(&mut command);
+    crate::child::signals::reset_in_child(&mut command);
     // The user's own command: the editor's environment (#1934).
-    crate::child_env::apply(&mut command, crate::child_env::ChildClass::Shell);
+    crate::child::env::apply(&mut command, crate::child::env::ChildClass::Shell);
     let spawned = command.spawn();
     // `command` still owns the parent's copies of the write end; drop them so the reader sees EOF once
     // the shell (and anything it started) has closed its output.
     drop(command);
     let mut child = spawned.map_err(ShellError::Spawn)?;
     // The shell leads its own group, so its pid names the group too. From here the helpers in
-    // `crate::reap` wait on and reap it by pid; `child` is never waited on.
+    // `crate::child::reap` wait on and reap it by pid; `child` is never waited on.
     let Ok(pid) = libc::pid_t::try_from(child.id()) else {
         let _ = child.kill();
         let _ = child.wait();
@@ -791,7 +791,7 @@ fn run(
         // Past the cap: end the command; its status is whatever the signal left (`None` if killed).
         stop(pid).and_then(|s| s.code())
     } else {
-        let waited = crate::reap::wait(pid, None, ruse_core::interrupt::breakcheck)
+        let waited = crate::child::reap::wait(pid, None, ruse_core::interrupt::breakcheck)
             .map_err(ShellError::Wait)?;
         let Some(status) = waited else {
             stop(pid);
@@ -848,9 +848,9 @@ thread_local! {
     /// handed over in the channel: a test seam (#2507), so an interrupt finds chunks still there.
     static HOLD_CHUNKS: std::cell::RefCell<Option<Box<dyn FnMut() -> bool>>> =
         const { std::cell::RefCell::new(None) };
-    /// The escalation [`stop`] ends a command with on this thread, in place of [`crate::reap::SHELL`]: a
+    /// The escalation [`stop`] ends a command with on this thread, in place of [`crate::child::reap::SHELL`]: a
     /// test seam (#2507), so a group member that ignores `SIGTERM` outlives any load until the test is done.
-    static STOP_ESCALATION: std::cell::Cell<Option<&'static crate::reap::Escalation>> =
+    static STOP_ESCALATION: std::cell::Cell<Option<&'static crate::child::reap::Escalation>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -988,9 +988,9 @@ fn interrupted(out: Vec<u8>, truncated: bool) -> ShellOutput {
 fn stop(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
     #[cfg(test)]
     if let Some(escalation) = STOP_ESCALATION.with(std::cell::Cell::get) {
-        return crate::reap::end_group(pid, escalation);
+        return crate::child::reap::end_group(pid, escalation);
     }
-    crate::reap::end_group(pid, crate::reap::SHELL)
+    crate::child::reap::end_group(pid, crate::child::reap::SHELL)
 }
 
 #[cfg(not(unix))]

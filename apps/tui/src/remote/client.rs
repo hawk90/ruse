@@ -61,7 +61,7 @@ impl AgentClient {
         timeout: Duration,
     ) -> io::Result<AgentClient> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        crate::child_signals::reset_in_child(&mut command); // #1819
+        crate::child::signals::reset_in_child(&mut command); // #1819
         let mut child = command.spawn()?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();

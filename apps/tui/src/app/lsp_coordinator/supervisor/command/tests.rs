@@ -52,7 +52,7 @@ fn lsp_stop_stops_the_server_until_a_load() {
     // RFC-0050: the stop runs on; its lanes close once it is done.
     r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty());
-    assert!(crate::reap::peek(pid).is_err(), "ended and reaped");
+    assert!(crate::child::reap::peek(pid).is_err(), "ended and reaped");
     assert!(crate::log::tests::line(&lines, "lsp.request_failed").contains("lsp.hover"));
     assert_eq!(r.c.supervised[RA].state, ServerState::Stopped);
     r.pass_at(Instant::now() + Duration::from_secs(3600));
