@@ -59,6 +59,7 @@ pub mod pattern;
 pub mod pos;
 pub mod register;
 pub mod registry;
+mod revision_log;
 pub mod snapshot;
 pub mod stamped;
 mod textobj;
@@ -119,6 +120,7 @@ pub use register::{RegKind, Register, RegisterStore, MAX_REGISTER_BYTES};
 pub use registry::{
     available, command_by_id, ArgSchema, Category, CommandId, CommandSpec, Context, When,
 };
+pub use revision_log::{EditsSince, MAX_KEPT_BYTES, MAX_KEPT_LISTS};
 pub use snapshot::{AnchorIndex, DocumentSnapshot};
 pub use stamped::{freshness, Freshness, FreshnessCounts, Lag, Latest, Stamped, Verdict};
 pub use trace::{doc_hash, Trace, TraceError, MAX_REPLAY_GROWTH, TRACE_FORMAT_VERSION};

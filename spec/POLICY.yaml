@@ -18,6 +18,7 @@ version: 1
 # and the file exists). Evidence names not listed here are still target state.
 evidence_tests:
   no-usize-coords: crates/core/tests/no_usize_coords.rs   # RFC-0022 rule 5 source scan (INV-POS-TYPED)
+  revision-log-sites: crates/core/tests/revision_log_sites.rs   # RFC-0051 source scan: where a RevisionLog is made (INV-TXN, rung C)
 
 principles:
   ENG-TXN-001:
@@ -28,7 +29,7 @@ principles:
     invariants: [INV-TXN, INV-ORIGIN, INV-TEXT-TERMINATED]
     practice:
       summary: All document changes apply through a Transaction with base revision and origin.
-      evidence: [transaction-origin, revision-increment, undo-round-trip-test]
+      evidence: [transaction-origin, revision-increment, undo-round-trip-test, revision-log-sites]
     antipattern:
       summary: Mutating document state directly / scattered insert-delete calls.
       refs: [TEXT-9, TEXT-10, CORE-6]

@@ -43,5 +43,38 @@ fn bench_apply(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, bench_apply);
+/// One typed byte per iteration (`r`: one byte replaced, so the size stays put) on a document that lives
+/// across iterations, so every apply after the first 256 runs with a full revision ring (RFC-0051): the
+/// steady per-keystroke cost, at the sizes RFC-0051 measured (40-byte lines: 108 KB, 1.4 MB, 14.5 MB).
+fn bench_apply_steady(c: &mut Criterion) {
+    let mut g = c.benchmark_group("edit_apply_steady");
+    g.sample_size(30);
+    for &(label, n) in &[
+        ("108KB", 2_700usize),
+        ("1.4MB", 35_000),
+        ("14.5MB", 362_500),
+    ] {
+        let bytes = source(n);
+        let mid = bytes.len() / 2;
+        let mut doc = Document::new(DocumentId::FIRST, bytes);
+        g.bench_function(BenchmarkId::from_parameter(label), |b| {
+            b.iter(|| {
+                let txn = Transaction::new(
+                    doc.revision(),
+                    EditList::new(vec![Edit::replace(
+                        ruse_core::BytePos(mid),
+                        1,
+                        b"x".to_vec(),
+                    )])
+                    .expect("single replace is valid"),
+                    TransactionOrigin::UserInput,
+                );
+                doc.apply(txn).expect("in-range replace applies")
+            });
+        });
+    }
+    g.finish();
+}
+
+criterion_group!(benches, bench_apply, bench_apply_steady);
 criterion_main!(benches);

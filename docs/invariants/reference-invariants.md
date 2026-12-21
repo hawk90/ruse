@@ -132,14 +132,25 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-TXN** — *(PARTLY ENFORCED — rung C for building transactions and for the `*_tracked` family: the
   `txn_only_mutation` scan (`spec/architecture.yaml:56-60`) allows them only in `document.rs`, `editor/mod.rs`
   and `transaction.rs`, with a planted case in `tools/tests/test_architecture.py:62-66`. Rung T and A for each
-  application: the text is private (`crates/core/src/document.rs:99`), a stale base is refused
-  (`StaleBaseRevision`, `:514`), and a `debug_assert!` checks that the revision grows (`:577`). Not gated:
-  `Document::apply` (`:457`), `undo` and `redo` (`:705`, `:710`), `replacing` (`:163`), `reload_tracked`
-  (`:955`) and `reread_undoable` (`:975`) are `pub` and callable from anywhere; the whole-text replacements
-  are sanctioned exceptions (INV-BUFFER-KIND, D-081). The missing gate is clippy on those `Document` methods
-  (C, #2475).)* Every mutation of an **editable Document** goes through a Transaction carrying
-  `base_revision`; applying a transaction strictly increases the Document revision. Direct insert/delete
-  scattered through the code is forbidden. *Guards:* TEXT-9/10; assert in [stability
+  application: the text is private (`crates/core/src/document.rs:100`), and a stale base is refused
+  (`StaleBaseRevision`, `:526`). Rung C for the revision (RFC-0051, D-094): `RevisionLog`
+  (`crates/core/src/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
+  it bumps by one (a `debug_assert!` that it grows) and keeps the edit list that bump applied; no constructor
+  takes an arbitrary revision, and the type is neither `Clone` nor `Default`. The source-scan test
+  `crates/core/tests/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
+  `Document::replacing`, and flags `&mut <expr>.log`, an assignment to a `.log` field and a
+  `Clone`/`Copy`/`Default` on the type, with a planted fixture (`the_scan_catches_a_planted_violation`). Not
+  gated: `Document::apply` (`:469`), `undo` and `redo` (`:712`, `:717`), `replacing` (`:165`),
+  `reload_tracked` (`:962`) and `reread_undoable` (`:982`) are `pub` and callable from anywhere; the
+  whole-text replacements are sanctioned exceptions (INV-BUFFER-KIND, D-081). The missing gate is clippy on
+  those `Document` methods (C, #2475).)* Every mutation of an **editable Document** goes through a
+  Transaction carrying `base_revision`; applying a transaction strictly increases the Document revision.
+  Direct insert/delete scattered through the code is forbidden. **The edits since a revision compose**
+  (RFC-0051): for every `base` that `Document::edits_since` answers, applying its lists in order to the text
+  at `base` gives the current text; it answers `None`, never a wrong list, below its floor (the start, a
+  `replacing`, a `reread_undoable`, or past the bound of 256 lists / 1 MiB of payload). The property tests
+  `edits_since_composes_and_agrees_with_the_store` and `edits_since_composes_through_editor_commands`
+  (`crates/core/tests/properties.rs`) check it. *Guards:* TEXT-9/10; assert in [stability
   §1](../design/stability-and-observability.md).
 - **INV-UNDO** — *(PARTLY ENFORCED — rung X, and A only under tests. `UndoHistory::assert_invariants`
   (`crates/core/src/undo.rs`) checks the history's shape, but it is reached only from unit tests, the
