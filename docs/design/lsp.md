@@ -448,7 +448,11 @@ the buffer synced last; the others are marked displaced and send their whole tex
 focused, or before a request about them), not from `sync_moved` unless their own text moved. The URI's
 versions are shared, so they rise across the buffers, and a buffer wiped from a shared URI hands its
 version to those left. A server edit for the URI is judged by the buffer whose text the server holds (the one
-not displaced; with every one displaced, none matches), and a command's window records that one version.
+not displaced), and a command's window records that one version. With every one displaced (the holder was
+wiped), no buffer has the text the server computed against: an entry for the URI is declined as stale whatever
+its version, a `changes` entry with none included (#2583), never applied to the first buffer on the path. nvim
+cannot reach this state (one buffer per file name, probed on v0.13.0); after a wipe it applies an edit to a
+copy loaded from disk.
 
 **Closing (#783, RFC-0040 D1).** When the session drains a `BufferWiped` event (`:bw`, `:bd`, an exited
 terminal; `Session::drain_lifecycle`), `forget_buffer` drops the document's entry and sends `didClose` to the
@@ -1411,7 +1415,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   `applyEdit`) is checked whole before any buffer changes, then applied whole. `check_workspace_edit` first
   runs the checks that need no buffer on every entry, so an edit they decline opens no file: a local file, inside
   a trusted root and outside the protected set (`text_target_in`, over the `FsProbe` the resource planner reads,
-  so a remote agent can run it where the files are), and a versioned entry at the version last sent. Then each
+  so a remote agent can run it where the files are), a versioned entry at the version last sent, and no entry
+for a URI only displaced buffers hold (#2583). Then each
   entry's buffer is found (the one whose text the server holds, #2323) or its file opened, and checked: it
   opened, it is `'modifiable'`, and its edits are a batch the core takes (`ruse_core::batch_applies`, the check `EditorState::apply_edits`
   makes, split out) against the text they will meet. For a file named by two entries, the second is checked

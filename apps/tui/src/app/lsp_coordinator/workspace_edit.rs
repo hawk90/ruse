@@ -307,8 +307,9 @@ pub(super) struct Buffers<'a> {
 /// Check a text-only `WorkspaceEdit` whole before any buffer changes (#2418, `textOnlyTransactional`). The
 /// checks that need no buffer run on every entry first, so an edit declined by one opens no file: a local
 /// file (#1936), inside a trusted root and outside the protected set (#1937, RFC-0045 R3), through `probe`;
-/// a versioned entry at the version last sent (#1927). Then each entry's buffer is found (the one whose text
-/// the server holds, #2323) or its file opened (#848), and checked: opened, `'modifiable'` (a `'readonly'`
+/// a versioned entry at the version last sent (#1927), and any entry for a file open to the server only in
+/// displaced buffers declined (#2583). Then each entry's buffer is found (the one whose text the server
+/// holds, #2323) or its file opened (#848), and checked: opened, `'modifiable'` (a `'readonly'`
 /// buffer is edited, with W10, as nvim does, D-093), and its edits a batch the core takes ([`ruse_core::batch_applies`]) against the text they
 /// will meet: the buffer's, or for a file named by an earlier entry too, the text those entries leave
 /// (applied to a scratch copy with the same caret gravity). The first entry that fails declines the edit:
@@ -333,18 +334,22 @@ pub(super) fn check_workspace_edit(
         let target =
             text_target_in(&doc.uri, scope, probe).map_err(|c| refusal(index, &doc.uri, c))?;
         let holds = holder(scope.lsp_docs, &target);
+        // The edit lands only in the buffer whose text the server holds, the one it was computed against
+        // (on a URI two buffers share, not merely the first buffer on the path, #2323). With none holding
+        // it (`Nobody`: the holder was wiped and every other buffer on the URI is displaced), no buffer has
+        // the text the edit was computed against, so the entry is declined whatever its version (#2583); a
+        // versioned one is declined by the same rule in `version_matches`.
+        let held = match holds {
+            Holder::Nobody => return Err(refusal(index, &doc.uri, Cause::Stale)),
+            Holder::Buffer(id, _) => Some(id),
+            Holder::None => None,
+        };
         if doc
             .version
             .is_some_and(|v| !version_matches(&holds, bufs.ws, v))
         {
             return Err(refusal(index, &doc.uri, Cause::Stale));
         }
-        // The edit lands in the buffer whose text the server holds, the one it was computed against (on a
-        // URI two buffers share, not merely the first buffer on the path, #2323).
-        let held = match holds {
-            Holder::Buffer(id, _) => Some(id),
-            _ => None,
-        };
         targets.push((index, doc.uri, target, held, ledits));
     }
     let orig = bufs.ws.focused_buffer();

@@ -1571,3 +1571,66 @@ fn a_shared_uri_is_judged_by_the_buffer_the_server_holds() {
         "not in the first buffer on the path"
     );
 }
+
+/// #2583: on a URI two buffers share, once the buffer whose text the server holds is wiped the other is
+/// still displaced (`Holder::Nobody`): no buffer has the text the server computed its edits against. A
+/// rename reply's `changes` entry (no version) for that URI is declined, naming the entry, as a versioned
+/// one is; before, it opened the path and landed in the displaced buffer. nvim cannot reach this state:
+/// it keeps one buffer per file name (probed on v0.13.0: two spellings give one buffer).
+#[test]
+fn an_unversioned_edit_for_a_uri_no_buffer_holds_is_declined() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-2583-nobody", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let twin = r.ws.add_buffer(padded("fn twin() {}\n").as_bytes(), None);
+    r.file(twin, "a.rs");
+    r.ws.focus_buffer(twin);
+    r.pass();
+    assert!(r.entry(a).displaced && !r.entry(twin).displaced);
+    r.ws.focus_buffer(a);
+    r.wipe(twin);
+    assert!(
+        r.entry(a).displaced,
+        "the holder went; a is still displaced"
+    );
+    let before = r.ws.document(a).unwrap().bytes().to_vec();
+    let uri = r.entry(a).uri.clone();
+    let edit = |version| {
+        let target = crate::lsp::protocol::EditTarget {
+            uri: uri.clone(),
+            version,
+        };
+        vec![(target, vec![((0, 0), (0, 0), "// x\n".to_string())])]
+    };
+    let Rig { c, ws, files, .. } = &mut r;
+    let scope = c.edit_scope();
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut recorded = Vec::new();
+    for version in [None, Some(0), Some(2)] {
+        let done = super::super::workspace_edit::apply_edit_for_test(
+            edit(version),
+            &scope,
+            ws,
+            files,
+            &mut highlighters,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+        );
+        let refused = done.expect_err("declined");
+        assert_eq!(
+            (refused.index, refused.cause),
+            (0, super::super::resource_ops::Cause::Stale),
+            "version {version:?}"
+        );
+        assert!(refused.change.contains("a.rs"), "{}", refused.change);
+    }
+    assert_eq!(
+        ws.document(a).unwrap().bytes(),
+        &before[..],
+        "the displaced buffer is not edited"
+    );
+}
