@@ -441,36 +441,34 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Child Processes
 
-- **INV-CHILD** — *(PARTLY ENFORCED — rung C for "no other code spawns, signals or reaps a child" (#2468):
-  clippy bans `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait,
-  try_wait, wait_with_output}`, `CommandExt::{pre_exec, before_exec}` and `libc::{fork, forkpty,
-  posix_spawn, posix_spawnp, system, popen, execve, execvp, execv, execl, execle, execlp, kill, killpg,
-  waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe, fexecve, sigqueue,
-  daemon}` and the macOS-only `libc::execvP` (`clippy.toml:17-59`; denied at `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`).
-  `CommandExt::exec` is not banned: it replaces this process and makes no child. Today's sanctioned
-  functions carry `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]`: the spawn sites
-  (`pty.rs:266`, `shell.rs:586`, `clipboard.rs:244` and its `PATH` probe `:489`, `lsp/client.rs:174` with its
-  command from `lsp/mod.rs:37`, `remote/client.rs:58` with its commands from `remote/transport.rs:24`, `:42`),
-  the teardown (`child/reap.rs:75`, `:111`, `:174`; the agent's `Drop`, `remote/client.rs:295`), the spawn
-  policy's `pre_exec` (`child/signals.rs:23`, `:53`), self-signals (`signals.rs:42`, `:119`, `sched.rs:163`),
-  the own-group stop (`signals.rs:241`: the editor's own group, which today includes the agent and any
-  in-flight clipboard probe, since neither has a group of its own until #2471) and the journal owner's
+- **INV-CHILD** — *(PARTLY ENFORCED — rung C for "no other code spawns, signals or reaps a child" and for
+  the spawn policy (#2468, #2470-#2472): clippy bans `std::process::Command::{new, spawn, output, status}`,
+  `std::process::Child::{kill, wait, try_wait, wait_with_output}`, `CommandExt::{pre_exec, before_exec}` and
+  `libc::{fork, forkpty, posix_spawn, posix_spawnp, system, popen, execve, execvp, execv, execl, execle,
+  execlp, kill, killpg, waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe,
+  fexecve, sigqueue, daemon}` and the macOS-only `libc::execvP` (`clippy.toml:17-59`; denied at
+  `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`). `CommandExt::exec` is not banned: it replaces this
+  process and makes no child. The whole policy has one owner, `apps/tui/src/child/`: a child starts only
+  through `child::Spec::spawn(ChildClass)` (`:!` shells, clipboard tools and their `PATH` probe, the remote
+  agent), `Spec::spawn_workspace` (language servers) or `child::pty::spawn` (the `:terminal` fork), each of
+  which applies its class's signal reset, own session or group, and environment (`child/spec.rs`, its
+  table); `Spec` never hands out its `Command`. Every operation on a running child goes through its
+  `ChildHandle`, which never hands out a `Child` or a pid to signal by; the ending operations take the
+  handle, so a reaped child is never signalled through it. `reap`'s pid functions are private to `child/`
+  (visibility; tests, exempt from the ban, reach them). The sanctioned calls carry
+  `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` in `child/` (`spec.rs`, `pty.rs`,
+  `reap.rs`, `signals.rs`) and on five named sites outside it that signal no child: self-signals
+  (`signals.rs:43`, `:120`, `sched.rs:169`), the own-group stop (`signals.rs:254`) and the journal owner's
   liveness probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
   (`apps/tui/src/lib.rs:21-27`), and eleven integration-test and bench files by a file-level `allow`. One canary
   per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path
-  stops resolving. Not proven: the `cfg(not(unix))` sites (`clipboard.rs:459`, `:478`, `lsp/client.rs:621`,
-  `:1092`), as no CI job runs clippy on Windows. Rung E for the environment: each of the six production spawn
-  sites names its class to `child::env` (`apps/tui/src/child/env.rs`, #1934). Rung E for the signal reset and
-  the teardown: one function each, called by hand per site (`child::signals::reset_in_child`, or
-  `child::signals::reset` in the PTY fork, `pty.rs:325`; `reap`'s `end`, `wait_or_end`, `end_group` and
-  `end_in_background`, `apps/tui/src/child/reap.rs`). Rung N for the own session or group (each site sets it its own
-  way: `child::signals::new_session` in `shell.rs`, an inline `process_group(0)` in `clipboard.rs:252` and
-  `lsp/process.rs:42`, `login_tty` in the PTY fork, `pty.rs:326`) and for stdio by class (none exists). The
-  clipboard probe (`clipboard.rs`, `has`) has no signal reset, no group and an unbounded `.status()`; the agent
-  has no group of its own, and its `Drop` sends SIGKILL with no SIGTERM, then an unbounded `wait()`; language
-  servers end through their own escalation (`lsp/process.rs`, `end_all`), and `reap::signal` is called by pid
-  outside `child/` (`lsp/process.rs:93`), which the ban does not see until `reap`'s pid functions are
-  private to `child/`. Next: `child::Spec` and `ChildHandle` (#2471, #2472, #2474).)* Every child
+  stops resolving. The live process groups suspend and the watchdog signal (`child::groups`, #2472) hold the
+  `Workspace` class; a leader leaves them under their lock before any reap (`reap::try_reap`), and a pass
+  holds the lock across its check and its kill. Not proven: the `cfg(not(unix))` branches of `ChildHandle`
+  (`child/spec.rs`), as no CI job runs clippy on Windows. Rung N for stdio by class (each site sets its own,
+  #2474). The agent's teardown sends its group SIGKILL with no SIGTERM, then an unbounded wait
+  (`ChildHandle::kill_and_wait`, #2474); language servers end through their own escalation
+  (`reap::end_server`), not yet `child::end_all` (#2474).)* Every child
   process the editor starts goes through one spawn policy and one teardown: it starts with every signal at its
   default action and none blocked, leads its own session or process group, gets its environment and stdio by
   its class (D-077), and is ended by SIGTERM to its group, then SIGKILL, then a reap bounded by a deadline. No

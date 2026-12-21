@@ -86,8 +86,10 @@ holds, or it holds only below C; the registry names the rung and the gate.
   and the wake and the tty share one level-triggered event source, crossterm's `use-dev-tty`, reached only
   through `terminal::events` (clippy gate), with a forced-collision test, #2288)
 - Every child process goes through one spawn policy (signals reset, own group, environment and stdio by class)
-  and one bounded teardown. (INV-CHILD *partly*: the environment, the signal reset and `reap` are entries
-  each site calls; the group and stdio by class have none; the gate is #2468)
+  and one bounded teardown. (INV-CHILD *partly*: one owner, `child/`: `Spec::spawn(ChildClass)` applies the
+  signal reset, own session or group and environment, `ChildHandle` carries every operation on a child, and
+  `child::groups` is the registry suspend and the watchdog signal (#2470-#2472); stdio by class and the
+  agent's bounded end are #2474; the gate is #2468)
 - Expected failures = typed errors; impossible states = asserts; log once at boundaries; blast radius is
   bounded; status is a per-component state machine. (INV-ERR-CLASS *partly*, INV-FAIL-BOUNDED
   *partly*: no `catch_unwind`, one panic hook, external bounds per site;
@@ -184,7 +186,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - An LSP workspace edit with text only (rename, code action, solicited `applyEdit`) is checked whole (local, trusted root, protected set, version, the file opens, `'modifiable'`, well-formed edits that apply) before any buffer changes, then applied whole (a `'readonly'` buffer is edited with W10, as nvim); the first failing entry declines it (`lsp.edit_refused`, `failedChange` the wire index) and a declined code action runs no command; `failureHandling` is `textOnlyTransactional`; undo stays one step per entry per buffer. (D-093)
   Shipped: 1 (parse and plan; every resource operation still declined, #2365). Slices not yet shipped: 2 create, 3 rename, 4 delete (#2449); 5 remote with F-017.
 - Reference invariants are enforced at one choke point each: a type, or one entry proven the only path by a per-site gate (clippy `disallowed-methods` by default, `#[expect(reason = "INV-…")]` exemptions, one canary per banned path; a source scan only where clippy cannot express the rule); a correctness gate is not a count gate; a fix whose root cause is an invariant enforces it or files the enforcement in the same milestone, and its brief states the rule and its scope with no file fence excluding a site (amended #2501: the expected benefit is ~44 fixes stopped (14%) in the accepted inventory). (D-091)
-  Shipped: 0a, the registry ladder, markers and INV-CHILD/REPAINT/WAKE (#2466); 0b tools (#2467); 1a the INV-CHILD gate (#2468); 2 repaint (#2469); 3 the wake (#2288). Slices not yet shipped: 1b-1f, 0c, 0d and 4-8 later (7 #2502, 8 #2503).
+  Shipped: 0a, the registry ladder, markers and INV-CHILD/REPAINT/WAKE (#2466); 0b tools (#2467); 1a the INV-CHILD gate (#2468); 1b-1d the child owner (#2470-#2472); 2 repaint (#2469); 3 the wake (#2288). Slices not yet shipped: 1e, 1f, 0c, 0d and 4-8 later (7 #2502, 8 #2503).
 - A language server is stopped without blocking the loop: the loop steps the protocol (`shutdown`, its reply on the lane, `exit`, graces as `wake_ms` timers) and the reaper thread ends the process on an absolute schedule; a kind is held from restarting until its old stop is done (one process per kind); `:untrust` cuts the server off in its own pass and keeps the 500 ms shutdown grace; a second stop escalates at once. (D-092)
   Shipped: slices 1 (the `ServerStop` machine and the reaper's `end_server` job; #2546) and 2 (every in-session stop is a record the loop steps, the held gate, `:untrust`'s cut; #2528), both v0.2.16. Rollout complete.
 - Each document keeps the edits since a revision: a bounded ring (256 lists, 1 MiB, always on) in one `RevisionLog` whose `advance` is the only way the revision moves (INV-TXN clause, rung C, a source-scan gate); `edits_since` answers `None` past the bound or across a replace or `:e!`. A `Behind` diagnostics set keeps the span for what lies outside it and replays the edits inside it; over the loop budget it replays the whole set. (D-094)

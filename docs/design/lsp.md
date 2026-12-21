@@ -383,7 +383,7 @@ workspace reload and no diagnostics flicker.
 
 A server inherits the editor's whole environment by default, as in nvim and every surveyed editor
 ([RFC-0035](../rfc/accepted/RFC-0035-child-process-environment.md)). `LspClient::spawn_with` builds it
-through `child::env::apply_workspace` under the user's policy:
+through `child::Spec::spawn_workspace` (`child::env::apply_workspace`) under the user's policy:
 
 - `lsp.env.drop` (default `[]`): name patterns the server does not inherit. `lsp.env.pass` (default `[]`):
   names kept even when a drop pattern matches. `PATH` is always kept. `*` matches any run; matching ignores

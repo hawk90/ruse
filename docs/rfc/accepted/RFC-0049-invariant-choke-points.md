@@ -904,6 +904,38 @@ pointers; this section is normative where it differs.
    no `#[expect]`, which would be unfulfilled; the gap closes when `reap`'s pid functions are private to
    `child/` (#2471).
 
+### #2470-#2472: slices 1b-1d, as built (2026-12-21)
+
+Slices 1b, 1c and 1d landed in one PR at the maintainer's direction (each commit reverts alone, newest
+first). Normative where it differs from § Slices and R3.
+
+1. **Names.** `reap.rs`, `child_signals.rs` and `child_env.rs` became `child::reap`, `child::signals` and
+   `child::env`. Callers were updated; no re-export of the old paths was kept.
+2. **Two spawn entry points, not one.** `Spec::spawn(ChildClass)` serves `Shell`, `Helper` and `Transport`.
+   A language server starts through `Spec::spawn_workspace(policy, outer)`, which returns the environment
+   report beside the handle (the report is made whether or not the server starts) and puts the leader in
+   the group registry; it is also where 1f's `Trusted` token goes. A `:terminal` job is forked by
+   `child::pty::spawn(argv, slave)`.
+3. **`child::pty` takes the fork's preparation too.** Not "only the fork": the argv, the `Terminal`
+   environment, the exec candidates and the empty mask are built there, so the PTY child's whole policy
+   sits in `child/`. The PTY (master, threads) stays in `crate::pty`.
+4. **`reap`'s privacy is a module boundary.** `child::reap` is private outside tests; under `cfg(test)` it
+   is `pub(crate)`, so unit tests (exempt from the ban) keep reaching the pid functions and the trace.
+5. **`ChildHandle::id()`** returns the pid as `u32` for logs and for telling children apart. It cannot be
+   used to signal or reap: the calls that would are banned outside `child/`.
+6. **The ending operations take the handle** (`end`, `wait_or_end`, `end_group`, `end_in_background`,
+   `kill_and_wait`), and `wait` marks the handle reaped once it returns a status, so a reaped child is never
+   signalled through its handle. `end_server` marks it handed to the reaper. A PTY reader looks at the exit
+   through a look-only `ExitWatch`.
+7. **The agent until 1e.** `ChildHandle::kill_and_wait` keeps the agent's teardown as it was (SIGKILL, then
+   an unbounded wait), now to its own group. The SIGTERM-first, bounded end is 1e (#2474).
+8. **1d, contention.** Only `hang_up_all` skips on a failed `try_lock`, as `LIVE` did. Suspend
+   (`stop_all`, `continue_all`) waits for the lock: a skipped `SIGTSTP` or `SIGCONT` would break #988, and
+   every holder keeps the lock for a bounded time.
+9. **1d, ordering.** `reap::try_reap` is the one place a child is reaped. It peeks the child (`waitid` with
+   `WNOWAIT`) and, once it has exited, calls `groups::leave` under the registry's lock before its
+   `waitpid`. The reaper's server job no longer unregisters by hand.
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

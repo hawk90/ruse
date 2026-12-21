@@ -42,10 +42,11 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   the filters, the clipboard tools, language servers and the remote agent spawn through
   `std::process::Command`, which resets only SIGPIPE and the mask, so a signal ignored when ruse started
   (`nohup`) would still reach them; a `pre_exec` hook makes the same async-signal-safe reset there (#1819).
-  The shell-outs and the filters also start in a new session (`child::signals::new_session`, `setsid`,
+  The shell-outs and the filters also start in a new session (`ChildClass::Shell`, `setsid`,
   #1837), so they have no controlling terminal: a read of `/dev/tty` fails at once instead of stopping on
   `SIGTTIN`, as nvim's `:!` does, and the shell leads the process group a CTRL-C cancel signals.
-  Both paths share `apps/tui/src/child/signals.rs`.
+  Both paths share `apps/tui/src/child/signals.rs`; the PTY fork itself is `child::pty::spawn`, and every
+  other child starts through `child::Spec::spawn` (INV-CHILD, #2471).
   A dedicated reader thread reads the master in chunks of at most `pty::READ_CHUNK` (4 KiB) and sends
   them over a bounded `sync_channel` of `pty::CHANNEL_CHUNKS` (64) chunks, so a flooding child queues at
   most 256 KiB ahead of the editor (#770, #1759); on a full channel the reader waits (re-checking every
