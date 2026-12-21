@@ -189,6 +189,9 @@ fn file_prompts_start_from_the_abbreviated_directory() {
     assert_eq!(dir_shown("/srv/x", "/home/u"), "/srv/x/");
     assert_eq!(dir_shown("/srv/x", ""), "/srv/x/");
     assert_eq!(dir_shown("/", "/home/u"), "/");
+    // Emacs 31.1 under `HOME=/`: `(abbreviate-file-name "/")` keeps `/` (Vim's `:~` gives `~`).
+    assert_eq!(dir_shown("/", "/"), "/");
+    assert_eq!(dir_shown("/srv", "/"), "/srv/");
     assert_eq!(dir_shown("", "/home/u"), "");
     // The prompt shows it for the session's own directory.
     let cwd = std::env::current_dir().unwrap().display().to_string();
@@ -222,7 +225,15 @@ fn write_file_follows_the_new_name_unless_told_not_to() {
     }
 }
 
-/// Make `dir` read-only (no new entries), so a write into it fails.
+/// Whether the tests run as root, who writes into a read-only directory all the same: the failed-write
+/// tests below skip then.
+#[cfg(unix)]
+fn as_root() -> bool {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Make `dir` read-only (no new entries), so a write into it fails (not for root: see [`as_root`]).
 #[cfg(unix)]
 fn read_only_dir(dir: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
@@ -232,10 +243,13 @@ fn read_only_dir(dir: &std::path::Path) {
 
 /// A save-as into a directory it cannot write ends `save-some-buffers` with the error kept, and the
 /// `C-x C-c` that asked does not exit: Emacs signals the error out of `save-some-buffers`, so nothing after
-/// it runs, and the buffer is not lost.
+/// it runs, and the buffer is not lost. Skipped as root, whose write would not fail.
 #[cfg(unix)]
 #[test]
 fn a_failed_save_as_ends_the_queue_with_its_error() {
+    if as_root() {
+        return;
+    }
     let dir = TestDir::new("emacs-save-fail");
     let locked = dir.path("locked");
     read_only_dir(&locked);
@@ -255,10 +269,13 @@ fn a_failed_save_as_ends_the_queue_with_its_error() {
 }
 
 /// The same for a buffer with a file whose directory cannot be written (`y`, `.` and `!`): the error stays
-/// and `C-x C-c` does not exit.
+/// and `C-x C-c` does not exit. Skipped as root, whose write would not fail.
 #[cfg(unix)]
 #[test]
 fn a_failed_save_of_a_file_buffer_ends_the_queue_with_its_error() {
+    if as_root() {
+        return;
+    }
     let dir = TestDir::new("emacs-save-fail-file");
     std::fs::create_dir_all(dir.path("locked")).unwrap();
     let f = dir.file("locked/f.txt", "one\n");

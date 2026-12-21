@@ -470,7 +470,8 @@ fn default_dir() -> String {
 }
 
 /// [`default_dir`] for the working directory `cwd` and the home directory `home`: `cwd` with a
-/// trailing `/`, `~`-abbreviated.
+/// trailing `/`, `~`-abbreviated. A home of `/` abbreviates nothing: Emacs 31.1 keeps `/` there, where
+/// Vim's `:~` ([`crate::input::home_relative_to`]) writes `~`.
 fn dir_shown(cwd: &str, home: &str) -> String {
     if cwd.is_empty() {
         return String::new();
@@ -480,6 +481,9 @@ fn dir_shown(cwd: &str, home: &str) -> String {
     } else {
         format!("{cwd}/")
     };
+    if home.trim_end_matches('/').is_empty() {
+        return dir;
+    }
     crate::input::home_relative_to(&dir, home).unwrap_or(dir)
 }
 
