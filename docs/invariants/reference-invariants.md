@@ -149,9 +149,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `crates/core/tests/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
   `Document::replacing`; it flags `&mut <expr>.log`, an assignment to a `.log` field, a moved `.log`, a
   `log` field in a second `Document` literal or pattern, a `Clone`/`Copy`/`Default` on the type, an
-  alias or a second inherent impl of it, `#[path` and `include!(` (source it cannot read; raw identifiers
-  are read as plain ones), and, inside `revision_log.rs`, a write of `.revision` or `.floor` (an assignment
-  or a compound one, through `.0` too, or a `&mut` to it) outside `advance` and `restart`, with planted
+  alias or a second inherent impl of it, `#[path`, a `path =` inside `cfg_attr(` and `include!(` (source
+  it cannot read; raw identifiers are read as plain ones), and, inside `revision_log.rs`, a write of
+  `.revision` or `.floor` (an assignment or a compound one, through `.0` too, a `&mut` to it, or a method
+  call on it other than a listed read such as `next`, #2577) outside `advance` and `restart`, with planted
   fixtures (`the_scan_catches_a_planted_violation`,
   `every_reviewed_way_around_the_gate_is_flagged`). `ruse-core` forbids `unsafe` code outside tests, which
   closes raw reads and writes of the log. The module's own writes of its lists and byte count rest on review

@@ -14,8 +14,11 @@
 //! - `log` bound or initialised in a `Self { … }` / `Document { … }` literal or pattern outside
 //!   `Document::starting_at`;
 //! - in `revision_log.rs`, a write of `.revision` or `.floor` outside `advance` and `restart`: an
-//!   assignment or a compound one (`+=`, …), through `.0` too, or a `&mut` to it;
-//! - `#[path` and `include!(`, which would bring in source the scan does not read;
+//!   assignment or a compound one (`+=`, …), through `.0` too, or a `&mut` to it; and a method call on either
+//!   (through `.0` too) that is not on [`READ_METHODS`], since a `&mut self` method writes it
+//!   (`clone_from`, `add_assign`, #2577);
+//! - `#[path`, a `path =` inside a `cfg_attr(` (#2577) and `include!(`, which would bring in source the scan
+//!   does not read;
 //! - a `Clone`, `Copy` or `Default` on `RevisionLog`, derived or implemented (any path to either);
 //! - an inherent `impl RevisionLog` outside its module, `<RevisionLog>`, a `type` alias of it, the type
 //!   handed to a macro, and `RevisionLog as`, each of which would hide a call from the patterns above.
@@ -74,6 +77,27 @@ const ALLOWED: &[(&str, &str)] = &[
         "revision_log.rs: RevisionLog::restart: assignment to .floor",
         "a clear puts the floor at the revision",
     ),
+];
+
+/// The methods a `.revision` or `.floor` (or its `.0`) may be called with in `revision_log.rs`: each takes
+/// `self` (both types are `Copy`) or `&self`, so none writes the field. Any other method might take
+/// `&mut self` (`clone_from`, `add_assign`) and is flagged (#2577).
+const READ_METHODS: &[&str] = &[
+    "next",
+    "cmp",
+    "partial_cmp",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "max",
+    "min",
+    "checked_add",
+    "checked_sub",
+    "saturating_add",
+    "saturating_sub",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,6 +377,32 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
             push(i, &format!("{pat} in core"));
         }
     }
+    // `#[cfg_attr(<pred>, path = "…")]` sets the path as `#[path` does (#2577).
+    for i in find_word(&sq, "cfg_attr(") {
+        let open = i + "cfg_attr".len();
+        let mut depth = 0usize;
+        let mut end = sq.len();
+        for (j, &c) in sb.iter().enumerate().skip(open) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = j;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let args = &sq[open..end];
+        if find_word(args, "path")
+            .iter()
+            .any(|&k| args[k + 4..].starts_with('='))
+        {
+            push(i, "path= in cfg_attr in core");
+        }
+    }
     // Inside `impl RevisionLog`, `Self` is the type.
     let in_log_impl = |i: usize| context(at[i], &fns, &impls).starts_with("RevisionLog::");
     for (pat, what) in [
@@ -416,6 +466,17 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
             }
             if is_assignment(rest) {
                 push(i, &format!("assignment to {field}"));
+            }
+            // A method on the field: anything but a read may take `&mut self` and write it (#2577).
+            if field != ".log" {
+                if let Some(call) = rest.strip_prefix('.') {
+                    let name = ident(call);
+                    let after = &call[name.len()..];
+                    let called = after.starts_with('(') || after.starts_with("::<");
+                    if called && !READ_METHODS.contains(&name) {
+                        push(i, &format!("method {name} on {field}"));
+                    }
+                }
             }
         }
     }
@@ -736,6 +797,10 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
         ("raw_ident_new", "fn f() { let _ = RevisionLog::r#new(); }"),
         ("path_attr", "#[path = \"elsewhere.rs\"]\nmod elsewhere;"),
         ("include", "include!(\"elsewhere.rs\");"),
+        // #2577: a path set through `cfg_attr`.
+        ("cfg_attr_path", "#[cfg_attr(all(), path = \"../../x.rs\")]\nmod x;"),
+        ("cfg_attr_path_among_others", "#[cfg_attr(unix, allow(dead_code), path = \"x.rs\")]\nmod x;"),
+        ("cfg_attr_path_inner", "#![cfg_attr(all(), path = \"x.rs\")]"),
     ];
     let mut missed = Vec::new();
     for (name, src) in plants {
@@ -763,6 +828,12 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
         ("inner_ref_floor", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { let p = &mut self.floor; *p = r; } }"),
         ("inner_floor_sub", "impl RevisionLog { pub(crate) fn f(&mut self) { self.floor.0 -= 1; } }"),
         ("inner_literal", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { Self { revision: r, floor: r } } }"),
+        // #2577: a write through a `&mut self` method of the field or its `.0`.
+        ("inner_revision_clone_from", "impl RevisionLog { pub(crate) fn f(&mut self) { self.revision.clone_from(&Revision::ZERO); } }"),
+        ("inner_revision_0_add_assign", "impl RevisionLog { pub(crate) fn f(&mut self) { self.revision.0.add_assign(1); } }"),
+        ("inner_floor_clone_from", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { self.floor.clone_from(&r); } }"),
+        ("inner_floor_0_sub_assign_ws", "impl RevisionLog { pub(crate) fn f(&mut self) { self . floor . 0 . sub_assign (1); } }"),
+        ("inner_revision_turbofish", "impl RevisionLog { pub(crate) fn f(&mut self) { self.revision.set::<u8>(0); } }"),
     ];
     for (name, src) in inner {
         let found = scan("revision_log.rs", src);
@@ -773,4 +844,12 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
             "{name} not flagged: {found:?}"
         );
     }
+    // Reads through a method stay unflagged (#2577), as do a `cfg_attr` without a path and a `path` word
+    // that sets nothing.
+    let reads = "impl RevisionLog { pub(crate) fn f(&self) -> bool { \
+        self.revision.next() > self.floor.max(Revision::ZERO) \
+        && self.floor.0.checked_sub(1).is_some() && self.revision.0 > 0 } }\n\
+        #[cfg_attr(test, allow(dead_code))]\nfn path() {}";
+    let found = scan("revision_log.rs", reads);
+    assert!(found.is_empty(), "reads flagged: {found:?}");
 }
