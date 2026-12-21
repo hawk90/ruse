@@ -27,7 +27,7 @@
 
 #![cfg(unix)]
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The member group leaders. Written by the spawning thread ([`register`]) and by whichever thread reaps a
 /// member ([`leave`]).
@@ -56,8 +56,14 @@ pub(super) fn leave(pid: libc::pid_t) {
     let _ = left;
 }
 
-/// Send `sig` to each member group in `leaders`, only while its leader is unreaped (`reap::signal`).
-fn signal_each(leaders: &[libc::pid_t], sig: libc::c_int) {
+/// Send `sig` to each member group in `leaders`, only while its leader is unreaped (`reap::signal`). Takes
+/// the registry's guard, so a pass cannot signal with the lock let go: a leader's [`leave`] and its reap
+/// wait until the pass is over (the ordering rule, by type rather than by review).
+fn signal_each(
+    _held: &MutexGuard<'_, Vec<libc::pid_t>>,
+    leaders: &[libc::pid_t],
+    sig: libc::c_int,
+) {
     for &pid in leaders {
         super::reap::signal(pid, sig);
     }
@@ -66,20 +72,20 @@ fn signal_each(leaders: &[libc::pid_t], sig: libc::c_int) {
 /// Stop every member group (`SIGTSTP`), ahead of the editor's own suspend.
 pub(crate) fn stop_all() {
     let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    signal_each(&live, libc::SIGTSTP);
+    signal_each(&live, &live, libc::SIGTSTP);
 }
 
 /// Continue every member group (`SIGCONT`), once the editor is continued.
 pub(crate) fn continue_all() {
     let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    signal_each(&live, libc::SIGCONT);
+    signal_each(&live, &live, libc::SIGCONT);
 }
 
 /// Hang up every member group (`SIGHUP`): the process is ending on a fatal signal without its normal
 /// teardown. Never blocks: when the lock is held (by a stuck main thread), nothing is sent.
 pub(crate) fn hang_up_all() {
     let Ok(live) = LIVE.try_lock() else { return };
-    signal_each(&live, libc::SIGHUP);
+    signal_each(&live, &live, libc::SIGHUP);
 }
 
 /// Whether `pid` is a member (a test).
@@ -94,13 +100,13 @@ pub(crate) fn is_live(pid: libc::pid_t) -> bool {
 /// servers of tests running alongside): a test.
 #[cfg(test)]
 pub(crate) fn signal_members(leaders: &[libc::pid_t], sig: libc::c_int) {
-    let _live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    signal_each(leaders, sig);
+    let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    signal_each(&live, leaders, sig);
 }
 
 /// Hold the registry's lock (a test of the hang-up's contention).
 #[cfg(test)]
-pub(crate) fn hold() -> std::sync::MutexGuard<'static, Vec<libc::pid_t>> {
+pub(crate) fn hold() -> MutexGuard<'static, Vec<libc::pid_t>> {
     LIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
