@@ -1466,7 +1466,10 @@ fn a_library_document_restarts_no_server() {
 fn a_wiped_buffer_leaves_no_reopen_behind() {
     let mut ws = Workspace::new(&b""[..]);
     let id = ws.add_buffer(&b"fn main() {}\n"[..], None);
-    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-trust"), false);
+    let mut c = LspCoordinator::new(
+        PathBuf::from("/nonexistent-ruse-trust"),
+        crate::trust::Trusted::test(false),
+    );
     let mut s = Supervised::new(ServerState::Starting);
     s.reopen.push(id);
     c.supervised.insert(RA.to_string(), s);

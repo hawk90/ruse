@@ -146,7 +146,7 @@ mod tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         (dir, s)
