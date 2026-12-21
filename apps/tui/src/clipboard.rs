@@ -436,7 +436,9 @@ fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
     child.wait_or_kill(deadline).is_some_and(|s| s.success())
 }
 
-/// How long the `PATH` probe ([`has`]) may take before it is ended and the tool counted as missing.
+/// How long the `PATH` probe ([`has`]) may take before it is ended and the tool counted as missing. On Unix
+/// the end is [`TOOL_END`] (`SIGTERM`, 100 ms, `SIGKILL`, at most `KILL_GRACE` for the reap), so a probe
+/// that never exits costs at most about 4.1 s.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Whether `program` resolves on `PATH` — a cheap `command -v` (POSIX) / `where` (Windows) probe, so we
@@ -456,13 +458,22 @@ fn has(program: &str) -> bool {
     spec.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(child) = spec.spawn(ChildClass::Helper) else {
-        return false;
-    };
+    probe(spec, PROBE_TIMEOUT)
+}
+
+/// Run `spec` as a `Helper` child and say whether it succeeded within `timeout` ([`settle`]).
+fn probe(spec: Spec, timeout: Duration) -> bool {
+    spec.spawn(ChildClass::Helper)
+        .is_ok_and(|child| settle(child, timeout))
+}
+
+/// Whether a started probe exits successfully within `timeout`; past it the probe is ended (on Unix by
+/// [`TOOL_END`]) and reaped before this returns, and counts as a failure.
+fn settle(child: ChildHandle, timeout: Duration) -> bool {
     #[cfg(unix)]
-    let status = child.wait_or_end(PROBE_TIMEOUT, TOOL_END);
+    let status = child.wait_or_end(timeout, TOOL_END);
     #[cfg(not(unix))]
-    let status = child.wait_or_kill(Instant::now() + PROBE_TIMEOUT);
+    let status = child.wait_or_kill(Instant::now() + timeout);
     status.is_some_and(|s| s.success())
 }
 
@@ -580,6 +591,63 @@ mod tests {
         // Past the bound nothing is queued.
         c.set(&vec![b'a'; OSC52_MAX]);
         assert!(q.take().is_none());
+    }
+
+    /// #2471: the `PATH` probe is bounded. A probe that never exits counts as missing once the timeout
+    /// runs out, and is sent `SIGTERM` and reaped before the call returns (the reap trace, not a clock).
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_that_never_exits_is_ended_and_reaped() {
+        use crate::child::reap::trace::{self, Event};
+        use std::io::{BufRead, BufReader};
+        use std::sync::mpsc;
+        let mut spec = Spec::new("sh");
+        spec.args(["-c", "echo $$; exec sleep 300"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = spec.spawn(ChildClass::Helper).expect("sh starts");
+        let mut line = String::new();
+        BufReader::new(child.take_stdout().expect("stdout"))
+            .read_line(&mut line)
+            .expect("its pid");
+        let pid: libc::pid_t = line.trim().parse().expect("a pid");
+        let since = std::time::Instant::now();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(settle(child, Duration::from_millis(50)));
+        });
+        let ok = rx
+            .recv_timeout(HANG_GUARD)
+            .expect("the probe waited for a child that never exits");
+        assert!(!ok, "a probe that never exited counted as found");
+        let (_, events) = trace::wait_end(pid, since, Duration::ZERO);
+        let at = |want: fn(&Event) -> bool| events.iter().position(|(_, e)| want(e));
+        let term = at(|e| {
+            matches!(
+                e,
+                Event::Signal {
+                    sig: libc::SIGTERM,
+                    sent: true
+                }
+            )
+        });
+        let reaped = at(|e| matches!(e, Event::Waited));
+        assert!(
+            term.is_some() && term < reaped,
+            "not sent SIGTERM, then reaped: {events:?}"
+        );
+    }
+
+    /// A probe that exits by itself reports its success.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_reports_its_exit() {
+        for (script, found) in [("exit 0", true), ("exit 1", false)] {
+            let mut spec = Spec::new("sh");
+            spec.args(["-c", script]).stdin(Stdio::null());
+            assert_eq!(probe(spec, HANG_GUARD), found, "{script}");
+        }
     }
 
     /// A liveness bound: generous enough that no load makes a healthy run reach it, so reaching it means
