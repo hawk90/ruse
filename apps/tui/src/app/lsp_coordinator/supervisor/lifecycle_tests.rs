@@ -231,6 +231,11 @@ fn a_live_server_receives_shutdown_then_exit() {
         r.serve(&recorder);
         r.open("a.rs");
         r.until("never ready", ready);
+        // `ready` is the `initialize` reply, printed before the redirect: wait for the log too (#2594), or
+        // a stop under load can end `sh` before it opens the file, and the log proves nothing.
+        r.until("the server never opened its log", |r| {
+            r.cwd.join("stdin").exists()
+        });
         if untrust {
             assert_eq!(r.c.revoke_trust(&mut r.sched), 1, "one server stopped");
             // The stop runs on after the command (RFC-0050): finish it as the loop would.
