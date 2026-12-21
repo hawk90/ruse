@@ -5,12 +5,29 @@
 # `python3 tools/parity/divergence_issues.py` checks with `gh` that each cited issue is open. Fixing the
 # issue changes the golden; delete its line then.
 
-vsplit # #634: nvim gives the focused window 'winwidth' (20) columns (20|9 at 30) and focuses the new window on the left; ruse tiles evenly (15|14) and focuses the new window on the right
-wide_edge # #634: as `vsplit`, 'winwidth' and the new window's side (nvim 19|1 at 21)
-fold_wide_edge # #634: as `vsplit`, 'winwidth' and the new window's side (nvim 20|8 at 29); the summary text is #637's, as in `fold`
-resize_split_before # #634: nvim opens the new window above and focuses it; ruse opens it below (the rows tile 4,3,3 in both)
-resize_vsplit_after # #2567: on a terminal resize nvim keeps the first window's size and the last takes the change (30|10 at 41 from 30|30); ruse tiles the new size evenly (20|20)
-resize_split_after # #2567: on a terminal resize nvim keeps the first windows' sizes and takes rows from the last (3,1,1 at 9 rows); ruse tiles the new size evenly (2,2,1)
+# The new window's side and size (#634). One rule for every golden that splits: nvim v0.13.0 opens `:split`'s
+# window above and `:vsplit`'s on the left, focused, and gives the focused window 'winwidth' (20) columns;
+# with 'splitbelow' / 'splitright' it opens below / right and gives an odd row to the new window. ruse
+# opens it below / right, focused, tiles evenly, and gives an odd row or column to the window first in order.
+vsplit # #634: :vsplit at 30: nvim 20|9, the new window left and focused; ruse 15|14, the new window right
+wide_edge # #634: :vsplit at 21: nvim 19|1; ruse 10|10, the new window right
+fold_wide_edge # #634: :vsplit at 29: nvim 20|8; ruse 14|14, the new window right. Also #637, the summary text as in `fold`
+resize_split_before # #634: two :split at 14 rows: nvim's new windows above and focused (4,3,3; 'splitbelow' 3,3,4); ruse's below (4,3,3)
+fold_unfocused # #634: :split at 14 rows: nvim 6/5 with the new window on top ('splitbelow' 5/6); ruse 6/5 with it below. Also #637, the summary text
+fold_unfocused_scroll # #634: :split at 14 rows, as `fold_unfocused`, so each window's rows differ. Also #637, the summary text
+hlsearch_unfocused # #634: :split at 12 rows: nvim 5/4 with the new window on top ('splitbelow' 4/5); ruse 5/4 with it below
+hlsearch_unfocused_other_buffer # #634: as `hlsearch_unfocused`; the new window (the empty buffer) is on top in nvim, below in ruse
+syntax_unfocused_other_buffer # #634: :split at 12 rows: nvim 5/4 with the new window on top ('splitbelow' 4/5); ruse 5/4 with it below
+conceal_unfocused_cursor_line # #634: :split at 12 rows: nvim 5/4 with the new window on top ('splitbelow' 4/5); ruse 5/4 with it below
+image_unfocused # #634: :split at 12 rows: nvim 5/4 with the new window on top ('splitbelow' 4/5); ruse 5/4 with it below
+resize_vsplit_before # #634: :vsplit at 61: both 30|30, but nvim focuses the new window on the left (the caret there); ruse the right one (as nvim with 'splitright')
+graphemes # #634: :vsplit at 41: both 20|20, but nvim focuses the new window on the left; ruse the right one (as nvim with 'splitright')
+ambiwidth_single # #634: :vsplit at 41: both 20|20, but nvim focuses the new window on the left; ruse the right one (as nvim with 'splitright')
+status_cut # #634: :vsplit at 41: both 20|20, but nvim focuses the new window on the left; ruse the right one (as nvim with 'splitright')
+
+# A terminal resize (#2567).
+resize_vsplit_after # #2567: (and #634: the new window's side, as `resize_vsplit_before`) on a terminal resize nvim keeps the first window's size and the last takes the change (30|10 at 41 from 30|30); ruse tiles the new size evenly (20|20)
+resize_split_after # #2567: (and #634: the new window's side, as `resize_split_before`) on a terminal resize nvim keeps the first windows' sizes and takes rows from the last (3,1,1 at 9 rows); ruse tiles the new size evenly (2,2,1)
+
+# The fold summary (#637).
 fold # #637: nvim's default 'foldtext' paints `+--  4 lines: row 2` then 'fillchars' fold; ruse paints `▸ 4 lines: row 2` (the fill and the `>` at a wide glyph agree)
-fold_unfocused # #637: the summary text, as in `fold`
-fold_unfocused_scroll # #637: the summary text, as in `fold`

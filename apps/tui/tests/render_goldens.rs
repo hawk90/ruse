@@ -235,22 +235,22 @@ fn a_concealed_wrapped_line_takes_the_rows_it_paints() {
     check("conceal_wrapped_rows", &h.screen());
 }
 
-/// `known-divergences.txt` beside the goldens: each entry names a golden that exists and cites the
+/// `known-divergences.txt` beside the goldens: each entry names a golden that exists, once, and cites the
 /// issue that tracks how it differs from nvim (#2103). That the issue is open is checked with `gh` by
 /// `tools/parity/divergence_issues.py`.
 #[test]
 fn every_known_divergence_names_a_golden_and_an_issue() {
     let path = golden_dir().join("known-divergences.txt");
     let body = std::fs::read_to_string(&path).unwrap();
-    let mut n = 0;
+    let mut seen = std::collections::HashSet::new();
     for (i, line) in body.lines().enumerate() {
         let (name, reason) = line.split_once('#').unwrap_or((line, ""));
         let name = name.trim();
         if name.is_empty() {
             continue;
         }
-        n += 1;
         let at = format!("{}:{}", path.display(), i + 1);
+        assert!(seen.insert(name), "{at}: `{name}` is listed twice");
         assert!(
             golden_dir().join(format!("{name}.txt")).is_file(),
             "{at}: `{name}` is no golden"
@@ -266,16 +266,19 @@ fn every_known_divergence_names_a_golden_and_an_issue() {
             "{at}: `{name}` must cite `# #<issue>: what differs`"
         );
     }
-    assert!(n > 0, "{}: no entries read", path.display());
+    assert!(!seen.is_empty(), "{}: no entries read", path.display());
 }
 
 /// A Vim session of `cols`x`rows` over `text` after `keys`, its frame checked as `name`, then resized to
 /// each of `sizes` in turn, each frame checked as `name_<cols>x<rows>`.
 fn resized(text: &str, (cols, rows): (u16, u16), keys: &str, name: &str, sizes: &[(u16, u16)]) {
-    for &(c, r) in sizes {
+    for (i, &(c, r)) in sizes.iter().enumerate() {
         let mut h = Headless::with_size(Profile::Vim, text, cols, rows);
         h.keys(keys);
-        check(name, &h.screen());
+        let before = h.screen();
+        if i == 0 {
+            check(name, &before);
+        }
         h.resize(c, r);
         check(&format!("{name}_{c}x{r}"), &h.screen());
     }
@@ -337,9 +340,25 @@ fn a_window_that_starts_inside_its_top_line_marks_its_first_row() {
         ("skip_marker_nu_rnu", ":set nu rnu<CR>"),
         ("skip_marker_precedes", ":set list lcs=precedes:<<CR>"),
         ("skip_marker_showbreak", ":set sbr=>><CR>"),
+        (
+            "skip_marker_precedes_showbreak",
+            ":set list lcs=precedes:< sbr=>><CR>",
+        ),
     ] {
         check(name, &frame(LONG_LINE, 15, 8, &format!("{set}$")));
     }
+}
+
+/// #2103: the `precedes` char goes on the first text cell after `'showbreak'` (nvim v0.13.0 at 15x8,
+/// `list lcs=precedes:< sbr=>>`: `>><r the lazy d`, in `skip_marker_precedes_showbreak` above), and over
+/// a wide glyph its other half becomes `<` (nvim's `MB_FILLER_CHAR`): `<<字漢字漢字漢>` for a line of CJK.
+#[test]
+fn precedes_over_a_wide_glyph_fills_its_other_half() {
+    let text = format!("{}\n", "漢字".repeat(40));
+    check(
+        "skip_marker_precedes_wide",
+        &frame(&text, 15, 8, ":set list lcs=precedes:<<CR>$"),
+    );
 }
 
 /// #2103: grapheme clusters at the edges of two 20-column windows, as nvim v0.13.0 shows them at 41
