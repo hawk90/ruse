@@ -225,35 +225,21 @@ fn write_file_follows_the_new_name_unless_told_not_to() {
     }
 }
 
-/// Whether the tests run as root, who writes into a read-only directory all the same: the failed-write
-/// tests below skip then.
-#[cfg(unix)]
-fn as_root() -> bool {
-    // SAFETY: geteuid has no preconditions.
-    unsafe { libc::geteuid() == 0 }
+/// A directory path no write can reach on any platform, as any user: its parent `blocker` is a regular
+/// file, so creating, renaming or opening anything under it fails with `ENOTDIR`. (A read-only directory
+/// is no such premise: an existing file in it is overwritten in place, `'backupcopy'` `auto`, and root
+/// ignores its mode.)
+fn unreachable_dir(dir: &TestDir) -> std::path::PathBuf {
+    dir.file("blocker", "a file, not a directory\n").join("sub")
 }
 
-/// Make `dir` read-only (no new entries), so a write into it fails (not for root: see [`as_root`]).
-#[cfg(unix)]
-fn read_only_dir(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir).unwrap();
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-}
-
-/// A save-as into a directory it cannot write ends `save-some-buffers` with the error kept, and the
-/// `C-x C-c` that asked does not exit: Emacs signals the error out of `save-some-buffers`, so nothing after
-/// it runs, and the buffer is not lost. Skipped as root, whose write would not fail.
-#[cfg(unix)]
+/// A save-as to a name no write can reach ends `save-some-buffers` with the error kept, and the `C-x C-c`
+/// that asked does not exit: Emacs signals the error out of `save-some-buffers`, so nothing after it runs,
+/// and the buffer is not lost.
 #[test]
 fn a_failed_save_as_ends_the_queue_with_its_error() {
-    if as_root() {
-        return;
-    }
     let dir = TestDir::new("emacs-save-fail");
-    let locked = dir.path("locked");
-    read_only_dir(&locked);
-    let target = locked.join("out.txt");
+    let target = unreachable_dir(&dir).join("out.txt");
     for exit in [true, false] {
         let mut h = with_vars(Headless::emacs(""), |v| {
             v.buffer_offer_save = "always".into()
@@ -268,26 +254,21 @@ fn a_failed_save_as_ends_the_queue_with_its_error() {
     }
 }
 
-/// The same for a buffer with a file whose directory cannot be written (`y`, `.` and `!`): the error stays
-/// and `C-x C-c` does not exit. Skipped as root, whose write would not fail.
-#[cfg(unix)]
+/// The same for a buffer with a file whose directory has become a regular file since it was visited
+/// (`y`, `.` and `!`): the write fails on every platform, the error stays and `C-x C-c` does not exit.
 #[test]
 fn a_failed_save_of_a_file_buffer_ends_the_queue_with_its_error() {
-    if as_root() {
-        return;
-    }
-    let dir = TestDir::new("emacs-save-fail-file");
-    std::fs::create_dir_all(dir.path("locked")).unwrap();
-    let f = dir.file("locked/f.txt", "one\n");
     for answer in ["y", ".", "!"] {
+        let dir = TestDir::new("emacs-save-fail-file");
+        std::fs::create_dir_all(dir.path("sub")).unwrap();
+        let f = dir.file("sub/f.txt", "one\n");
         let mut h = Headless::visiting(Profile::Emacs, &f);
-        read_only_dir(f.parent().unwrap());
+        std::fs::remove_dir_all(dir.path("sub")).unwrap();
+        dir.file("sub", "a file, not a directory\n");
         h.keys(&format!("x<C-x><C-c>{answer}"));
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\n", "{answer}");
+        assert!(!f.exists(), "{answer}");
         assert!(h.status_is_error(), "{answer}: {:?}", h.status());
         assert!(!h.quit(), "{answer}: the buffer would be lost");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(f.parent().unwrap(), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        assert_eq!(h.text(), "xone\n", "{answer}");
     }
 }
