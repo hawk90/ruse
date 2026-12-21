@@ -510,7 +510,6 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "unicode-segmentation",
- "unicode-width",
  "vte",
 ]
 
