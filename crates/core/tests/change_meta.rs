@@ -279,7 +279,8 @@ fn the_workspace_stamps_every_buffer_and_records_normal_ones() {
     let c2 = seq.next_cause();
     ws.set_cause(c2);
     for id in [first, second] {
-        let doc = ws.document_mut(id).unwrap();
+        let mut guard = ws.document_mut(id).unwrap();
+        let doc = guard.unguarded();
         doc.apply(txn(doc, Edit::insert(BytePos(0), b"x".to_vec())))
             .unwrap();
         let mut out = Vec::new();
@@ -301,7 +302,8 @@ fn a_wiped_buffer_hands_its_record_to_the_next_drain() {
     let c = seq.next_cause();
     ws.set_cause(c);
     let other = ws.add_buffer("b\n", None);
-    let doc = ws.document_mut(other).unwrap();
+    let mut guard = ws.document_mut(other).unwrap();
+    let doc = guard.unguarded();
     doc.apply(txn(doc, Edit::insert(BytePos(0), b"x".to_vec())))
         .unwrap();
     assert!(ws.remove_buffer(other));

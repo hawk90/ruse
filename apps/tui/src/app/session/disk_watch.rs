@@ -296,10 +296,10 @@ pub(super) fn sync_journals(
 ) {
     let now = std::time::Instant::now();
     for (id, w) in journal_writers.iter_mut() {
-        let (Some(doc), Some(bf)) = (ws.document_mut(*id), files.get(id)) else {
+        let (Some(mut doc), Some(bf)) = (ws.document_mut(*id), files.get(id)) else {
             continue;
         };
-        w.absorb(doc, bf.fmt, now); // the changes made since the frame began, too
+        w.absorb(&mut doc, bf.fmt, now); // the changes made since the frame began, too
     }
     let awaited: Vec<crate::sched::TaskId> = journal_writers
         .values()

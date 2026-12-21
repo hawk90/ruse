@@ -18,7 +18,9 @@ use hygiene::TestDir;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use ruse_core::{BytePos, Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
+use ruse_core::{
+    BytePos, Document, DocumentId, DocumentMut, Edit, EditList, Transaction, TransactionOrigin,
+};
 use ruse_tui::persist::encoding::FileFormat;
 use ruse_tui::persist::journal::{self, Journals, Writer};
 use ruse_tui::persist::rj01;
@@ -46,13 +48,25 @@ fn two_syncs(j: &Journals, file: &std::path::Path) -> (PathBuf, Vec<u8>, usize) 
     let mut d = Document::new(DocumentId::FIRST, b"disk\n".to_vec());
     d.mark_saved();
     let mut w = Writer::new(j, file, FileFormat::default());
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     insert(&mut d, 0, "1");
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     w.flush(&d).unwrap();
     let first = std::fs::metadata(w.journal()).unwrap().len() as usize;
     insert(&mut d, 0, "2");
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     w.flush(&d).unwrap();
     let raw = std::fs::read(w.journal()).unwrap();
     (w.journal().to_path_buf(), raw, first)

@@ -7,6 +7,7 @@
 
 use super::Document;
 use super::DocumentId;
+use super::DocumentMut;
 use crate::edit::EditList;
 use crate::pos::Revision;
 use crate::transaction::{Transaction, TransactionOrigin};
@@ -153,4 +154,12 @@ const _: () = {
 )]
 const _: () = {
     let _: fn(Revision, EditList, TransactionOrigin) -> Transaction = Transaction::new;
+};
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: canary for `ruse_core::document::DocumentMut::unguarded`"
+)]
+const _: () = {
+    let _ = DocumentMut::unguarded;
 };

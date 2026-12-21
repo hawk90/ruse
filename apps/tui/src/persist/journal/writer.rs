@@ -3,6 +3,7 @@
 use std::io::Write;
 
 use crate::sched::{Output, Scheduler, TaskId, TaskKind};
+use ruse_core::DocumentMut;
 
 use super::{
     canonical, claim, discard_file, fs, header, io, make_private_dir, now_ms, open_regular,
@@ -205,7 +206,7 @@ impl Writer {
 
     /// Drain `doc`'s change log into the pending records (`now` is the drain's time). Turns recording on
     /// first, also after `:e!` replaced the document and reset it. A clean buffer drops its journal.
-    pub fn absorb(&mut self, doc: &mut Document, fmt: FileFormat, now: Instant) {
+    pub fn absorb(&mut self, doc: &mut DocumentMut<'_>, fmt: FileFormat, now: Instant) {
         if !doc.is_recording_changes() {
             doc.record_changes(true);
         }

@@ -233,14 +233,14 @@ impl Trace {
             match c {
                 Command::Ex(ExCmd::Begin(_)) => {
                     if depth == 0 {
-                        st.doc.begin_undo_block();
+                        st.doc_mut().begin_undo_block();
                     }
                     depth += 1;
                 }
                 Command::Ex(ExCmd::End) => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
-                        st.doc.end_undo_block();
+                        st.doc_mut().end_undo_block();
                     }
                 }
                 _ => {

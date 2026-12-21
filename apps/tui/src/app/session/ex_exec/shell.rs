@@ -154,7 +154,7 @@ impl Session {
                         Some(name),
                     );
                     // nvim's terminal buffer is `'nomodifiable'`: Terminal-Normal reads it only (#1007).
-                    if let Some(doc) = ed.ws.document_mut(id) {
+                    if let Some(mut doc) = ed.ws.document_mut(id) {
                         doc.set_modifiable(false);
                     }
                     ed.ws.focus_buffer(id);

@@ -235,7 +235,7 @@ impl Session {
         body(self);
         note_ex(ExCmd::End, &mut self.ed.recorded);
         if opened {
-            if let Some(d) = self.ed.ws.document_mut(doc) {
+            if let Some(mut d) = self.ed.ws.document_mut(doc) {
                 d.end_undo_block();
             }
         }
@@ -387,7 +387,7 @@ impl Session {
         // Each line is held by two anchors: its start (pushed right by text inserted before it) and the
         // start of the next line (held left). A deleted line collapses them together.
         let anchors: Vec<_> = {
-            let doc = self.ed.ws.focused_doc_mut();
+            let mut doc = self.ed.ws.focused_doc_mut();
             // Every line start in one pass: a start per mark looked up by a scan from the top made a `:g`
             // over many lines quadratic before it ran a single pass.
             let b = doc.bytes();
@@ -454,7 +454,7 @@ impl Session {
         });
         self.global_busy = busy;
         self.ed.status.unhush(hushed);
-        if let Some(doc) = self.ed.ws.document_mut(doc_id) {
+        if let Some(mut doc) = self.ed.ws.document_mut(doc_id) {
             doc.remove_anchors(anchors.into_iter().flat_map(|(start, end, _)| [start, end]));
         }
     }

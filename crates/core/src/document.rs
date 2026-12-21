@@ -146,6 +146,9 @@ pub struct Document {
 }
 
 mod canary;
+mod guard;
+
+pub use guard::DocumentMut;
 
 /// nvim's message for a change to a buffer with `'nomodifiable'`.
 pub const E21: &str = "E21: Cannot make changes, 'modifiable' is off";

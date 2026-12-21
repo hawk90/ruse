@@ -73,7 +73,7 @@ impl Session {
     /// Close the undo block a macro replay opened ([`Session::macro_undo`]).
     pub(super) fn end_macro_undo(&mut self) {
         if let Some(doc) = self.macro_undo.take() {
-            if let Some(d) = self.ed.ws.document_mut(doc) {
+            if let Some(mut d) = self.ed.ws.document_mut(doc) {
                 d.end_undo_block();
             }
             note_ex(ExCmd::End, &mut self.ed.recorded);

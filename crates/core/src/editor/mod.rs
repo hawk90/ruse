@@ -8,7 +8,7 @@
 use crate::anchor::Tracked;
 use crate::cells::{Tabs, VarStops};
 use crate::command::SelectKind;
-use crate::document::{Document, DocumentId, TxnError};
+use crate::document::{Document, DocumentId, DocumentMut, TxnError};
 use crate::edit::{Edit, EditList};
 use crate::motion::snap;
 use crate::pos::BytePos;
@@ -346,7 +346,10 @@ const TRACKED_FIXED: usize = 67;
 /// there is exactly one of each, composed here so the public API (`apply_command`, `cursor()`, …) is
 /// unchanged while the buffer and view state are now cleanly separable.
 pub struct EditorState {
-    pub doc: Document,
+    /// Private (INV-TXN, #2588): read through [`EditorState::doc`], changed through the transaction path or,
+    /// for what is not its text, through [`EditorState::doc_mut`]'s guard, so no `Document` is put in its
+    /// place.
+    doc: Document,
     view: View,
     /// Who causes the edits this state makes (INV-ORIGIN): [`TransactionOrigin::UserInput`] unless the
     /// Workspace lends it under another origin, as for a macro replay ([`Workspace::set_origin`], #880).
@@ -379,6 +382,18 @@ impl EditorState {
         // A caret on a leading `<Tab>` wants the tab's last cell (#1090).
         st.view.curswant = st.wanted_col();
         st
+    }
+
+    /// This editor's document.
+    #[must_use]
+    pub fn doc(&self) -> &Document {
+        &self.doc
+    }
+
+    /// This editor's document, mutably for everything but its text ([`DocumentMut`]): no `Document` can be
+    /// put in its place (INV-TXN, #2588).
+    pub fn doc_mut(&mut self) -> DocumentMut<'_> {
+        DocumentMut::new(&mut self.doc)
     }
 
     /// The invariant walker over the document and its view ([`Document::assert_invariants`],

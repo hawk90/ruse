@@ -50,9 +50,9 @@ fn the_sync_policy_waits_for_idle_or_a_change_count() {
     let mut d = opened(b"");
     let mut w = Writer::new(&j, &file, FileFormat::default());
     let t0 = Instant::now();
-    w.absorb(&mut d, FileFormat::default(), t0);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), t0);
     insert(&mut d, 0, "x");
-    w.absorb(&mut d, FileFormat::default(), t0);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), t0);
     assert!(w.unsynced());
     assert!(!w.due(t0), "a change alone does not sync");
     assert!(w.due(t0 + IDLE), "idle does");
@@ -60,7 +60,7 @@ fn the_sync_policy_waits_for_idle_or_a_change_count() {
     for i in 1..SYNC_EVERY {
         insert(&mut d, i, "x");
     }
-    w.absorb(&mut d, FileFormat::default(), t0);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), t0);
     assert!(w.due(t0), "{SYNC_EVERY} changes do");
     w.flush(&d).unwrap();
     assert!(!w.unsynced() && w.wake_in(t0).is_none());
@@ -108,7 +108,7 @@ fn a_failed_write_keeps_the_records_for_the_retry() {
     insert(&mut d, 0, "2");
     // One instant for both: a stall past the idle time between two clock reads would make it due (#2297).
     let t = Instant::now();
-    w.absorb(&mut d, FileFormat::default(), t);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), t);
     assert!(w.flush(&d).is_err());
     assert!(w.unsynced(), "the records stay");
     assert!(!w.due(t), "the retry waits for the next trigger");
@@ -243,7 +243,11 @@ fn a_large_file_read_in_another_encoding_recovers() {
     let mut d = opened(&buffer);
     let mut w = Writer::new(&j, &file, fmt);
     let step_in = |w: &mut Writer, d: &mut Document| {
-        w.absorb(d, fmt, std::time::Instant::now());
+        w.absorb(
+            &mut DocumentMut::from(&mut *d),
+            fmt,
+            std::time::Instant::now(),
+        );
         w.flush(d).unwrap();
     };
     step_in(&mut w, &mut d);
@@ -274,7 +278,11 @@ fn a_large_base_is_hashed_off_the_input_path() {
     let mut d = opened(&disk);
     let mut sched = Scheduler::new(Mode::Wake);
     let mut w = Writer::new(&j, &file, FileFormat::default());
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     assert!(w.hashing.is_some(), "hashing began at the clean text");
     w.submit_hash(&mut sched, &d);
     let task = match w.hashing.as_ref().map(|h| &h.hash) {
@@ -283,13 +291,17 @@ fn a_large_base_is_hashed_off_the_input_path() {
     };
     // Another clean frame reuses that hash rather than start another one.
     let first = w.hashing.as_ref().map(|h| Arc::as_ptr(&h.base));
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     w.submit_hash(&mut sched, &d);
     assert_eq!(w.hashing.as_ref().map(|h| Arc::as_ptr(&h.base)), first);
     assert_eq!(sched.tasks().running().count(), 1, "one job, not two");
     insert(&mut d, 0, "+");
     let now = Instant::now();
-    w.absorb(&mut d, FileFormat::default(), now);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), now);
     assert!(w.held.is_some() && w.hashing.is_none());
     assert!(!w.journal().exists(), "nothing is on disk before the hash");
     assert_eq!(w.awaited_hash(), Some(task));

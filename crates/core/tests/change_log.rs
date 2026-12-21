@@ -250,14 +250,14 @@ proptest! {
     ) {
         let init = init.into_bytes();
         let mut st = EditorState::new(init.clone());
-        start(&mut st.doc);
-        let start_rev = st.doc.revision();
+        start(st.doc_mut().unguarded());
+        let start_rev = st.doc().revision();
         let mut log = Vec::new();
         for c in &cmds {
             apply_command(&mut st, c);
-            log.extend(changes(st.doc.drain_changes()));
+            log.extend(changes(st.doc_mut().drain_changes()));
         }
-        check_log(&init, start_rev, &log, &st.doc)?;
+        check_log(&init, start_rev, &log, st.doc())?;
     }
 }
 

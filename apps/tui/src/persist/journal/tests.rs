@@ -2,7 +2,7 @@
 //! writer tests share. Split from `journal.rs` (#1389).
 
 use super::*;
-use ruse_core::{BytePos, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
+use ruse_core::{BytePos, DocumentId, DocumentMut, Edit, EditList, Transaction, TransactionOrigin};
 
 /// A state home of the test's own.
 pub(super) fn scratch(tag: &str) -> (Journals, crate::TestDir) {
@@ -29,7 +29,11 @@ pub(super) fn insert(d: &mut Document, at: usize, s: &str) {
 
 /// The session's per-frame step, with the sync forced.
 pub(super) fn step(w: &mut Writer, d: &mut Document) {
-    w.absorb(d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut *d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     w.flush(d).unwrap();
 }
 
@@ -363,7 +367,7 @@ fn the_offer_carries_the_format_the_journal_recorded() {
     let mut d = opened(b"disk\n");
     let mut w = Writer::new(&j, &file, fmt);
     let step = |w: &mut Writer, d: &mut Document| {
-        w.absorb(d, fmt, Instant::now());
+        w.absorb(&mut DocumentMut::from(&mut *d), fmt, Instant::now());
         w.flush(d).unwrap();
     };
     step(&mut w, &mut d);
@@ -372,9 +376,9 @@ fn the_offer_carries_the_format_the_journal_recorded() {
     assert_eq!(available(j.offer(Some(&file), b"disk\n")).format, Some(fmt));
     // A format changed in the session is journaled as a Meta and offered too.
     let unix = FileFormat::default();
-    w.absorb(&mut d, unix, Instant::now());
+    w.absorb(&mut DocumentMut::from(&mut d), unix, Instant::now());
     insert(&mut d, 0, "y");
-    w.absorb(&mut d, unix, Instant::now());
+    w.absorb(&mut DocumentMut::from(&mut d), unix, Instant::now());
     w.flush(&d).unwrap();
     assert_eq!(
         available(j.offer(Some(&file), b"disk\n")).format,
@@ -494,9 +498,9 @@ fn a_journal_that_is_not_a_regular_file_is_refused_without_blocking() {
     assert!(j.write_text(Some(&file), b"x").is_err());
     let mut d = opened(b"");
     let mut w = Writer::new(&j, &file, FileFormat::default());
-    w.absorb(&mut d, FileFormat::default(), t);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), t);
     insert(&mut d, 0, "x");
-    w.absorb(&mut d, FileFormat::default(), t);
+    w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), t);
     assert!(w.flush(&d).is_err());
     j.discard(Some(&file));
     w.discard();
@@ -544,7 +548,11 @@ fn a_fresh_journal_never_shows_before_its_header() {
     let mut d = opened(b"disk\n");
     let mut w = Writer::new(&j, &file, FileFormat::default());
     insert(&mut d, 0, "x");
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     inject(Some(Step::SyncFile));
     let failed = w.flush(&d);
     let rescued = rescue(&journal, None, FileFormat::default(), b"x\n", 0, 0);

@@ -157,7 +157,7 @@ fn a_large_count_insert_is_fast_and_one_undo_step() {
     assert_eq!(h.cursor_row_col(), (1, 18));
     // The batched edits replay from the trace to the same document.
     let st = h.trace().replay(b"a\n").expect("replay");
-    assert_eq!(st.doc.bytes(), h.text().as_bytes());
+    assert_eq!(st.doc().bytes(), h.text().as_bytes());
     // An Emacs `C-u` count of a self-insert takes the same path. (The leading `a` puts the session in
     // Insert first: before any text is typed it is in Normal, where a session chord takes `C-u`.)
     let mut h = Headless::emacs("\n");

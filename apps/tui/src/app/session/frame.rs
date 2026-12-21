@@ -127,8 +127,8 @@ impl Session {
                         .entry(vid)
                         .or_insert_with(|| (buf, Default::default()));
                     if !a.current(revision, fv) {
-                        if let Some(doc) = ws.document_mut(buf) {
-                            a.anchor(doc, fv, |l| idx.nth_line_start(l));
+                        if let Some(mut doc) = ws.document_mut(buf) {
+                            a.anchor(&mut doc, fv, |l| idx.nth_line_start(l));
                         }
                     }
                 }
@@ -142,8 +142,8 @@ impl Session {
                 };
                 a.follow(doc, fv, |o| idx.line_of(o));
                 if !a.current(revision, fv) {
-                    if let Some(doc) = ws.document_mut(buf) {
-                        a.anchor(doc, fv, |l| idx.nth_line_start(l));
+                    if let Some(mut doc) = ws.document_mut(buf) {
+                        a.anchor(&mut doc, fv, |l| idx.nth_line_start(l));
                     }
                 }
             }
@@ -210,7 +210,7 @@ impl Session {
                         .is_none_or(|e| e.auto_save_default)
             };
             for (id, bf) in files.iter() {
-                let Some(doc) = ws.document_mut(*id) else {
+                let Some(mut doc) = ws.document_mut(*id) else {
                     continue;
                 };
                 // Only a `Normal` buffer is journaled: a terminal's lines are no edit (INV-BUFFER-KIND).
@@ -240,11 +240,11 @@ impl Session {
                 w.follow(j, &bf.path);
                 // Drain the change log (and drop the journal of a buffer that became clean: undone back to
                 // the saved text, saved, or re-read with `:e!`, #862), then sync if the policy says so.
-                w.absorb(doc, bf.fmt, now);
+                w.absorb(&mut doc, bf.fmt, now);
                 // A large clean text's base hash runs on the worker pool (RFC-0038 slice 3).
-                w.submit_hash(sched, doc);
+                w.submit_hash(sched, &doc);
                 if w.due_every(now, files.write.updatecount) {
-                    let r = w.flush(doc);
+                    let r = w.flush(&doc);
                     journal_outcome(r, *id, &bf.path, w.journal(), journal_failed, status);
                 }
                 entries.push(recover::Entry {

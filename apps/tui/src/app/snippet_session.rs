@@ -51,7 +51,9 @@
 //! on no numbered tabstop, and when the snippet's text is gone (its range empty, or its anchors replaced by
 //! `:e!`).
 
-use ruse_core::{AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, Mode, Workspace};
+use ruse_core::{
+    AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, DocumentMut, Mode, Workspace,
+};
 
 use crate::anchor_ns::SNIPPET;
 use crate::lsp::snippet::Tabstop;
@@ -133,7 +135,7 @@ impl SnippetSession {
     /// tabstops are `tabstops` (offsets relative to `base`). `None` (and no anchor made) when it has no
     /// numbered tabstop: nvim then leaves the cursor at `$0` with no session.
     pub(crate) fn start(
-        doc: &mut Document,
+        doc: &mut DocumentMut<'_>,
         id: DocumentId,
         base: usize,
         len: usize,
@@ -231,7 +233,7 @@ impl SnippetSession {
     /// Jump `dir` in `doc` (the session's buffer): where the cursor goes, or `None` when the jump has no
     /// destination (the key is not taken). A jump to `$0` ends the session: the caller then drops it with
     /// [`SnippetSession::end`].
-    pub(crate) fn jump(&mut self, doc: &mut Document, dir: Dir) -> Option<Landing> {
+    pub(crate) fn jump(&mut self, doc: &mut DocumentMut<'_>, dir: Dir) -> Option<Landing> {
         let (_, region_end) = self.region(doc)?;
         let live = self.live(doc);
         let n = self.dest(&live, dir)?;
@@ -270,7 +272,7 @@ impl SnippetSession {
     /// Make the tabstops' anchors again at their current offsets with the biases a jump to `dest` gives
     /// them (see the module docs). A stop already dropped (its text deleted) keeps its old anchors, still
     /// flagged, so it stays skipped.
-    fn regravitate(&mut self, doc: &mut Document, dest: Live) {
+    fn regravitate(&mut self, doc: &mut DocumentMut<'_>, dest: Live) {
         self.place_all(doc, dest.i, dest.n, &[]);
     }
 
@@ -278,7 +280,7 @@ impl SnippetSession {
     /// offsets unless `over` (sorted by stop index) gives it `(stop index, start, end)`.
     fn place_all(
         &mut self,
-        doc: &mut Document,
+        doc: &mut DocumentMut<'_>,
         di: usize,
         dn: u32,
         over: &[(usize, usize, usize)],
@@ -433,7 +435,7 @@ impl SnippetSession {
     /// Make the tabstops again where [`SnippetSession::mirror_sync`] said they are once its edits applied
     /// (the occurrences of the current number, and the tabstops touching a copy), with the biases a jump
     /// gives them. Called only when the edits applied.
-    pub(crate) fn settle(&mut self, doc: &mut Document, settle: Settle) {
+    pub(crate) fn settle(&mut self, doc: &mut DocumentMut<'_>, settle: Settle) {
         let (Some(dest), Some(n)) = (self.current_stop, self.current) else {
             return;
         };
@@ -506,7 +508,7 @@ impl SnippetSession {
     /// End the session: drop its anchors (the whole [`SNIPPET`] namespace of its buffer, when the buffer
     /// is still live).
     pub(crate) fn end(self, ws: &mut Workspace) {
-        if let Some(doc) = ws.document_mut(self.doc) {
+        if let Some(mut doc) = ws.document_mut(self.doc) {
             doc.clear_anchors(SNIPPET);
         }
     }
@@ -602,8 +604,14 @@ mod tests {
         let text = format!("{pre}{}{post}", e.text);
         let mut doc = Document::new(DocumentId::FIRST, text);
         let id = DocumentId::FIRST;
-        let s = SnippetSession::start(&mut doc, id, pre.len(), e.text.len(), &e.tabstops)
-            .expect("a numbered tabstop");
+        let s = SnippetSession::start(
+            &mut DocumentMut::from(&mut doc),
+            id,
+            pre.len(),
+            e.text.len(),
+            &e.tabstops,
+        )
+        .expect("a numbered tabstop");
         (doc, s)
     }
 
@@ -622,25 +630,32 @@ mod tests {
         let (mut doc, mut s) = setup("x", "f(${1:a}, ${2:b})$0", "");
         assert_eq!(doc.anchor_count_in(SNIPPET), s.anchor_count());
         assert_eq!(
-            s.jump(&mut doc, Dir::Prev),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
             None,
             "no jump back before the first"
         );
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 3, end: 4 })
         );
-        assert_eq!(s.jump(&mut doc, Dir::Prev), None, "`$1` is the first");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
+            None,
+            "`$1` is the first"
+        );
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 6, end: 7 })
         );
         assert_eq!(
-            s.jump(&mut doc, Dir::Prev),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
             Some(Landing::Select { start: 3, end: 4 })
         );
-        s.jump(&mut doc, Dir::Next);
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Final { at: 8 }));
+        s.jump(&mut DocumentMut::from(&mut doc), Dir::Next);
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Final { at: 8 })
+        );
         assert_eq!(doc.anchor_count_in(SNIPPET), s.anchor_count(), "no leak");
     }
 
@@ -649,9 +664,18 @@ mod tests {
     #[test]
     fn an_empty_tabstop_is_inserted_at_and_the_end_is_the_implicit_final() {
         let (mut doc, mut s) = setup("", "f($1, $2)", " tail");
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 2 }));
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 4 }));
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Final { at: 5 }));
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Insert { at: 2 })
+        );
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Insert { at: 4 })
+        );
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Final { at: 5 })
+        );
     }
 
     /// Tabstops go by number, not by place (nvim: `${2:b} ${1:a}` selects `a`, then `b`); a number seen
@@ -660,11 +684,11 @@ mod tests {
     fn jumps_go_by_number_and_land_on_the_first_occurrence() {
         let (mut doc, mut s) = setup("", "${2:b} ${1:a} $2", "");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 2, end: 3 })
         );
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 0, end: 1 })
         );
     }
@@ -674,25 +698,28 @@ mod tests {
     #[test]
     fn typed_text_stays_in_the_current_tabstop() {
         let (mut doc, mut s) = setup("x", "f(${1:a}, ${2:b})$0", "");
-        s.jump(&mut doc, Dir::Next);
+        s.jump(&mut DocumentMut::from(&mut doc), Dir::Next);
         edit(&mut doc, 3, 1, "z");
         edit(&mut doc, 4, 0, "z");
         assert_eq!(doc.bytes(), b"xf(zz, b)");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 7, end: 8 })
         );
         edit(&mut doc, 7, 1, "yy");
         assert_eq!(
-            s.jump(&mut doc, Dir::Prev),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
             Some(Landing::Select { start: 3, end: 5 }),
             "`$1` holds what was typed in it"
         );
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 7, end: 9 })
         );
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Final { at: 10 }));
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Final { at: 10 })
+        );
     }
 
     /// Adjacent tabstops: typing at the end of the current one does not widen the next, and typing at the
@@ -700,20 +727,23 @@ mod tests {
     #[test]
     fn an_adjacent_tabstop_does_not_take_typed_text() {
         let (mut doc, mut s) = setup("", "${1:a}${2:b}$3", "");
-        s.jump(&mut doc, Dir::Next);
+        s.jump(&mut DocumentMut::from(&mut doc), Dir::Next);
         edit(&mut doc, 1, 0, "A");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 2, end: 3 })
         );
         edit(&mut doc, 2, 0, "B");
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 4 }));
         assert_eq!(
-            s.jump(&mut doc, Dir::Prev),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Insert { at: 4 })
+        );
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
             Some(Landing::Select { start: 2, end: 4 })
         );
         assert_eq!(
-            s.jump(&mut doc, Dir::Prev),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
             Some(Landing::Select { start: 0, end: 2 })
         );
     }
@@ -724,24 +754,30 @@ mod tests {
     #[test]
     fn text_typed_into_an_empty_tabstop_stays_out_of_the_next() {
         let (mut doc, mut s) = setup("", "${1}${2:x}", "");
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 0 }));
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Insert { at: 0 })
+        );
         edit(&mut doc, 0, 0, "a");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 1, end: 2 })
         );
         edit(&mut doc, 1, 1, "q");
         assert_eq!(doc.bytes(), b"aq");
         assert_eq!(
-            s.jump(&mut doc, Dir::Prev),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Prev),
             Some(Landing::Select { start: 0, end: 1 })
         );
 
         let (mut doc, mut s) = setup("", "${2:${1}x}", "");
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 0 }));
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Insert { at: 0 })
+        );
         edit(&mut doc, 0, 0, "a");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 0, end: 2 })
         );
     }
@@ -752,15 +788,18 @@ mod tests {
     fn a_nested_tabstop_is_skipped_once_its_placeholder_is_replaced() {
         let (mut doc, mut s) = setup("", "${1:a ${2:b} c}$3", "");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 0, end: 5 })
         );
         edit(&mut doc, 0, 5, "q");
-        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 1 }));
-        let (mut doc, mut s) = setup("", "${1:a ${2:b} c}$3", "");
-        s.jump(&mut doc, Dir::Next);
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
+            Some(Landing::Insert { at: 1 })
+        );
+        let (mut doc, mut s) = setup("", "${1:a ${2:b} c}$3", "");
+        s.jump(&mut DocumentMut::from(&mut doc), Dir::Next);
+        assert_eq!(
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 2, end: 3 }),
             "kept, it lands on `b`"
         );
@@ -771,7 +810,7 @@ mod tests {
     fn a_choice_selects_its_option() {
         let (mut doc, mut s) = setup("", "${1|pub,priv|} fn", "");
         assert_eq!(
-            s.jump(&mut doc, Dir::Next),
+            s.jump(&mut DocumentMut::from(&mut doc), Dir::Next),
             Some(Landing::Select { start: 0, end: 3 })
         );
     }
@@ -784,7 +823,7 @@ mod tests {
         let (mut doc, mut s) = setup("", "${1:a} ${1/x/y/} $1", "");
         assert_eq!(doc.bytes(), b"a  a");
         assert!(s.mirror_edits(&doc).is_empty(), "before a jump: no current");
-        s.jump(&mut doc, Dir::Next);
+        s.jump(&mut DocumentMut::from(&mut doc), Dir::Next);
         assert!(s.mirror_edits(&doc).is_empty(), "already equal");
         edit(&mut doc, 0, 1, "bc");
         assert_eq!(
@@ -793,7 +832,7 @@ mod tests {
         );
         let (mut doc, mut s) = setup("", "${1:a$1}", "");
         assert_eq!(doc.bytes(), b"aa");
-        s.jump(&mut doc, Dir::Next);
+        s.jump(&mut DocumentMut::from(&mut doc), Dir::Next);
         edit(&mut doc, 2, 0, "z");
         assert!(s.mirror_edits(&doc).is_empty(), "the mirror is inside it");
     }
@@ -811,7 +850,13 @@ mod tests {
     fn no_numbered_tabstop_no_session() {
         let e = expand("foo$0bar", &Env::default());
         let mut doc = Document::new(DocumentId::FIRST, e.text.clone());
-        let none = SnippetSession::start(&mut doc, DocumentId::FIRST, 0, 6, &e.tabstops);
+        let none = SnippetSession::start(
+            &mut DocumentMut::from(&mut doc),
+            DocumentId::FIRST,
+            0,
+            6,
+            &e.tabstops,
+        );
         assert!(none.is_none());
         assert_eq!(doc.anchor_count_in(SNIPPET), 0);
     }

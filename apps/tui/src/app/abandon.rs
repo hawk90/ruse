@@ -335,7 +335,7 @@ pub(crate) fn act(
             write_buffer(ws, files, p.buf, status)
         }
         Answer::No => {
-            if let Some(d) = ws.document_mut(p.buf) {
+            if let Some(mut d) = ws.document_mut(p.buf) {
                 d.mark_saved();
             }
             true
@@ -348,7 +348,7 @@ pub(crate) fn act(
         }
         Answer::DiscardAll => {
             for b in changed_buffers(ws) {
-                if let Some(d) = ws.document_mut(b) {
+                if let Some(mut d) = ws.document_mut(b) {
                     d.mark_saved();
                 }
             }

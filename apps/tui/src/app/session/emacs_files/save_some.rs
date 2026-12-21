@@ -215,7 +215,7 @@ impl Session {
         } else if plain(key, 'n') || key.code == KeyCode::Backspace {
             self.save_some_next(queue, at, saved, then);
         } else if key.code == KeyCode::Char('~') && key.modifiers.contains(KeyModifiers::ALT) {
-            if let Some(d) = self.ed.ws.document_mut(id) {
+            if let Some(mut d) = self.ed.ws.document_mut(id) {
                 d.mark_saved();
             }
             self.save_some_next(queue, at, saved, then);

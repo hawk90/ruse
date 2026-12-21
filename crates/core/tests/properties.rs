@@ -227,7 +227,7 @@ proptest! {
         let edited = st.bytes().to_vec();
 
         let mut guard = 0;
-        while st.doc.can_undo() {
+        while st.doc().can_undo() {
             apply_command(&mut st, &Command::Undo);
             guard += 1;
             prop_assert!(guard < 10_000, "undo did not terminate");
@@ -235,7 +235,7 @@ proptest! {
         prop_assert_eq!(st.bytes(), init.as_slice(), "full undo restores the initial buffer");
 
         guard = 0;
-        while st.doc.can_redo() {
+        while st.doc().can_redo() {
             apply_command(&mut st, &Command::Redo);
             guard += 1;
             prop_assert!(guard < 10_000, "redo did not terminate");
@@ -1125,17 +1125,17 @@ proptest! {
         plant in prop::collection::vec((0usize..40, bias(), policy()), 0..4),
     ) {
         let mut st = EditorState::new(if empty { Vec::new() } else { init });
-        let mut seen = Seen::new(&st.doc);
+        let mut seen = Seen::new(st.doc());
         let mut planted = Vec::new();
         for (i, c) in cmds.iter().enumerate() {
             if let Some(&(off, bias, policy)) = plant.get(i) {
-                let off = off.min(st.doc.len());
-                let id = st.doc.create_anchor(BytePos(off), bias, policy);
-                planted.push((id, st.doc.revision(), off, bias, policy));
+                let off = off.min(st.doc().len());
+                let id = st.doc_mut().create_anchor(BytePos(off), bias, policy);
+                planted.push((id, st.doc().revision(), off, bias, policy));
             }
             apply_command(&mut st, c);
-            seen.check(&st.doc)?;
-            check_planted(&st.doc, &planted)?;
+            seen.check(st.doc())?;
+            check_planted(st.doc(), &planted)?;
         }
     }
 }
@@ -1148,17 +1148,17 @@ fn a_retracted_line_is_two_kept_lists() {
     let mut st = EditorState::new(Vec::new());
     apply_command(&mut st, &Command::EnterInsert);
     apply_command(&mut st, &Command::EnterNormal);
-    assert_eq!(st.doc.revision(), Revision::ZERO);
+    assert_eq!(st.doc().revision(), Revision::ZERO);
     apply_command(&mut st, &Command::InsertAtLastInsert);
     apply_command(&mut st, &Command::EnterNormal);
     assert_eq!(
-        st.doc.revision(),
+        st.doc().revision(),
         Revision(2),
         "the line was made and taken back"
     );
     assert!(st.bytes().is_empty());
-    assert!(!st.doc.is_modified());
-    let es = st.doc.edits_since(Revision::ZERO).expect("kept");
+    assert!(!st.doc().is_modified());
+    let es = st.doc().edits_since(Revision::ZERO).expect("kept");
     assert_eq!(es.lists().len(), 2);
     assert_eq!(es.lists()[0].apply_to(b""), b"\n");
     let back = es.lists().iter().fold(Vec::new(), |t, l| l.apply_to(&t));

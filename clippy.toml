@@ -86,6 +86,9 @@ disallowed-methods = [
     # `Workspace::document_mut` (review round 1); a Transaction is built only on the transaction path.
     { path = "ruse_core::document::Document::new", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
     { path = "ruse_core::transaction::Transaction::new", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    # A live buffer's document is lent as a `DocumentMut` (no `DerefMut`, #2588); its way back to the
+    # `&mut Document`, which could be replaced whole, is for tests that drive a document directly.
+    { path = "ruse_core::document::DocumentMut::unguarded", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
     # INV-TRUST-1 (RFC-0049 slice 1f, #2477): a `Trusted` token, which every workspace child needs
     # (`child::Spec::spawn_workspace`), is built only at the user's two decisions: the startup check
     # (`load_startup`) and `:trust` (`grant_trust`). Canaries in `apps/tui/src/trust.rs`.

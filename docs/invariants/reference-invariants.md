@@ -133,8 +133,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   0c, #2475): `apply`, `apply_tracked`, `undo`, `redo`, `undo_chronological`, `undo_from`, `redo_from`,
   `chronological_from`, the `undo`/`redo`/`chronological`/`line_undo`/`retract` `_tracked` family,
   `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`, with
-  `Document::new` (a new Document put over a live one through `Workspace::document_mut` replaces its text
-  with no transaction) and `Transaction::new`. Each sanctioned site carries
+  `Document::new`, `Transaction::new` and `DocumentMut::unguarded`. Rung T for replacing a live buffer's
+  document whole (#2588): `Workspace::document_mut`, `Workspace::focused_doc_mut` and
+  `EditorState::doc_mut` lend it as a `DocumentMut` (`crates/core/src/document/guard.rs`), which derefs to
+  `&Document`, has no `DerefMut` and forwards only the mutators that change no text, and `EditorState`'s
+  `doc` field is private (`EditorState::doc` reads it). An assignment, `mem::swap` or `mem::replace` through
+  any of them, and `EditorState::new(..).doc`, do not compile (compile_fail doctests in `guard.rs`); the
+  guard's escape to `&mut Document`, for tests that drive a document directly, is the banned
+  `DocumentMut::unguarded`. Each sanctioned site carries
   `#[expect(clippy::disallowed_methods, reason = "INV-TXN: …")]` on its function: the delegating `Document`
   fns and the ones that build their own transaction (`line_undo_tracked`, `reload_tracked`,
   `reread_undoable`), `EditorState::new`, `apply_txn`, `apply_ex_edit`, `apply_planned_txn`,

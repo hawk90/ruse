@@ -16,11 +16,11 @@ impl Session {
     /// session already active ends first (nvim stacks them; see the design doc).
     pub(super) fn start_snippet(&mut self, accepted: AcceptedSnippet) {
         self.end_snippet();
-        let Some(doc) = self.ed.ws.document_mut(accepted.doc) else {
+        let Some(mut doc) = self.ed.ws.document_mut(accepted.doc) else {
             return;
         };
         self.snippet = SnippetSession::start(
-            doc,
+            &mut doc,
             accepted.doc,
             accepted.base,
             accepted.len,
@@ -85,12 +85,12 @@ impl Session {
             &mut self.ed.recorded,
         );
         // The occurrences are made again where the copy left them (#2441), once it applied.
-        if let (Some(s), Some(doc)) = (self.snippet.as_mut(), self.ed.ws.document_mut(id)) {
+        if let (Some(s), Some(mut doc)) = (self.snippet.as_mut(), self.ed.ws.document_mut(id)) {
             if doc.revision() == before {
                 return;
             }
             let cursor = settle.cursor;
-            s.settle(doc, settle);
+            s.settle(&mut doc, settle);
             // The batch moves a cursor at a copy's start past it: it stays (a recorded placement).
             if self.ed.ws.focused().view.cursor().0 != cursor {
                 run_ex(
@@ -133,11 +133,11 @@ impl Session {
         let Some(s) = self.snippet.as_mut() else {
             return false;
         };
-        let Some(doc) = self.ed.ws.document_mut(s.doc()) else {
+        let Some(mut doc) = self.ed.ws.document_mut(s.doc()) else {
             self.end_snippet();
             return false;
         };
-        let Some(landing) = s.jump(doc, dir) else {
+        let Some(landing) = s.jump(&mut doc, dir) else {
             return false;
         };
         if let Landing::Final { .. } = landing {
@@ -238,7 +238,7 @@ mod tests {
         h.assert_invariants();
         // The landings are recorded commands: the trace replays to the same text.
         let st = h.trace().replay(b"keep\n").expect("replay");
-        assert_eq!(st.doc.bytes(), h.text().as_bytes());
+        assert_eq!(st.doc().bytes(), h.text().as_bytes());
     }
 
     /// `<S-Tab>` goes back to the previous placeholder; at the first it does nothing (nvim).
@@ -318,7 +318,7 @@ mod tests {
         h.assert_invariants();
         let st = h.trace().replay(b"keep\n").expect("replay");
         assert_eq!(
-            st.doc.bytes(),
+            st.doc().bytes(),
             h.text().as_bytes(),
             "the copies are recorded"
         );
@@ -386,7 +386,7 @@ mod tests {
         h.assert_invariants();
         let st = h.trace().replay(b"keep\n").expect("replay");
         assert_eq!(
-            st.doc.bytes(),
+            st.doc().bytes(),
             h.text().as_bytes(),
             "the copies are recorded"
         );

@@ -46,11 +46,11 @@ fn followed_from(
     let mut folds = folds.to_vec();
     let mut a = Anchored::default();
     let ls = line_starts(d.bytes());
-    a.anchor(&mut d, &folds, |l| ls[l]);
+    a.anchor(&mut DocumentMut::from(&mut d), &folds, |l| ls[l]);
     change(&mut d);
     let b = d.bytes().to_vec();
     a.follow(&d, &mut folds, |o| line_of(&b, o));
-    a.release(&mut d);
+    a.release(&mut DocumentMut::from(&mut d));
     assert_eq!(d.anchor_count(), 0, "release frees every anchor");
     folds.iter().map(|f| (f.start, f.end)).collect()
 }

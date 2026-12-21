@@ -719,7 +719,7 @@ mod journal_tests {
         let fmt = persist::encoding::FileFormat::default();
         let mut w = persist::journal::Writer::new(j, &file, fmt);
         w.absorb(
-            s.ed.ws.document_mut(id).unwrap(),
+            &mut s.ed.ws.document_mut(id).unwrap(),
             fmt,
             std::time::Instant::now(),
         );
