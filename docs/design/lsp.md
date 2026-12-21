@@ -624,11 +624,13 @@ index (`model::point_span`), so no line is scanned for it, here or when the stor
 byte typed mid-line, reads 0.57 ms where the snapped span (`sync::span`) alone read 20.8 ms in the same
 run (load average ~210: the run's `remap/16_diags_on_1mib_line` read 4.15 ms, so the carry was charged
 ~3.6 ms). A diagnostic replayed through the edits is charged 8 per list (`POSITION_COST`; the RFC measured
-2.3-3.1 ns per position per list): `carry/10k_diags_through_16_edits` measures it. A carry over the budget
-(a longer text past ~8 MiB, whose diff charge alone is over it) reads no text when the edits since are kept:
+2.3-3.1 ns per position per list): `carry/10k_diags_through_16_edits` measures it. A carry that does not fit
+what is left of the drain's budget (for one set alone, a text past ~8 MiB, whose diff charge alone is over
+it) reads no text when the edits since are kept:
 the whole set is replayed through them, within what is left (RFC-0051 Q7). This drops a diagnostic whose
 deletion was undone during the conversion, as the store would, where the span keeps it. With no edits kept,
-or a replay over what is left, the set is mapped again from its published ranges instead, as before #2355.
+or a replay over what is left (D-094's note, #2253: not held back), the set is mapped again from its
+published ranges instead, as before #2355.
 
 A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
 very long lines) therefore still waits for input to pause, as every set did before #2253.
@@ -710,14 +712,14 @@ Recorded deviations:
   nvim 0.13.0). Two differences remain:
   - **Undo inside the span (P5).** A diagnostic whose text was deleted and the deletion undone during the
     conversion, inside the span, is dropped; nvim restores its extmark. This is the store's "Undo"
-    deviation above. On the loop's over-budget path (a text past ~8 MiB) the whole set is replayed, so
-    this holds outside the span too.
+    deviation above. When the carry does not fit what is left of the drain's budget (for one set alone, a
+    text past ~8 MiB), the whole set is replayed, so this holds outside the span too.
   - **Text-equal outside the span.** Text equal in both texts outside the span counts as unchanged: a word
     deleted and retyped identically during the conversion keeps its diagnostic, where nvim invalidates the
     extmark. This is the price of keeping a deletion undone (P4) as nvim does.
 
-  When the document no longer keeps the edits since (past its bound), a diagnostic inside the span is
-  mapped again by its published position and may sit a line off until the next publish, as before.
+  When the edits since are not used (past the document's bound, across a re-read, or when the whole-set
+  replay does not fit the loop budget), a diagnostic inside the span is mapped again by its published position and may sit a line off until the next publish, as before.
   ruse also shows the set one or two worker wakes after the publish is read, where nvim shows it on
   arrival.
 

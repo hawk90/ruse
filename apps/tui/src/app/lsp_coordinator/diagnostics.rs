@@ -28,10 +28,10 @@
 //! [`LOOP_REMAP_BYTES`] per drain, shared by every buffer in it ([`Converted::carry_within`]: the diff at
 //! [`lsp::protocol::DIFF_BYTES_PER_COST`], and [`Converted::remap_cost`] for what it maps again): about
 //! 0.6 ms (the `lsp_dispatch` bench's `remap/*` and `carry/*` cases; 10,000 diagnostics on 40-byte lines
-//! carried past a line typed above them read 53 us). A carry over the budget (a longer text past ~8 MiB,
-//! whose diff charge alone is over it) is replayed whole through the edits since, reading no text
-//! (RFC-0051 Q7), or with none kept (or a replay over what is left) mapped again from its published ranges
-//! instead, within what is left, as before #2355: a set is not held back for being in a large file. A set
+//! carried past a line typed above them read 53 us). A carry that does not fit what is left of the
+//! drain's budget (for one set alone, a text past ~8 MiB, whose diff charge alone is over it) is replayed
+//! whole through the edits since, reading no text (RFC-0051 Q7), or with none kept (or a replay over what
+//! is left) mapped again from its published ranges instead, within what is left, as before #2355: a set is not held back for being in a large file. A set
 //! over that too goes back to the pool: a pathological one (many diagnostics on very long lines) still
 //! waits for input to pause, as every set did before #2253.
 //!
@@ -973,6 +973,22 @@ mod tests {
         empty_queue(&mut s, &open, blocker);
     }
 
+    /// RFC-0051 Q6: a carry across `:e!` under 'undoreload' finds no edits (the log restarted, as the
+    /// anchors are retired, D-081) and falls back to the span: the diagnostics inside it are mapped again
+    /// by their published positions.
+    #[test]
+    fn a_carry_across_a_reread_falls_back_to_the_span() {
+        let (mut ws, mut c, mut s) = probe();
+        assert!(ws.reload_focused_undoable(&b"//\naa\nbb\ncc\ndd\nXee\n"[..]));
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(ws.focused().doc.bytes(), b"//\naa\nbb\ncc\ndd\nXee\n");
+        assert_eq!(
+            stored(&c, &ws),
+            [diag(0, "L0"), diag(6, "L2"), diag(16, "L4")]
+        );
+        assert_eq!(c.diag_jobs.without_edits(), 1);
+    }
+
     /// RFC-0051 Q7: on the loop, a text too large to diff within the budget is replayed whole through the
     /// edits, which drops a diagnostic whose deletion was undone during the conversion (P4), as the store
     /// would; nvim restores it. Within the budget the span keeps it (the texts are equal). Mapping it
@@ -989,9 +1005,10 @@ mod tests {
             undo(&mut ws);
             let done = s.wait(oldest(&s));
             let (open, blocker) = fill_queue(&ws, &mut s);
-            c.apply_diagnostics(done, &mut ws, &mut s); // refused: finished on the loop next
-                                                        // The diff of the 615-byte text costs 76; the replay of three diagnostics through two lists,
-                                                        // 48; the remap of three 3-byte lines, six positions, 57.
+            // Refused: finished on the loop at the next drain. The diff of the 615-byte text costs 76;
+            // the replay of three diagnostics through two lists, 48; the remap of three 3-byte lines, six
+            // positions, 57.
+            c.apply_diagnostics(done, &mut ws, &mut s);
             c.apply_diagnostics_within(Vec::new(), &mut ws, &mut s, budget);
             if budget == LOOP_REMAP_BYTES {
                 assert_eq!(

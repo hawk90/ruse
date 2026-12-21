@@ -2606,9 +2606,11 @@ related:
   - Q6: `:e!` under `'undoreload'` clears the ring.
   - Q7: over the loop budget, a carry with edits replays the whole set.
 - **Rollout:** slice 1, the core (`RevisionLog`, `edits_since`, the gate and the property tests), and slice 2,
-  the diagnostics carry, in v0.2.16 (#2428); they may land as one PR. Slice 2 shipped: the target rule is one
-  helper (`DiagJobs::target`) at T1-T4; a replay over what is left of the loop budget is mapped again, as
-  with no edits, so a set is not held back (#2253). Follow-ups #2568 and #2569 in v0.2.17.
+  the diagnostics carry, in v0.2.16 (#2428); they may land as one PR. Slice 1 shipped (#2578); slice 2
+  shipped, its target rule one helper (`DiagJobs::target`) at T1-T4. Follow-ups #2568 and #2569 in v0.2.17.
+- **Note (2026-12-21, maintainer):** a whole-set replay that does not fit what is left of the loop budget
+  falls through to remap by published range, rather than to the pool (#2253 no-hold-back); the decision
+  itself is unchanged.
 - **Re-evaluate:** when the bound is passed in real use; when a second reader lands (semantic tokens or inlay
   hints as `Lag::Rebase`, per-edit `didChange`, per-edit tree-sitter edits); when the journal moves to a
   multi-reader log; when the anchor store gains undo restore.
