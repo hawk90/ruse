@@ -202,7 +202,7 @@ mod snapshot_fold_tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         let id = s.ed.ws.focused_buffer();
@@ -273,7 +273,7 @@ mod hidden_snapshot_tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         let term = Terminal::spawn_detached(&["/bin/sh"], 24, 80).ok()?;

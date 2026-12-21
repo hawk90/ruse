@@ -490,14 +490,20 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Trust
 
-- **INV-TRUST-1** — *(PARTLY ENFORCED — rung E for the workspace: language servers start only once the
-  workspace is trusted (`trust::workspace_trusted` or `trust::is_trusted` at startup,
-  `apps/tui/src/app/session/event_loop.rs`, then `:trust`; `LspCoordinator`'s `trusted`), a buffer's file is
-  given to a server only inside a trusted root (`trust::file_in_roots`, `app/lsp_coordinator/trust.rs`), and
-  the `.ruse/` config layer loads only under a recorded trust hash (`config/load.rs`). Each is a predicate its
-  consumer calls; nothing proves a spawn passed one. The missing gate is a `Trusted` token only `trust.rs`
-  builds, required by the workspace child class (T, #2477). Plugin and AI principals, capability gating and AI
-  review have no subsystem yet (F-016, F-020).)* No code executes before a workspace-trust decision;
+- **INV-TRUST-1** — *(PARTLY ENFORCED — rung T for the workspace's children (#2477): a language server, the
+  only child run on the workspace's behalf, starts only through `child::Spec::spawn_workspace`, which takes a
+  `trust::Trusted`. Its field is private to `apps/tui/src/trust.rs`, it is neither `Clone` nor `Copy`, and its
+  two constructors are the user's decisions, each banned by clippy (`clippy.toml`) outside its one site:
+  `Trusted::at_startup` (`RUSE_TRUSTED_WORKSPACES`, `workspace.trusted_roots`; `load_startup`,
+  `app/session/event_loop.rs`) and `Trusted::by_command` (`:trust`, `grant_trust`,
+  `app/lsp_coordinator/trust.rs`), with one canary each in `trust.rs`. `LspCoordinator` holds
+  `Option<Trusted>`; `:untrust` drops it. The other children are not the workspace's: the programs a
+  config could name for them (`editor.shell*`, `formatprg`, `equalprg`) are `security_locked`, so a
+  workspace layer never sets them (`spec/config-schema.yaml`). Rung E for the rest: a buffer's file is given
+  to a server only inside a trusted root (`trust::file_in_roots`, `app/lsp_coordinator/trust.rs`), and the
+  `.ruse/` config layer loads only under a recorded trust hash (`config/load.rs`), each a predicate its
+  consumer calls. Plugin and AI principals, capability gating and AI review have no subsystem yet (F-016,
+  F-020).)* No code executes before a workspace-trust decision;
   principals (core/official-plugin/third-party-plugin/workspace-repo/remote/terminal-output/AI) carry
   distinct trust levels; new permissions are never auto-approved; side effects are capability-gated; AI
   changes are reviewed before apply.

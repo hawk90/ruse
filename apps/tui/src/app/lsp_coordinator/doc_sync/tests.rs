@@ -79,7 +79,7 @@ impl Rig {
         let dir = crate::TestDir::new(name);
         let ws = Workspace::new(text.as_bytes());
         let a = ws.focused_buffer();
-        let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+        let mut c = LspCoordinator::new(dir.to_path_buf(), crate::trust::Trusted::test(true));
         c.sync_full = false;
         c.lsp.insert(KEY.to_string(), server(&dir, "log", s));
         let mut rig = Rig {

@@ -29,6 +29,55 @@ use sha2::{Digest, Sha256};
 /// The environment variable listing the user's trusted workspace roots (see the module docs).
 pub const TRUSTED_WORKSPACES_ENV: &str = "RUSE_TRUSTED_WORKSPACES";
 
+/// Proof that the user trusted the workspace (INV-TRUST-1, D-058, RFC-0049 slice 1f): a workspace child (a
+/// language server) starts only with one (`child::Spec::spawn_workspace` takes it). Its field is private,
+/// so only this module builds one, and only at the user's two decisions: [`Trusted::at_startup`] and
+/// [`Trusted::by_command`] (`:trust`), each banned by clippy outside its one site (`clippy.toml`,
+/// `#[expect(clippy::disallowed_methods, reason = "INV-TRUST-1: …")]`). Neither `Clone` nor `Copy`: the
+/// LSP coordinator holds the one there is, and `:untrust` drops it.
+#[derive(Debug)]
+pub struct Trusted(());
+
+impl Trusted {
+    /// The startup decision for the workspace at `root`: trusted when the user's `RUSE_TRUSTED_WORKSPACES`
+    /// or `configured` (the user config's `workspace.trusted_roots`) names it or a root above it.
+    #[must_use]
+    pub(crate) fn at_startup(root: &Path, configured: Vec<PathBuf>) -> Option<Trusted> {
+        (workspace_trusted(root) || is_trusted(root, configured)).then_some(Trusted(()))
+    }
+
+    /// `:trust`: the user trusts the workspace for this session.
+    #[must_use]
+    pub(crate) fn by_command() -> Trusted {
+        Trusted(())
+    }
+
+    /// A test's token (`true`) or none.
+    #[cfg(test)]
+    pub(crate) fn test(trusted: bool) -> Option<Trusted> {
+        trusted.then_some(Trusted(()))
+    }
+}
+
+/// The planted violations of [`Trusted`]'s ban (RFC-0049 R3): each names exactly a banned constructor under
+/// an `#[expect]`, so a constructor renamed (the ban then silently resolves to nothing) fails the build,
+/// and without its `#[expect]` clippy rejects it. Nothing here is called.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TRUST-1: canary for `ruse_tui::trust::Trusted::at_startup`"
+)]
+const _: () = {
+    let _ = Trusted::at_startup;
+};
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TRUST-1: canary for `ruse_tui::trust::Trusted::by_command`"
+)]
+const _: () = {
+    let _ = Trusted::by_command;
+};
+
 /// Whether `root` is trusted by the user's `trusted_roots` list: `root` equals a listed root or lies inside
 /// one, compared after canonicalization (so a symlinked path cannot dodge or fake a match). Relative or empty
 /// entries are ignored — "." would otherwise trust whatever directory ruse happens to start in — and an entry

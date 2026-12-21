@@ -67,7 +67,7 @@ fn session(dir: &crate::TestDir) -> Session {
         profile: "vim",
         term: super::TermInfo::default(),
         cwd: dir.to_path_buf(),
-        trusted: false,
+        trusted: None,
         rescue: false,
     })
 }

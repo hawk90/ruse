@@ -132,31 +132,38 @@ impl LspClient {
         let pump = Pump::detached();
         let roots = (root_uri, None);
         let spec = Spec::from(command);
-        Self::spawn_lane(spec, roots, &policy, std::env::vars_os(), pump, bound).0
+        let trusted = crate::trust::Trusted::test(true).expect("a test token");
+        let env = (&policy, std::env::vars_os());
+        Self::spawn_lane(spec, &trusted, roots, env, pump, bound).0
     }
 
     /// [`LspClient::spawn`] with the environment policy (`lsp.env.*`, D-077) over the editor's `outer`
     /// environment, its reader and writer on `pump` (the lanes the caller registers with the scheduler,
     /// `Scheduler::register_lsp`). `roots`: the `rootUri` and the workspace folders to announce (`None`:
     /// no folder capability, the `RUSE_LSP_ROOT=cwd` kill-switch). The report names (never values) what
-    /// the server received and what was held back; it is made whether or not the server starts.
+    /// the server received and what was held back; it is made whether or not the server starts. Only
+    /// with the user's trust in the workspace (`trusted`, INV-TRUST-1).
     pub fn spawn_with(
         command: Spec,
+        trusted: &crate::trust::Trusted,
         roots: (&str, Option<Vec<Folder>>),
         policy: &crate::child::env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         pump: Pump,
     ) -> (Option<LspClient>, crate::child::env::EnvReport) {
         let bound = crate::sched::LSP_IN_BYTES;
-        Self::spawn_lane(command, roots, policy, outer, pump, bound)
+        Self::spawn_lane(command, trusted, roots, (policy, outer), pump, bound)
     }
 
     /// [`LspClient::spawn_with`] with an ingest lane of `bound` bytes.
     fn spawn_lane(
         mut command: Spec,
+        trusted: &crate::trust::Trusted,
         roots: (&str, Option<Vec<Folder>>),
-        policy: &crate::child::env::EnvPolicy,
-        outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+        (policy, outer): (
+            &crate::child::env::EnvPolicy,
+            impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+        ),
         pump: Pump,
         bound: usize,
     ) -> (Option<LspClient>, crate::child::env::EnvReport) {
@@ -167,7 +174,7 @@ impl LspClient {
         // A program started on the workspace's behalf (D-077): the signal reset (#1819), its own process
         // group (#1923), the environment the user's policy builds, the group registry, and a null stderr
         // (the class's, #2474).
-        let (spawned, report) = command.spawn_workspace(policy, outer);
+        let (spawned, report) = command.spawn_workspace(trusted, policy, outer);
         crate::log::lsp_env(&server, report.received.len(), report.held_back.len());
         (Self::start(spawned, server, roots, pump, bound), report)
     }
@@ -1820,6 +1827,7 @@ mod tests {
             .arg(&out);
             let (client, report) = LspClient::spawn_with(
                 cmd.into(),
+                &crate::trust::Trusted::test(true).expect("a test token"),
                 ("file:///", None),
                 policy,
                 outer(),
@@ -1957,6 +1965,7 @@ mod tests {
         let policy = crate::child::env::EnvPolicy::default();
         let (c, _) = LspClient::spawn_with(
             cmd.into(),
+            &crate::trust::Trusted::test(true).expect("a test token"),
             ("file:///", None),
             &policy,
             std::env::vars_os(),

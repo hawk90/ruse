@@ -962,6 +962,17 @@ Normative where it differs from § Slices and R3.
    `child::reap::end_server`, a reaper-thread job per server that shares each grace across servers stopped
    together; that is the one owner this item asked for, so no `child::end_all` was added.
 
+### #2477: slice 1f, as built (2026-12-21)
+
+1. **The token.** `trust::Trusted` has a private field, is neither `Clone` nor `Copy`, and is built
+   only by `Trusted::at_startup` (the startup decision: `RUSE_TRUSTED_WORKSPACES`,
+   `workspace.trusted_roots`) and `Trusted::by_command` (`:trust`). Both constructors are banned by clippy
+   (`disallowed-methods`) outside their one site each (`load_startup`, `grant_trust`), with a canary per
+   path in `trust.rs`. `Spec::spawn_workspace` takes `&Trusted`, and the coordinator holds
+   `Option<Trusted>`, so `:untrust` drops the only one. The workspace children are the language servers
+   only: the programs a config names for the other children (`editor.shell*`, `formatprg`, `equalprg`) are
+   `security_locked` keys a workspace layer never sets (`spec/config-schema.yaml`).
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

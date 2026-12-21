@@ -168,7 +168,7 @@ impl LspCoordinator {
     ) {
         // Trust was taken back after the actions were listed (#2005): the action is a server's, so neither
         // its edit nor its command runs.
-        if !self.trusted {
+        if self.trusted.is_none() {
             status.warn(self.refusal(ws, files).0.to_string());
             return;
         }

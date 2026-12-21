@@ -650,7 +650,7 @@ mod tests {
 
     fn setup() -> (Workspace, LspCoordinator, Scheduler) {
         let ws = Workspace::new(&b"aa\nbb\ncc\n"[..]);
-        let c = LspCoordinator::new(PathBuf::from("/"), true);
+        let c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         (ws, c, Scheduler::new(Mode::Wake))
     }
 

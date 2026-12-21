@@ -147,7 +147,8 @@ mod tests {
         spec.args(["-c", script])
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        let (child, _) = spec.spawn_workspace(&EnvPolicy::default(), std::env::vars_os());
+        let trusted = crate::trust::Trusted::test(true).expect("a test token");
+        let (child, _) = spec.spawn_workspace(&trusted, &EnvPolicy::default(), std::env::vars_os());
         let mut child = child.expect("sh starts");
         let mut line = String::new();
         BufReader::new(child.take_stdout().expect("stdout"))

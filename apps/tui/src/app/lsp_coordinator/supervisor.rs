@@ -541,7 +541,7 @@ impl LspCoordinator {
             let reopen = s.reopen.clone();
             let live = reopen
                 .iter()
-                .any(|id| self.trusted && self.starts(ws, files, *id, &key));
+                .any(|id| self.trusted.is_some() && self.starts(ws, files, *id, &key));
             if live && !self.lsp.contains_key(&key) {
                 self.restart(&key, status, sched);
             }
@@ -614,7 +614,7 @@ impl LspCoordinator {
     /// the new client's write queue is half full the rest wait on the list for a later pass, as an
     /// unfocused sync's budget does (#783).
     pub(super) fn reopen_docs(&mut self, ws: &Workspace, files: &Files, focused: DocumentId) {
-        if !self.trusted {
+        if self.trusted.is_none() {
             return;
         }
         let mut kinds: Vec<String> = self

@@ -823,7 +823,7 @@ mod tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         s.sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
@@ -883,7 +883,7 @@ mod tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         let pump = s.sched.pump();

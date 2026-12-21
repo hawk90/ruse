@@ -63,7 +63,7 @@ impl LspCoordinator {
         status: &mut Status,
         sched: &mut Scheduler,
     ) {
-        if !self.trusted {
+        if self.trusted.is_none() {
             let mut links = vec![Msg::new(Kind::Warning, self.refusal(ws, files).0)];
             if names.is_empty() {
                 links.push(Msg::error(NO_CLIENT_HERE));
@@ -225,7 +225,7 @@ impl LspCoordinator {
             self.enable_kind(key);
         }
         let mut links = Vec::new();
-        if !keys.is_empty() && !self.trusted {
+        if !keys.is_empty() && self.trusted.is_none() {
             links.push(Msg::new(Kind::Warning, self.refusal(ws, files).0));
         }
         links.extend(errors);

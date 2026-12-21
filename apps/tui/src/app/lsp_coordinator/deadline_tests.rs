@@ -56,7 +56,7 @@ fn a_hung_server_is_reported_once_until_it_replies() {
     let ws = Workspace::new(&b"fn main() {}\n"[..]);
     let doc = ws.focused_buffer();
     let base = ws.document(doc).unwrap().revision();
-    let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+    let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
     let goto = LspKind::Goto {
         view: ws.focused_view(),
         cursor: ws.focused().view.cursor(),
@@ -133,7 +133,7 @@ fn a_hung_server_is_reported_once_until_it_replies() {
 fn each_hung_server_is_reported() {
     let ws = Workspace::new(&b"fn main() {}\n"[..]);
     let doc = ws.focused_buffer();
-    let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+    let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
     pend(&mut c, &ws, 1, LspKind::Hover, doc);
     let hover = c.pending.remove(&("fake".to_string(), 1)).unwrap();
     c.pending.insert(("other".to_string(), 1), hover);
@@ -157,7 +157,7 @@ fn each_hung_server_is_reported() {
 fn a_quiet_timeout_clears_its_progress_echo() {
     let ws = Workspace::new(&b"fn main() {}\n"[..]);
     let doc = ws.focused_buffer();
-    let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+    let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
     c.hung.insert("fake".to_string());
     let mut status = Status::default();
     pend(&mut c, &ws, 1, LspKind::Rename, doc);
@@ -185,7 +185,7 @@ fn a_quiet_timeout_clears_its_progress_echo() {
 fn retiring_a_servers_requests_clears_its_hung_mark() {
     let ws = Workspace::new(&b"fn main() {}\n"[..]);
     let doc = ws.focused_buffer();
-    let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+    let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
     c.hung.insert("fake".to_string());
     pend(&mut c, &ws, 1, LspKind::Hover, doc);
     assert!(c
@@ -242,7 +242,10 @@ mod wire {
         let log = dir.join("in.log");
         let ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // fd 3 keeps the server's stdout open once `cat` records its input, so it has not ended.
         let script = format!("exec 3>&1; exec cat >'{}'", log.display());
@@ -309,7 +312,10 @@ mod wire {
         let dir = crate::TestDir::new("lsp-2526-held-command");
         let ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
         let cue = dir.join("cue");
@@ -359,7 +365,10 @@ mod wire {
         let cue = dir.join("cue");
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
         let script = format!(
@@ -448,7 +457,10 @@ mod wire {
         let dir = crate::TestDir::new("lsp-2362-flood");
         let ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // One notification queued and never read here: the lane holds a message throughout.
         let note =
@@ -506,7 +518,10 @@ mod wire {
         let dir = crate::TestDir::new("lsp-2362-flood-command");
         let ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let note =
             r#"{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":4,"message":"x"}}"#;

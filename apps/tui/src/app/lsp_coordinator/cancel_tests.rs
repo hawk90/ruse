@@ -56,7 +56,10 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     let log = dir.join("in.log");
     let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
     let doc = ws.focused_buffer();
-    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+    let mut c = LspCoordinator::new(
+        PathBuf::from("/nonexistent-ruse-exit"),
+        crate::trust::Trusted::test(true),
+    );
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
     // `initialize` is request 1. The server cancels completion 2 and still answers hover 4; fd 3 keeps its
     // stdout open once `cat` records its input, so it has not ended.
@@ -237,7 +240,10 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     let log = dir.join("in.log");
     let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
     let doc = ws.focused_buffer();
-    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+    let mut c = LspCoordinator::new(
+        PathBuf::from("/nonexistent-ruse-exit"),
+        crate::trust::Trusted::test(true),
+    );
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
     // fd 3 keeps the server's stdout open once `cat` records its input, so it has not ended.
     let script = format!("exec 3>&1; exec cat >'{}'", log.display());

@@ -10,7 +10,7 @@
 //! | [`ChildClass::Shell`] | `:!`, `:r !`, `:w !`, the filters (`shell.rs`) | reset | own session (`setsid`, #1837) | inherited | stderr: the runner's output pipe | no |
 //! | [`ChildClass::Helper`] | the clipboard tools and their `PATH` probe (`clipboard.rs`) | reset | own group | inherited | stderr: null | no |
 //! | [`ChildClass::Transport`] | `ruse agent`, `ssh … ruse agent` (`remote/`) | reset | own group | inherited | stderr: inherited | no |
-//! | Workspace ([`Spec::spawn_workspace`]) | language servers (`lsp/client.rs`) | reset | own group | `lsp.env.*` policy | stderr: null | yes ([`super::groups`]) |
+//! | Workspace ([`Spec::spawn_workspace`], with a [`Trusted`]) | language servers (`lsp/client.rs`) | reset | own group | `lsp.env.*` policy | stderr: null | yes ([`super::groups`]) |
 //! | Terminal ([`super::pty::spawn`]) | `:terminal` (`pty.rs`) | reset | own session, the PTY its terminal | `TERM`, … (`env.rs`) | the PTY | no |
 //!
 //! Stdio is by class (#2474): a stdin or stdout the caller does not set is null, never the editor's
@@ -28,6 +28,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::env::{EnvPolicy, EnvReport};
+use crate::trust::Trusted;
 
 /// Who a child is started for, which decides its spawn policy (the module table). A language server is
 /// started through [`Spec::spawn_workspace`] (its environment comes from the user's policy, and it joins
@@ -182,9 +183,11 @@ impl Spec {
     /// Start a program on the workspace's behalf (a language server, D-077): the signal reset, its own
     /// process group, the environment `policy` builds from `outer`, and a place in the group registry, so
     /// suspend and the watchdog reach its group ([`super::groups`]). The report names (never values) what
-    /// it received and what was held back; it is made whether or not the child starts.
+    /// it received and what was held back; it is made whether or not the child starts. Only with the
+    /// user's trust in the workspace: a language server runs the workspace's code (INV-TRUST-1, #2477).
     pub(crate) fn spawn_workspace(
         self,
+        _trusted: &Trusted,
         policy: &EnvPolicy,
         outer: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> (io::Result<ChildHandle>, EnvReport) {
@@ -641,7 +644,8 @@ mod tests {
             assert_eq!(null_stdio(|s| s.spawn(class)), [true; 3], "{class:?}");
         }
         let workspace = |s: Spec| {
-            s.spawn_workspace(&EnvPolicy::default(), std::env::vars_os())
+            let trusted = Trusted::test(true).expect("a test token");
+            s.spawn_workspace(&trusted, &EnvPolicy::default(), std::env::vars_os())
                 .0
         };
         assert_eq!(null_stdio(workspace), [true; 3], "the workspace class");

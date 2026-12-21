@@ -185,7 +185,7 @@ impl Headless {
             profile,
             term: TermInfo::default(),
             cwd: std::env::current_dir().unwrap_or_default(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         let frame = Headless::settle(&mut s, cols, rows);
