@@ -114,10 +114,9 @@ pub(crate) fn hold() -> MutexGuard<'static, Vec<libc::pid_t>> {
 mod tests {
     use super::super::env::EnvPolicy;
     use super::super::reap::trace::{self, Event};
-    use super::super::{ChildClass, ChildHandle, Spec};
+    use super::super::{ChildClass, ChildHandle, Io, Spec};
     use super::*;
     use std::io::{BufRead, BufReader};
-    use std::process::Stdio;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -144,9 +143,7 @@ mod tests {
     /// A `Workspace` child (a member) running `script`, once it printed `READY`.
     fn member(script: &str) -> ChildHandle {
         let mut spec = Spec::new("sh");
-        spec.args(["-c", script])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
+        spec.args(["-c", script]).stdin(Io::Null).stdout(Io::Piped);
         let trusted = crate::trust::Trusted::test(true).expect("a test token");
         let (child, _) = spec.spawn_workspace(&trusted, &EnvPolicy::default(), std::env::vars_os());
         let mut child = child.expect("sh starts");
@@ -204,7 +201,7 @@ mod tests {
                 .into_iter()
                 .map(|c| {
                     let mut s = Spec::new("sleep");
-                    s.arg("300").stdin(Stdio::null()).stdout(Stdio::null());
+                    s.arg("300").stdin(Io::Null).stdout(Io::Null);
                     s.spawn(c).expect("sleep starts")
                 })
                 .collect();

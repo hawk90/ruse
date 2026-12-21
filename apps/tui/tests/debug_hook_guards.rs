@@ -20,9 +20,11 @@
 //! definition, not a use: only test code is scanned for helpers and tests. Comments are blanked first;
 //! string literals are kept, since an environment variable is named in one.
 //!
-//! **Blind spots:** a helper reached through another crate or a macro, a hook named by a string built at
-//! run time (`format!("RUSE_DEBUG_{x}")` is caught by its literal prefix, `["RUSE", "_DEBUG_"].concat()`
-//! is not), and a name shared by an unrelated item (an accepted false positive: rename it).
+//! **Blind spots:** a helper reached through another crate or a macro, a `cfg(test)` helper in one file of a
+//! crate's `src/` that a test in another file of the same `src/` calls (only helpers in a test's own file and
+//! in the shared support modules are followed), a hook named by a string built at run time
+//! (`format!("RUSE_DEBUG_{x}")` is caught by its literal prefix, `["RUSE", "_DEBUG_"].concat()` is not), and
+//! a name shared by an unrelated item (an accepted false positive: rename it).
 
 #[allow(
     dead_code,

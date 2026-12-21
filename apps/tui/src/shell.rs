@@ -36,8 +36,6 @@ use std::fmt;
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-#[cfg(unix)]
-use std::process::Stdio;
 
 /// The most output a shell command may hand back to `:!`, `:r !` or `:w !`: past it the command is killed
 /// and what it wrote up to the cap is kept, marked [`ShellOutput::truncated`].
@@ -638,9 +636,9 @@ fn run(
     let mut spec = crate::child::Spec::new(&argv[0]);
     spec.args(&argv[1..])
         .stdin(if input.is_some() {
-            Stdio::piped()
+            crate::child::Io::Piped
         } else {
-            Stdio::null()
+            crate::child::Io::Null
         })
         .stdout(writer)
         .stderr(writer_err);

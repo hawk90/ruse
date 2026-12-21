@@ -34,4 +34,4 @@ pub(crate) use reap::{
 #[cfg(unix)]
 pub(crate) use spec::ExitWatch;
 pub(crate) use spec::{ChildClass, ChildHandle};
-pub use spec::{Sink, Spec};
+pub use spec::{Io, Sink, Source, Spec};

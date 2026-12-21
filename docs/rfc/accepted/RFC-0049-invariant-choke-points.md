@@ -952,11 +952,17 @@ Normative where it differs from § Slices and R3.
    `ChildHandle::end_agent(exit_grace)` waits for the agent's own exit (the client has sent `shutdown` and
    closed its stdin: 1 s while the connection is live, none once it broke), then runs `child::TRANSPORT`:
    `SIGTERM` to its group, `SIGKILL` 1 s later, a reap within `KILL_GRACE` (2 s), else it is given up on.
-   Off Unix it is `wait_or_kill`.
+   Whenever the leader is seen exited (by itself or on a signal), what is left of its group is SIGKILLed
+   while its zombie still holds the group id, and only then is it reaped (`reap::wait_or_end_group`): no
+   member outlives the leader's end, the rule `reap::end_group` keeps for a cancelled shell command (review
+   round 1; before, an agent that exited by itself left its group unsignalled). Off Unix it is
+   `wait_or_kill`.
 2. **1e, stdio by class.** `Spec` applies it at spawn: a stdin or stdout the caller leaves unset is null
    (std would inherit the editor's terminal), and stderr is the class's: null for `Shell`, `Helper` and the
-   workspace class, a pipe for `Transport`. A caller may replace stderr only with an owned `child::Sink`
-   (a pipe or a file), which admits no `Stdio::inherit`; the `:!` runner gives its output pipe.
+   workspace class, a pipe for `Transport`. What a caller may name is typed: `child::Io` (null, or a pipe
+   to the editor), `child::Source` for stdin and `child::Sink` for stdout and stderr (that, or a pipe end or
+   file it owns), sealed, so `Stdio::inherit` and a `Stdio` made from the editor's own streams do not
+   compile; the `:!` runner gives its output pipe.
 3. **1e, the agent's stderr is drained, not inherited.** § Whole-project check kept it inherited in
    headless mode. Since 1c the agent leads its own process group, so ssh writing to the terminal is a
    background group's write, which `stty tostop` stops with `SIGTTOU` (probed: a child of a PTY session

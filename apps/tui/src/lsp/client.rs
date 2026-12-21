@@ -6,9 +6,9 @@
 use std::borrow::BorrowMut;
 use std::io::BufReader;
 use std::path::Path;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 
-use crate::child::{ChildHandle, Spec};
+use crate::child::{ChildHandle, Io, Spec};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -167,7 +167,7 @@ impl LspClient {
         pump: Pump,
         bound: usize,
     ) -> (Option<LspClient>, crate::child::env::EnvReport) {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        command.stdin(Io::Piped).stdout(Io::Piped);
         let server = Path::new(command.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());

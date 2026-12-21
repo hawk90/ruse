@@ -276,7 +276,9 @@ pub(crate) fn end_group(pid: libc::pid_t, escalation: &Escalation) -> Option<Exi
 
 /// Wait up to `timeout` for `pid` to exit; if it has not, run `escalation` on it. Either way it is reaped
 /// (or given up on) before this returns. The exit status when it exited by itself in time; `None` when it
-/// had to be ended (or was not our child).
+/// had to be ended (or was not our child). A leader that exits by itself leaves its group alone: a
+/// clipboard tool (`Helper`) may exit once it has forked the process that serves the selection, which
+/// must outlive it. A child whose group must end with it uses [`wait_or_end_group`].
 pub(crate) fn wait_or_end(
     pid: libc::pid_t,
     timeout: Duration,
@@ -290,6 +292,44 @@ pub(crate) fn wait_or_end(
         }
         Err(_) => None,
     }
+}
+
+/// End `pid`'s whole process group on this thread, after a first grace of `timeout` for the leader to exit
+/// by itself (the remote agent, #2474): then `escalation`, a step at a time, each grace watching the leader
+/// without reaping it ([`peek`]). Whenever the leader is seen exited, by itself or on a signal, whatever is
+/// left of its group is SIGKILLed (unless that step already sent SIGKILL) while the leader's zombie still
+/// holds the group id, and only then is the leader reaped: no member outlives its leader's end, the rule
+/// [`end_group`] keeps (there the reaper thread sends that SIGKILL when the step's grace runs out; here it
+/// is sent at once, so the caller is done when this returns). The leader's exit status; `None` when it
+/// outlived every step (given up on) or was not our child.
+pub(crate) fn wait_or_end_group(
+    pid: libc::pid_t,
+    timeout: Duration,
+    escalation: &Escalation,
+) -> Option<ExitStatus> {
+    let first = std::iter::once((None, timeout));
+    let steps = escalation.iter().map(|s| (Some(s.signal), s.grace));
+    for (sent, grace) in first.chain(steps) {
+        if let Some(sig) = sent {
+            signal(pid, sig);
+        }
+        let deadline = Instant::now() + grace;
+        loop {
+            match peek(pid) {
+                Ok(Some(status)) => {
+                    if sent != Some(libc::SIGKILL) {
+                        signal(pid, libc::SIGKILL);
+                    }
+                    let _ = try_reap(pid);
+                    return Some(status);
+                }
+                Ok(None) if Instant::now() >= deadline => break,
+                Ok(None) => std::thread::sleep(POLL),
+                Err(_) => return None,
+            }
+        }
+    }
+    None
 }
 
 /// Send `escalation`'s first signal to `pid` now and leave the rest to the reaper thread, so the caller

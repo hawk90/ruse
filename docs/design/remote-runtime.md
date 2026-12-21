@@ -58,8 +58,10 @@ before "remote."
   the terminal itself: from its own process group, ssh's write there would stop it with `SIGTTOU` under
   `stty tostop`. Dropping the client sends
   `shutdown`, closes the agent's stdin and gives it 1 s to exit by itself (none once the connection broke),
-  then sends its group `SIGTERM`, `SIGKILL` 1 s later, and reaps it within 2 s or gives up on it
-  (`ChildHandle::end_agent`, #2474). One trivial service,
+  then sends its group `SIGTERM`, `SIGKILL` 1 s later, and reaps it within 2 s or gives up on it; whatever
+  is left of its group when it exits is SIGKILLed before the reap (`ChildHandle::end_agent`, #2474). The
+  drop then waits, at most 1 s, for the stderr copy to end, so ssh's last words come before `ruse ssh`'s
+  verdict. One trivial service,
   `fs.readFile`, proves *execution on the agent, UI on the client* end-to-end; `ruse ssh <host>` is wired as
   the local proof path. It lives as a **module, not the deferred `workspace-runtime` crate** — per
   [RFC-0012](../rfc/accepted/RFC-0012-collapse-to-two-crate-editor.md) §Re-evaluation, that crate boundary

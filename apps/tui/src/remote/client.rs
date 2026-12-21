@@ -8,10 +8,8 @@
 //! when the peer stays silent (or only sends frames that are not the reply) past the deadline. After a
 //! timeout, an EOF or a framing error the connection is unusable and later calls fail at once.
 
+use crate::child::{ChildClass, ChildHandle, Io, Spec};
 use std::io::{self, BufReader, Read, Write};
-use std::process::Stdio;
-
-use crate::child::{ChildClass, ChildHandle, Spec};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -67,7 +65,7 @@ impl AgentClient {
         want: &[&str],
         timeout: Duration,
     ) -> io::Result<AgentClient> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        command.stdin(Io::Piped).stdout(Io::Piped);
         let mut child = command.spawn(ChildClass::Transport)?;
         let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
             let _ = child.end_agent(Duration::ZERO);
@@ -314,7 +312,8 @@ impl Drop for AgentClient {
         self.outbox = None;
         // INV-CHILD (#2474): a live agent gets [`EXIT_GRACE`] to exit on the `shutdown` and the EOF, one
         // that stopped answering none; then `SIGTERM` to its group (ssh and what it started), `SIGKILL`,
-        // and a reap bounded by a deadline (`child::TRANSPORT`).
+        // and a reap bounded by a deadline (`child::TRANSPORT`). Whatever is left of its group when it
+        // exits is SIGKILLed before the reap.
         if let Some(child) = self.child.take() {
             let _ = child.end_agent(if live { EXIT_GRACE } else { Duration::ZERO });
         }
@@ -430,21 +429,67 @@ mod tests {
     }
 
     /// An agent started as a `Transport` child that says `ready` on stdout once `script` (run by `sh`)
-    /// has set itself up, and the client wired to it; with its pid.
+    /// has set itself up, and the client wired to it, its stderr drained to the returned [`Shared`]; with
+    /// its pid.
     #[cfg(unix)]
-    fn agent(script: &str) -> (AgentClient, libc::pid_t) {
+    fn agent(script: &str) -> (AgentClient, libc::pid_t, Shared) {
         let mut spec = Spec::new("sh");
-        spec.args(["-c", script])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+        spec.args(["-c", script]).stdin(Io::Piped).stdout(Io::Piped);
         let mut child = spec.spawn(ChildClass::Transport).expect("sh starts");
         let pid = libc::pid_t::try_from(child.id()).expect("a pid");
         let (stdin, mut stdout) = (child.take_stdin().unwrap(), child.take_stdout().unwrap());
+        let err = child.take_stderr().expect("Transport pipes stderr");
         let mut ready = [0; 6];
         stdout.read_exact(&mut ready).expect("the agent says ready");
         assert_eq!(&ready, b"ready\n");
-        let c = AgentClient::connect(Some(child), stdout, stdin, HANG_GUARD).unwrap();
-        (c, pid)
+        let mut c = AgentClient::connect(Some(child), stdout, stdin, HANG_GUARD).unwrap();
+        let shared = Shared::default();
+        c.stderr_done = Some(drain_stderr(err, shared.clone()).unwrap());
+        (c, pid, shared)
+    }
+
+    /// A drain's output, readable by the test while the drain thread writes it.
+    #[derive(Clone, Default)]
+    struct Shared(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Shared {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl Write for Shared {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Drop `c` on another thread and say whether the drop returned within [`HANG_GUARD`].
+    #[cfg(unix)]
+    fn drop_returns(c: AgentClient) -> bool {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            drop(c);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(HANG_GUARD).is_ok()
+    }
+
+    /// The fixture for a process outside the agent's group: `python3` leaves the group (`setsid`), says
+    /// `ready` on the agent's stdout in the agent's place, lets go of stdout, then runs `rest` (Python,
+    /// one statement a line) with the agent's stderr still open. The agent itself waits for its stdin's EOF.
+    #[cfg(unix)]
+    fn outsider(rest: &str) -> String {
+        let py = format!(
+            "import os, sys, time\nos.setsid()\nsys.stdout.write(\"ready\\n\")\nsys.stdout.flush()\n\
+             os.dup2(os.open(os.devnull, os.O_WRONLY), 1)\n{rest}"
+        );
+        format!("python3 -c '{py}' </dev/null & exec cat >/dev/null")
     }
 
     /// What the reap trace holds for `pid` since `since` (INV-CHILD's events, not time).
@@ -461,7 +506,7 @@ mod tests {
     #[test]
     fn dropping_the_client_ends_the_agent_with_sigterm_then_sigkill_and_reaps_it() {
         use crate::child::reap::trace::Event;
-        let (c, pid) = agent("trap '' TERM; echo ready; exec sleep 300");
+        let (c, pid, _) = agent("trap '' TERM; echo ready; exec sleep 300");
         let since = Instant::now();
         drop(c);
         let events = trace(pid, since);
@@ -483,24 +528,98 @@ mod tests {
         );
     }
 
-    /// #2474: an agent that exits once its stdin closes (the `shutdown`, then the EOF) is reaped with no
-    /// signal at all.
+    /// #2474: an agent that exits once its stdin closes (the `shutdown`, then the EOF) is sent no `SIGTERM`,
+    /// but what it left in its group is SIGKILLed before it is reaped, as `end_group` ends a group: a
+    /// member that holds a FIFO open dies, so the FIFO's reader sees its EOF. Before the fix the member
+    /// outlived the agent's end.
     #[cfg(unix)]
     #[test]
-    fn an_agent_that_exits_on_the_shutdown_is_reaped_unsignalled() {
+    fn an_agent_that_exits_on_the_shutdown_has_its_group_ended() {
         use crate::child::reap::trace::Event;
-        let (c, pid) = agent("echo ready; exec cat >/dev/null");
+        let dir = std::env::temp_dir().join(format!("ruse-agent-group-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("member");
+        let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let script = format!(
+            "sleep 300 >'{}' </dev/null 2>/dev/null & echo ready; exec cat >/dev/null",
+            fifo.display()
+        );
+        let (c, pid, _) = agent(&script);
+        // Opening the FIFO waits for the member to open it; its EOF comes once every writer is gone.
+        let (eof_tx, eof) = mpsc::channel();
+        let reader = fifo.clone();
+        thread::spawn(move || {
+            let mut rest = Vec::new();
+            let got = std::fs::File::open(reader).and_then(|mut f| f.read_to_end(&mut rest));
+            let _ = eof_tx.send(got);
+        });
         let since = Instant::now();
         drop(c);
         let events = trace(pid, since);
+        let member_gone = eof.recv_timeout(HANG_GUARD);
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(
-            !events.iter().any(|e| matches!(e, Event::Signal { .. })),
-            "an agent that exited by itself was signalled: {events:?}"
+            matches!(member_gone, Ok(Ok(0))),
+            "the member outlived the agent's end: {member_gone:?}, {events:?}"
+        );
+        let sent: Vec<libc::c_int> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Signal { sig, sent: true } => Some(*sig),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [libc::SIGKILL],
+            "no SIGTERM to an agent that exited by itself; SIGKILL to what it left: {events:?}"
         );
         assert!(
             matches!(events.last(), Some(Event::Waited)),
             "reaped before the drop returned: {events:?}"
         );
+    }
+
+    /// #2474: the drop waits for the drain, so all the agent's stderr is copied out before the client is
+    /// gone (`ruse ssh` prints its verdict next): a process outside the agent's group writes to that stderr
+    /// only once the agent is reaped, then exits, and its line is in the drain's output when the drop
+    /// returns.
+    #[cfg(unix)]
+    #[test]
+    fn the_drop_waits_for_the_agents_stderr_to_be_copied() {
+        let leader = "leader = os.getppid()";
+        let wait = "while True:\n    try:\n        os.kill(leader, 0)\n    except OSError:\n        break\n    time.sleep(0.005)";
+        let (c, _, out) = agent(&outsider(&format!(
+            "{leader}\n{wait}\nsys.stderr.write(\"late\\n\")\nsys.stderr.flush()"
+        )));
+        drop(c);
+        assert_eq!(out.text(), "late\n", "copied before the drop returned");
+    }
+
+    /// #2474: the drop's wait for the drain is bounded: a process outside the agent's group that holds the
+    /// agent's stderr open (never killed with the group) does not hold the drop.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_outside_the_group_that_holds_stderr_does_not_hold_the_drop() {
+        let hold = "sys.stderr.write(\"held %d\\n\" % os.getpid())\nsys.stderr.flush()\n\
+                    os.execvp(\"sleep\", [\"sleep\", \"300\"])";
+        let (c, _, out) = agent(&outsider(hold));
+        let returned = drop_returns(c);
+        let held = out.text();
+        if let Some(pid) = held
+            .strip_prefix("held ")
+            .and_then(|p| p.trim().parse::<libc::pid_t>().ok())
+        {
+            // SAFETY: kill touches no memory; the pid is the holder's, which leads its own session.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(
+            returned,
+            "the drop waited on a stderr held open outside the group: {held:?}"
+        );
+        assert!(held.starts_with("held "), "the holder ran: {held:?}");
     }
 
     /// A reply whose `Content-Length` is unparsable (even one followed by a valid reply) is a framing error

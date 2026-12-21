@@ -3,7 +3,7 @@
 #![allow(clippy::print_stderr)] // test-only skip diagnostics when an expected POSIX tool is absent
 
 use super::*;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// `sh -c`, whatever `$SHELL` the tests run under.
