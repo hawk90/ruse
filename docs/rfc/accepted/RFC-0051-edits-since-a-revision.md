@@ -9,9 +9,10 @@ summary: >
   in three scenarios, and nvim 0.13.0 moves each extmark through each edit. This RFC proposes that each
   Document keep a bounded ring of the edit lists it applied, one per revision bump, and answer
   `edits_since(revision)`. The diagnostics carry keeps the span for what lies outside it and replays the edits
-  for what lies inside. Past the bound, the span is used, as today. Records D-094 (open).
+  for what lies inside. Past the bound, the span is used, as today. Records D-094 (decided 2026-12-21:
+  accepted by the maintainer for v0.2.16, Q1-Q7 as recommended).
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/lsp.md
   - ../../design/anchor-store.md
@@ -28,11 +29,12 @@ related:
 
 # RFC-0051: The edits since a revision, kept by the document
 
-- **Status:** proposed (revision 4, after independent review rounds 1-3: NOT READY with 12, then 5
-  findings, then READY with 3 low findings folded in; see [Changes since review](#changes-since-review))
+- **Status:** accepted 2026-12-21 by the maintainer for v0.2.16, Q1-Q7 decided as recommended (revision 4,
+  after independent review rounds 1-3: NOT READY with 12, then 5 findings, then READY with 3 low findings
+  folded in; see [Changes since review](#changes-since-review) and [Decisions](#open-questions))
 - **Author(s):** author agent for #2428 (Claude Opus 5.5), for the maintainer
 - **Created:** 2026-12-19
-- **Decision link:** [D-094](../../../spec/DECISIONS.md) (open: Proposed, pending RFC-0051 acceptance)
+- **Decision link:** [D-094](../../../spec/DECISIONS.md) (decided)
 - **Issue:** #2428 (milestone v0.2.16). Found while fixing #2355 (PR #2431, v0.2.15).
 - **Kind:** a fix of a recorded deviation. It needs a new core API, which is a document/transaction boundary
   change, so this RFC and its record come first (AGENTS.md § Change rules).
@@ -770,8 +772,8 @@ Options B-E above.
    rule at T1-T4 and the over-budget replay (Q7). Acceptance criteria 4-9, `docs/design/lsp.md`, and
    `spec/PRD.yaml` F-014. It touches `apps/tui/src/lsp/protocol.rs` and
    `apps/tui/src/app/lsp_coordinator/diagnostics.rs`; #2418, which held those paths, has merged (949bd684).
-3. **Follow-ups (Q5), filed, not in this work:** `line_starts_before` reads the ring; `UndoNode` shares its
-   `forward` list with the ring.
+3. **Follow-ups (Q5), filed on v0.2.17, not in this work:** `line_starts_before` reads the ring (#2568);
+   `UndoNode` shares its `forward` list with the ring (#2569).
 
 Slices 1 and 2 can be one PR (one feature, about 400 lines).
 
@@ -789,6 +791,20 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 | `docs/parity/neovim.md` | Only if the deviation is listed there (at `dcadf40a` it is recorded in `lsp.md` only) |
 
 ## Open questions
+
+**Resolved.** The maintainer accepted this RFC on 2026-12-21 for v0.2.16 and decided Q1-Q7 as recommended:
+
+| Q | Decision |
+| --- | --- |
+| Q1 | Do it (option A), in v0.2.16 (#2428) |
+| Q2 | Always on, with constants (256 entries, 1 MiB) |
+| Q3 | An inside diagnostic the replay drops is dropped |
+| Q4 | A clause of INV-TXN at rung C: `RevisionLog::advance` plus the source-scan gate with its planted fixture |
+| Q5 | Both copies filed on v0.2.17: `line_starts_before` reads the ring (#2568); the undo node shares its list with the ring (#2569) |
+| Q6 | `:e!` under `'undoreload'` restarts the log (clears the ring) |
+| Q7 | Over the loop budget with edits, the carry replays the whole set |
+
+The questions as they were put to the maintainer:
 
 - **Q1. Do it, or leave it (D0)?** Recommended: do it (A), in v0.2.16 with #2428 if the maintainer counts it
   as a fix of a recorded deviation under the freeze, else in v0.2.17. D0 is defensible: the defect is a wrong

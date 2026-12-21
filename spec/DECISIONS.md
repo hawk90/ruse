@@ -2555,9 +2555,8 @@ related:
   agent).
 - Refs: D-058, D-080, D-088, D-090, #774, #1927, #1936, #1937, #2256, #2323, #2365, #2418, APIX-003, SPEC-003.
 
-## D-094 — The document keeps the edits since a revision: a bounded ring, read by the diagnostics carry · open
-- **Status:** Proposed (pending RFC-0051 acceptance).
-- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 4, after
+## D-094 — The document keeps the edits since a revision: a bounded ring, read by the diagnostics carry · decided
+- **Context:** #2428, [RFC-0051](../docs/rfc/accepted/RFC-0051-edits-since-a-revision.md) (revision 4, after
   independent review rounds 1-3; round 3 READY). A
   diagnostics publish whose conversion comes back `Behind` is carried through one span, the two texts' common
   prefix and suffix (#2355). With edits far apart during one conversion, a diagnostic between them is mapped
@@ -2565,13 +2564,13 @@ related:
   each extmark through each edit and agrees with a per-edit replay in all three. The core keeps no list of the
   edits since a revision: the undo tree has no navigation revisions, and the journal's change log is drained
   per command.
-- **Direction (proposed):**
+- **Decision (accepted by the maintainer 2026-12-21 for v0.2.16, Q1-Q7 decided as recommended):**
   - Each `Document` keeps a ring of the edit lists it applied, one per revision bump. The revision and the
     ring live in one private type, `RevisionLog`, whose `advance` is the only way a log moves and always
     pushes. No constructor takes an arbitrary revision: `new()` starts at `Revision::ZERO` (in
     `Document::new`) and `successor(self)` consumes the old log (in `replacing`); it derives neither `Clone`
-    nor `Default`, so no stale copy can step a revision backwards. The bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`,
-    which serves undo, redo, `g-`/`g+`, `:earlier`/`:later` and `retract_tracked`) call `advance`.
+    nor `Default`, so no stale copy can step a revision backwards. The bump sites (`apply_inner`, both paths,
+    after `keep_final_newline`; `reapply`, which serves undo, redo, `g-`/`g+`, `:earlier`/`:later` and `retract_tracked`) call `advance`.
   - The choke point is at rung C on D-091's ladder: a source-scan test (like `no_usize_coords.rs`) allows a
     new log only in `Document::new` and `Document::replacing` (it also flags `log.successor(`, any `&mut
     <expr>.log` and a `Clone`/`Default` on the type), with a planted fixture. Rung T is not claimed,
@@ -2587,23 +2586,29 @@ related:
     keeps its diagnostic, as today) and replays the kept edits for what lies inside. With `None` it falls back
     to the span, as today. The edits are read with the carry's target snapshot at each of the four target
     sites, held by the pool job beside it (never in its input), and checked against both snapshots'
-    revisions. Over the loop budget, a carry with edits replays
-    the whole set instead of mapping it again (Q7).
+    revisions. Over the loop budget, a carry with edits replays the whole set instead of mapping it again
+    (Q7).
   - Remaining deviations from nvim: a deletion undone inside the span during the conversion is dropped, and
     text equal in both texts outside the span counts as unchanged.
   - Measured: about 62 ns per transaction (0.01-0.6% of an apply) and 2.3-3.1 ns per position per list.
   - Boundary: no View dependency, no new mutation path, never persisted or sent on a wire (D-081).
 - **Rejected:** walking the undo tree (no navigation revisions; bound set by `'undolevels'`); per-consumer
   anchors at send time (diagnostics have no send time; planting at read time reverts #2246); a multi-hunk
-  diff (not exact with repeated lines, `O(text)` per carry). Leaving it (D0) is the alternative the maintainer
-  may prefer. Generalising the journal's change log into a multi-reader log is deferred (D-064).
-- **Open:** Q1 (do it, or leave it), Q2 (always on, opt-in, or kept while a base is held), Q3 (an inside
-  diagnostic the replay drops: drop, or map again), Q4 (the composition rule as a clause of INV-TXN at rung C,
-  or a new ID), Q5 (remove the duplicate copies now, or file them), Q6 (`:e!` under `'undoreload'` restarts
-  the log, or keeps it), Q7 (over the loop budget, replay or map again). Each has a recommended answer in the
-  RFC.
+  diff (not exact with repeated lines, `O(text)` per carry); leaving it as is (D0). Generalising the journal's
+  change log into a multi-reader log is deferred (D-064).
+- **Decided by the maintainer (2026-12-21):**
+  - Q1: do it (option A), in v0.2.16.
+  - Q2: always on, with constants (256 entries, 1 MiB).
+  - Q3: an inside diagnostic the replay drops is dropped.
+  - Q4: a clause of INV-TXN at rung C, through `RevisionLog::advance` plus the source-scan gate.
+  - Q5: both copies filed on v0.2.17: `line_starts_before` reads the ring (#2568); the undo node shares its
+    list with the ring (#2569).
+  - Q6: `:e!` under `'undoreload'` clears the ring.
+  - Q7: over the loop budget, a carry with edits replays the whole set.
+- **Rollout:** slice 1, the core (`RevisionLog`, `edits_since`, the gate and the property tests), and slice 2,
+  the diagnostics carry, in v0.2.16 (#2428); they may land as one PR. Follow-ups #2568 and #2569 in v0.2.17.
 - **Re-evaluate:** when the bound is passed in real use; when a second reader lands (semantic tokens or inlay
   hints as `Lag::Rebase`, per-edit `didChange`, per-edit tree-sitter edits); when the journal moves to a
   multi-reader log; when the anchor store gains undo restore.
-- Refs: D-001, D-064, D-067, D-080, D-081, D-085, D-091, #2246, #2253, #2355, #2357, #2428, #2475, INV-TXN,
-  INV-ANCHOR, INV-FAIL-BOUNDED, INV-ASYNC-ORDER.
+- Refs: D-001, D-064, D-067, D-080, D-081, D-085, D-091, #2246, #2253, #2355, #2357, #2428, #2475, #2568,
+  #2569, INV-TXN, INV-ANCHOR, INV-FAIL-BOUNDED, INV-ASYNC-ORDER.
