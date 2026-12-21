@@ -189,6 +189,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slices 1 (the `ServerStop` machine and the reaper's `end_server` job; #2546) and 2 (every in-session stop is a record the loop steps, the held gate, `:untrust`'s cut; #2528), both v0.2.16. Rollout complete.
 - Each document keeps the edits since a revision: a bounded ring (256 lists, 1 MiB, always on) in one `RevisionLog` whose `advance` is the only way the revision moves (INV-TXN clause, rung C, a source-scan gate); `edits_since` answers `None` past the bound or across a replace or `:e!`. A `Behind` diagnostics set keeps the span for what lies outside it and replays the edits inside it; over the loop budget it replays the whole set. (D-094)
   Slices not yet shipped: v0.2.16: 1 (the core) and 2 (the diagnostics carry) (#2428); follow-ups #2568 and #2569 in v0.2.17.
+- Render parity is checked mechanically against pinned nvim: a headless `screenstring()` grid per screen fixture (window rows and the caret; `'laststatus'` 3, `'scrolloff'` 3, `'splitright'`/`'splitbelow'` until #634, ruse's `'foldtext'` until #637), compared with `Headless::screen()` under a known-divergence ratchet; faces later (#2574). (D-095)
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

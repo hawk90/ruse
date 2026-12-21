@@ -10,7 +10,8 @@ version other than the pin, is not weak evidence — it is a LIE wearing a numbe
 parity_discovery exists to make impossible one level up.
 
 This gate is PER ORACLE AXIS (see AXES): the Neovim corpus (tests/parity/vim/fixtures/corpus.yaml, captured
-by tools/parity/oracle.py) and the Emacs corpus (tests/parity/emacs/fixtures/corpus.yaml, captured by
+by tools/parity/oracle.py), the Neovim screen corpus (tests/parity/screen/fixtures/corpus.yaml, captured by
+tools/parity/screen_oracle.py, #2103) and the Emacs corpus (tests/parity/emacs/fixtures/corpus.yaml, captured by
 tools/parity/emacs_oracle.py via call-interactively). Each axis observes different things — Neovim records
 {cursor, reg_unnamed}, Emacs records {point, mark, kill} — so the integrity check is parameterized per axis
 rather than assuming one observable shape. A corpus that is absent (its axis not yet generated) is SKIPPED,
@@ -66,6 +67,19 @@ AXES = [
         "oracle_version_field": "nvim_version",
         "expect_keys": ["cursor", "reg_unnamed"],
         "dict_keys": ["reg_unnamed"],  # keys whose value must be a dict (a captured {text,type})
+        "match_token": lambda label: label or "",
+    },
+    {
+        # The screen differential (#2103, D-095): nvim's window rows (`text`) and caret per fixture.
+        "editor": "neovim screen",
+        "pin_key": "neovim",
+        "corpus": "tests/parity/screen/fixtures/corpus.yaml",
+        "oracle": "tools/parity/screen_oracle.py",
+        "binary": "nvim",
+        "version_argv": lambda: [_oracle_nvim(), "--version"],
+        "oracle_version_field": "nvim_version",
+        "expect_keys": ["caret"],
+        "dict_keys": [],
         "match_token": lambda label: label or "",
     },
     {

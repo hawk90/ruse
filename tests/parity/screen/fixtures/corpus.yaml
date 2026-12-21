@@ -1,0 +1,2198 @@
+{
+  "version": 1,
+  "generator": "tools/parity/screen_oracle.py",
+  "note": "GENERATED — every `expect` was captured from the pinned Neovim oracle, never hand-written. Regenerate with `python3 tools/parity/screen_oracle.py --generate`. JSON is a subset of YAML 1.2.",
+  "oracle": {
+    "editor": "neovim",
+    "invoke": "RUSE_ORACLE_PROBE=<script> nvim --headless -u NONE -i NONE -n -V1 -c \"lua dofile(os.getenv('RUSE_ORACLE_PROBE'))\" -c 'qa!'",
+    "nvim_version": "NVIM v0.13.0",
+    "pin_version_label": "v0.13.0",
+    "pin_revision": "16d7f0183c8213197910de9c444f7e918d30cf30",
+    "base_set": "laststatus=3 scrolloff=3 splitright splitbelow",
+    "foldtext": "printf('▸ %d lines', v:foldend - v:foldstart + 1) .. (trim(getline(v:foldstart)) ==# '' ? '' : ': ' .. trim(getline(v:foldstart)))",
+    "observables": "text: the window rows (every screen row but the last two), screenstring() per cell after :redraw!, a wide glyph's right half left out, trailing blanks trimmed. caret: [row, col], 0-based, from win_screenpos(0) + winline()/wincol(). resized: the same after each resize step.",
+    "feed": "nvim_feedkeys(keys, 'xt') in one batch; a fixture with feed: typed has its keys typed one per event-loop turn (nvim_input), as oracle.py (#1622)."
+  },
+  "fixtures": [
+    {
+      "name": "scr_wrap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          " the lazy dog again and again,",
+          " and then it rests by the rive",
+          "r bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          3,
+          5
+        ]
+      }
+    },
+    {
+      "name": "scr_wrap_top",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          " the lazy dog again and again,",
+          " and then it rests by the rive",
+          "r bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_wrap_scrolled",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "line 1",
+        "line 2",
+        "line 3"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "G",
+      "expect": {
+        "text": [
+          "line 1",
+          "line 2",
+          "line 3",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          2,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_nowrap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "nowrap",
+      "expect": {
+        "text": [
+          "y the river bank",
+          "",
+          "",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_nowrap_back",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$0",
+      "set": "nowrap",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          "short",
+          "third line here",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_nowrap_ss0",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "nowrap ss=0",
+      "expect": {
+        "text": [
+          "y the river bank",
+          "",
+          "",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_nowrap_siso",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "40|",
+      "set": "nowrap siso=5",
+      "expect": {
+        "text": [
+          "s over the lazy dog again and",
+          "",
+          "",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>>",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          ">> the lazy dog again and agai",
+          ">>n, and then it rests by the",
+          ">>river bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_showbreak_nu",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          "    >>over the lazy dog again",
+          "    >>and again, and then it r",
+          "    >>ests by the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_showbreak_cpo_n",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_linebreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "lbr",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps",
+          "over the lazy dog again and",
+          "again, and then it rests by",
+          "the river bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          3,
+          13
+        ]
+      }
+    },
+    {
+      "name": "scr_linebreak_breakat",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "lbr brk=,",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          " the lazy dog again and again,",
+          " and then it rests by the rive",
+          "r bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_linebreak_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "lbr sbr=+",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps",
+          "+over the lazy dog again and",
+          "+again, and then it rests by",
+          "+the river bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_breakindent",
+      "lines": [
+        "def f():",
+        "    if alpha and beta and gamma and delta and epsilon:",
+        "        return alpha + beta + gamma + delta + epsilon",
+        "end"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": "",
+      "set": "bri",
+      "expect": {
+        "text": [
+          "def f():",
+          "    if alpha and beta an",
+          "    d gamma and delta an",
+          "    d epsilon:",
+          "        return alpha + b",
+          "    eta + gamma + delta",
+          "    + epsilon",
+          "end"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_breakindent_showbreak",
+      "lines": [
+        "def f():",
+        "    if alpha and beta and gamma and delta and epsilon:",
+        "        return alpha + beta + gamma + delta + epsilon",
+        "end"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": "",
+      "set": "bri sbr=>",
+      "expect": {
+        "text": [
+          "def f():",
+          "    if alpha and beta an",
+          "    >d gamma and delta a",
+          "    >nd epsilon:",
+          "        return alpha + b",
+          "    >eta + gamma + delta",
+          "    > + epsilon",
+          "end"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_breakindent_shift",
+      "lines": [
+        "def f():",
+        "    if alpha and beta and gamma and delta and epsilon:",
+        "        return alpha + beta + gamma + delta + epsilon",
+        "end"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": "",
+      "set": "bri briopt=shift:2",
+      "expect": {
+        "text": [
+          "def f():",
+          "    if alpha and beta an",
+          "    d gamma and delta an",
+          "    d epsilon:",
+          "        return alpha + b",
+          "    eta + gamma + delta",
+          "    + epsilon",
+          "end"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_breakindent_sbr_opt",
+      "lines": [
+        "def f():",
+        "    if alpha and beta and gamma and delta and epsilon:",
+        "        return alpha + beta + gamma + delta + epsilon",
+        "end"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": "",
+      "set": "bri sbr=> briopt=sbr",
+      "expect": {
+        "text": [
+          "def f():",
+          "    if alpha and beta an",
+          ">   d gamma and delta an",
+          ">   d epsilon:",
+          "        return alpha + b",
+          ">    eta + gamma + delta",
+          ">     + epsilon",
+          "end"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_breakindent_linebreak",
+      "lines": [
+        "def f():",
+        "    if alpha and beta and gamma and delta and epsilon:",
+        "        return alpha + beta + gamma + delta + epsilon",
+        "end"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": "2G$",
+      "set": "bri lbr",
+      "expect": {
+        "text": [
+          "def f():",
+          "    if alpha and beta",
+          "    and gamma and delta",
+          "    and epsilon:",
+          "        return alpha +",
+          "    beta + gamma +",
+          "    delta + epsilon",
+          "end"
+        ],
+        "caret": [
+          3,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_fold_zf",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        24,
+        8
+      ],
+      "keys": "jzf3jgg",
+      "expect": {
+        "text": [
+          "line 1",
+          "▸ 4 lines: line 2·······",
+          "line 6",
+          "line 7",
+          "line 8",
+          "line 9"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_fold_range",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": ":3,8fold<CR>",
+      "expect": {
+        "text": [
+          "line 1",
+          "line 2",
+          "▸ 6 lines: line 3·······",
+          "line 9",
+          "line 10",
+          "line 11",
+          "line 12",
+          "line 13"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_fold_number",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        24,
+        8
+      ],
+      "keys": "jzf3j",
+      "set": "nu",
+      "expect": {
+        "text": [
+          "  1 line 1",
+          "  2 ▸ 4 lines: line 2···",
+          "  6 line 6",
+          "  7 line 7",
+          "  8 line 8",
+          "  9 line 9"
+        ],
+        "caret": [
+          1,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_fold_long_summary",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "x",
+        "y"
+      ],
+      "size": [
+        24,
+        6
+      ],
+      "keys": "zfj",
+      "expect": {
+        "text": [
+          "▸ 2 lines: the quick bro",
+          "y",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_fold_below_cursor",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        24,
+        10
+      ],
+      "keys": ":10,25fold<CR>9G",
+      "expect": {
+        "text": [
+          "line 5",
+          "line 6",
+          "line 7",
+          "line 8",
+          "line 9",
+          "▸ 16 lines: line 10·····",
+          "line 26",
+          "line 27"
+        ],
+        "caret": [
+          4,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_fold_wide_edge",
+      "lines": [
+        "가나다라마바사",
+        "x",
+        "y"
+      ],
+      "size": [
+        16,
+        5
+      ],
+      "keys": "zfj",
+      "expect": {
+        "text": [
+          "▸ 2 lines: 가나>",
+          "y",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_shortmess_t_fewer_lines",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        14,
+        5
+      ],
+      "keys": "10dd",
+      "expect": {
+        "text": [
+          "line 11",
+          "line 12",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_split",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        30,
+        13
+      ],
+      "keys": ":split<CR>",
+      "expect": {
+        "text": [
+          "line 1",
+          "line 2",
+          "line 3",
+          "line 4",
+          "line 5",
+          "──────────────────────────────",
+          "line 1",
+          "line 2",
+          "line 3",
+          "line 4",
+          "line 5"
+        ],
+        "caret": [
+          6,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_split_moved",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        30,
+        13
+      ],
+      "keys": ":split<CR>15G",
+      "expect": {
+        "text": [
+          "line 1",
+          "line 2",
+          "line 3",
+          "line 4",
+          "line 5",
+          "──────────────────────────────",
+          "line 13",
+          "line 14",
+          "line 15",
+          "line 16",
+          "line 17"
+        ],
+        "caret": [
+          8,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_split_odd_rows",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        30,
+        12
+      ],
+      "keys": ":split<CR>",
+      "expect": {
+        "text": [
+          "line 1",
+          "line 2",
+          "line 3",
+          "line 4",
+          "──────────────────────────────",
+          "line 1",
+          "line 2",
+          "line 3",
+          "line 4",
+          "line 5"
+        ],
+        "caret": [
+          5,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_vsplit",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        41,
+        8
+      ],
+      "keys": ":vsplit<CR>$",
+      "expect": {
+        "text": [
+          "the quick brown fox │the quick brown fox",
+          "jumps over the lazy │jumps over the lazy",
+          "dog again and again,│dog again and again,",
+          " and then it rests b│ and then it rests b",
+          "y the river bank    │y the river bank",
+          "short               │short"
+        ],
+        "caret": [
+          4,
+          36
+        ]
+      }
+    },
+    {
+      "name": "scr_vsplit_number",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10"
+      ],
+      "size": [
+        45,
+        8
+      ],
+      "keys": ":vsplit<CR>",
+      "set": "nu",
+      "expect": {
+        "text": [
+          "  1 line 1            │  1 line 1",
+          "  2 line 2            │  2 line 2",
+          "  3 line 3            │  3 line 3",
+          "  4 line 4            │  4 line 4",
+          "  5 line 5            │  5 line 5",
+          "  6 line 6            │  6 line 6"
+        ],
+        "caret": [
+          0,
+          27
+        ]
+      }
+    },
+    {
+      "name": "scr_vsplit_then_split",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        41,
+        14
+      ],
+      "keys": ":vsplit<CR>:split<CR>",
+      "expect": {
+        "text": [
+          "line 1              │line 1",
+          "line 2              │line 2",
+          "line 3              │line 3",
+          "line 4              │line 4",
+          "line 5              │line 5",
+          "line 6              ├────────────────────",
+          "line 7              │line 1",
+          "line 8              │line 2",
+          "line 9              │line 3",
+          "line 10             │line 4",
+          "line 11             │line 5",
+          "line 12             │line 6"
+        ],
+        "caret": [
+          6,
+          21
+        ]
+      }
+    },
+    {
+      "name": "scr_number",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "5G",
+      "set": "nu",
+      "expect": {
+        "text": [
+          "  2 line 2",
+          "  3 line 3",
+          "  4 line 4",
+          "  5 line 5",
+          "  6 line 6",
+          "  7 line 7"
+        ],
+        "caret": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_nonumber",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": ":set nonu<CR>5G",
+      "set": "nu",
+      "expect": {
+        "text": [
+          "line 2",
+          "line 3",
+          "line 4",
+          "line 5",
+          "line 6",
+          "line 7"
+        ],
+        "caret": [
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_relativenumber",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "5G",
+      "set": "rnu",
+      "expect": {
+        "text": [
+          "  3 line 2",
+          "  2 line 3",
+          "  1 line 4",
+          "  0 line 5",
+          "  1 line 6",
+          "  2 line 7"
+        ],
+        "caret": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_number_relativenumber",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "5G",
+      "set": "nu rnu",
+      "expect": {
+        "text": [
+          "  3 line 2",
+          "  2 line 3",
+          "  1 line 4",
+          "5   line 5",
+          "  1 line 6",
+          "  2 line 7"
+        ],
+        "caret": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_number_three_digits",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30",
+        "line 31",
+        "line 32",
+        "line 33",
+        "line 34",
+        "line 35",
+        "line 36",
+        "line 37",
+        "line 38",
+        "line 39",
+        "line 40",
+        "line 41",
+        "line 42",
+        "line 43",
+        "line 44",
+        "line 45",
+        "line 46",
+        "line 47",
+        "line 48",
+        "line 49",
+        "line 50",
+        "line 51",
+        "line 52",
+        "line 53",
+        "line 54",
+        "line 55",
+        "line 56",
+        "line 57",
+        "line 58",
+        "line 59",
+        "line 60",
+        "line 61",
+        "line 62",
+        "line 63",
+        "line 64",
+        "line 65",
+        "line 66",
+        "line 67",
+        "line 68",
+        "line 69",
+        "line 70",
+        "line 71",
+        "line 72",
+        "line 73",
+        "line 74",
+        "line 75",
+        "line 76",
+        "line 77",
+        "line 78",
+        "line 79",
+        "line 80",
+        "line 81",
+        "line 82",
+        "line 83",
+        "line 84",
+        "line 85",
+        "line 86",
+        "line 87",
+        "line 88",
+        "line 89",
+        "line 90",
+        "line 91",
+        "line 92",
+        "line 93",
+        "line 94",
+        "line 95",
+        "line 96",
+        "line 97",
+        "line 98",
+        "line 99",
+        "line 100",
+        "line 101",
+        "line 102",
+        "line 103",
+        "line 104",
+        "line 105",
+        "line 106",
+        "line 107",
+        "line 108",
+        "line 109",
+        "line 110",
+        "line 111",
+        "line 112",
+        "line 113",
+        "line 114",
+        "line 115",
+        "line 116",
+        "line 117",
+        "line 118",
+        "line 119",
+        "line 120"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "G",
+      "set": "nu",
+      "expect": {
+        "text": [
+          "115 line 115",
+          "116 line 116",
+          "117 line 117",
+          "118 line 118",
+          "119 line 119",
+          "120 line 120"
+        ],
+        "caret": [
+          5,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_numberwidth",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "5G",
+      "set": "nu nuw=6",
+      "expect": {
+        "text": [
+          "    2 line 2",
+          "    3 line 3",
+          "    4 line 4",
+          "    5 line 5",
+          "    6 line 6",
+          "    7 line 7"
+        ],
+        "caret": [
+          3,
+          6
+        ]
+      }
+    },
+    {
+      "name": "scr_number_wrap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "nu",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          "    over the lazy dog again an",
+          "    d again, and then it rests",
+          "     by the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          3,
+          21
+        ]
+      }
+    },
+    {
+      "name": "scr_list_default",
+      "lines": [
+        "\tone",
+        "\t\ttwo",
+        "ab\tc\td  ",
+        "  \t x",
+        "a b  ",
+        "\tx",
+        "trail   "
+      ],
+      "size": [
+        30,
+        9
+      ],
+      "keys": "",
+      "set": "ts=8 list",
+      "expect": {
+        "text": [
+          ">       one",
+          ">       >       two",
+          "ab>     c>      d--",
+          "  >      x",
+          "a+b--",
+          ">       x",
+          "trail---"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_list_custom",
+      "lines": [
+        "\tone",
+        "\t\ttwo",
+        "ab\tc\td  ",
+        "  \t x",
+        "a b  ",
+        "\tx",
+        "trail   "
+      ],
+      "size": [
+        30,
+        9
+      ],
+      "keys": "",
+      "set": "ts=8 list lcs=tab:>-,trail:~,nbsp:%,eol:$",
+      "expect": {
+        "text": [
+          ">-------one$",
+          ">------->-------two$",
+          "ab>-----c>------d~~$",
+          "  >----- x$",
+          "a%b~~$",
+          ">-------x$",
+          "trail~~~$"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_list_extends",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "nowrap list lcs=extends:>,precedes:<",
+      "expect": {
+        "text": [
+          "< the river bank",
+          "",
+          "",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_list_extends_left",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "nowrap list lcs=extends:>,precedes:<",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps ove>",
+          "short",
+          "third line here",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_list_space",
+      "lines": [
+        "a b  c",
+        " lead"
+      ],
+      "size": [
+        20,
+        5
+      ],
+      "keys": "",
+      "set": "list lcs=space:.",
+      "expect": {
+        "text": [
+          "a.b..c",
+          ".lead",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_tabstop_8",
+      "lines": [
+        "\tone",
+        "\t\ttwo",
+        "ab\tc\td  ",
+        "  \t x"
+      ],
+      "size": [
+        30,
+        7
+      ],
+      "keys": "0",
+      "set": "ts=8",
+      "expect": {
+        "text": [
+          "        one",
+          "                two",
+          "ab      c       d",
+          "         x",
+          "~"
+        ],
+        "caret": [
+          0,
+          7
+        ]
+      }
+    },
+    {
+      "name": "scr_tabstop_4",
+      "lines": [
+        "\tone",
+        "\t\ttwo",
+        "ab\tc\td  ",
+        "  \t x"
+      ],
+      "size": [
+        30,
+        7
+      ],
+      "keys": "2G$",
+      "set": "ts=4",
+      "expect": {
+        "text": [
+          "    one",
+          "        two",
+          "ab  c   d",
+          "     x",
+          "~"
+        ],
+        "caret": [
+          1,
+          10
+        ]
+      }
+    },
+    {
+      "name": "scr_tabstop_list_4",
+      "lines": [
+        "\tone",
+        "\t\ttwo",
+        "ab\tc\td  ",
+        "  \t x"
+      ],
+      "size": [
+        30,
+        7
+      ],
+      "keys": "0",
+      "set": "ts=4 list",
+      "expect": {
+        "text": [
+          ">   one",
+          ">   >   two",
+          "ab> c>  d--",
+          "  >  x",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_display_lastline",
+      "lines": [
+        "one",
+        "two",
+        "three",
+        "four",
+        "a long last line that wraps over several rows of this narrow window and more"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "",
+      "set": "dy=lastline",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three",
+          "four",
+          "a long last line tha",
+          "t wraps over seve@@@"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_display_truncate",
+      "lines": [
+        "one",
+        "two",
+        "three",
+        "four",
+        "a long last line that wraps over several rows of this narrow window and more"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "",
+      "set": "dy=truncate",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three",
+          "four",
+          "a long last line tha",
+          "@@@"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_display_empty",
+      "lines": [
+        "one",
+        "two",
+        "three",
+        "four",
+        "a long last line that wraps over several rows of this narrow window and more"
+      ],
+      "size": [
+        20,
+        8
+      ],
+      "keys": "",
+      "set": "dy=",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three",
+          "four",
+          "@",
+          "@"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_skip_marker",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        15,
+        8
+      ],
+      "keys": "$",
+      "expect": {
+        "text": [
+          "<<<x jumps over",
+          " the lazy dog a",
+          "gain and again,",
+          " and then it re",
+          "sts by the rive",
+          "r bank"
+        ],
+        "caret": [
+          5,
+          5
+        ]
+      }
+    },
+    {
+      "name": "scr_skip_marker_nu_rnu",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        15,
+        8
+      ],
+      "keys": "$",
+      "set": "nu rnu",
+      "expect": {
+        "text": [
+          "1<<<e lazy dog",
+          "    again and a",
+          "    gain, and t",
+          "    hen it rest",
+          "    s by the ri",
+          "    ver bank"
+        ],
+        "caret": [
+          5,
+          11
+        ]
+      }
+    },
+    {
+      "name": "scr_skip_marker_precedes",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        15,
+        8
+      ],
+      "keys": "$",
+      "set": "list lcs=precedes:<",
+      "expect": {
+        "text": [
+          "<fox jumps over",
+          " the lazy dog a",
+          "gain and again,",
+          " and then it re",
+          "sts by the rive",
+          "r bank"
+        ],
+        "caret": [
+          5,
+          5
+        ]
+      }
+    },
+    {
+      "name": "scr_skip_marker_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        15,
+        8
+      ],
+      "keys": "$",
+      "set": "sbr=>>",
+      "expect": {
+        "text": [
+          ">>er the lazy d",
+          ">>og again and",
+          ">>again, and th",
+          ">>en it rests b",
+          ">>y the river b",
+          ">>ank"
+        ],
+        "caret": [
+          5,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_wide_wrap",
+      "lines": [
+        "漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字",
+        "x"
+      ],
+      "size": [
+        15,
+        8
+      ],
+      "keys": "$",
+      "expect": {
+        "text": [
+          "漢字漢字漢字漢>",
+          "字漢字漢字漢字>",
+          "漢字漢字漢字漢>",
+          "字漢字漢字漢字>",
+          "漢字漢字漢字漢>",
+          "字漢字漢字"
+        ],
+        "caret": [
+          5,
+          8
+        ]
+      }
+    },
+    {
+      "name": "scr_resize_wrap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "resize": [
+        [
+          15,
+          8
+        ],
+        [
+          12,
+          5
+        ],
+        [
+          45,
+          6
+        ]
+      ],
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          " the lazy dog again and again,",
+          " and then it rests by the rive",
+          "r bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          3,
+          5
+        ],
+        "resized": [
+          {
+            "size": [
+              15,
+              8
+            ],
+            "text": [
+              "<<<x jumps over",
+              " the lazy dog a",
+              "gain and again,",
+              " and then it re",
+              "sts by the rive",
+              "r bank"
+            ],
+            "caret": [
+              5,
+              5
+            ]
+          },
+          {
+            "size": [
+              12,
+              5
+            ],
+            "text": [
+              "<<<d then it",
+              " rests by th",
+              "e river bank"
+            ],
+            "caret": [
+              2,
+              11
+            ]
+          },
+          {
+            "size": [
+              45,
+              6
+            ],
+            "text": [
+              "the quick brown fox jumps over the lazy dog a",
+              "gain and again, and then it rests by the rive",
+              "r bank",
+              "short"
+            ],
+            "caret": [
+              2,
+              5
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "scr_resize_rows",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30"
+      ],
+      "size": [
+        24,
+        8
+      ],
+      "keys": "20G",
+      "resize": [
+        [
+          24,
+          14
+        ],
+        [
+          24,
+          5
+        ]
+      ],
+      "expect": {
+        "text": [
+          "line 18",
+          "line 19",
+          "line 20",
+          "line 21",
+          "line 22",
+          "line 23"
+        ],
+        "caret": [
+          2,
+          0
+        ],
+        "resized": [
+          {
+            "size": [
+              24,
+              14
+            ],
+            "text": [
+              "line 16",
+              "line 17",
+              "line 18",
+              "line 19",
+              "line 20",
+              "line 21",
+              "line 22",
+              "line 23",
+              "line 24",
+              "line 25",
+              "line 26",
+              "line 27"
+            ],
+            "caret": [
+              4,
+              0
+            ]
+          },
+          {
+            "size": [
+              24,
+              5
+            ],
+            "text": [
+              "line 19",
+              "line 20",
+              "line 21"
+            ],
+            "caret": [
+              1,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "scr_resize_nowrap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "nowrap",
+      "resize": [
+        [
+          20,
+          8
+        ],
+        [
+          50,
+          8
+        ]
+      ],
+      "expect": {
+        "text": [
+          "y the river bank",
+          "",
+          "",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          15
+        ],
+        "resized": [
+          {
+            "size": [
+              20,
+              8
+            ],
+            "text": [
+              "y the river bank",
+              "",
+              "",
+              "~",
+              "~",
+              "~"
+            ],
+            "caret": [
+              0,
+              15
+            ]
+          },
+          {
+            "size": [
+              50,
+              8
+            ],
+            "text": [
+              "y the river bank",
+              "",
+              "",
+              "~",
+              "~",
+              "~"
+            ],
+            "caret": [
+              0,
+              15
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

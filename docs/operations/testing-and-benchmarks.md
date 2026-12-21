@@ -607,10 +607,30 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   `resize_split_*`); the first row of a window that starts inside its top line (`skip_marker*`, with `precedes`
   after `'showbreak'` and over a wide glyph); the bar's `<`
   cut (`status_cut`, `status_cut_wide`). A tabline golden waits for tab pages (#633).
+- **Screen differential oracle** (#2103 item 1, D-095). The grounding above, made mechanical for layout cases:
+  `tools/parity/screen_oracle.py` runs pinned nvim headless per fixture of `tools/parity/fixtures/screen/i<issue>.jsonl`
+  (`lines`, `size` `[cols, rows]`, `keys`, and optionally `set`, `feed: typed`, `resize` steps), reads every
+  cell with `screenstring()` and the caret as above, and writes `tests/parity/screen/fixtures/corpus.yaml`;
+  `apps/tui/tests/screen_parity.rs` replays each fixture through `Headless::with_size` + `set_options` + `keys`
+  (+ `resize`) and compares the window rows (all but the bar and message rows, trailing blanks trimmed) and the
+  caret, under the ratchet of `tests/parity/screen/known-divergences.txt` (`parity_ratchet/mod.rs`: an
+  unlisted divergence and a listed fixture that now matches both fail; `divergence_issues.py` checks each cited
+  issue is open). nvim runs `'laststatus'` 3, `'scrolloff'` 3, `'splitright'`/`'splitbelow'` and a `'foldtext'`
+  painting ruse's summary (#637); split fixtures keep windows at least 20 columns wide (#634); a fixture with a
+  tab sets `'tabstop'`. A fixture whose keys err or end outside Normal mode in nvim is refused, and every
+  fixture is captured under both feeds so no feed artifact is recorded (#1622). The oracle cannot see a message
+  (headless nvim writes them to stdout, not to its grid); a ruse message that grows over the windows shows as a
+  divergence in the window rows (`scr_shortmess_t_fewer_lines`, #2579). The cases: wrap and `nowrap` (with
+  `'sidescroll'`, `'sidescrolloff'`), `'showbreak'` (with `'number'`, `cpo-n`), `'linebreak'` and `'breakat'`,
+  `'breakindent'` and `'breakindentopt'`, closed folds, `:split`/`:vsplit`, `'number'`/`'relativenumber'`/
+  `'numberwidth'`, `'list'` with `'listchars'`, `'tabstop'`, `'display'`, the skip-row marker, wide glyphs under
+  wrap, and single-window resizes. PR CI runs no nvim: the corpus is committed. Regenerate with
+  `python3 tools/parity/screen_oracle.py --selftest && python3 tools/parity/screen_oracle.py --generate` and
+  review the diff; `gov parity_oracle` checks the corpus's pin. Faces are not compared yet (#2574), and the
+  weekly recapture in `oracle.yml` waits on the maintainer (#2575).
 - **Not yet:** per-profile snapshots (compatibility vs enhanced, [render-and-frontends.md §4](../design/render-and-frontends.md),
   INV-CAP-DEGRADE: images degrade to placeholder bands, which `image_placeholders` covers for the no-graphics
-  case only) and a screen differential oracle that drives nvim over the same keys and compares grids
-  automatically (#2103 item 1).
+  case only) and face comparison in the screen differential (#2574).
 
 ### 1.8 Fault-injection — `tests/fault-injection/` (planned)
 
