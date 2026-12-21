@@ -123,7 +123,8 @@ fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) 
 
 /// #2495 round 1: a `'fileencoding'` or `'fileformat'` value reaches the file's shape only as the name the
 /// check gave (`fenc_value`, the table's `'ff'` values); any other name is a bug in its caller, never a
-/// silent UTF-8 or Unix.
+/// silent UTF-8 or Unix. Each profile is tested in its own build: a debug build stops on it.
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "unchecked")]
 fn an_unchecked_fileencoding_is_never_utf8_by_default() {
@@ -138,6 +139,7 @@ fn an_unchecked_fileencoding_is_never_utf8_by_default() {
 }
 
 /// The same for `'fileformat'`.
+#[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "unchecked")]
 fn an_unchecked_fileformat_is_never_unix_by_default() {
@@ -149,6 +151,51 @@ fn an_unchecked_fileformat_is_never_unix_by_default() {
         ruse_core::OptionLevel::Local,
         OptVal::Str("amiga"),
     );
+}
+
+/// A release build (no `debug_assert!`) leaves the file's encoding as it was: `latin1` stays, never UTF-8.
+#[cfg(not(debug_assertions))]
+#[test]
+fn an_unchecked_fileencoding_is_never_utf8_by_default() {
+    use crate::input::set_cmd::Opt;
+    let dir = crate::TestDir::new("fenc-unchecked");
+    let mut s = session(&dir);
+    let mut h = host(&mut s);
+    h.put(
+        Opt::FileEncoding,
+        ruse_core::OptionLevel::Local,
+        OptVal::Text("latin1".into()),
+    );
+    h.put(
+        Opt::FileEncoding,
+        ruse_core::OptionLevel::Local,
+        OptVal::Text("LATIN1".into()),
+    );
+    assert_eq!(
+        h.get(Opt::FileEncoding, false),
+        OptVal::Text("latin1".into())
+    );
+}
+
+/// The same for `'fileformat'` in a release build: `dos` stays, never Unix.
+#[cfg(not(debug_assertions))]
+#[test]
+fn an_unchecked_fileformat_is_never_unix_by_default() {
+    use crate::input::set_cmd::Opt;
+    let dir = crate::TestDir::new("ff-unchecked");
+    let mut s = session(&dir);
+    let mut h = host(&mut s);
+    h.put(
+        Opt::FileFormat,
+        ruse_core::OptionLevel::Local,
+        OptVal::Str("dos"),
+    );
+    h.put(
+        Opt::FileFormat,
+        ruse_core::OptionLevel::Local,
+        OptVal::Str("amiga"),
+    );
+    assert_eq!(h.get(Opt::FileFormat, false), OptVal::Str("dos"));
 }
 
 /// A checked name still lands.
