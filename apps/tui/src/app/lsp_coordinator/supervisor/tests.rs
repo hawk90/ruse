@@ -721,7 +721,7 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     // Both the EOF and the exit are in before the pass that settles the crash, so it is settled in one
     // pass with the hover it failed, whatever the machine's load.
     wait(
-        || r.c.lsp[RA].ended() && crate::lsp::process::exited(old).is_some(),
+        || r.c.lsp[RA].ended() && matches!(crate::child::reap::peek(old), Ok(Some(_))),
         "the server never exited",
     );
     r.pass();

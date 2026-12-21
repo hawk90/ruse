@@ -209,7 +209,7 @@ fn spawn_and_drop(how: Ending) {
         }
     };
     let (pty, rx) = spawned.expect("spawn a PTY");
-    let pid = pty.child_pid;
+    let pid = pty.child_pid();
     match how {
         Ending::Running => assert!(saw(&rx, "READY"), "{how:?}: child never got ready"),
         Ending::Exited | Ending::ExecFailed => {
@@ -381,7 +381,7 @@ fn spawn_under_fd_exhaustion_fails_cleanly_probe() {
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &saved) }, 0);
         outcomes.push((free, spawned.is_ok()));
         if let Ok((pty, rx)) = spawned {
-            let pid = pty.child_pid;
+            let pid = pty.child_pid();
             drop(pty);
             assert!(
                 reader_ended(&rx),
@@ -681,7 +681,7 @@ fn queued_writes_reach_a_child_that_reads_later() {
 fn spawn_ready(script: &str) -> Option<(UnixPty, libc::pid_t)> {
     let (pty, rx) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80).ok()?;
     assert!(saw(&rx, "READY"), "the child never got ready");
-    let pid = pty.child_pid;
+    let pid = pty.child_pid();
     Some((pty, pid))
 }
 

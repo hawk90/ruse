@@ -1,5 +1,5 @@
 //! A language server's process group (#1923). On Unix each server starts as the leader of its own process
-//! group (`process_group(0)`), so everything it starts (a wrapper script's real server, helpers that inherit
+//! group (`Spec::spawn_workspace`, `process_group(0)`), so everything it starts (a wrapper script's real server, helpers that inherit
 //! its stdout) can be signalled together:
 //!
 //! - **Teardown** (`reap::end_server`, RFC-0050): the reaper thread watches for the leader's exit until an
@@ -40,14 +40,6 @@ pub(crate) const TERM_GRACE: Duration = Duration::from_millis(100);
 /// ([`register`]) and the reaper thread ([`unregister`]), which holds it only for the `retain`.
 #[cfg(unix)]
 static LIVE: Mutex<Vec<libc::pid_t>> = Mutex::new(Vec::new());
-
-/// Make `command`'s child lead its own process group, and so be signalled with everything it starts.
-pub(crate) fn own_group(command: &mut std::process::Command) {
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    #[cfg(not(unix))]
-    let _ = command;
-}
 
 /// Record a spawned server's group leader as live.
 #[cfg(unix)]
@@ -90,7 +82,7 @@ fn signal_all_now(sig: libc::c_int) {
 #[cfg(unix)]
 pub(crate) fn signal_each(leaders: &[libc::pid_t], sig: libc::c_int) {
     for &pid in leaders {
-        crate::child::reap::signal(pid, sig);
+        crate::child::signal(pid, sig);
     }
 }
 
@@ -119,12 +111,4 @@ pub(crate) fn continue_all() {
 pub(crate) fn hang_up_all() {
     #[cfg(unix)]
     signal_all_now(libc::SIGHUP);
-}
-
-/// Whether the server `pid` has exited, without reaping it (its zombie keeps the group id ours).
-#[cfg(unix)]
-pub(crate) fn exited(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
-    #[cfg(test)]
-    crate::child::reap::trace::record(pid, crate::child::reap::trace::Event::Peeked);
-    crate::child::reap::peek(pid).ok().flatten()
 }

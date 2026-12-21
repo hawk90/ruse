@@ -14,9 +14,9 @@
 //! user-interrupt checkpoint ([`ruse_core::interrupt::breakcheck`], CTRL-C in the TUI). On an interrupt the
 //! shell's whole process group (it runs in its own session, so its own group with no controlling terminal:
 //! a read of `/dev/tty` fails at once, as in nvim, #1837) gets `SIGTERM`, then `SIGKILL` if it is still there
-//! after 2 s, as in nvim (#1748), and is reaped ([`crate::child::reap::SHELL`]). Unlike nvim, a group member
+//! after 2 s, as in nvim (#1748), and is reaped ([`crate::child::SHELL`]). Unlike nvim, a group member
 //! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
-//! cancel waiting for it ([`crate::child::reap::end_group`], #1787). A cancelled filter or `:r !` read keeps what
+//! cancel waiting for it (`ChildHandle::end_group`, #1787). A cancelled filter or `:r !` read keeps what
 //! the command wrote before it was stopped, as nvim's `do_filter` does (#1747): through a pipe, exactly the
 //! bytes in it once the shell is gone (plus one reap poll of at most 2 ms), taken at once, whatever the
 //! reader thread has got to, and nothing a surviving group member writes after that (#2507), as nvim: what
@@ -37,7 +37,7 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The most output a shell command may hand back to `:!`, `:r !` or `:w !`: past it the command is killed
 /// and what it wrote up to the cap is kept, marked [`ShellOutput::truncated`].
@@ -619,10 +619,6 @@ fn read_capped(path: &std::path::Path, limit: usize) -> std::io::Result<Vec<u8>>
 /// produced and only reports `shell returned {n}` — unless the shell could not be spawned. stderr must not
 /// be inherited: it would land on the editor's own terminal, under the TUI.
 #[cfg(unix)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: `:!` shell spawn site; moves onto child::Spec (#2471)"
-)]
 fn run(
     sh: &Shell,
     cmd: &str,
@@ -639,9 +635,8 @@ fn run(
     let (wake_rx, wake_tx) = std::io::pipe().map_err(ShellError::Spawn)?;
     let writer_err = writer.try_clone().map_err(ShellError::Spawn)?;
     let argv = sh.argv(Some(cmd))?;
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
+    let mut spec = crate::child::Spec::new(&argv[0]);
+    spec.args(&argv[1..])
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -649,28 +644,17 @@ fn run(
         })
         .stdout(writer)
         .stderr(writer_err);
-    // Its own session, so no controlling terminal: `/dev/tty` fails at once, as in nvim (#1837). That is
-    // its own process group too, so an interrupt also kills what the shell started (`a | b`, `x &`).
-    crate::child::signals::new_session(&mut command);
-    // Default signal dispositions, not the ones ruse ignores (#1819).
-    crate::child::signals::reset_in_child(&mut command);
-    // The user's own command: the editor's environment (#1934).
-    crate::child::env::apply(&mut command, crate::child::env::ChildClass::Shell);
-    let spawned = command.spawn();
-    // `command` still owns the parent's copies of the write end; drop them so the reader sees EOF once
+    // `ChildClass::Shell`: its own session, so no controlling terminal: `/dev/tty` fails at once, as in
+    // nvim (#1837). That is its own process group too, so an interrupt also kills what the shell started
+    // (`a | b`, `x &`). Default signal dispositions (#1819), and the editor's environment (#1934). `spec`
+    // still owns the parent's copies of the write end; `spawn` drops them, so the reader sees EOF once
     // the shell (and anything it started) has closed its output.
-    drop(command);
-    let mut child = spawned.map_err(ShellError::Spawn)?;
-    // The shell leads its own group, so its pid names the group too. From here the helpers in
-    // `crate::child::reap` wait on and reap it by pid; `child` is never waited on.
-    let Ok(pid) = libc::pid_t::try_from(child.id()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(ShellError::Spawn(std::io::Error::other("pid out of range")));
-    };
+    let mut child = spec
+        .spawn(crate::child::ChildClass::Shell)
+        .map_err(ShellError::Spawn)?;
     // Feed stdin from a thread while the output is drained: writing all of it first deadlocks once the
     // input outgrows the pipe buffers, because a command like `cat` blocks writing output nobody reads (#854).
-    let feeder = match (input, child.stdin.take()) {
+    let feeder = match (input, child.take_stdin()) {
         (Some(text), Some(mut stdin)) => {
             let bytes = text.to_vec();
             Some(std::thread::spawn(move || {
@@ -767,14 +751,14 @@ fn run(
                 out.extend_from_slice(&chunk);
             }
             Ok(Err(e)) => {
-                stop(pid);
+                stop(child);
                 return Err(ShellError::Wait(e));
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if ruse_core::interrupt::breakcheck() {
-            stop(pid);
+            stop(child);
             if partial == Partial::Discard {
                 // `:!` and `:w !` report the interrupt and show none of the output.
                 return Ok(interrupted(Vec::new(), false));
@@ -789,12 +773,13 @@ fn run(
     // The output is closed, but the shell may still run (`exec >&-; sleep 9`), so the wait polls too.
     let code = if truncated {
         // Past the cap: end the command; its status is whatever the signal left (`None` if killed).
-        stop(pid).and_then(|s| s.code())
+        stop(child).and_then(|s| s.code())
     } else {
-        let waited = crate::child::reap::wait(pid, None, ruse_core::interrupt::breakcheck)
+        let waited = child
+            .wait(None, ruse_core::interrupt::breakcheck)
             .map_err(ShellError::Wait)?;
         let Some(status) = waited else {
-            stop(pid);
+            stop(child);
             return Ok(interrupted(out, false));
         };
         status.code()
@@ -848,9 +833,9 @@ thread_local! {
     /// handed over in the channel: a test seam (#2507), so an interrupt finds chunks still there.
     static HOLD_CHUNKS: std::cell::RefCell<Option<Box<dyn FnMut() -> bool>>> =
         const { std::cell::RefCell::new(None) };
-    /// The escalation [`stop`] ends a command with on this thread, in place of [`crate::child::reap::SHELL`]: a
+    /// The escalation [`stop`] ends a command with on this thread, in place of [`crate::child::SHELL`]: a
     /// test seam (#2507), so a group member that ignores `SIGTERM` outlives any load until the test is done.
-    static STOP_ESCALATION: std::cell::Cell<Option<&'static crate::child::reap::Escalation>> =
+    static STOP_ESCALATION: std::cell::Cell<Option<&'static crate::child::Escalation>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -985,12 +970,12 @@ fn interrupted(out: Vec<u8>, truncated: bool) -> ShellOutput {
 /// Returns as soon as the shell exits; whatever is left of its group is SIGKILLed when the grace runs out
 /// (#1787). Returns the shell's exit status, `None` when it was given up on.
 #[cfg(unix)]
-fn stop(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
+fn stop(child: crate::child::ChildHandle) -> Option<std::process::ExitStatus> {
     #[cfg(test)]
     if let Some(escalation) = STOP_ESCALATION.with(std::cell::Cell::get) {
-        return crate::child::reap::end_group(pid, escalation);
+        return child.end_group(escalation);
     }
-    crate::child::reap::end_group(pid, crate::child::reap::SHELL)
+    child.end_group(crate::child::SHELL)
 }
 
 #[cfg(not(unix))]

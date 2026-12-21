@@ -3605,7 +3605,7 @@ mod tests {
         let pump = sched.pump();
         let policy = crate::child::env::EnvPolicy::default();
         let (client, _) = LspClient::spawn_with(
-            fake,
+            fake.into(),
             ("file:///", None),
             &policy,
             std::env::vars_os(),
@@ -4376,7 +4376,13 @@ mod tests {
         let mut status = Status::default();
         let lines = crate::log::tests::Capture::run(|| {
             let missing = std::process::Command::new("/nonexistent/ruse-no-such-server");
-            c.spawn_server("rust-analyzer", missing, None, &mut status, &mut sched);
+            c.spawn_server(
+                "rust-analyzer",
+                missing.into(),
+                None,
+                &mut status,
+                &mut sched,
+            );
         });
         assert_eq!(
             status.text(),

@@ -15,6 +15,8 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
+use ruse_tui::child::Spec;
+
 use ruse_tui::remote::client::AgentClient;
 use ruse_tui::remote::transport;
 use support::Scratch;
@@ -50,7 +52,7 @@ fn mock_path(dir: &Scratch) -> String {
 }
 
 /// The transport's command for `host`, with `PATH` pointed at the mock.
-fn ssh_to(host: &str, path: &str) -> Command {
+fn ssh_to(host: &str, path: &str) -> Spec {
     let mut cmd =
         transport::ssh_command(host, transport::DEFAULT_REMOTE_AGENT_CMD).expect("valid host");
     cmd.env("PATH", path);

@@ -59,7 +59,7 @@ pub(crate) mod anchor_ns;
 pub(crate) mod breakcheck;
 // INV-CHILD's sanctioned child path (RFC-0049): the spawn policy (environment, signals), the teardown
 // (`reap`) and the clippy gate's canaries (#2468, #2470).
-pub(crate) mod child;
+pub mod child;
 // Stable error codes: the TUI table (D-082).
 pub(crate) mod codes;
 pub(crate) mod config;

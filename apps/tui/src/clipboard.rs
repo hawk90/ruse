@@ -35,7 +35,9 @@
 //! For v0 `*` and `+` are the SAME clipboard (the core routes both to one slot). That is exactly right on
 //! macOS/Windows; on X11 `*` is really the PRIMARY selection — an accepted, documented v0 divergence.
 
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
+
+use crate::child::{ChildClass, ChildHandle, Spec};
 use std::time::{Duration, Instant};
 
 use ruse_core::Clipboard;
@@ -54,14 +56,14 @@ pub const MAX_READ: usize = 64 << 20;
 /// How a clipboard tool that ran out of time is ended (#1774): `SIGTERM`, then `SIGKILL` after 100 ms. The
 /// grace is short because the user is already waiting on `"+p`.
 #[cfg(unix)]
-const TOOL_END: &crate::child::reap::Escalation = &[
-    crate::child::reap::Step {
+const TOOL_END: &crate::child::Escalation = &[
+    crate::child::Step {
         signal: libc::SIGTERM,
         grace: Duration::from_millis(100),
     },
-    crate::child::reap::Step {
+    crate::child::Step {
         signal: libc::SIGKILL,
-        grace: crate::child::reap::KILL_GRACE,
+        grace: crate::child::KILL_GRACE,
     },
 ];
 
@@ -235,24 +237,16 @@ impl Clipboard for SystemClipboard {
     }
 }
 
-/// Spawn `tool` in its own process group (so ending it also ends what it started) with the given stdin
-/// and stdout; stderr is discarded.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: clipboard tool spawn site; moves onto child::Spec (#2471)"
-)]
-fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<Child> {
-    let mut command = Command::new(prog);
-    command
-        .args(args)
+/// Spawn `tool` as a `Helper` child (its own process group, so ending it also ends what it started; the
+/// signal reset, #1819; the editor's environment, #1934) with the given stdin and stdout; stderr is
+/// discarded.
+fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<ChildHandle> {
+    let mut spec = Spec::new(prog);
+    spec.args(args)
         .stdin(stdin)
         .stdout(stdout)
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    crate::child::signals::reset_in_child(&mut command); // #1819
-    crate::child::env::apply(&mut command, crate::child::env::ChildClass::Helper); // #1934
-    command.spawn().ok()
+    spec.spawn(ChildClass::Helper).ok()
 }
 
 /// Run `tool` and collect its stdout, giving up after `timeout` or past `cap` bytes: the tool is ended
@@ -265,19 +259,18 @@ fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<Child> {
 fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
     let deadline = Instant::now() + timeout;
     let mut child = spawn(tool, Stdio::null(), Stdio::piped())?;
-    let pid = pid_of(&child);
     let bytes = child
-        .stdout
-        .take()
+        .take_stdout()
         .and_then(|mut out| pipe_io::read_until(&mut out, deadline, cap));
     let Some(bytes) = bytes else {
-        let _ = crate::child::reap::end(pid, TOOL_END);
+        let _ = child.end(TOOL_END);
         return None;
     };
     // Stdout hit EOF; the tool normally exits right after. Wait for it within what is left of the
     // deadline, ending it if it does not exit.
     let left = deadline.saturating_duration_since(Instant::now());
-    crate::child::reap::wait_or_end(pid, left, TOOL_END)?
+    child
+        .wait_or_end(left, TOOL_END)?
         .success()
         .then_some(bytes)
 }
@@ -290,25 +283,18 @@ fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
     let Some(mut child) = spawn(tool, Stdio::piped(), Stdio::null()) else {
         return false;
     };
-    let pid = pid_of(&child);
     // Dropping stdin after the write sends EOF, so the tool can finish.
     let written = child
-        .stdin
-        .take()
+        .take_stdin()
         .is_some_and(|mut stdin| pipe_io::write_until(&mut stdin, bytes, deadline));
     if !written {
-        let _ = crate::child::reap::end(pid, TOOL_END);
+        let _ = child.end(TOOL_END);
         return false;
     }
     let left = deadline.saturating_duration_since(Instant::now());
-    crate::child::reap::wait_or_end(pid, left, TOOL_END).is_some_and(|s| s.success())
-}
-
-/// The pid of a child spawned by [`spawn`], which leads its own process group.
-#[cfg(unix)]
-fn pid_of(child: &Child) -> libc::pid_t {
-    // A pid is a positive `pid_t`; `Child::id` only widened it to `u32`.
-    libc::pid_t::try_from(child.id()).unwrap_or(libc::pid_t::MAX)
+    child
+        .wait_or_end(left, TOOL_END)
+        .is_some_and(|s| s.success())
 }
 
 /// Non-blocking pipe I/O against a deadline, on the calling thread (unix).
@@ -415,8 +401,8 @@ fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     let deadline = Instant::now() + timeout;
     let mut child = spawn(tool, Stdio::null(), Stdio::piped())?;
-    let Some(stdout) = child.stdout.take() else {
-        kill(&mut child);
+    let Some(stdout) = child.take_stdout() else {
+        child.kill_and_wait();
         return None;
     };
     let (tx, rx) = std::sync::mpsc::channel();
@@ -429,11 +415,11 @@ fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
     let bytes = match rx.recv_timeout(timeout) {
         Ok(Ok(bytes)) if bytes.len() <= cap => bytes,
         _ => {
-            kill(&mut child);
+            child.kill_and_wait();
             return None;
         }
     };
-    wait_until(&mut child, deadline)?.success().then_some(bytes)
+    child.wait_or_kill(deadline)?.success().then_some(bytes)
 }
 
 /// Non-unix [`write_bounded`]: the write itself blocks (no `poll` on a Windows pipe); the wait is bounded.
@@ -444,66 +430,40 @@ fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
     let Some(mut child) = spawn(tool, Stdio::piped(), Stdio::null()) else {
         return false;
     };
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = child.take_stdin() {
         let _ = stdin.write_all(bytes);
     }
-    wait_until(&mut child, deadline).is_some_and(|s| s.success())
+    child.wait_or_kill(deadline).is_some_and(|s| s.success())
 }
 
-/// Wait for `child` until `deadline`; past it, kill and reap it and return `None`.
-#[cfg(not(unix))]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: non-Unix clipboard reap; moves onto ChildHandle (#2471)"
-)]
-fn wait_until(child: &mut Child, deadline: Instant) -> Option<std::process::ExitStatus> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
-            _ => {
-                kill(child);
-                return None;
-            }
-        }
-    }
-}
-
-/// Kill and reap `child`, ignoring errors (it may already have exited).
-#[cfg(not(unix))]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: non-Unix clipboard teardown; moves onto ChildHandle (#2471)"
-)]
-fn kill(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
+/// How long the `PATH` probe ([`has`]) may take before it is ended and the tool counted as missing.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Whether `program` resolves on `PATH` — a cheap `command -v` (POSIX) / `where` (Windows) probe, so we
-/// never spawn a clipboard tool that does not exist.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: clipboard PATH probe spawn site (no reset, no group, unbounded status); moves onto child::Spec (#2471)"
-)]
+/// never spawn a clipboard tool that does not exist. A `Helper` child like the tool it probes for: the
+/// same environment, so the same `PATH` (#1934), the signal reset and its own group, and bounded by
+/// [`PROBE_TIMEOUT`] (#2471; it was an unbounded `status()` in the editor's group).
 fn has(program: &str) -> bool {
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = Command::new("where");
-        c.arg(program);
-        c
+    let mut spec = if cfg!(target_os = "windows") {
+        let mut s = Spec::new("where");
+        s.arg(program);
+        s
     } else {
-        let mut c = Command::new("sh");
-        c.arg("-c").arg(format!("command -v {program}"));
-        c
+        let mut s = Spec::new("sh");
+        s.arg("-c").arg(format!("command -v {program}"));
+        s
     };
-    // The same environment, so the same `PATH`, as the tool it probes for (#1934).
-    crate::child::env::apply(&mut cmd, crate::child::env::ChildClass::Helper);
-    cmd.stdin(Stdio::null())
+    spec.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .stderr(Stdio::null());
+    let Ok(child) = spec.spawn(ChildClass::Helper) else {
+        return false;
+    };
+    #[cfg(unix)]
+    let status = child.wait_or_end(PROBE_TIMEOUT, TOOL_END);
+    #[cfg(not(unix))]
+    let status = child.wait_or_kill(Instant::now() + PROBE_TIMEOUT);
+    status.is_some_and(|s| s.success())
 }
 
 #[cfg(test)]

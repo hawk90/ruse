@@ -8,12 +8,12 @@
 //! the `libc` we already depend on, like the F-010 capability probe); Windows ConPTY is a later slice behind
 //! the same [`Pty`] boundary (`DEP-PTY`).
 //!
-//! `unsafe` is confined to this module. The parent opens the master and the slave close-on-exec before the
-//! fork ([`open_pty`], #2007), so no other child ever inherits either; the child only makes the slave its
-//! controlling terminal on fds 0/1/2 (`login_tty`, as `forkpty` does) and calls `execve`; the argv,
-//! environment and program-path `CString`s ([`execve`], #1804) are built in the PARENT before the fork so
-//! that nothing between fork and exec allocates (async-signal-safety: the editor may already be
-//! multi-threaded).
+//! The parent opens the master and the slave close-on-exec before the fork ([`open_pty`], #2007), so no
+//! other child ever inherits either. The fork itself is `crate::child::pty::spawn` (INV-CHILD, #2471): the
+//! child only makes the slave its controlling terminal on fds 0/1/2 (`login_tty`, as `forkpty` does) and
+//! calls `execve`; the argv, environment and program-path `CString`s ([`execve`], #1804) are built in the
+//! PARENT before the fork so that nothing between fork and exec allocates (async-signal-safety: the editor
+//! may already be multi-threaded).
 
 #![cfg(unix)]
 
@@ -22,7 +22,6 @@ use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
-use std::ptr;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -203,18 +202,18 @@ impl Outgoing {
 /// 2 s after that. This is nvim's `proc_stop` / `children_kill_cb` schedule for a PTY job
 /// (`KILL_TIMEOUT_MS`), so a child that handles SIGTERM but not SIGHUP (a server saving its state) gets to
 /// clean up.
-const HANGUP: &crate::child::reap::Escalation = &[
-    crate::child::reap::Step {
+const HANGUP: &crate::child::Escalation = &[
+    crate::child::Step {
         signal: libc::SIGHUP,
         grace: Duration::from_secs(2),
     },
-    crate::child::reap::Step {
+    crate::child::Step {
         signal: libc::SIGTERM,
         grace: Duration::from_secs(2),
     },
-    crate::child::reap::Step {
+    crate::child::Step {
         signal: libc::SIGKILL,
-        grace: crate::child::reap::KILL_GRACE,
+        grace: crate::child::KILL_GRACE,
     },
 ];
 
@@ -225,7 +224,8 @@ const HANGUP: &crate::child::reap::Escalation = &[
 pub struct UnixPty {
     /// `None` only inside `Drop`, which closes it before hanging up the child.
     master: Option<File>,
-    child_pid: libc::pid_t,
+    /// `None` only inside `Drop`, which hands it to the reaper.
+    child: Option<crate::child::ChildHandle>,
     reader: Option<JoinHandle<()>>,
     /// The writer thread, which drains [`Self::out`] into the master as it becomes writable (#1805).
     writer: Option<JoinHandle<()>>,
@@ -238,108 +238,57 @@ pub struct UnixPty {
 impl UnixPty {
     /// The child's pid.
     pub fn pid(&self) -> u32 {
-        self.child_pid.unsigned_abs()
+        self.child.as_ref().map_or(0, crate::child::ChildHandle::id)
+    }
+
+    /// The child's pid as a `pid_t` (a test reads the reaper's trace by it).
+    #[cfg(test)]
+    pub(crate) fn child_pid(&self) -> libc::pid_t {
+        libc::pid_t::try_from(self.pid()).unwrap_or(-1)
     }
 
     /// The child's exit status as nvim reports it (#1818): its exit code, or 128 plus the signal that
     /// killed it. `None` while it runs. Like [`UnixPty::has_exited`] it does not reap the child.
     pub fn exit_code(&self) -> Option<i32> {
         use std::os::unix::process::ExitStatusExt;
-        let status = crate::child::reap::peek(self.child_pid).ok()??;
+        let status = self.child.as_ref()?.exited()?;
         status.code().or_else(|| status.signal().map(|s| 128 + s))
     }
 
     /// Whether the child has exited (#1738), whatever output it left queued. It is not reaped here: its
     /// zombie stays for `Drop` to hand to the reaper, so the pid cannot be reused while this handle lives.
     pub fn has_exited(&self) -> bool {
-        !matches!(crate::child::reap::peek(self.child_pid), Ok(None))
+        self.child
+            .as_ref()
+            .is_none_or(crate::child::ChildHandle::has_exited)
     }
 
     /// Fork `argv` (`argv[0]` looked up on `PATH`; `:terminal` builds it from `'shell'`, #628) on a fresh
     /// PTY sized `rows × cols`, returning the handle and the receiver its reader thread streams output
     /// chunks into. The channel disconnects (reader thread ends) once the child has closed the tty (EOF)
     /// and exited. The reader and writer threads run on `pump` (`crate::sched`, RFC-0038).
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "INV-CHILD: the `:terminal` fork and exec; moves into child::pty (#2471)"
-    )]
     pub fn spawn(
         argv: &[&str],
         rows: u16,
         cols: u16,
         pump: Pump,
     ) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
-        // Build argv in the PARENT: no allocation may happen between fork and exec.
-        let c_args = argv
-            .iter()
-            .map(|a| CString::new(*a))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "argv has an interior NUL"))?;
-        let Some(prog) = argv.first() else {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty argv"));
-        };
-        let c_argv: Vec<*const libc::c_char> = c_args
-            .iter()
-            .map(|a| a.as_ptr())
-            .chain(std::iter::once(ptr::null()))
-            .collect();
-        // The child's own TERM, COLORTERM and nested marker (#1804), and the paths `execvp` would try for
-        // `argv[0]` on the child's PATH: `execve` takes an explicit environment but searches no PATH.
-        let env = crate::child::env::build(
-            crate::child::env::ChildClass::Terminal {
-                pid: std::process::id(),
-            },
-            std::env::vars_os(),
-        );
-        let path = env
-            .iter()
-            .find(|(k, _)| k == "PATH")
-            .map(|(_, v)| v.as_os_str());
-        let c_progs = execve::exec_candidates(std::ffi::OsStr::new(prog), path);
-        let c_env = execve::envp(&env);
-        let c_envp: Vec<*const libc::c_char> = c_env
-            .iter()
-            .map(|e| e.as_ptr())
-            .chain(std::iter::once(ptr::null()))
-            .collect();
         // The reader's wake pipe (close-on-exec), made before the fork like everything else that allocates.
         let (wake_rx, wake_tx) = wake_pipe()?;
-        let empty_mask = crate::child::signals::empty_sigset();
-
         let (master, slave) = open_pty(rows, cols)?;
-        let slave_fd = slave.as_raw_fd();
-        // SAFETY: fork has no preconditions; the child below makes only async-signal-safe calls.
-        let pid = unsafe { libc::fork() };
-        if pid < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if pid == 0 {
-            // CHILD: only async-signal-safe calls here. `login_tty` starts a session, makes the slave its
-            // controlling terminal and moves it to fds 0/1/2 (dup2 clears close-on-exec there), as
-            // `forkpty` does in its child; the master and the wake pipe are close-on-exec, so the exec'd
-            // program holds neither. `c_args`/`c_argv` live at the same COW addresses as the parent.
-            // SAFETY: c_argv and c_envp are NULL-terminated and point at valid CStrings, as do the c_progs;
-            // on success execve never returns. `child::signals::reset` makes only async-signal-safe calls on a
-            // mask built before the fork.
-            unsafe {
-                crate::child::signals::reset(&empty_mask);
-                if libc::login_tty(slave_fd) != 0 {
-                    libc::_exit(1); // as forkpty's child does
-                }
-                for c_prog in &c_progs {
-                    libc::execve(c_prog.as_ptr(), c_argv.as_ptr(), c_envp.as_ptr());
-                }
-                libc::_exit(127); // exec failed (e.g. no such shell)
-            }
-        }
+        // The fork, the exec and the child's whole spawn policy (signals, session, environment) are
+        // `child::pty`'s (INV-CHILD, #2471).
+        let child = crate::child::pty::spawn(argv, &slave)?;
         // PARENT: only the child holds the slave now.
         drop(slave);
         // Own the child BEFORE anything else can fail (#1754): from here every early return drops `pty`,
         // whose `Drop` hangs the child up, kills it if it must, and reaps it. `reader` stays `None` until
         // the reader thread exists, which `Drop` handles.
+        let watch = child.watch();
+        let pid = libc::pid_t::try_from(child.id()).unwrap_or(-1);
         let mut pty = UnixPty {
             master: Some(master),
-            child_pid: pid,
+            child: Some(child),
             reader: None,
             writer: None,
             out: Arc::default(),
@@ -358,7 +307,13 @@ impl UnixPty {
         // `poll` and treats a spurious EAGAIN as nothing to read.
         set_nonblocking(&writer_fd)?;
         let writer_wake = wake_rx.try_clone()?;
-        pty.reader = Some(spawn_reader(reader_fd, wake_rx, tx, pid, pump.clone())?);
+        pty.reader = Some(spawn_reader(
+            reader_fd,
+            wake_rx,
+            tx,
+            (watch, pid),
+            pump.clone(),
+        )?);
         pty.writer = Some(spawn_writer(
             writer_fd,
             writer_wake,
@@ -446,7 +401,9 @@ impl Drop for UnixPty {
         let escalation = TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(HANGUP);
         #[cfg(not(test))]
         let escalation = HANGUP;
-        crate::child::reap::end_in_background(self.child_pid, escalation);
+        if let Some(child) = self.child.take() {
+            child.end_in_background(escalation);
+        }
     }
 }
 
@@ -454,7 +411,7 @@ impl Drop for UnixPty {
 thread_local! {
     /// The escalation a PTY dropped on this thread is ended by, in place of [`HANGUP`]: a test seam
     /// (#2297), so a probe can give the hangup a grace no load outlasts and cut it once `Drop` returned.
-    static TEST_HANGUP: std::cell::Cell<Option<&'static crate::child::reap::Escalation>> =
+    static TEST_HANGUP: std::cell::Cell<Option<&'static crate::child::Escalation>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -469,8 +426,8 @@ const EXIT_HANGUP_GRACE: Duration = Duration::from_millis(100);
 /// non-PTY job: about 2 s for a child that ignores both signals, 2 s more at most for one that SIGKILL
 /// cannot end. Closing a terminal before exit keeps the full [`HANGUP`] schedule.
 pub fn finish_reaping() {
-    crate::child::reap::hurry_background(libc::SIGHUP, EXIT_HANGUP_GRACE);
-    crate::child::reap::finish_background(exit_wait_limit());
+    crate::child::hurry_background(libc::SIGHUP, EXIT_HANGUP_GRACE);
+    crate::child::finish_background(exit_wait_limit());
 }
 
 /// The longest [`finish_reaping`] waits: the cut hangup grace, the rest of [`HANGUP`], and slack.
@@ -706,15 +663,11 @@ const EXIT_WATCH: Duration = Duration::from_millis(250);
 /// appears within microseconds of the EOF.
 const EXIT_RETRY: Duration = Duration::from_millis(2);
 
-/// Whether child `pid` has exited (not reaped: `Drop` hands it to the reaper).
-fn child_exited(pid: libc::pid_t) -> bool {
-    !matches!(crate::child::reap::peek(pid), Ok(None))
-}
-
 /// Read the PTY master in a dedicated thread (the terminal's ingest lane, RFC-0038): forward output chunks
 /// to the bounded `tx`, then wake the loop through `pump`; while the channel is full it stops reading, so
 /// the child blocks on a full PTY (#770). On EOF (or a read error: Linux's EIO once the slave is gone) it
-/// waits for child `pid` to exit, then drops `tx`, which disconnects the channel, and wakes the loop once
+/// waits for the child to exit (`watch`, which only looks: `Drop` joins this thread before it hands the
+/// child to the reaper), then drops `tx`, which disconnects the channel, and wakes the loop once
 /// more, so the loop sees the end and the exit status together (`[Process exited N]`). A child that exits
 /// with its output still held open by another process wakes the loop too. Ends early, without a wake, on a
 /// wake from `Drop` (the wake pipe's write end closed), a tripped lane token, or once the receiver is
@@ -725,7 +678,7 @@ fn spawn_reader(
     mut fd: File,
     wake: File,
     tx: SyncSender<Vec<u8>>,
-    pid: libc::pid_t,
+    (watch, pid): (crate::child::ExitWatch, libc::pid_t),
     pump: Pump,
 ) -> io::Result<JoinHandle<()>> {
     fault(FaultPoint::SpawnReader)?;
@@ -774,7 +727,7 @@ fn spawn_reader(
                     Ok(Woke::Stop) => return,
                     Err(_) => break, // poll itself failed: end the lane
                 }
-                if !exited && child_exited(pid) {
+                if !exited && watch.exited() {
                     exited = true;
                     if !eof {
                         pump.wake();
@@ -1222,7 +1175,7 @@ mod tests {
         let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
-        let pid = pty.child_pid;
+        let pid = pty.child_pid();
         let mut fulls = Vec::new();
         let parked = wait_until(HANG_GUARD, || {
             fulls = reader_probe::fulls(pid);
@@ -1283,7 +1236,7 @@ mod tests {
     fn drop_after_ready(script: &str) -> Option<Teardown> {
         let (pty, rx) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80).ok()?;
         assert!(wait_for(&rx, "READY", HANG_GUARD), "child never got ready");
-        let pid = pty.child_pid;
+        let pid = pty.child_pid();
         let start = Instant::now();
         drop(pty);
         let took = start.elapsed();
@@ -1364,16 +1317,16 @@ mod tests {
         }) {
             return;
         }
-        const PATIENT_HANGUP: &crate::child::reap::Escalation = &[
-            crate::child::reap::Step {
+        const PATIENT_HANGUP: &crate::child::Escalation = &[
+            crate::child::Step {
                 signal: libc::SIGHUP,
                 grace: HANG_GUARD,
             },
-            crate::child::reap::Step {
+            crate::child::Step {
                 signal: libc::SIGTERM,
                 grace: Duration::from_secs(2),
             },
-            crate::child::reap::Step {
+            crate::child::Step {
                 signal: libc::SIGKILL,
                 grace: Duration::from_secs(2),
             },
@@ -1385,7 +1338,7 @@ mod tests {
             return; // no PTY available (sandbox)
         };
         assert!(wait_for(&rx, "READY", HANG_GUARD), "child never got ready");
-        let pid = pty.child_pid;
+        let pid = pty.child_pid();
         TEST_HANGUP.with(|t| t.set(Some(PATIENT_HANGUP)));
         let start = Instant::now();
         drop(pty);

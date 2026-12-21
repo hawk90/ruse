@@ -248,7 +248,7 @@ pub fn pending() -> Option<i32> {
     unix,
     expect(
         clippy::disallowed_methods,
-        reason = "INV-CHILD: own-group stop, `kill(0, SIGTSTP)`: the editor's own group, which today includes the agent and any in-flight clipboard probe (own groups come in #2471)"
+        reason = "INV-CHILD: own-group stop, `kill(0, SIGTSTP)`: the editor's own job; every child ruse starts leads its own session or group (#2471)"
     )
 )]
 pub fn stop_process_group() {

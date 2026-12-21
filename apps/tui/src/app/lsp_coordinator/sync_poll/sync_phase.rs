@@ -249,7 +249,7 @@ impl LspCoordinator {
     pub(in crate::app::lsp_coordinator) fn spawn_server(
         &mut self,
         key: &'static str,
-        cmd: std::process::Command,
+        cmd: crate::child::Spec,
         folders: Option<Vec<Folder>>,
         status: &mut Status,
         sched: &mut Scheduler,
@@ -264,7 +264,7 @@ impl LspCoordinator {
         }
         #[cfg(test)]
         let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
-            let mut fake = std::process::Command::new("sh");
+            let mut fake = crate::child::Spec::new("sh");
             fake.args(["-c", &script.replace("{key}", key)]);
             fake
         });
@@ -272,7 +272,7 @@ impl LspCoordinator {
         let cmd = self
             .fake_program
             .as_ref()
-            .map_or(cmd, std::process::Command::new);
+            .map_or(cmd, crate::child::Spec::new);
         let mut cmd = cmd;
         let program = Path::new(cmd.get_program())
             .file_name()
