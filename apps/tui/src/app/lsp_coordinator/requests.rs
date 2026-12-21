@@ -6,8 +6,8 @@
 use std::time::{Duration, Instant};
 
 use ruse_core::{
-    BytePos, DocumentId, Freshness, FreshnessCounts, Lag, Latest, Revision, Stamped, Verdict,
-    ViewId, Workspace,
+    Admitted, BytePos, DocumentId, Freshness, FreshnessCounts, Lag, Latest, Revision, Stamped,
+    Verdict, ViewId, Workspace,
 };
 
 use super::LspCoordinator;
@@ -280,9 +280,27 @@ impl LspCoordinator {
         }
     }
 
-    /// The one freshness rule (D-080) for a reply of `kind` at `freshness`: the kind's [`Lag`] decides
-    /// whether it applies. Counted, and a drop is logged. No LSP kind declares `Rebase`.
-    pub(super) fn admit(&mut self, kind: LspKind, freshness: Freshness) -> bool {
+    /// The one freshness rule (D-080, INV-ASYNC-ORDER) for a reply of `kind`: [`Stamped::admit`] with the
+    /// kind's [`Lag`] and its consumer's [`Latest`] and counts, the only way to a reply's payload. A drop
+    /// is logged with its reason. No LSP kind declares `Rebase`.
+    pub(super) fn admit<T>(
+        &mut self,
+        kind: LspKind,
+        reply: Stamped<T>,
+        ws: &Workspace,
+    ) -> Admitted<T> {
+        let consumer = self.consumers.entry(kind.consumer()).or_default();
+        let admitted = reply.admit(ws, kind.lag(), &mut consumer.latest, &mut consumer.counts);
+        if let Admitted::Drop(_, why) = &admitted {
+            crate::log::query_stale_dropped(kind.consumer(), why.reason());
+        }
+        admitted
+    }
+
+    /// Count a judgement of `kind` at `freshness` that is not a stamped reply: a solicited server
+    /// `workspace/applyEdit`, judged per entry by the document version the command was sent at (#2256,
+    /// D-093), not by a [`Stamped`] (INV-ASYNC-ORDER's one exemption). Whether its lag takes it.
+    pub(super) fn count_unstamped(&mut self, kind: LspKind, freshness: Freshness) -> bool {
         let verdict = kind.lag().verdict(freshness);
         self.consumers
             .entry(kind.consumer())
@@ -290,12 +308,7 @@ impl LspCoordinator {
             .counts
             .record(freshness, verdict);
         if verdict == Verdict::Drop {
-            let reason = if freshness == Freshness::Gone {
-                "gone"
-            } else {
-                "behind"
-            };
-            crate::log::query_stale_dropped(kind.consumer(), reason);
+            crate::log::query_stale_dropped(kind.consumer(), "behind");
         }
         verdict == Verdict::Apply
     }
@@ -311,27 +324,29 @@ impl LspCoordinator {
         crate::log::query_stale_dropped(kind.consumer(), reason);
     }
 
-    /// Step 3 of the rule: whether a reply of `kind` stamped `stamp`, from request `seq`, is newer than the
-    /// last one this kind took (the highest base wins, then the later request); an older one is dropped.
-    /// For a kind that supersedes ([`LspKind::supersedes`]) the older request was cancelled and forgotten,
-    /// so this drop is defensive there.
-    pub(super) fn newest(
+    /// Hold `reply` of `kind` in its `slot` for the apply after render, keeping the newer of it and one
+    /// already held (step 3: the higher base, then the later request); the other is dropped as superseded.
+    /// Two replies of a kind that does not supersede (format, rename, code actions) can arrive in one pass.
+    pub(super) fn hold<T>(
         &mut self,
         kind: LspKind,
-        stamp: &Stamped<()>,
-        seq: u64,
+        slot: fn(&mut Self) -> &mut Option<Stamped<T>>,
+        reply: Stamped<T>,
         ws: &Workspace,
-    ) -> bool {
-        let newer = self
-            .consumers
-            .entry(kind.consumer())
-            .or_default()
-            .latest
-            .admit(stamp, seq);
-        if !newer {
-            self.drop_reply(kind, stamp.freshness(ws), "superseded");
-        }
-        newer
+    ) {
+        let held = slot(self);
+        let older = match held.take() {
+            Some(old) if !reply.is_newer_than(&old) => {
+                *held = Some(old);
+                reply
+            }
+            old => {
+                *held = Some(reply);
+                let Some(old) = old else { return };
+                old
+            }
+        };
+        self.drop_reply(kind, older.freshness(ws), "superseded");
     }
 
     /// The freshness counts of reply kind `consumer` (a test reads them).

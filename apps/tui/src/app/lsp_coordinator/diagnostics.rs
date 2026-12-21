@@ -57,8 +57,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ruse_core::{
-    Document, DocumentId, DocumentSnapshot, EditsSince, Freshness, Revision, Stamped, Verdict,
-    Workspace,
+    Admitted, Document, DocumentId, DocumentSnapshot, EditsSince, Freshness, Lag, Latest, Revision,
+    Stamped, Verdict, Workspace,
 };
 
 use super::LspCoordinator;
@@ -164,6 +164,9 @@ pub(super) struct DiagJobs {
     jobs: HashMap<TaskId, DiagJob>,
     deferred: HashMap<DocumentId, Deferred>,
     latest: HashMap<DocumentId, u64>,
+    /// Per buffer, step 3 of the rule over the conversions admitted (`Stamped::admit`): the buffer is the
+    /// consumer key, as publishes for two buffers do not supersede each other.
+    admitted: HashMap<DocumentId, Latest>,
     next: u64,
     /// What the fallbacks let go, for the next job to free on the worker (#2357).
     bin: Vec<Garbage>,
@@ -201,6 +204,7 @@ impl DiagJobs {
             self.bin(held.input);
         }
         self.latest.remove(&id);
+        self.admitted.remove(&id);
     }
 
     /// Hold `g` for the next job to free on the worker (#2357); past [`BIN_CAP`], free what is held here.
@@ -224,6 +228,7 @@ impl DiagJobs {
             .map(|j| j.doc)
             .chain(self.deferred.keys().copied())
             .chain(self.latest.keys().copied())
+            .chain(self.admitted.keys().copied())
     }
 
     /// How many conversions are in flight (tests).
@@ -419,8 +424,8 @@ impl LspCoordinator {
             let Some(number) = job.number else {
                 continue; // it only freed messages
             };
-            let stamp = Stamped::new(job.doc, job.base, ());
-            let freshness = stamp.freshness(&*ws);
+            // A probe for the paths that take no conversion; the conversion itself goes through the rule.
+            let freshness = ruse_core::freshness(ws, job.doc, job.base);
             if self.diag_jobs.latest.get(&job.doc) != Some(&number) {
                 self.diag_dropped(freshness, "superseded");
                 if let Some(output) = c.output {
@@ -431,8 +436,8 @@ impl LspCoordinator {
                 }
                 continue;
             }
-            let (conv, freshness) = match c.output {
-                Some(Output::Diagnostics(conv)) => (conv, freshness),
+            let conv = match c.output {
+                Some(Output::Diagnostics(conv)) => conv,
                 Some(Output::JournalHash(_) | Output::Completion(_)) => continue,
                 // The job never ran (its worker died before it, #2357): its input goes back to the pool
                 // (the next job starts a new worker), never decoded here; a carry is finished here within
@@ -460,44 +465,41 @@ impl LspCoordinator {
                     }
                 },
             };
-            match freshness {
-                Freshness::Current => self.store(ws, job.doc, number, conv, freshness),
-                Freshness::Behind => {
-                    self.diag_dropped(freshness, "behind");
-                    match (conv, ws.document(job.doc)) {
-                        (Some(conv), Some(d)) => {
-                            // T2 (RFC-0051): the target and the edits since the job's text, together.
-                            let target = self.diag_jobs.target(d, &job.snap);
-                            if job.carry {
-                                // The carry fell behind too: finish it here (#2253).
-                                self.carry_here(
-                                    ws,
-                                    number,
-                                    conv,
-                                    job.snap,
-                                    target,
-                                    &mut budget,
-                                    sched,
-                                );
-                            } else {
-                                let input = Some(DiagInput::Carry(conv, job.snap));
-                                self.submit_diag(target, Some(number), input, Vec::new(), sched);
-                            }
-                        }
-                        (conv, _) => {
-                            if let Some(conv) = conv {
-                                self.diag_jobs.bin(conv);
-                            }
-                            self.diag_jobs.latest.remove(&job.doc);
+            // The conversion through the one rule (INV-ASYNC-ORDER): `Rebase`, so a set behind its buffer
+            // is carried to the text as it now stands (#2355, RFC-0051), never dropped for it.
+            let admitted = Stamped::new(job.doc, job.base, number, conv).admit(
+                ws,
+                Lag::Rebase,
+                self.diag_jobs.admitted.entry(job.doc).or_default(),
+                &mut self.consumers.entry(CONSUMER).or_default().counts,
+            );
+            match admitted {
+                Admitted::Apply(conv) => self.store(ws, job.doc, number, conv),
+                Admitted::Rebase(conv) => match (conv, ws.document(job.doc)) {
+                    (Some(conv), Some(d)) => {
+                        // T2 (RFC-0051): the target and the edits since the job's text, together.
+                        let target = self.diag_jobs.target(d, &job.snap);
+                        if job.carry {
+                            // The carry fell behind too: finish it here (#2253).
+                            self.carry_here(ws, number, conv, job.snap, target, &mut budget, sched);
+                        } else {
+                            let input = Some(DiagInput::Carry(conv, job.snap));
+                            self.submit_diag(target, Some(number), input, Vec::new(), sched);
                         }
                     }
-                }
-                Freshness::Gone => {
+                    (conv, _) => {
+                        if let Some(conv) = conv {
+                            self.diag_jobs.bin(conv);
+                        }
+                        self.diag_jobs.latest.remove(&job.doc);
+                    }
+                },
+                Admitted::Drop(conv, why) => {
                     if let Some(conv) = conv {
                         self.diag_jobs.bin(conv);
                     }
                     self.diag_jobs.latest.remove(&job.doc);
-                    self.diag_dropped(freshness, "gone");
+                    crate::log::query_stale_dropped(CONSUMER, why.reason());
                 }
             }
         }
@@ -530,11 +532,11 @@ impl LspCoordinator {
         if conv.carry_within(&from, now, edits, budget)
             || edits.is_some_and(|es| conv.replay_within(&from, now, es, budget))
         {
-            self.store(ws, doc, number, Some(conv), Freshness::Current);
+            self.store_carried(ws, doc, number, conv);
         } else if conv.remap_cost(now) <= *budget {
             *budget -= conv.remap_cost(now);
             conv.remap(now);
-            self.store(ws, doc, number, Some(conv), Freshness::Current);
+            self.store_carried(ws, doc, number, conv);
         } else {
             let input = Some(DiagInput::Carry(conv, from));
             self.submit_diag(target, Some(number), input, Vec::new(), sched);
@@ -576,27 +578,26 @@ impl LspCoordinator {
     /// Store publish `number`'s conversion as `doc`'s diagnostics, anchored in its text so they follow the
     /// edits made after (#778, `diag_store.rs`; `None`: its params did not parse, so the buffer keeps the
     /// ones it has, as before #2246).
-    fn store(
-        &mut self,
-        ws: &mut Workspace,
-        doc: DocumentId,
-        number: u64,
-        conv: Option<Converted>,
-        freshness: Freshness,
-    ) {
+    fn store(&mut self, ws: &mut Workspace, doc: DocumentId, number: u64, conv: Option<Converted>) {
         if self.diag_jobs.latest.get(&doc) == Some(&number) {
             self.diag_jobs.latest.remove(&doc);
         }
         let Some(conv) = conv else {
             return;
         };
+        self.diagnostics.set(ws, doc, conv);
+        self.diagnostics_counts.rebuild();
+    }
+
+    /// [`Self::store`] a set carried to the current text (the rule admitted it as `Rebase`): counted again,
+    /// as applied at `Current`, as before RFC-0049 slice 6.
+    fn store_carried(&mut self, ws: &mut Workspace, doc: DocumentId, number: u64, conv: Converted) {
         self.consumers
             .entry(CONSUMER)
             .or_default()
             .counts
-            .record(freshness, Verdict::Apply);
-        self.diagnostics.set(ws, doc, conv);
-        self.diagnostics_counts.rebuild();
+            .record(Freshness::Current, Verdict::Apply);
+        self.store(ws, doc, number, Some(conv));
     }
 
     /// Carry every buffer's stored diagnostics through the edits made since they were last read (#778):
@@ -722,8 +723,8 @@ mod tests {
         assert_eq!(c.counts(CONSUMER).current, 1);
         assert_eq!(
             c.buffer_ids().count(),
-            1,
-            "only the stored set names the buffer"
+            2,
+            "only the stored set and the rule's last admitted conversion name the buffer"
         );
     }
 
@@ -743,7 +744,9 @@ mod tests {
             stored(&c, &ws).is_empty(),
             "the stale conversion is not stored"
         );
-        assert_eq!(c.counts(CONSUMER).stale_dropped, 1);
+        // The rule admits it as `Rebase` (RFC-0049 slice 6): counted as rebased, then carried.
+        assert_eq!(c.counts(CONSUMER).rebased, 1);
+        assert_eq!(c.counts(CONSUMER).stale_dropped, 0);
         // The carry is a job of its own, to the current text, where "bb" is line 2 (before #2355 the
         // set was mapped again by line, onto "aa": diag(5)).
         assert_eq!(c.diag_jobs.in_flight(), 1);
@@ -1045,7 +1048,7 @@ mod tests {
         assert_eq!(ws.focused().doc.bytes(), b"//\n//\naa\nbb\ncc\n");
         assert_eq!(stored(&c, &ws), [diag(9, "b")]);
         assert_eq!(c.diag_jobs.in_flight(), 0, "nothing left on the pool");
-        assert_eq!(c.counts(CONSUMER).stale_dropped, 2);
+        assert_eq!(c.counts(CONSUMER).rebased, 2);
         assert_eq!(c.counts(CONSUMER).current, 1);
         // The next publish starts with a fresh bound: its first `Behind` goes back to the pool. Its line 2
         // is "aa", read before the edit.

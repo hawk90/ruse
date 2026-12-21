@@ -315,6 +315,7 @@ fn a_key_whose_edit_warned_does_not_warn_again() {
     };
     let mut status = Status::default();
     let mut recorded = Vec::new();
+    r.c.actions_listed_now(&r.ws);
     r.c.apply_code_action(
         &action,
         &mut r.ws,
@@ -525,6 +526,7 @@ fn a_code_action_whose_edit_is_declined_runs_no_command() {
     };
     let mut status = Status::default();
     let mut recorded = Vec::new();
+    r.c.actions_listed_now(&r.ws);
     r.c.apply_code_action(
         &action,
         &mut r.ws,

@@ -770,15 +770,20 @@ Jumplist entries name no buffer yet, so `<C-o>` from the target does not cross b
 
 **Reply freshness (#1927, D-080).** Each pending request records the buffer it was sent for and that
 buffer's revision as last synced to the server (completion and resolve: the revision the request read its
-position from), filled in `send`; each reply is `Stamped` with them and judged by the core's one rule,
-`ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`, declared once in `LspKind::lag`:
+position from), filled in `send`, and its place in the send order; each reply is `Stamped` with them and
+judged by the core's one rule through `Stamped::admit`, the only way to a reply's payload (RFC-0049 slice 6,
+#2481: the fields are private): `ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`,
+declared once in `LspKind::lag`:
 hover is `Show` (position-free text, applied while behind, dropped once its buffer is closed); every other
 reply is `Exact`, applied only while its buffer is unchanged since the request. Per reply kind, a reply older
 than one already taken (a lower base, or an earlier request) is dropped (`Latest`). Where each kind is
 judged: hover and references on arrival; completion and resolve after the drain (with their latest-request
 gate); formatting, rename, goto and a solicited server `workspace/applyEdit` (its entries that name no
-version, each by its own file, #2256) in `apply_pending`, at the moment of application; a code action when
-it is picked. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
+version, each by its own file, #2256, counted but not a `Stamped` reply) in `apply_pending`, at the moment of
+application; a code action when it is picked, by the origin its list was stamped with (with none left, it is
+dropped: `code action discarded: the request it came from is no longer known`). A formatting or rename reply
+with no edits is judged on arrival; one with edits is held for the apply, and of two taken in one pass the
+newer is held, the other dropped as superseded. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
 it was requested from to be live, focused and with its cursor at the requested byte (#948's freshness half):
 a cursor motion or a window or buffer switch with no edit drops it, where nvim and Helix jump anyway
 (positions-history.md); the user repeats it. A dropped formatting, rename, references or code-action reply

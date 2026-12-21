@@ -992,6 +992,7 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
     let mut highlighters = crate::app::dispatch::Highlighters::new();
     let mut status = Status::default();
     let mut recorded = Vec::new();
+    r.c.actions_listed_now(&r.ws);
     r.c.apply_code_action(
         &action,
         &mut r.ws,
@@ -1195,6 +1196,7 @@ fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
     r.c.pending_rename = Some(ruse_core::Stamped::new(
         a,
         rev,
+        1,
         vec![insert(&uri_a), insert(&uri_b)].into(),
     ));
     let mut highlighters = crate::app::dispatch::Highlighters::new();

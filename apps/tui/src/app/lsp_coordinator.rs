@@ -81,12 +81,34 @@ fn env_notice(server: &str, received: usize) -> String {
     )
 }
 
-/// A goto-definition reply's target, `(uri, line, UTF-16 column)`, and the View and cursor byte it was
-/// requested from.
+/// A goto-definition reply's target, `(uri, line, UTF-16 column)`, stamped (reached only through the
+/// rule, INV-ASYNC-ORDER), and the View and cursor byte it was requested from, which the apply reads first.
 struct GotoJump {
     view: ViewId,
     cursor: BytePos,
-    target: (String, u32, u32),
+    target: Stamped<(String, u32, u32)>,
+}
+
+/// `payload` stamped for request `seq` so that it stands at `fresh` in the workspace returned with it (a
+/// buffer at the stamped revision, one edited past it, or one wiped): for a test that judges a reply at a
+/// given freshness through the real rule ([`Stamped::admit`]).
+#[cfg(test)]
+fn stamp_at<T>(seq: u64, fresh: Freshness, payload: T) -> (Workspace, Stamped<T>) {
+    let mut ws = Workspace::new(&b"x"[..]);
+    let doc = ws.focused_buffer();
+    let reply = Stamped::new(doc, ws.focused().doc.revision(), seq, payload);
+    match fresh {
+        Freshness::Current => {}
+        Freshness::Behind => {
+            let edit = [(BytePos(0), BytePos(0), "y".to_string())];
+            assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+        }
+        Freshness::Gone => {
+            let other = ws.add_buffer(&b""[..], None);
+            assert!(ws.focus_buffer(other) && ws.remove_buffer(doc));
+        }
+    }
+    (ws, reply)
 }
 
 /// Owns the app-side LSP state and drives one [`LspClient`] per language server.
@@ -217,14 +239,16 @@ pub(crate) struct LspCoordinator {
     /// What completion let go on the loop, for the pass to free on the pool (#2353).
     trash: Vec<Box<dyn Send>>,
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
-    goto_jump: Option<Stamped<GotoJump>>,
-    /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
-    /// A formatting reply's edits; `None` when one of them cannot be read (#2418).
+    goto_jump: Option<GotoJump>,
+    /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render; `None`
+    /// when one of them cannot be read (#2418). A reply with no edits is judged at ingest, not held.
     pending_format: Option<Stamped<Option<Vec<lsp::protocol::LspTextEdit>>>>,
+    /// A rename reply with edits (one with none is judged at ingest, not held).
     pending_rename: Option<Stamped<lsp::protocol::WorkspaceEdit>>,
     pending_refs: Option<Vec<(String, u32, u32)>>,
     pending_actions: Option<Vec<lsp::protocol::CodeAction>>,
-    /// The document state the code actions handed to the picker were computed against.
+    /// The document state the code actions handed to the picker were computed against, and their request:
+    /// the picked action is judged by it (`admit`); with none, it is declined.
     actions_origin: Option<Stamped<()>>,
     /// Server `workspace/applyEdit` requests to apply + reply after render.
     pending_server_edits: Vec<ServerEdit>,
@@ -1447,17 +1471,17 @@ mod tests {
         };
 
         c.resolve_req = Some(9); // stale id
-        c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into());
+        c.ingest_resolve_at(1, Freshness::Current, 0, &resolved.clone().into());
         assert_eq!(detail0(&c), None);
 
         c.resolve_req = Some(1);
-        c.ingest_resolve(1, Freshness::Behind, 0, &resolved.clone().into()); // stale revision
+        c.ingest_resolve_at(1, Freshness::Behind, 0, &resolved.clone().into()); // stale revision
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, Freshness::Current, 99, &resolved.clone().into()); // bad index → no panic, no change
+        c.ingest_resolve_at(1, Freshness::Current, 99, &resolved.clone().into()); // bad index → no panic, no change
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into()); // fresh + valid → merged
+        c.ingest_resolve_at(1, Freshness::Current, 0, &resolved.clone().into()); // fresh + valid → merged
         assert_eq!(detail0(&c).as_deref(), Some("struct HashMap"));
         assert!(c.completion.as_ref().unwrap().item(0).unwrap().resolved);
     }
@@ -1742,9 +1766,18 @@ mod tests {
         stamped(ws, doc, ())
     }
 
-    /// `payload` stamped as computed against `doc` as it is now.
+    /// `payload` stamped as computed against `doc` as it is now, for a request later than every one
+    /// stamped before it.
     fn stamped<T>(ws: &Workspace, doc: DocumentId, payload: T) -> Stamped<T> {
-        Stamped::new(doc, ws.document(doc).unwrap().revision(), payload)
+        stamped_at(doc, ws.document(doc).unwrap().revision(), payload)
+    }
+
+    /// `payload` stamped as computed against `doc` at `base`, for a request later than every one stamped
+    /// before it.
+    fn stamped_at<T>(doc: DocumentId, base: Revision, payload: T) -> Stamped<T> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 32);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Stamped::new(doc, base, seq, payload)
     }
 
     /// #2446, INV-REPAINT: every reply the ingest leaves for after render asks for another pass once taken
@@ -1776,9 +1809,9 @@ mod tests {
                     let goto = GotoJump {
                         view,
                         cursor: BytePos(0),
-                        target: ("http://a/b".to_string(), 0, 0),
+                        target: stamped(&ws, a, ("http://a/b".to_string(), 0, 0)),
                     };
-                    c.goto_jump = Some(stamped(&ws, a, goto));
+                    c.goto_jump = Some(goto);
                 }
                 1 => c.pending_format = Some(stamped(&ws, a, Some(Vec::new()))),
                 2 => {
@@ -1919,16 +1952,16 @@ mod tests {
         assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
 
         // A rename reply requested before the buffer changed is dropped whole.
-        let before = origin_of(&ws, a);
+        let before = ws.document(a).unwrap().revision();
         let typed = vec![(BytePos(0), BytePos(0), "// \n".to_string())];
         assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
-        c.pending_rename = Some(Stamped::new(before.doc, before.base, edit.into()));
+        c.pending_rename = Some(stamped_at(a, before, edit.into()));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("rename discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
 
         // A code action computed before that edit is dropped when picked.
-        c.actions_origin = Some(before);
+        c.actions_origin = Some(stamped_at(a, before, ()));
         let action = lsp::protocol::CodeAction {
             title: "Rename".into(),
             edit: vec![(target(&uri_a, 3), rename_x(4))].into(),
@@ -1948,6 +1981,92 @@ mod tests {
         );
         assert!(status.contains("code action discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
+    }
+
+    /// RFC-0049 slice 6 (#2481, INV-ASYNC-ORDER): a picked code action is judged by the origin its list was
+    /// stamped with, through `admit`. With no origin left (taken by an earlier pick from a list a newer
+    /// reply replaced), it is dropped, not applied unjudged as before; a second pick with the origin of a
+    /// list already judged is dropped as superseded. Two format replies taken in one pass keep the newer,
+    /// whichever arrives last.
+    #[test]
+    fn a_reply_is_applied_only_through_the_rule() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let action = lsp::protocol::CodeAction {
+            title: "Comment".into(),
+            edit: vec![(
+                lsp::protocol::EditTarget {
+                    uri: "file:///a.rs".into(),
+                    version: None,
+                },
+                vec![((0, 0), (0, 0), "// ".to_string())],
+            )]
+            .into(),
+            command: None,
+        };
+        let pick = |c: &mut LspCoordinator, ws: &mut Workspace, files: &mut Files| {
+            let (mut status, mut recorded) = (Status::default(), Vec::new());
+            c.apply_code_action(
+                &action,
+                ws,
+                files,
+                &mut Highlighters::new(),
+                &mut crate::app::dispatch::ReadOnly::default(),
+                &mut status,
+                &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+            );
+            status
+        };
+        let status = pick(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), ex_requests::UNJUDGED_CODE_ACTION);
+        assert_eq!(
+            ws.document(a).unwrap().bytes(),
+            b"let x = 1;\n",
+            "not applied"
+        );
+        // An origin admitted, then an older one at the same base: superseded (step 3, `Latest`). An action
+        // with no edit and no command changes nothing either way, so only the rule tells them apart.
+        let noop = lsp::protocol::CodeAction {
+            title: "Nothing".into(),
+            edit: Vec::<lsp::protocol::FileEdit>::new().into(),
+            command: None,
+        };
+        let (older, newer) = (stamped(&ws, a, ()), stamped(&ws, a, ()));
+        let mut pick_noop = |c: &mut LspCoordinator, origin| {
+            c.actions_origin = Some(origin);
+            let (mut status, mut recorded) = (Status::default(), Vec::new());
+            c.apply_code_action(
+                &noop,
+                &mut ws,
+                &mut files,
+                &mut Highlighters::new(),
+                &mut crate::app::dispatch::ReadOnly::default(),
+                &mut status,
+                &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+            );
+            status
+        };
+        assert_eq!(pick_noop(&mut c, newer).text(), "");
+        assert_eq!(
+            pick_noop(&mut c, older).text(),
+            "code action discarded: the buffer changed since the request"
+        );
+        drop(pick_noop);
+        let n = c.counts("lsp.code_action");
+        assert_eq!((n.current, n.stale_dropped), (1, 1));
+
+        // Format: the newer reply is held, whichever of the two was taken last; the older is counted as
+        // superseded and never applied.
+        let edit = |t: &str| Some(vec![((0, 0), (0, 0), t.to_string())]);
+        let (first, second) = (stamped(&ws, a, edit("1")), stamped(&ws, a, edit("2")));
+        c.hold(LspKind::Format, |c| &mut c.pending_format, second, &ws);
+        c.hold(LspKind::Format, |c| &mut c.pending_format, first, &ws);
+        assert_eq!(c.counts("lsp.formatting").stale_dropped, 1);
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), "formatted");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"2let x = 1;\n");
     }
 
     /// #1014, RFC-0048 slice 1: a code action whose edit creates, renames or deletes files is planned
@@ -1970,6 +2089,7 @@ mod tests {
         };
         let mut status = Status::default();
         let mut recorded = Vec::new();
+        c.actions_listed_now(&ws);
         c.apply_code_action(
             &action,
             &mut ws,
@@ -2032,13 +2152,12 @@ mod tests {
         assert!(status.contains("no command you ran is pending"), "{status}");
 
         // A rename reply with a file operation is stashed whole, then planned.
-        let origin = origin_of(&ws, a);
         c.pending.insert(
             ("fake".to_string(), 5),
             Pending {
                 kind: LspKind::Rename,
-                doc: origin.doc,
-                base: origin.base,
+                doc: a,
+                base: ws.document(a).unwrap().revision(),
                 seq: 0,
                 deadline: None,
             },
@@ -2196,14 +2315,13 @@ mod tests {
             (se.sent.is_some(), status)
         };
         let command_pending = |c: &mut LspCoordinator| {
-            let origin = origin_of(&ws, ws.focused_buffer());
             let kind = LspKind::ExecuteCommand;
             c.pending.insert(
                 ("fake".to_string(), 99),
                 Pending {
                     kind,
-                    doc: origin.doc,
-                    base: origin.base,
+                    doc: ws.focused_buffer(),
+                    base: ws.focused().doc.revision(),
                     seq: 0,
                     deadline: None,
                 },
@@ -3351,7 +3469,7 @@ mod tests {
         assert!(c.completion.is_none());
         c.completion = Some(menu(&["HashMap"], 0));
         c.resolve_req = Some(2);
-        c.ingest_resolve(
+        c.ingest_resolve_at(
             2,
             Freshness::Gone,
             0,
@@ -4075,6 +4193,7 @@ mod tests {
             command: None,
         };
         let mut status = Status::default();
+        c.actions_listed_now(&ws);
         c.apply_code_action(
             &action,
             &mut ws,

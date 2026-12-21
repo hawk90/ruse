@@ -7,7 +7,9 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ruse_core::{BytePos, DocumentId, ExCmd, Freshness, Mode, Revision, Workspace};
+#[cfg(test)]
+use ruse_core::Freshness;
+use ruse_core::{Admitted, BytePos, DocumentId, ExCmd, Mode, Revision, Stamped, Workspace};
 
 use super::workspace_edit::{apply_focused_edits, warn_read_only, Warns};
 use super::{LspCoordinator, LspKind, Record};
@@ -233,10 +235,11 @@ impl LspCoordinator {
 
     /// Apply a completion response — the pure core of the live-filter contract, unit-tested without a client.
     /// DISCARDS the response unless it is the LATEST request (`rid == completion_req`) AND the freshness rule
-    /// takes it (`Exact`: `fresh` is `Current`, the buffer has not moved since, D-080), and closes it unless
-    /// `insert_doc` (the focused buffer, when it is in Insert mode) is the buffer the request was sent for
-    /// (#1921); then reads it and opens the menu ([`LspCoordinator::open_completion`]). A pass reads the
-    /// reply on the pool instead ([`LspCoordinator::submit_completion`], #2353).
+    /// takes it (`Exact`: the buffer has not moved since, D-080; here a reply stamped so that it is at
+    /// `fresh`, [`super::stamp_at`]), and closes it unless `insert_doc` (the focused buffer, when it is in
+    /// Insert mode) is the buffer the request was sent for (#1921); then reads it and opens the menu
+    /// ([`LspCoordinator::open_completion`]). A pass reads the reply on the pool instead
+    /// ([`LspCoordinator::submit_completion`], #2353).
     #[cfg(test)]
     pub(super) fn ingest_completion(
         &mut self,
@@ -247,36 +250,45 @@ impl LspCoordinator {
         snapshot: &[u8],
         insert_doc: Option<DocumentId>,
     ) {
-        if !self.take_completion(rid, fresh, insert_doc) {
-            self.trash(result);
+        self.seq += 1;
+        let (ws, reply) = super::stamp_at(self.seq, fresh, result);
+        let Some(result) = self.take_completion(rid, reply, &ws, insert_doc) else {
             return;
-        }
+        };
         let list = lsp::protocol::parse_completion_list(result);
         self.open_completion(list, cur, snapshot);
     }
 
     /// The checks a completion reply passes before it is read: it answers the latest request, the
-    /// freshness rule takes it, and `insert_doc` is still the buffer it was requested for (else the menu
-    /// closes). Whether it is taken.
+    /// freshness rule takes it (`admit`), and `insert_doc` is still the buffer it was requested for (else
+    /// the menu closes). The reply, when it is taken; one that is not is freed off the loop.
     pub(super) fn take_completion(
         &mut self,
         rid: i64,
-        fresh: Freshness,
+        reply: Stamped<lsp::Opaque>,
+        ws: &Workspace,
         insert_doc: Option<DocumentId>,
-    ) -> bool {
+    ) -> Option<lsp::Opaque> {
         // Defensive: a superseded or dismissed completion was cancelled and forgotten (#1021).
         if Some(rid) != self.completion_req {
-            self.drop_reply(LspKind::Completion, fresh, "superseded");
-            return false; // stale: a newer request is in flight
+            self.drop_reply(LspKind::Completion, reply.freshness(ws), "superseded");
+            self.trash(reply); // freed off the loop, stamp and all (#2353)
+            return None; // stale: a newer request is in flight
         }
-        if !self.admit(LspKind::Completion, fresh) {
-            return false; // stale: the buffer moved since this request
-        }
+        let result = match self.admit(LspKind::Completion, reply, ws) {
+            Admitted::Apply(result) => result,
+            // Stale: the buffer moved since this request.
+            Admitted::Rebase(result) | Admitted::Drop(result, _) => {
+                self.trash(result);
+                return None;
+            }
+        };
         if insert_doc != self.completion_doc {
             self.close_completion(); // Insert mode was left, or another buffer is focused
-            return false;
+            self.trash(result);
+            return None;
         }
-        true
+        Some(result)
     }
 
     /// Open the menu on a read reply `list`: recompute the typed prefix from the cursor `cur`, filter the
@@ -381,26 +393,41 @@ impl LspCoordinator {
     }
 
     /// Merge a `completionItem/resolve` response into the pum item at `idx` — discarded unless it is the
-    /// latest resolve request (`resolve_req` id), the freshness rule takes it (`Exact`: `fresh` is `Current`)
-    /// and the pum + index are still valid.
+    /// latest resolve request (`resolve_req` id), the freshness rule takes it (`admit`, `Exact`: the buffer
+    /// has not moved since the request) and the pum + index are still valid.
     pub(super) fn ingest_resolve(
+        &mut self,
+        rid: i64,
+        idx: usize,
+        reply: Stamped<lsp::Opaque>,
+        ws: &Workspace,
+    ) {
+        // Defensive: a superseded or dismissed resolve was cancelled and forgotten (#1021).
+        if Some(rid) != self.resolve_req {
+            self.drop_reply(LspKind::Resolve(idx), reply.freshness(ws), "superseded");
+            return; // stale: superseded
+        }
+        let Admitted::Apply(result) = self.admit(LspKind::Resolve(idx), reply, ws) else {
+            return; // stale: the buffer moved since the request
+        };
+        if let Some(item) = self.completion.as_mut().and_then(|m| m.item_mut(idx)) {
+            lsp::protocol::apply_resolve(item, &result);
+        }
+    }
+
+    /// [`LspCoordinator::ingest_resolve`] with a reply stamped so that it is at `fresh`
+    /// ([`super::stamp_at`]), for a test.
+    #[cfg(test)]
+    pub(super) fn ingest_resolve_at(
         &mut self,
         rid: i64,
         fresh: Freshness,
         idx: usize,
         result: &lsp::Opaque,
     ) {
-        // Defensive: a superseded or dismissed resolve was cancelled and forgotten (#1021).
-        if Some(rid) != self.resolve_req {
-            self.drop_reply(LspKind::Resolve(idx), fresh, "superseded");
-            return; // stale: superseded
-        }
-        if !self.admit(LspKind::Resolve(idx), fresh) {
-            return; // stale: the buffer moved since the request
-        }
-        if let Some(item) = self.completion.as_mut().and_then(|m| m.item_mut(idx)) {
-            lsp::protocol::apply_resolve(item, result);
-        }
+        self.seq += 1;
+        let (ws, reply) = super::stamp_at(self.seq, fresh, result.clone());
+        self.ingest_resolve(rid, idx, reply, &ws);
     }
 
     /// Close the completion pum AND clear the latest-request id, so a completion response arriving after the
@@ -1188,7 +1215,7 @@ mod tests {
         assert_eq!(c.resolve_req, None);
         assert!(c.pending.is_empty(), "the old resolve is cancelled");
         let late = json!({"detail": "struct Hash"});
-        c.ingest_resolve(7, Freshness::Current, 0, &late.into());
+        c.ingest_resolve_at(7, Freshness::Current, 0, &late.into());
         let item = c.completion.as_ref().and_then(|m| m.item(0)).expect("Hat");
         assert_eq!((item.label.as_str(), item.detail.as_deref()), ("Hat", None));
     }
@@ -1262,7 +1289,7 @@ mod tests {
             &mut rec
         ));
         c.pending.clear(); // the reply took the request off the pending map
-        c.ingest_resolve(7, Freshness::Current, 0, &import.clone().into());
+        c.ingest_resolve_at(7, Freshness::Current, 0, &import.clone().into());
         assert!(c.finish_held_accept(
             now,
             false,
@@ -1404,7 +1431,7 @@ mod tests {
         c.pending_resolve = None;
         c.pending.clear();
         in_flight(&mut c, &ws, 8);
-        c.ingest_resolve(7, Freshness::Behind, 0, &import.clone().into());
+        c.ingest_resolve_at(7, Freshness::Behind, 0, &import.clone().into());
         assert!(!c.finish_held_accept(
             now,
             false,
@@ -1414,7 +1441,7 @@ mod tests {
             &mut rec
         ));
         c.pending.clear();
-        c.ingest_resolve(8, Freshness::Current, 0, &import.clone().into());
+        c.ingest_resolve_at(8, Freshness::Current, 0, &import.clone().into());
         assert!(c.finish_held_accept(
             now,
             false,

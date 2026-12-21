@@ -20,28 +20,138 @@ use crate::document::DocumentId;
 use crate::pos::Revision;
 use crate::workspace::Workspace;
 
-/// An async result and the document state it was computed against: the buffer and its revision.
+/// An async result and the document state it was computed against: the buffer, its revision, and the
+/// request it answers. Its fields are private: the payload is reached only through [`Stamped::admit`],
+/// which applies the whole rule (INV-ASYNC-ORDER, RFC-0049 slice 6), so no consumer can use a result the
+/// rule did not take. [`Stamped::freshness`] stays as a probe that gives no payload.
+///
+/// ```
+/// use ruse_core::{Admitted, FreshnessCounts, Lag, Latest, Stamped, Workspace};
+/// let ws = Workspace::new(&b"x"[..]);
+/// let r = Stamped::new(ws.focused_buffer(), ws.focused().doc.revision(), 1, 7u8);
+/// let (mut latest, mut counts) = (Latest::default(), FreshnessCounts::default());
+/// assert_eq!(r.admit(&ws, Lag::Exact, &mut latest, &mut counts), Admitted::Apply(7));
+/// ```
+///
+/// The payload is not a field a consumer can read past the rule:
+///
+/// ```compile_fail
+/// use ruse_core::{Stamped, Workspace};
+/// let ws = Workspace::new(&b"x"[..]);
+/// let r = Stamped::new(ws.focused_buffer(), ws.focused().doc.revision(), 1, 7u8);
+/// let _ = r.payload;
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamped<T> {
     /// The buffer the result is about.
-    pub doc: DocumentId,
+    doc: DocumentId,
     /// The revision of `doc` the result was computed against.
-    pub base: Revision,
+    base: Revision,
+    /// The request it answers: a number the consumer gives its requests in the order it sends them (step 3).
+    seq: u64,
     /// The result itself.
-    pub payload: T,
+    payload: T,
 }
 
 impl<T> Stamped<T> {
-    /// Stamp `payload` as computed against `doc` at `base`.
+    /// Stamp `payload` as computed against `doc` at `base`, for request `seq`.
     #[must_use]
-    pub fn new(doc: DocumentId, base: Revision, payload: T) -> Stamped<T> {
-        Stamped { doc, base, payload }
+    pub fn new(doc: DocumentId, base: Revision, seq: u64, payload: T) -> Stamped<T> {
+        Stamped {
+            doc,
+            base,
+            seq,
+            payload,
+        }
     }
 
-    /// [`freshness`] of this result in `ws`.
+    /// The buffer the result is about.
+    #[must_use]
+    pub fn doc(&self) -> DocumentId {
+        self.doc
+    }
+
+    /// [`freshness`] of this result in `ws`: a probe, which gives no payload.
     #[must_use]
     pub fn freshness(&self, ws: &Workspace) -> Freshness {
         freshness(ws, self.doc, self.base)
+    }
+
+    /// Whether this result orders after `other` by step 3 of the rule (within one document the higher
+    /// `base`, then the later request; across documents the later request): which of two results waiting
+    /// for one consumer to take them is kept.
+    #[must_use]
+    pub fn is_newer_than<U>(&self, other: &Stamped<U>) -> bool {
+        newer(
+            (self.doc, self.base, self.seq),
+            (other.doc, other.base, other.seq),
+        )
+    }
+
+    /// The one rule, whole, and the only way to the payload: steps 1 and 2 ([`freshness`], then `lag`'s
+    /// [`Lag::verdict`]), step 3 for a result not dropped by them (`latest`, the consumer's: one older than
+    /// a result already admitted is dropped as superseded), and step 4 (`counts`, the consumer's). The
+    /// consumer applies an [`Admitted::Apply`], carries an [`Admitted::Rebase`] to the current text, and
+    /// logs and frees an [`Admitted::Drop`].
+    pub fn admit(
+        self,
+        ws: &Workspace,
+        lag: Lag,
+        latest: &mut Latest,
+        counts: &mut FreshnessCounts,
+    ) -> Admitted<T> {
+        let fresh = self.freshness(ws);
+        let mut verdict = lag.verdict(fresh);
+        let mut why = if fresh == Freshness::Gone {
+            Dropped::Gone
+        } else {
+            Dropped::Behind
+        };
+        if verdict != Verdict::Drop && !latest.admit(&self) {
+            verdict = Verdict::Drop;
+            why = Dropped::Superseded;
+        }
+        counts.record(fresh, verdict);
+        match verdict {
+            Verdict::Apply => Admitted::Apply(self.payload),
+            Verdict::Rebase => Admitted::Rebase(self.payload),
+            Verdict::Drop => Admitted::Drop(self.payload, why),
+        }
+    }
+}
+
+/// What [`Stamped::admit`] made of a result: its payload, with what the consumer does with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Admitted<T> {
+    /// Apply it as it is (`Current`, or a `Show` payload while `Behind`).
+    Apply(T),
+    /// Carry its positions from the `base` snapshot to the current text first (a `Rebase` payload while
+    /// `Behind`), or drop it without that snapshot.
+    Rebase(T),
+    /// Drop it, for this reason; the payload is handed back so the consumer can free it where it likes.
+    Drop(T, Dropped),
+}
+
+/// Why [`Stamped::admit`] dropped a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dropped {
+    /// Its document was retired.
+    Gone,
+    /// An `Exact` payload whose document moved past its `base`.
+    Behind,
+    /// Older than a result the consumer already admitted (step 3).
+    Superseded,
+}
+
+impl Dropped {
+    /// The reason as the `query.stale_dropped` event names it.
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            Dropped::Gone => "gone",
+            Dropped::Behind => "behind",
+            Dropped::Superseded => "superseded",
+        }
     }
 }
 
@@ -112,25 +222,31 @@ impl Lag {
     }
 }
 
-/// Step 3 of the rule for one consumer key: the last result applied, so an older one arriving later is
+/// Step 3 of the rule for one consumer key: the last result admitted, so an older one arriving later is
 /// dropped. Within one document the highest `base` wins and ties go to the later request (`seq`, a number
 /// the consumer gives its requests in the order it sends them). Revisions of two documents do not compare,
-/// so across documents the later request wins.
+/// so across documents the later request wins. Read only by [`Stamped::admit`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Latest {
     last: Option<(DocumentId, Revision, u64)>,
 }
 
+/// Whether a result stamped `a` orders after one stamped `b` (step 3).
+fn newer(a: (DocumentId, Revision, u64), b: (DocumentId, Revision, u64)) -> bool {
+    if a.0 == b.0 {
+        (a.1, a.2) > (b.1, b.2)
+    } else {
+        a.2 > b.2
+    }
+}
+
 impl Latest {
-    /// Whether `result`, from request `seq`, is newer than the last one admitted; if so it becomes the last.
-    pub fn admit<T>(&mut self, result: &Stamped<T>, seq: u64) -> bool {
-        let newer = match self.last {
-            None => true,
-            Some((doc, base, last)) if doc == result.doc => (result.base, seq) > (base, last),
-            Some((_, _, last)) => seq > last,
-        };
+    /// Whether `result` is newer than the last one admitted; if so it becomes the last.
+    fn admit<T>(&mut self, result: &Stamped<T>) -> bool {
+        let stamp = (result.doc, result.base, result.seq);
+        let newer = self.last.is_none_or(|last| newer(stamp, last));
         if newer {
-            self.last = Some((result.doc, result.base, seq));
+            self.last = Some(stamp);
         }
         newer
     }
@@ -200,21 +316,73 @@ mod tests {
     fn latest_orders_by_base_then_request_and_across_documents_by_request() {
         let (a, b) = (DocumentId::numbered(1), DocumentId::numbered(2));
         let mut l = Latest::default();
-        assert!(l.admit(&Stamped::new(a, Revision(3), ()), 5));
-        assert!(!l.admit(&Stamped::new(a, Revision(2), ()), 9), "lower base");
+        assert!(l.admit(&Stamped::new(a, Revision(3), 5, ())));
+        assert!(!l.admit(&Stamped::new(a, Revision(2), 9, ())), "lower base");
         assert!(
-            !l.admit(&Stamped::new(a, Revision(3), ()), 4),
+            !l.admit(&Stamped::new(a, Revision(3), 4, ())),
             "tie, earlier"
         );
-        assert!(l.admit(&Stamped::new(a, Revision(3), ()), 6), "tie, later");
+        assert!(l.admit(&Stamped::new(a, Revision(3), 6, ())), "tie, later");
         assert!(
-            !l.admit(&Stamped::new(b, Revision(9), ()), 1),
+            !l.admit(&Stamped::new(b, Revision(9), 1, ())),
             "other doc, earlier"
         );
         assert!(
-            l.admit(&Stamped::new(b, Revision(0), ()), 7),
+            l.admit(&Stamped::new(b, Revision(0), 7, ())),
             "other doc, later"
         );
+        let newer = Stamped::new(a, Revision(3), 6, ());
+        assert!(newer.is_newer_than(&Stamped::new(a, Revision(3), 5, 'x')));
+        assert!(!newer.is_newer_than(&Stamped::new(a, Revision(4), 1, 'x')));
+        assert!(!newer.is_newer_than(&Stamped::new(b, Revision(0), 7, 'x')));
+    }
+
+    /// RFC-0049 slice 6: `admit` is the whole rule. A current result applies; one behind applies as `Show`,
+    /// is carried as `Rebase`, is dropped as `Exact`; one for a retired document is dropped as gone; one
+    /// older than a result already admitted is dropped as superseded, and does not move `Latest`; each is
+    /// counted once, in the bucket its outcome names.
+    #[test]
+    fn admit_applies_the_whole_rule_and_counts_each_result_once() {
+        let mut ws = Workspace::new(&b"abc"[..]);
+        let doc = ws.focused_buffer();
+        let r0 = ws.focused().doc.revision();
+        let (mut latest, mut counts) = (Latest::default(), FreshnessCounts::default());
+        let mut admit = |ws: &Workspace, lag, seq, base| {
+            Stamped::new(doc, base, seq, seq).admit(ws, lag, &mut latest, &mut counts)
+        };
+        assert_eq!(admit(&ws, Lag::Exact, 2, r0), Admitted::Apply(2));
+        assert_eq!(
+            admit(&ws, Lag::Exact, 1, r0),
+            Admitted::Drop(1, Dropped::Superseded),
+            "an earlier request at the same base"
+        );
+        ws.apply(&Command::EnterInsert);
+        ws.apply(&Command::InsertChar('e'));
+        assert_eq!(
+            admit(&ws, Lag::Exact, 3, r0),
+            Admitted::Drop(3, Dropped::Behind)
+        );
+        assert_eq!(admit(&ws, Lag::Show, 4, r0), Admitted::Apply(4));
+        assert_eq!(admit(&ws, Lag::Rebase, 5, r0), Admitted::Rebase(5));
+        let r1 = ws.focused().doc.revision();
+        assert_eq!(admit(&ws, Lag::Exact, 6, r1), Admitted::Apply(6));
+        let other = ws.add_buffer(&b"x"[..], None);
+        assert!(ws.focus_buffer(other));
+        assert!(ws.remove_buffer(doc));
+        assert_eq!(
+            admit(&ws, Lag::Show, 7, r1),
+            Admitted::Drop(7, Dropped::Gone)
+        );
+        assert_eq!(
+            counts,
+            FreshnessCounts {
+                current: 2,
+                shown_behind: 1,
+                rebased: 1,
+                stale_dropped: 3,
+            }
+        );
+        assert_eq!(Dropped::Superseded.reason(), "superseded");
     }
 
     /// One step of the out-of-order run: edit the document, send a request at the current revision, or
@@ -243,15 +411,18 @@ mod tests {
     }
 
     impl Consumer {
-        fn ingest(&mut self, ws: &Workspace, lag: Lag, r: &Stamped<u64>) -> Verdict {
-            let f = r.freshness(ws);
-            let mut v = lag.verdict(f);
-            if v != Verdict::Drop && !self.latest.admit(r, r.payload) {
-                v = Verdict::Drop;
-            }
-            self.counts.record(f, v);
+        fn ingest(&mut self, ws: &Workspace, lag: Lag, r: Stamped<u64>) -> Verdict {
+            let (base, seq) = (r.base, r.seq);
+            let v = match r.admit(ws, lag, &mut self.latest, &mut self.counts) {
+                Admitted::Apply(p) => {
+                    assert_eq!(p, seq, "the payload of the result admitted");
+                    Verdict::Apply
+                }
+                Admitted::Rebase(_) => Verdict::Rebase,
+                Admitted::Drop(..) => Verdict::Drop,
+            };
             if v != Verdict::Drop {
-                self.applied.push((r.base, r.payload));
+                self.applied.push((base, seq));
             }
             v
         }
@@ -290,13 +461,13 @@ mod tests {
                     }
                     Step::Send if !gone => {
                         seq += 1;
-                        in_flight.push(Stamped::new(doc, ws.focused().doc.revision(), seq));
+                        in_flight.push(Stamped::new(doc, ws.focused().doc.revision(), seq, seq));
                     }
                     Step::Deliver(k) if !in_flight.is_empty() => {
                         let r = in_flight.remove(k % in_flight.len());
                         let f = r.freshness(&ws);
-                        let ve = exact.ingest(&ws, Lag::Exact, &r);
-                        let vs = show.ingest(&ws, Lag::Show, &r);
+                        let ve = exact.ingest(&ws, Lag::Exact, r.clone());
+                        let vs = show.ingest(&ws, Lag::Show, r.clone());
                         delivered += 1;
                         if gone {
                             prop_assert_eq!(f, Freshness::Gone);
