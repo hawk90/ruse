@@ -168,9 +168,18 @@ fn full_path(name: &str) -> String {
     }
 }
 
-/// `:~`: `abs` with the home directory written `~`, when it is under it.
+/// `:~`: `abs` with the home directory written `~`, when it is under it. The one `~` abbreviation: the
+/// Emacs file prompts' default directory takes it too (`abbreviate-file-name`).
 pub(crate) fn home_relative(abs: &str) -> Option<String> {
-    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
+    home_relative_to(abs, &std::env::var("HOME").ok()?)
+}
+
+/// [`home_relative`] against the home directory `home`; none when it is empty, or when `abs` only shares
+/// a prefix with it (`/home/ab` is not under `/home/a`).
+fn home_relative_to(abs: &str, home: &str) -> Option<String> {
+    if home.is_empty() {
+        return None;
+    }
     let rest = abs.strip_prefix(home.trim_end_matches('/'))?;
     (rest.is_empty() || rest.starts_with('/')).then(|| format!("~{rest}"))
 }
@@ -207,5 +216,25 @@ fn split_extension(name: &str) -> (&str, &str) {
     match name[tail_at..].rfind('.') {
         Some(i) if i > 0 => (&name[..tail_at + i], &name[tail_at + i + 1..]),
         _ => (name, ""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::home_relative_to;
+
+    /// Emacs 31.1 `abbreviate-file-name` and Vim's `:~`: the home directory itself and what is under it
+    /// take `~`; a name that only shares a prefix with it does not, and no home abbreviates nothing.
+    #[test]
+    fn home_relative_needs_a_whole_component() {
+        assert_eq!(
+            home_relative_to("/h/u/src/", "/h/u").as_deref(),
+            Some("~/src/")
+        );
+        assert_eq!(home_relative_to("/h/u/", "/h/u/").as_deref(), Some("~/"));
+        assert_eq!(home_relative_to("/h/u", "/h/u").as_deref(), Some("~"));
+        assert_eq!(home_relative_to("/h/uv/", "/h/u"), None);
+        assert_eq!(home_relative_to("/elsewhere/", "/h/u"), None);
+        assert_eq!(home_relative_to("/h/u/", ""), None);
     }
 }

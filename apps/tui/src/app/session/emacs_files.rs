@@ -352,16 +352,15 @@ impl Session {
                     ReadFor::SaveAs { buf, rest } => {
                         let name = crate::persist::backup::expand(typed.trim());
                         self.write_new_file(buf, &name);
+                        // The next buffer's question, or the end, which clears the echo area as
+                        // `map-y-or-n-p` does (`(message "")`), however many buffers it asked about.
                         match *rest {
                             EmacsPrompt::SaveSome {
                                 queue,
                                 at,
                                 saved,
                                 then,
-                            } if queue.len() > 1 || at > 0 => {
-                                self.save_some_next(queue, at, saved, then)
-                            }
-                            EmacsPrompt::SaveSome { then, .. } => self.emacs_then(then, true),
+                            } => self.save_some_next(queue, at, saved, then),
                             other => self.ask(other),
                         }
                     }
@@ -454,16 +453,13 @@ impl Session {
     }
 }
 
-/// The default directory a file prompt starts from, `~`-abbreviated as Emacs shows it.
+/// The default directory a file prompt starts from, `~`-abbreviated as Emacs shows it
+/// (`abbreviate-file-name`, by the one `~` rule `:~` uses).
 fn default_dir() -> String {
     let dir = std::env::current_dir()
         .map(|d| format!("{}/", d.display()))
         .unwrap_or_default();
-    let home = std::env::var("HOME").unwrap_or_default();
-    match dir.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => dir,
-    }
+    crate::input::home_relative(&dir).unwrap_or(dir)
 }
 
 /// A file prompt's purpose after an edit: a confirmed new name needs confirming again.
@@ -473,3 +469,6 @@ fn unconfirmed(p: ReadFor) -> ReadFor {
         other => other,
     }
 }
+
+#[cfg(test)]
+mod tests;
