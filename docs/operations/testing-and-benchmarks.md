@@ -587,18 +587,25 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   `Headless::resize` for a terminal resize) and compares the frame with its file. After a deliberate change,
   regenerate with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test render_goldens` and review the diff.
 - **Grounding.** Each golden is checked against pinned nvim (`spec/parity/upstreams.yaml`) for the same keys and
-  size (`screenstring()` per cell after `:redraw`, `'laststatus'` 3 for ruse's one bar, `'splitright'` /
-  `'splitbelow'` where ruse's new window's side would otherwise differ); the test's doc comment states the nvim
-  evidence. A golden that pins a frame differing from nvim without a recorded deviation is listed in
+  size: `nvim --clean --headless`, `screenstring()` per cell after `:redraw!`, the caret from `win_screenpos()` +
+  `winline()`/`wincol()` (`screenpos()` gives a tab's first cell, not the caret). nvim runs with its defaults but
+  for `'laststatus'` 3 (ruse's one bar and `─` dividers) and `'scrolloff'` 3 (ruse's default, `editor.scrolloff`);
+  a golden that sets `'tabstop'` or another option sets it in both. The test's doc comment states the nvim
+  evidence. The ruse-only goldens have no nvim counterpart and are exempt: `picker`, `image_placeholders`,
+  `image_unfocused`'s image band, and the bar's text past nvim's `'statusline'` (`NORMAL`, `[win n/m]`). A golden
+  that pins a frame differing from nvim without a recorded deviation is listed in
   `tests/terminal-matrix/golden/known-divergences.txt` (`name # #<issue>: what differs`, the same format as the
-  parity lists): `render_goldens.rs` fails on an entry that names no golden or cites no issue, and
+  parity lists), by one rule per cause: every golden that splits is listed under #634 for the new window's side and
+  size (nvim's are compared at its defaults; with `'splitright'` / `'splitbelow'` the side matches, not the odd
+  row). `render_goldens.rs` fails on an entry that names no golden, names one twice or cites no issue, and
   `tools/parity/divergence_issues.py` checks the cited issue is open.
 - **Case classes** (TERMOUT-3/4/5, TERMOUT-13) and their goldens: wide CJK at a pane edge (`wide_edge`,
   `fold_wide_edge`, `menu_over_wide`); combining marks, emoji ZWJ, modifier, flag, keycap and VS15/VS16 sequences
   at pane edges and under wrap (`graphemes`); East Asian ambiguous width under `'ambiwidth'` single
   (`ambiwidth_single`; `double` is not built, #672); tabs (`tabs_ts8`, `tabs_list`, `tabs_lcs_three`); resize,
   before and after, with wrap reflow, split ratios and the caret (`resize_wrap*`, `resize_vsplit_*`,
-  `resize_split_*`); the first row of a window that starts inside its top line (`skip_marker*`); the bar's `<`
+  `resize_split_*`); the first row of a window that starts inside its top line (`skip_marker*`, with `precedes`
+  after `'showbreak'` and over a wide glyph); the bar's `<`
   cut (`status_cut`, `status_cut_wide`). A tabline golden waits for tab pages (#633).
 - **Not yet:** per-profile snapshots (compatibility vs enhanced, [render-and-frontends.md §4](../design/render-and-frontends.md),
   INV-CAP-DEGRADE: images degrade to placeholder bands, which `image_placeholders` covers for the no-graphics
