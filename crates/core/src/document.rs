@@ -1701,4 +1701,81 @@ mod text_arc_tests {
         d.undo().unwrap();
         assert_eq!(composed(b"three\n", &d, at).as_deref(), Some(&b"two\n"[..]));
     }
+
+    use proptest::strategy::Strategy as _;
+
+    #[derive(Debug, Clone)]
+    enum CapOp {
+        Put(usize, usize, Vec<u8>),
+        Empty,
+        Undo,
+        Redo,
+        Chrono(bool),
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::test_cases(256))]
+
+        /// RFC-0051 with the bound lowered, so eviction and over-cap clears happen in a short run (review
+        /// round 1): every answer composes; answers are monotone (a base that answers, every later one
+        /// does); the current revision always answers; and what one answer holds is within the bound.
+        #[test]
+        fn a_lowered_bound_still_composes(
+            lists in 1usize..5,
+            bytes in 41usize..160,
+            init in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..12),
+            ops in proptest::collection::vec(proptest::prop_oneof![
+                6 => (0usize..16, 0usize..4, proptest::collection::vec(proptest::prelude::any::<u8>(), 0..60))
+                    .prop_map(|(p, d, b)| CapOp::Put(p, d, b)),
+                1 => proptest::strategy::Just(CapOp::Empty),
+                2 => proptest::strategy::Just(CapOp::Undo),
+                1 => proptest::strategy::Just(CapOp::Redo),
+                1 => proptest::prelude::any::<bool>().prop_map(CapOp::Chrono),
+            ], 0..40),
+        ) {
+            let mut d = Document::new(DocumentId::FIRST, init);
+            d.log.set_cap(lists, bytes);
+            let mut texts = vec![(d.revision(), d.bytes().to_vec())];
+            for op in ops {
+                match op {
+                    CapOp::Put(p, del, ins) => {
+                        let p = p.min(d.len());
+                        let del = del.min(d.len() - p);
+                        let list = EditList::new(vec![Edit::replace(BytePos(p), del, ins)]).unwrap();
+                        d.sync_undo();
+                        d.apply(Transaction::new(d.revision(), list, TransactionOrigin::UserInput))
+                            .unwrap();
+                    }
+                    CapOp::Empty => {
+                        d.apply(Transaction::new(d.revision(), EditList::default(), TransactionOrigin::UserInput))
+                            .unwrap();
+                    }
+                    CapOp::Undo => { d.undo(); }
+                    CapOp::Redo => { d.redo(); }
+                    CapOp::Chrono(older) => { d.undo_chronological(older); }
+                }
+                let now = d.revision();
+                if texts.last().map(|t| t.0) != Some(now) {
+                    texts.push((now, d.bytes().to_vec()));
+                }
+                proptest::prop_assert!(d.edits_since(now).is_some_and(|e| e.lists().is_empty()));
+                let mut answered = false;
+                for (base, text) in &texts {
+                    match d.edits_since(*base) {
+                        Some(es) => {
+                            answered = true;
+                            proptest::prop_assert!(es.lists().len() <= lists);
+                            let kept: usize = es.lists().iter().map(|l| l.payload_bytes()).sum();
+                            proptest::prop_assert!(kept <= bytes, "{} bytes kept past {}", kept, bytes);
+                            let carried = es.lists().iter().fold(text.clone(), |t, l| l.apply_to(&t));
+                            proptest::prop_assert_eq!(carried.as_slice(), d.bytes(), "from {:?}", base);
+                        }
+                        None => {
+                            proptest::prop_assert!(!answered, "{:?} answers None after an earlier base answered", base);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

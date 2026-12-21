@@ -65,6 +65,12 @@ impl RevisionLog {
         }
     }
 
+    /// Lower the bound, for tests that reach it with small lists.
+    #[cfg(test)]
+    pub(crate) fn set_cap(&mut self, lists: usize, bytes: usize) {
+        self.cap = (lists, bytes);
+    }
+
     /// The current revision.
     pub(crate) fn revision(&self) -> Revision {
         self.revision

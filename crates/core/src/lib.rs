@@ -18,6 +18,11 @@
 // D-041: a non-test `.unwrap()` is an unjustified panic — use `.expect("<invariant>")` (the message IS the
 // invariant) or a typed `Result`. Tests are exempt via `allow-unwrap-in-tests` in clippy.toml. The kernel is
 // IO-free, so it prints nothing: diagnostics belong to the frontend's `tracing` sink (#990).
+// The kernel has no unsafe code (RFC-0051 review: a raw write or read would make or copy a `RevisionLog`
+// past the `revision_log_sites` gate). Forbidden outside tests; denied in them, where one FFI clock call
+// allows it locally (`trace.rs`, `thread_cpu`).
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(test, deny(unsafe_code))]
 #![deny(
     clippy::print_stdout,
     clippy::print_stderr,

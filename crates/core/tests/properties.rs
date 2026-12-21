@@ -982,18 +982,23 @@ impl Seen {
         self.texts.insert(now, doc.bytes().to_vec());
         let kept = Revision(now.0.saturating_sub(ruse_core::MAX_KEPT_LISTS as u64)).max(self.floor);
         for (&base, text) in &self.texts {
-            let es = doc.edits_since(base);
-            if base < kept {
+            // Every answer composes, whatever the base; an answer below the floor is wrong, and a base
+            // since the floor and within the bound must answer.
+            let Some(es) = doc.edits_since(base) else {
                 prop_assert!(
-                    es.is_none() || base >= self.floor,
-                    "{base:?} below the floor {:?} answers",
-                    self.floor
+                    base < kept,
+                    "{:?} is kept but answers None at {:?}",
+                    base,
+                    now
                 );
                 continue;
-            }
-            let es = es.ok_or_else(|| {
-                TestCaseError::fail(format!("{base:?} is kept but answers None at {now:?}"))
-            })?;
+            };
+            prop_assert!(
+                base >= self.floor,
+                "{:?} below the floor {:?} answers",
+                base,
+                self.floor
+            );
             prop_assert_eq!((es.base(), es.result()), (base, now));
             let carried = es.lists().iter().fold(text.clone(), |t, l| l.apply_to(&t));
             prop_assert_eq!(

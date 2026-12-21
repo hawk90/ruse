@@ -138,8 +138,13 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   it bumps by one (a `debug_assert!` that it grows) and keeps the edit list that bump applied; no constructor
   takes an arbitrary revision, and the type is neither `Clone` nor `Default`. The source-scan test
   `crates/core/tests/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
-  `Document::replacing`, and flags `&mut <expr>.log`, an assignment to a `.log` field and a
-  `Clone`/`Copy`/`Default` on the type, with a planted fixture (`the_scan_catches_a_planted_violation`). Not
+  `Document::replacing`; it flags `&mut <expr>.log`, an assignment to a `.log` field, a moved `.log`, a
+  `log` field in a second `Document` literal or pattern, a `Clone`/`Copy`/`Default` on the type, an
+  alias or a second inherent impl of it, and, inside `revision_log.rs`, a write of `.revision` or `.floor`
+  outside `advance` and `restart`, with planted fixtures (`the_scan_catches_a_planted_violation`,
+  `every_reviewed_way_around_the_gate_is_flagged`). `ruse-core` forbids `unsafe` code outside tests, which
+  closes raw reads and writes of the log. The module's own writes of its lists and byte count rest on review
+  and on a debug assertion that the kept lists end at the revision. Not
   gated: `Document::apply` (`:469`), `undo` and `redo` (`:712`, `:717`), `replacing` (`:165`),
   `reload_tracked` (`:962`) and `reread_undoable` (`:982`) are `pub` and callable from anywhere; the
   whole-text replacements are sanctioned exceptions (INV-BUFFER-KIND, D-081). The missing gate is clippy on
@@ -150,7 +155,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   at `base` gives the current text; it answers `None`, never a wrong list, below its floor (the start, a
   `replacing`, a `reread_undoable`, or past the bound of 256 lists / 1 MiB of payload). The property tests
   `edits_since_composes_and_agrees_with_the_store` and `edits_since_composes_through_editor_commands`
-  (`crates/core/tests/properties.rs`) check it. *Guards:* TEXT-9/10; assert in [stability
+  (`crates/core/tests/properties.rs`) and `a_lowered_bound_still_composes` (`document.rs`, the bound
+  lowered) check it. *Guards:* TEXT-9/10; assert in [stability
   §1](../design/stability-and-observability.md).
 - **INV-UNDO** — *(PARTLY ENFORCED — rung X, and A only under tests. `UndoHistory::assert_invariants`
   (`crates/core/src/undo.rs`) checks the history's shape, but it is reached only from unit tests, the

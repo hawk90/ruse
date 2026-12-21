@@ -1,16 +1,26 @@
 //! `revision-log-sites` (RFC-0051, D-094; rung C on D-091's ladder): the gate on where a document's
 //! `RevisionLog` is made. `RevisionLog::advance` is the only way a log moves (its fields are private to
-//! `crates/core/src/revision_log.rs`), so the one hole left is a whole log replaced inside `Document`. This
-//! scan reads `crates/core/src` (comments, literals and test-only code blanked; whitespace ignored) and
-//! fails on:
+//! `crates/core/src/revision_log.rs`), so the hole left is a whole log made, replaced, moved or copied
+//! inside the crate. The crate forbids `unsafe` code outside tests (`lib.rs`), which closes raw reads and
+//! writes. This scan reads `crates/core/src` (comments, literals and test-only code blanked; whitespace
+//! normalised) and fails on:
 //!
-//! - `RevisionLog::new` (a call or a path) outside `Document::new`;
-//! - `log.successor` or `RevisionLog::successor` outside `Document::replacing`;
-//! - an assignment to a `.log` field, or an explicit `&mut <expr>.log` (`mem::swap`, `mem::replace`);
-//! - a `Clone`, `Copy` or `Default` on `RevisionLog`, derived or implemented;
-//! - `RevisionLog` renamed by `as`, which would hide a call from the patterns above.
+//! - `RevisionLog::new` (a call or a path, `Self::new` in its impl) outside `Document::new`;
+//! - `log.successor`, `RevisionLog::successor` or `Self::successor` outside `Document::replacing`;
+//! - `empty_at` outside `RevisionLog::new` and `RevisionLog::successor`, and a `RevisionLog { … }` literal
+//!   outside `RevisionLog::empty_at`;
+//! - an assignment to a `.log` field, an explicit `&mut <expr>.log` (`mem::swap`, `mem::replace`), and
+//!   `<expr>.log` used as a value (a move, `addr_of_mut!`, `&raw`);
+//! - `log` bound or initialised in a `Self { … }` / `Document { … }` literal or pattern outside
+//!   `Document::starting_at`;
+//! - in `revision_log.rs`, an assignment to `.revision` or `.floor` outside `advance` and `restart`;
+//! - a `Clone`, `Copy` or `Default` on `RevisionLog`, derived or implemented (any path to either);
+//! - an inherent `impl RevisionLog` outside its module, `<RevisionLog>`, a `type` alias of it, the type
+//!   handed to a macro, and `RevisionLog as`, each of which would hide a call from the patterns above.
 //!
-//! [`ALLOWED`] holds the two allowed sites. It can only shrink: each entry must match exactly one finding.
+//! The module's other writes (its lists and byte count) rest on review and on the debug assertion that the
+//! kept lists end at the revision. [`ALLOWED`] holds the allowed sites. It can only shrink: each entry must
+//! match exactly one finding.
 
 #[allow(
     dead_code,
@@ -32,6 +42,34 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "document.rs: Document::replacing: log.successor",
         "a replacing document's log continues one past the one it consumes",
+    ),
+    (
+        "document.rs: Document::starting_at: log in a Document literal or pattern",
+        "the one Document literal takes the log its two public constructors made",
+    ),
+    (
+        "revision_log.rs: RevisionLog::new: empty_at",
+        "new is an empty log at Revision::ZERO",
+    ),
+    (
+        "revision_log.rs: RevisionLog::successor: empty_at",
+        "successor is an empty log one past the one it consumes",
+    ),
+    (
+        "revision_log.rs: RevisionLog::empty_at: RevisionLog literal",
+        "the one RevisionLog literal, an empty log at a revision only new and successor name",
+    ),
+    (
+        "revision_log.rs: RevisionLog::advance: assignment to .revision",
+        "the one revision write: a bump by one",
+    ),
+    (
+        "revision_log.rs: RevisionLog::advance: assignment to .floor",
+        "an evicted list moves the floor past it",
+    ),
+    (
+        "revision_log.rs: RevisionLog::restart: assignment to .floor",
+        "a clear puts the floor at the revision",
     ),
 ];
 
@@ -202,6 +240,50 @@ fn ident_path(s: &str) -> &str {
     &s[..n]
 }
 
+/// Whether the squeezed text `head` ends in a word that makes the following `Name {` an item or a type,
+/// not a literal or a pattern: `struct`, `impl`, `for`, `enum`, `union`, `trait`, or a return type `->`.
+fn follows_item_word(head: &str) -> bool {
+    let h = head.trim_end();
+    if h.ends_with("->") {
+        return true;
+    }
+    let word = h.rsplit(|c: char| !is_ident(c as u8)).next().unwrap_or("");
+    matches!(
+        word,
+        "struct" | "impl" | "for" | "enum" | "union" | "trait" | "where"
+    )
+}
+
+/// Whether the inside of a braced literal or pattern names the `log` field at its top level: `log`,
+/// `log:` or `ref mut log` (not `log.x`, `f(log)` or `log::`).
+fn names_log_field(inner: &str) -> bool {
+    let b = inner.as_bytes();
+    let mut depth = 0i32;
+    for (j, &c) in b.iter().enumerate() {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+        if depth != 0 || !inner[j..].starts_with("log") {
+            continue;
+        }
+        if j > 0 && (is_ident(b[j - 1]) || b[j - 1] == b'.') {
+            continue;
+        }
+        let next = b.get(j + 3).copied();
+        let ends = match next {
+            None | Some(b',' | b'}') => true,
+            Some(b':') => b.get(j + 4) != Some(&b':'),
+            _ => false,
+        };
+        if ends {
+            return true;
+        }
+    }
+    false
+}
+
 /// The context of offset `at`: the innermost `fn` around it, with the innermost `impl` around that.
 fn context(at: usize, fns: &[(String, usize, usize)], impls: &[(String, usize, usize)]) -> String {
     let inner = |v: &[(String, usize, usize)]| {
@@ -232,23 +314,66 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
             item: format!("{}: {what}", context(at[i], &fns, &impls)),
         });
     };
-    for i in find_word(&sq, "RevisionLog::new") {
-        push(i, "RevisionLog::new");
+    // Inside `impl RevisionLog`, `Self` is the type.
+    let in_log_impl = |i: usize| context(at[i], &fns, &impls).starts_with("RevisionLog::");
+    for (pat, what) in [
+        ("RevisionLog::new", "RevisionLog::new"),
+        ("RevisionLog::successor", "log.successor"),
+        ("RevisionLog::empty_at", "empty_at"),
+        ("log.successor", "log.successor"),
+        ("<RevisionLog>", "<RevisionLog> path"),
+        ("RevisionLog as", "RevisionLog renamed"),
+    ] {
+        for i in find_word(&sq, pat) {
+            push(i, what);
+        }
     }
-    for i in find_word(&sq, "log.successor") {
-        push(i, "log.successor");
+    for (pat, what) in [
+        ("Self::new", "RevisionLog::new"),
+        ("Self::successor", "log.successor"),
+        ("Self::empty_at", "empty_at"),
+        ("Self{", "RevisionLog literal"),
+    ] {
+        for i in find_word(&sq, pat) {
+            if in_log_impl(i) && !follows_item_word(&sq[..i]) {
+                push(i, what);
+            }
+        }
     }
-    for i in find_word(&sq, "RevisionLog::successor") {
-        push(i, "log.successor");
+    // A `RevisionLog { … }` literal (not the struct, an impl or a return type).
+    for i in find_word(&sq, "RevisionLog{") {
+        if !follows_item_word(&sq[..i]) {
+            push(i, "RevisionLog literal");
+        }
     }
-    for i in find_word(&sq, "RevisionLog as") {
-        push(i, "RevisionLog renamed");
+    // The type handed to a macro or named by an alias hides a call from the patterns above.
+    for i in find_word(&sq, "RevisionLog") {
+        let before = sq[..i].trim_end_matches(|c: char| is_ident(c as u8) || c == ':');
+        if before.ends_with("!(") || before.ends_with("![") || before.ends_with("!{") {
+            push(i, "RevisionLog passed to a macro");
+        }
     }
-    // An assignment to a `.log` field: `.log=` that is not `.log==` (nor `=>`, which never follows).
-    for i in find_word(&sq, ".log") {
-        let rest = &sb[i + 4..];
-        if rest.first() == Some(&b'=') && rest.get(1) != Some(&b'=') {
-            push(i, "assignment to .log");
+    for i in find_word(&sq, "type") {
+        let end = sq[i..].find(';').map_or(sq.len(), |k| i + k);
+        if let Some(eq) = sq[i..end].find('=') {
+            if !find_word(&sq[i + eq..end], "RevisionLog").is_empty() {
+                push(i, "type alias of RevisionLog");
+            }
+        }
+    }
+    // An assignment to a log field: `.log =` anywhere, and the log's own `.revision` / `.floor` in its
+    // module (`==` is a comparison; `-=`, `+=` do not match).
+    let fields: &[&str] = if file == "revision_log.rs" {
+        &[".log", ".revision", ".floor"]
+    } else {
+        &[".log"]
+    };
+    for &field in fields {
+        for i in find_word(&sq, field) {
+            let rest = &sb[i + field.len()..];
+            if rest.first() == Some(&b'=') && rest.get(1) != Some(&b'=') {
+                push(i, &format!("assignment to {field}"));
+            }
         }
     }
     // `&mut <expr>.log`: the expression after `&mut` ends in `.log`.
@@ -261,6 +386,36 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
         let expr = &sq[from..from + n];
         if expr.ends_with(".log") || expr.ends_with(".log)") {
             push(i, "&mut <expr>.log");
+        }
+    }
+    // `<expr>.log` used as a value: moved out (`let l = self.log;`, `f(self.log)`). A method call on it
+    // (`.log.advance(`), an assignment (above), `&mut` (above) and a shared `&` are not moves.
+    for i in find_word(&sq, ".log") {
+        let next = sb.get(i + 4).copied();
+        if matches!(next, Some(b'.' | b'=')) {
+            continue;
+        }
+        let start = sq[..i]
+            .rfind(|c: char| !(is_ident(c as u8) || c == '.' || c == ':'))
+            .map_or(0, |k| k + 1);
+        let before = sq[..start].trim_end_matches('(');
+        if before.ends_with('&') || before.ends_with("&mut ") || before.ends_with("&mut") {
+            continue;
+        }
+        push(i, "log moved out");
+    }
+    // `log` bound or initialised in a `Self { … }` / `Document { … }` literal or pattern: a second
+    // constructor, or a destructuring that writes the log through the binding.
+    for pat in ["Self{", "Document{"] {
+        for i in find_word(&sq, pat) {
+            if follows_item_word(&sq[..i]) || in_log_impl(i) {
+                continue;
+            }
+            let open = i + pat.len() - 1;
+            let end = block_end(sb, open);
+            if names_log_field(&sq[open + 1..end.saturating_sub(1)]) {
+                push(i, "log in a Document literal or pattern");
+            }
         }
     }
     // A `Clone`, `Copy` or `Default` derived on the struct: the attributes right before it.
@@ -279,16 +434,31 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
             }
         }
     }
-    // An `impl Clone for RevisionLog` (any path to the trait).
-    for i in find_word(&sq, "for RevisionLog") {
-        let head = &sq[..i];
-        let Some(k) = find_word(head, "impl").last().copied() else {
+    // Every `impl` whose self type is `RevisionLog`, by any path: a `Clone`, `Copy` or `Default` impl
+    // anywhere, and an inherent impl outside its module (a second constructor).
+    for i in find_word(&sq, "impl") {
+        let Some(k) = sq[i..].find(['{', ';']) else {
             continue;
         };
-        let tr = skip_generics(&head[k + 4..]).trim();
-        let tr = tr.rsplit("::").next().unwrap_or("");
-        if matches!(tr, "Clone" | "Copy" | "Default") {
-            push(i, &format!("impl {tr} for RevisionLog"));
+        let header = skip_generics(&sq[i + 4..i + k]).trim();
+        let (tr, ty) = match find_word(header, "for").last() {
+            Some(&f) => (Some(header[..f].trim()), header[f + 3..].trim()),
+            None => (None, header),
+        };
+        let ty = ident_path(ty.trim_start_matches("::"));
+        if ty.rsplit("::").next() != Some("RevisionLog") {
+            continue;
+        }
+        match tr {
+            Some(tr) => {
+                let tr = ident_path(tr.trim_start_matches("::"));
+                let tr = tr.rsplit("::").next().unwrap_or("");
+                if matches!(tr, "Clone" | "Copy" | "Default") {
+                    push(i, &format!("impl {tr} for RevisionLog"));
+                }
+            }
+            None if file != "revision_log.rs" => push(i, "impl RevisionLog outside its module"),
+            None => {}
         }
     }
     found
@@ -412,6 +582,8 @@ mod tests {
             "Document::reset: &mut <expr>.log",
             "Document::reset: &mut <expr>.log",
             "Document::reset: &mut <expr>.log",
+            // `other.log` read by value (in `==`): a log is never compared, so any value use is flagged.
+            "Document::reset: log moved out",
             "<top>: RevisionLog derives Clone",
             "<top>: impl Default for RevisionLog",
         ]
@@ -446,4 +618,75 @@ fn an_allow_list_entry_must_match_exactly_one_site() {
         "impl Document { fn new() { RevisionLog::new(); RevisionLog::new(); } }\n",
     );
     assert_eq!(check(&two, allowed).len(), 1, "two logs at one site fail");
+}
+
+/// Independent review round 1's plants (#2428): each is a way to make, replace, copy or rewind a log, and
+/// each must give at least one finding the real allow-list does not allow.
+#[test]
+fn every_reviewed_way_around_the_gate_is_flagged() {
+    let plants: &[(&str, &str)] = &[
+        ("swap", "impl Document { fn f(&mut self, o: &mut Document) { std::mem::swap(&mut self.log, &mut o.log); } }"),
+        ("swap_fields_split", "impl Document { fn f(&mut self, o: &mut Document) { let Document { log, .. } = self; std::mem::swap(log, &mut x); } }"),
+        ("replace", "impl Document { fn f(&mut self, l: RevisionLog) { let _ = std::mem::replace(&mut self.log, l); } }"),
+        ("replace_ws", "impl Document { fn f(&mut self, l: RevisionLog) { let _ = std::mem::replace(& mut self . log, l); } }"),
+        ("ptr_write_rawmut", "impl Document { fn f(&mut self, l: RevisionLog) { unsafe { std::ptr::write(&raw mut self.log, l) } } }"),
+        ("ptr_write_addr_of", "impl Document { fn f(&mut self, l: RevisionLog) { unsafe { std::ptr::write(std::ptr::addr_of_mut!(self.log), l) } } }"),
+        ("ptr_read_dup_raw", "impl Document { fn f(&self) -> RevisionLog { unsafe { std::ptr::read(&raw const self.log) } } }"),
+        ("impl_clone", "impl Clone for RevisionLog { fn clone(&self) -> Self { todo!() } }"),
+        ("impl_clone_generic_path", "impl ::core::clone::Clone for crate::revision_log::RevisionLog { fn clone(&self) -> Self { todo!() } }"),
+        ("impl_clone_path_self_type", "impl Clone for crate::revision_log::RevisionLog { fn clone(&self) -> Self { todo!() } }"),
+        ("impl_default_generic", "impl<T> Default for RevisionLog<T> { fn default() -> Self { todo!() } }"),
+        ("derive_cfg_attr", "#[cfg_attr(all(), derive(Clone))]\npub(crate) struct RevisionLog { r: u8 }"),
+        ("derive_multi_attr", "#[derive(Debug)]\n#[derive(Clone)]\npub(crate) struct RevisionLog { r: u8 }"),
+        ("macro_body_new", "macro_rules! mk { () => { RevisionLog::new() } }"),
+        ("macro_dollar", "macro_rules! mk { ($t:ident) => { $t::new() } }\nimpl Document { fn f(&mut self) { self.log = mk!(RevisionLog); } }"),
+        ("macro_dollar_noassign", "macro_rules! mk { ($t:ident) => { $t::new() } }\nimpl Document { fn f(&mut self) { let l = mk!(RevisionLog); } }"),
+        ("second_ctor_self_literal", "impl Document { fn other(id: DocumentId) -> Self { Self { log: RevisionLog::new(), id } } }"),
+        ("second_ctor_moved_log", "impl Document { fn other(prev: Document) -> Self { Self { log: prev.log, id: prev.id } } }"),
+        ("second_ctor_shorthand", "impl Document { fn other(prev: Document) -> Document { let log = prev.log; Document { id, log } } }"),
+        ("other_module_new", "fn build() -> RevisionLog { RevisionLog::new() }"),
+        ("qualified_new", "fn build() -> RevisionLog { crate::revision_log::RevisionLog::new() }"),
+        ("angle_new", "fn build() -> RevisionLog { <RevisionLog>::new() }"),
+        ("type_alias", "type L = RevisionLog;\nfn build() -> L { L::new() }"),
+        ("type_alias_path", "pub(crate) type L = crate::revision_log::RevisionLog;"),
+        ("self_new_in_impl", "impl RevisionLog { pub(crate) fn fresh() -> Self { Self::new() } }"),
+        ("destructure_assign", "impl Document { fn f(&mut self, l: RevisionLog) { let Self { log, .. } = self; *log = l; } }"),
+        ("destructure_ref_mut", "impl Document { fn f(&mut self, l: RevisionLog) { let Document { ref mut log, .. } = *self; *log = l; } }"),
+        ("ref_then_assign", "impl Document { fn f(&mut self, l: RevisionLog) { let r = &mut self.log; *r = l; } }"),
+        ("method_mut", "impl Document { fn log_mut(&mut self) -> &mut RevisionLog { &mut self.log } }"),
+        ("successor_ufcs", "impl Document { fn f(self) -> RevisionLog { RevisionLog::successor(self.log) } }"),
+        ("successor_ws", "impl Document { fn f(self) -> RevisionLog { self.log . successor() } }"),
+        ("successor_other_name", "impl Document { fn f(self) -> RevisionLog { let l = self.log; l.successor() } }"),
+        ("use_glob_fn", "use RevisionLog::new as mk;\nfn f() { mk(); }"),
+    ];
+    let mut missed = Vec::new();
+    for (name, src) in plants {
+        let found = scan("document.rs", src);
+        if check(&found, &[]).is_empty()
+            || found
+                .iter()
+                .all(|f| ALLOWED.iter().any(|(k, _)| *k == f.key()))
+        {
+            missed.push(*name);
+        }
+    }
+    assert!(missed.is_empty(), "not flagged: {missed:?}");
+    // In the log's own module: a second writer of its revision or floor, a second empty_at caller and a
+    // second literal are flagged; an inherent impl there is not by itself.
+    let inner: &[(&str, &str)] = &[
+        ("inner_write_revision", "impl RevisionLog { pub(crate) fn rewind(&mut self, r: Revision) { self.revision = r; } }"),
+        ("inner_write_floor", "impl RevisionLog { pub(crate) fn lower(&mut self) { self.floor = Revision::ZERO; } }"),
+        ("inner_empty_at", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { RevisionLog::empty_at(r, (1,1)) } }"),
+        ("inner_self_empty_at", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { Self::empty_at(r, (1,1)) } }"),
+        ("inner_literal", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { Self { revision: r, floor: r } } }"),
+    ];
+    for (name, src) in inner {
+        let found = scan("revision_log.rs", src);
+        assert!(
+            found
+                .iter()
+                .any(|f| !ALLOWED.iter().any(|(k, _)| *k == f.key())),
+            "{name} not flagged: {found:?}"
+        );
+    }
 }
