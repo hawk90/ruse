@@ -1,0 +1,9 @@
+00|<<<d then it
+01| rests by th
+02|e river bank
+03|NORMAL  <me]
+04|
+caret 2,11
+styles
+  a: fg=DarkGrey
+00|aaa

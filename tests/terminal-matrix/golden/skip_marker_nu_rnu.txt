@@ -1,0 +1,12 @@
+00|1<<<e lazy dog
+01|    again and a
+02|    gain, and t
+03|    hen it rest
+04|    s by the ri
+05|    ver bank
+06|NORMAL  < Name]
+07|:set nu rnu
+caret 5,11
+styles
+  a: fg=DarkGrey
+00|aaaa

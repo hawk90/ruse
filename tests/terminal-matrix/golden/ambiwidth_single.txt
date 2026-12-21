@@ -1,0 +1,13 @@
+00|abcdefghijklmnopqrs★│abcdefghijklmnopqrs★
+01|x                   │x
+02|abcdefghijklmnopqr±×│abcdefghijklmnopqr±×
+03|÷αβγ①②→←§¶°…‘’“”    │÷αβγ①②→←§¶°…‘’“”
+04|~                   │~
+05|~                   │~
+06|NORMAL  [No Name]  [win 2/2]
+07|window vsplit
+caret 0,21
+styles
+  a: fg=DarkGrey
+04|a....................a
+05|a....................a

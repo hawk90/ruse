@@ -18,6 +18,8 @@ struct Win<'a> {
     leftcol: usize,
     /// Rows of the top line scrolled out (`'smoothscroll'`).
     skip: usize,
+    /// The signs: line, char, colour.
+    signs: Vec<(usize, char, crossterm::style::Color)>,
 }
 
 impl<'a> Win<'a> {
@@ -33,6 +35,7 @@ impl<'a> Win<'a> {
             textwidth: 0,
             leftcol: 0,
             skip: 0,
+            signs: Vec::new(),
         }
     }
 
@@ -58,7 +61,7 @@ impl<'a> Win<'a> {
             usize::from(self.w),
             usize::from(self.h),
             text.line_count(),
-            false,
+            !self.signs.is_empty(),
         )
         .with_folds(&self.folds);
         win.leftcol = self.leftcol;
@@ -92,7 +95,7 @@ impl<'a> Win<'a> {
             virt: &[],
             folds: &self.folds,
             fold_index: &crate::folds::FoldIndex::new(&self.folds),
-            signs: &[],
+            signs: &self.signs,
             visual: false,
             graphics_on: false,
             image_info: &dims,
@@ -597,11 +600,54 @@ fn smoothscroll_marks_a_scrolled_top_line_like_nvim() {
     // Without a gutter it covers the text's first cells.
     let rows = w.rows(|o| o.smoothscroll = true);
     assert_eq!(rows[..2], ["<<<wwwwwwwwwwwwwwwww", "wwwwwwww"]);
-    // 'showbreak' leaves no marker, and neither does a window without 'smoothscroll'.
+    // 'showbreak' leaves no marker.
     w.globals.showbreak = ">>".into();
     assert!(w.rows(|o| o.smoothscroll = true)[0].starts_with(">>"));
     w.globals.showbreak = String::new();
-    assert!(w.rows(|_| {})[0].starts_with("www"));
+    // #2103: nvim v0.13.0 marks any window that starts inside its top line, 'smoothscroll' or not (a
+    // cursor line taller than the window): `wlv_put_linebuf` tests `w_skipcol` alone.
+    assert_eq!(w.rows(|_| {})[0], "<<<wwwwwwwwwwwwwwwww");
+    // 'number' + 'relativenumber' show the cursor line's number there and `<<<` after its digits; another
+    // line's distance (`--2 `, its blanks as `-`) is covered from the first cell. Under 'list' the
+    // 'listchars' `precedes` char goes on the text's first cell instead, and no number shows.
+    w.cursor = 0;
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.relativenumber = true;
+    });
+    assert_eq!(rows[0], "1<<<wwwwwwwwwwwwwwww");
+    w.cursor = text.find("L5").unwrap();
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.relativenumber = true;
+    });
+    assert_eq!(rows[0], "<<< wwwwwwwwwwwwwwww");
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.list = true;
+        o.listchars = Some("precedes:<".into());
+    });
+    assert_eq!(rows[0], "    <wwwwwwwwwwwwwww");
+    // nvim v0.13.0, `sms nu rnu nuw=8`, the top line not the cursor line: `<<<---2 own fox jump` (the
+    // distance's blanks as `-`, then `<<<` over the first three).
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.relativenumber = true;
+        o.numberwidth = 8;
+    });
+    assert_eq!(rows[0], "<<<---2 wwwwwwwwwwww");
+    // A sign shows on that row too: under `'signcolumn'` `number` in the number column, in place of the
+    // number (nvim `scl=number nu nuw=8`: `<<<  >> ain, an`; ruse's signs are one char).
+    w.signs = vec![(0, '>', crossterm::style::Color::Red)];
+    for rnu in [false, true] {
+        let rows = w.rows(|o| {
+            o.number = true;
+            o.relativenumber = rnu;
+            o.numberwidth = 8;
+            o.signcolumn = "number".into();
+        });
+        assert_eq!(rows[0], "<<<  >  wwwwwwwwwwww", "rnu {rnu}");
+    }
 }
 
 #[test]

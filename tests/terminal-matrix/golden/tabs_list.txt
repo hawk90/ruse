@@ -1,0 +1,15 @@
+00|>   one
+01|>   >   two
+02|ab> c>  d--
+03|  >  x
+04|~
+05|NORMAL  [No Name]
+06|:set ts=4 list
+caret 0,0
+styles
+  a: fg=DarkGrey
+00|aaaa
+01|aaaaaaaa
+02|..aa.aaa.aa
+03|..aa
+04|a

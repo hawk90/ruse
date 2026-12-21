@@ -1,0 +1,12 @@
+00|xx                  │xx
+01|~                   │~
+02|~                   │~
+03|~                   │~
+04|NORMAL  <ger_file_name.txt [+]  [win 2/2]
+05|window vsplit
+caret 0,21
+styles
+  a: fg=DarkGrey
+01|a....................a
+02|a....................a
+03|a....................a

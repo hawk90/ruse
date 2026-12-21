@@ -254,11 +254,49 @@ pub(crate) fn paint_window(
             cur.put(rect.y + r, rect.x, eob, DIM, false);
         }
     }
-    // A 'smoothscroll' window scrolled into its top line shows `<<<` over its first cells.
-    if win.smoothscroll && win.skip > 0 && win.wrap && win.showbreak.is_empty() {
-        for k in 0..3.min(rect.w) {
-            cur.put(rect.y, rect.x + k, "<", DIM, false);
+    paint_skip_marker(cur, rect, &g, win);
+}
+
+/// A window that starts inside its top line (`skip` rows of it left out: a line taller than the window
+/// under the cursor, or `'smoothscroll'`) marks its first row as nvim v0.13.0 does, `'smoothscroll'` or
+/// not (`wlv_put_linebuf`, #2103): `'list'` with a `precedes` char shows it at the text's first cell, after
+/// any `'showbreak'` (the `lcs_prec_todo` case of `win_line`); else, with no `'showbreak'`, `<<<` goes over the row's first three
+/// cells, after the line number's digits under `'number'` + `'relativenumber'` (`123<<<xt`).
+fn paint_skip_marker(cur: &mut screen::Screen, rect: Rect, g: &WinGeom<'_>, win: &WinView) {
+    if win.skip == 0 || !win.wrap {
+        return;
+    }
+    if let Some(ch) = win.list.as_ref().and_then(|lc| lc.precedes) {
+        // On the first text cell, after the `'showbreak'` the row starts with (`>><r the lazy d`). Over a
+        // wide glyph its other half becomes `<` (nvim's `MB_FILLER_CHAR`: `<<字漢字`).
+        let x = g.tx.saturating_add(
+            u16::try_from(crate::ui::line_layout::str_width(&win.showbreak)).unwrap_or(u16::MAX),
+        );
+        if x >= g.x1 {
+            return;
         }
+        let wide = matches!(&cur.cell(rect.y, x).content,
+            screen::Content::Cluster(c) if screen::cluster_width(c) == 2);
+        let mut buf = [0u8; 4];
+        cur.put(rect.y, x, ch.encode_utf8(&mut buf), DIM, false);
+        if wide && x + 1 < g.x1 {
+            cur.put(rect.y, x + 1, "<", DIM, false);
+        }
+        return;
+    }
+    if !win.showbreak.is_empty() {
+        return;
+    }
+    let digit = |cur: &screen::Screen, x: u16| {
+        matches!(&cur.cell(rect.y, x).content,
+            screen::Content::Cluster(d) if d.len() == 1 && d.as_bytes()[0].is_ascii_digit())
+    };
+    let mut x = rect.x;
+    while win.number && win.relativenumber && x < g.x1 && digit(cur, x) {
+        x += 1;
+    }
+    for k in x..g.x1.min(x.saturating_add(3)) {
+        cur.put(rect.y, k, "<", DIM, false);
     }
 }
 
@@ -583,7 +621,12 @@ fn paint_gutter(
             x = cur.put(srow, x, ch.encode_utf8(&mut buf), DIM, false);
         }
     }
-    if line_row > 0 {
+    // The window's first row when it starts inside its top line (`skip` rows left out) is drawn as the
+    // line's first row (nvim v0.13.0 `draw_lnum_col`, `draw_sign`): its sign, in the sign column or under
+    // `'signcolumn'` `number` in the number column; the number itself only under `'number'` +
+    // `'relativenumber'`, its leading blanks as `-`, for the `<<<` marker to follow ([`paint_skip_marker`]).
+    let skip_row = line_row > 0 && line_row == win.skip && srow == rect.y;
+    if line_row > 0 && !skip_row {
         // A wrapped line's later rows show no sign or number.
         return;
     }
@@ -610,6 +653,9 @@ fn paint_gutter(
         );
         return;
     }
+    if skip_row && !(win.number && win.relativenumber) {
+        return;
+    }
     let rel = if line >= p.cursor_line {
         line - p.cursor_line - p.fold_index.hidden_between(p.cursor_line, line)
     } else {
@@ -619,6 +665,12 @@ fn paint_gutter(
         (true, true) if rel == 0 => format!("{:<w$} ", line + 1),
         (_, true) => format!("{rel:>w$} "),
         _ => format!("{:>w$} ", line + 1),
+    };
+    let label = if skip_row {
+        let digits = label.trim_start_matches(' ');
+        format!("{}{digits}", "-".repeat(label.len() - digits.len()))
+    } else {
+        label
     };
     let mut c = x;
     for ch in label.chars() {

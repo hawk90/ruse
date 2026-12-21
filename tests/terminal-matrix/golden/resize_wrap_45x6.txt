@@ -1,0 +1,8 @@
+00|the quick brown fox jumps over the lazy dog a
+01|gain and again, and then it rests by the rive
+02|r bank
+03|short
+04|NORMAL  [No Name]
+05|
+caret 2,5
+styles

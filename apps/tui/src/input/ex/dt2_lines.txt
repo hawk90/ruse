@@ -523,6 +523,7 @@ $r ins.txt
 99y
 ;+1d
 <
+< sbr=>>
 <2
 <<
 <C-^>s/a/X/
@@ -1539,6 +1540,7 @@ set nowrap
 set nowrapscan
 set nows
 set nu
+set nu rnu
 set nu ts<Tab><Home>s/^/<End>/
 set nu<C-a><Home>s/^/<End>/
 set nu<S-Tab><Home>s/^/<End>/
@@ -1566,6 +1568,7 @@ set report={report}
 set report?
 set ro
 set ro?
+set sbr=>>
 set scbk+=5
 set scbk=-2
 set scbk=0
@@ -1687,6 +1690,7 @@ set ts=2 sw=2 et
 set ts=3
 set ts=4
 set ts=4 bogus sw=2
+set ts=4 list
 set ts=4 sw=3 et si sr
 set ts=4 sw=4 et
 set ts=4 sw=4 et nopi
@@ -2129,6 +2133,7 @@ zzzq<Tab><Home>s/^/<End>/
 {setup}
 |
 |d
+~
 ~|d
 d
 sil 
