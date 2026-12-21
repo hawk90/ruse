@@ -396,12 +396,11 @@ impl ChildHandle {
     /// `SIGKILL` the child's group and wait for the child, with no deadline. The remote agent's teardown
     /// as it stands; its SIGTERM-first escalation and bounded reap are #2474.
     #[cfg(unix)]
-    pub(crate) fn kill_and_wait(mut self) {
+    pub(crate) fn kill_and_wait(self) {
         if self.done {
             return;
         }
-        super::reap::signal(self.pid, libc::SIGKILL);
-        let _ = self.wait(None, || false);
+        super::reap::kill_and_wait(self.pid);
     }
 
     /// Off Unix: kill the child and wait for it.

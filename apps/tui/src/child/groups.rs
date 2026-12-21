@@ -65,7 +65,7 @@ fn signal_each(
     sig: libc::c_int,
 ) {
     for &pid in leaders {
-        super::reap::signal(pid, sig);
+        super::reap::signal_member(_held, pid, sig);
     }
 }
 

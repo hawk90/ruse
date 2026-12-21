@@ -72,7 +72,7 @@ const POLL: Duration = Duration::from_millis(2);
     clippy::disallowed_methods,
     reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
-pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
+fn signal(pid: libc::pid_t, sig: libc::c_int) {
     let held = held(pid);
     #[cfg(test)]
     trace::record(pid, trace::Event::Signal { sig, sent: held });
@@ -84,6 +84,24 @@ pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
         libc::kill(-pid, sig);
         libc::kill(pid, sig);
     }
+}
+
+/// Signal a registry member: only under the registry's lock (`live`) and only while it is listed, so its
+/// reap (which leaves first) cannot have run.
+pub(super) fn signal_member(
+    live: &std::sync::MutexGuard<'_, Vec<libc::pid_t>>,
+    pid: libc::pid_t,
+    sig: libc::c_int,
+) {
+    if live.contains(&pid) {
+        signal(pid, sig);
+    }
+}
+
+/// SIGKILL `pid`'s group and wait for it, no deadline (the agent until #2474).
+pub(super) fn kill_and_wait(pid: libc::pid_t) {
+    signal(pid, libc::SIGKILL);
+    let _ = wait(pid, None, || false);
 }
 
 /// Whether `pid` is still our child and unreaped, so its pid and group id are still its own: [`peek`]
