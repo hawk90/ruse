@@ -67,11 +67,24 @@ impl Session {
         }
         self.sched.close_owner(id);
         #[cfg(unix)]
-        self.terminals.remove(&id);
+        {
+            self.terminals.remove(&id);
+            self.terminals_stale.remove(&id);
+        }
     }
 
     /// The lifecycle walker (RFC-0040 R3; RFC-0034's "no `Files` key without a live buffer"): panic if a
     /// session map still names a wiped buffer or a retired View. Holds after each drain.
+    ///
+    /// Every set or map of buffer or View ids is here (#2500). Left out, by design: the visibility caches
+    /// (module doc); and single transient ids that are checked against the workspace each time they are
+    /// read and never accumulate: `macro_undo` (`document_mut`), `alt_file` (compared with the live focus;
+    /// ids only grow, so a wiped id never matches one), the snippet session, the trace watch, and the
+    /// modal prompts (`emacs_prompt`, `changed_prompt`, the buffer picker), which end on their next key.
+    /// In the LSP coordinator (whose `buffer_ids` this chains, the supervisor's reopen lists included):
+    /// `diag_store`'s `released`, the buffers whose diagnostic sets were dropped, a queue the next
+    /// `DiagStore::follow` drains (it may name a wiped buffer until then); and a pending `workspace/executeCommand`,
+    /// which acts on the whole workspace and outlives the buffer it was run from (#2249).
     pub(crate) fn assert_no_retired_ids(&self) {
         let ws = &self.ed.ws;
         let docs = self
@@ -95,7 +108,9 @@ impl Session {
             .chain(self.sched.tasks().running().map(|t| t.doc))
             .chain(self.sched.requeued_docs());
         #[cfg(unix)]
-        let docs = docs.chain(self.terminals.keys().copied());
+        let docs = docs
+            .chain(self.terminals.keys().copied())
+            .chain(self.terminals_stale.iter().copied());
         for id in docs {
             assert!(
                 ws.doc_is_live(id),
@@ -120,6 +135,50 @@ mod tests {
     use super::super::{SessionInit, TermInfo};
     use super::*;
     use crate::sched::{Output, TaskKind};
+
+    fn session() -> (crate::TestDir, Session) {
+        let dir = crate::TestDir::new("lifecycle");
+        let s = Session::new(SessionInit {
+            path: None,
+            fmt: crate::persist::encoding::FileFormat::default(),
+            initial: Vec::new(),
+            status: String::new(),
+            profile: "vim",
+            term: TermInfo::default(),
+            cwd: dir.to_path_buf(),
+            trusted: None,
+            rescue: false,
+        });
+        (dir, s)
+    }
+
+    /// #2500: a hidden terminal marked stale and then wiped leaves no mark behind; the drain prunes it, as
+    /// it prunes the terminal itself.
+    #[cfg(unix)]
+    #[test]
+    fn a_wiped_buffer_leaves_no_stale_terminal_mark() {
+        let (_dir, mut s) = session();
+        let id = s.ed.ws.add_buffer(&b"out\n"[..], None);
+        s.terminals_stale.insert(id);
+        s.assert_no_retired_ids();
+        assert!(s.ed.ws.remove_buffer(id));
+        s.drain_lifecycle();
+        assert!(s.terminals_stale.is_empty());
+        s.assert_no_retired_ids();
+    }
+
+    /// #2500: the walker sees a stale-terminal mark of a wiped buffer, so a path that forgets it fails.
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "a session map holds wiped buffer")]
+    fn the_walker_checks_stale_terminal_marks() {
+        let (_dir, mut s) = session();
+        let id = s.ed.ws.add_buffer(&b"out\n"[..], None);
+        assert!(s.ed.ws.remove_buffer(id));
+        s.drain_lifecycle();
+        s.terminals_stale.insert(id);
+        s.assert_no_retired_ids();
+    }
 
     /// #2246: a buffer wiped while its diagnostics are converted on the worker pool. The conversion is a
     /// pool task of the buffer (the walker checks it), the wipe cancels it and forgets it in the

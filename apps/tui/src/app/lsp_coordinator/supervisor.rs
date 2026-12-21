@@ -273,6 +273,13 @@ impl LspCoordinator {
             .min()
     }
 
+    /// Every document a kind still owes a reopen (the lifecycle walker, RFC-0040 R3).
+    pub(super) fn reopen_ids(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.supervised
+            .values()
+            .flat_map(|s| s.reopen.iter().copied())
+    }
+
     /// Document `id` was wiped: it is no longer reopened to any kind.
     pub(super) fn forget_reopen(&mut self, id: DocumentId) {
         for s in self.supervised.values_mut() {

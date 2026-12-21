@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use ruse_core::{DocumentId, Workspace};
 
-use super::opts::{enc_opt, with_ff, with_write_opts};
+use super::opts::{with_ff, with_write_opts, FileArgs};
 use super::report::write_report;
 use super::target::{adopt_file, check_other_target, write_own};
 use super::write::ex_write;
@@ -26,10 +26,13 @@ pub(crate) fn ex_saveas(
     highlighters: &mut Highlighters,
     status: &mut Status,
 ) -> bool {
-    if let Err(e) = enc_opt(opts) {
-        status.error(e);
-        return false;
-    }
+    let args = match FileArgs::check(opts) {
+        Ok(args) => args,
+        Err(e) => {
+            status.error(e);
+            return false;
+        }
+    };
     let w = &files.write.clone();
     let id = ws.focused_buffer();
     if let Err(e) = w.check_write() {
@@ -62,7 +65,7 @@ pub(crate) fn ex_saveas(
         .map(|o| o.1)
         .or_else(|| w.nofile_fmt.get(&id).copied())
         .unwrap_or_else(|| w.new_format());
-    let fmt = with_write_opts(base, opts);
+    let fmt = with_write_opts(base, args);
     let enc = match w.encode(ws.focused().doc.bytes(), fmt) {
         Ok(enc) => enc,
         Err(u) => {
@@ -78,7 +81,7 @@ pub(crate) fn ex_saveas(
                 persist::journal::clear(Some(old)); // the changes are on disk under the new name
             }
             // `++enc` is this write's: `'fenc'` stays as it was (nvim).
-            adopt_file(ws, files, highlighters, id, name, with_ff(base, opts));
+            adopt_file(ws, files, highlighters, id, name, with_ff(base, args));
             ws.focused_doc_mut().mark_saved();
             persist::journal::clear(Some(&target));
             status.echo(

@@ -528,12 +528,10 @@ pub fn expand(s: &str) -> String {
             rest = r;
         }
     }
-    let mut chars = rest.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c != '$' {
-            out.push(c);
-            continue;
-        }
+    // One cursor, in bytes: every step slices `rest` by the byte length it measured (#2493: a char
+    // iterator skipped a byte count, and a multi-byte name lost the text after it).
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
         let tail = &rest[i + 1..];
         let (name, used) = if let Some(t) = tail.strip_prefix('{') {
             match t.find('}') {
@@ -548,15 +546,15 @@ pub fn expand(s: &str) -> String {
         };
         if name.is_empty() {
             out.push('$');
+            rest = tail;
             continue;
         }
         if let Some(v) = std::env::var_os(name) {
             out.push_str(&v.to_string_lossy());
         }
-        for _ in 0..used {
-            chars.next();
-        }
+        rest = &tail[used..];
     }
+    out.push_str(rest);
     out
 }
 
@@ -774,6 +772,19 @@ mod tests {
             assert_eq!(expand("~/x"), format!("{home}/x"));
             assert_eq!(expand("${HOME}/x"), format!("{home}/x"));
         }
+    }
+
+    /// #2493: the text after a `${name}` with a multi-byte name is kept whole (the skip was a byte count
+    /// applied to chars, so `${é}xyz` lost the `x`). An unset name expands to nothing.
+    #[test]
+    fn expand_keeps_the_text_after_a_multibyte_name() {
+        assert_eq!(expand("${RUSE_NO_SUCH_\u{e9}}xyz"), "xyz");
+        assert_eq!(expand("a${RUSE_\u{5bbd}\u{5bbd}}/b\u{e9}$"), "a/b\u{e9}$");
+        assert_eq!(
+            expand("\u{e9}$RUSE_NO_SUCH_VAR_619\u{e9}/c"),
+            "\u{e9}\u{e9}/c"
+        );
+        assert_eq!(expand("${unclosed"), "${unclosed");
     }
 
     #[test]

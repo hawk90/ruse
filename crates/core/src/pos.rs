@@ -7,8 +7,6 @@
 //! (wcwidth via `unicode-width`, tab-aware). The four are distinct types and never interchanged as bare
 //! `usize`, per F-002 ("distinct types, not interchanged").
 
-use crate::cells::Tabs;
-
 /// A strictly-monotonic per-Document version stamp (**INV-TXN**, RFC-0007 §2).
 ///
 /// Opaque and comparable; it is **not** a wall clock and **not** a tree position. *Every* apply —
@@ -49,8 +47,9 @@ pub struct CharPos(pub usize);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct GraphemePos(pub usize);
 
-/// A terminal screen column (display cell), resolved wcwidth-style via [`byte_to_cell`]. Distinct
-/// again: a wide CJK glyph is one grapheme but two cells; a combining mark is zero.
+/// A terminal screen column (display cell). The width of text in cells is [`crate::cells`]'s, the one width
+/// model the core and the renderer share. Distinct again: a wide CJK glyph is one grapheme but two cells;
+/// a combining mark is zero.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct CellCol(pub usize);
 
@@ -98,28 +97,6 @@ pub fn grapheme_to_byte(text: &str, g: GraphemePos) -> BytePos {
         Some((byte, _)) => BytePos(byte),
         None => BytePos(text.len()),
     }
-}
-
-/// The **display cell column** just before byte position `b` (F-002): the summed terminal width of
-/// `text[..b]`, where a wide/CJK glyph is 2 cells, a zero-width combining mark 0, and a tab advances
-/// to its next stop (`'tabstop'`/`'vartabstop'`). This is the coordinate the renderer places the cursor at — distinct
-/// from the grapheme count (`宽` is one grapheme but two cells).
-#[must_use]
-pub fn byte_to_cell(text: &str, b: BytePos, tab_width: impl Into<Tabs>) -> CellCol {
-    let tab_width: Tabs = tab_width.into();
-    use unicode_width::UnicodeWidthChar;
-    debug_assert!(
-        b.0 <= text.len() && text.is_char_boundary(b.0),
-        "byte pos not on a char boundary"
-    );
-    let mut col = 0usize;
-    for ch in text[..b.0].chars() {
-        col += match ch {
-            '\t' => tab_width.padding(col),
-            c => c.width().unwrap_or(0),
-        };
-    }
-    CellCol(col)
 }
 
 // --- Line math over raw bytes ------------------------------------------------------------------------
@@ -317,25 +294,8 @@ mod tests {
     }
 
     #[test]
-    fn cell_width_is_wide_for_cjk_zero_for_combining_and_expands_tabs() {
-        // Wide CJK glyph = 2 cells (one grapheme).
-        assert_eq!(byte_to_cell("宽", BytePos("宽".len()), 4), CellCol(2));
-        // Base + combining mark = 1 cell (the mark is zero-width).
-        let combining = "e\u{0301}";
-        assert_eq!(
-            byte_to_cell(combining, BytePos(combining.len()), 4),
-            CellCol(1)
-        );
-        // Tab advances to the next stop: after "ab" (col 2) a tab jumps to col 4 (width 2).
-        assert_eq!(byte_to_cell("ab\t", BytePos(3), 4), CellCol(4));
-        // A tab at col 0 fills a whole stop.
-        assert_eq!(byte_to_cell("\t", BytePos(1), 4), CellCol(4));
-    }
-
-    #[test]
     fn ascii_coords_are_unchanged() {
         let s = "hello";
         assert_eq!(byte_to_grapheme(s, BytePos(3)), GraphemePos(3));
-        assert_eq!(byte_to_cell(s, BytePos(3), 4), CellCol(3));
     }
 }

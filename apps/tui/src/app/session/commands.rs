@@ -601,6 +601,12 @@ fn search_hits_edge(cmd: &Command, ws: &mut Workspace, status: &mut Status) -> b
     true
 }
 
+/// Resolve a Normal-mode INFO command (`ga`/`:ascii` → [`Command::AsciiInfo`], `CTRL-G` →
+/// [`Command::FileInfo`], `g CTRL-G` → [`Command::CursorInfo`]) into its status-line message against the
+/// focused buffer, or `None` for any other command. These print only — the buffer is never mutated — so the
+/// run loop just sets `status` and skips dispatch. Splitting this out keeps the whole
+/// keystroke→Command→message path unit-testable without a session.
+/// `ga` is not kept in `:messages` and `CTRL-G` is (nvim v0.12.6); `g8` and `g CTRL-G` follow them.
 /// `final_newline` is whether a write of the focused buffer ends it with a newline (`g CTRL-G` counts the
 /// bytes a write gives, RFC-0024 §3). CTRL-G's tags follow `shm` (`m`, `r`) and `read_only`, the focused
 /// buffer's `'readonly'`.
@@ -653,12 +659,6 @@ pub(super) fn info_status(
     }
 }
 
-/// Resolve a Normal-mode INFO command (`ga`/`:ascii` → [`Command::AsciiInfo`], `CTRL-G` →
-/// [`Command::FileInfo`], `g CTRL-G` → [`Command::CursorInfo`]) into its status-line message against the
-/// focused buffer, or `None` for any other command. These print only — the buffer is never mutated — so the
-/// run loop just sets `status` and skips dispatch. Splitting this out keeps the whole
-/// keystroke→Command→message path unit-testable without a session.
-/// `ga` is not kept in `:messages` and `CTRL-G` is (nvim v0.12.6); `g8` and `g CTRL-G` follow them.
 /// Whether a write of the focused buffer ends it with a newline: `'endofline'`, or the write policy.
 pub(super) fn writes_final_newline(files: &Files, ws: &Workspace) -> bool {
     files

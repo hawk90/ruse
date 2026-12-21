@@ -507,6 +507,13 @@ impl Headless {
         &self.s
     }
 
+    /// The session itself, for a test that sets what only a config file sets (the Emacs variables).
+    #[cfg(test)]
+    pub(crate) fn session_mut(&mut self) -> &mut Session {
+        self.stale = true;
+        &mut self.s
+    }
+
     /// The focused window's first line (0-based).
     #[must_use]
     pub fn topline(&self) -> usize {

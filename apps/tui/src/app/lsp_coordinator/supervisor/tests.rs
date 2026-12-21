@@ -1459,3 +1459,24 @@ fn a_library_document_restarts_no_server() {
     });
     assert_eq!(r.spawns(), 2);
 }
+
+/// #2500 round 1: a document a kind still owes a reopen is a buffer the walker sees, and its wipe takes it
+/// off every kind's list.
+#[test]
+fn a_wiped_buffer_leaves_no_reopen_behind() {
+    let mut ws = Workspace::new(&b""[..]);
+    let id = ws.add_buffer(&b"fn main() {}\n"[..], None);
+    let mut c = LspCoordinator::new(
+        PathBuf::from("/nonexistent-ruse-trust"),
+        crate::trust::Trusted::test(false),
+    );
+    let mut s = Supervised::new(ServerState::Starting);
+    s.reopen.push(id);
+    c.supervised.insert(RA.to_string(), s);
+    assert!(
+        c.buffer_ids().any(|d| d == id),
+        "the walker sees the reopen list"
+    );
+    c.forget_buffer(id);
+    assert!(c.buffer_ids().all(|d| d != id), "the wipe forgot it");
+}

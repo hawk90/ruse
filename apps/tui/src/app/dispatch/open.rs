@@ -50,7 +50,7 @@ pub(crate) fn open_file_into_buffer(
         ws,
         files,
         highlighters,
-        crate::input::FileOpts::default(),
+        crate::app::file_cmds::FileArgs::default(),
     )
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn open_file_with(
     ws: &mut Workspace,
     files: &mut Files,
     highlighters: &mut Highlighters,
-    opts: crate::input::FileOpts,
+    args: crate::app::file_cmds::FileArgs,
 ) -> Opened {
     let p = PathBuf::from(file);
     if let Some(id) = buffer_for_path(files, &p) {
@@ -86,7 +86,7 @@ pub(crate) fn open_file_with(
             };
         }
     };
-    let read = read_with(&files.write, &raw, opts, new);
+    let read = read_with(&files.write, &raw, args, new);
     let mut f = read.fmt;
     let disk = read.text;
     // The same prompt as at startup (RFC-0023 §7); `q` cancels this open and keeps the journal.
@@ -166,12 +166,12 @@ pub(crate) fn open_file_with(
 pub(crate) fn read_with(
     w: &crate::app::write_opts::WriteOptions,
     raw: &[u8],
-    opts: crate::input::FileOpts,
+    args: crate::app::file_cmds::FileArgs,
     new: bool,
 ) -> persist::fenc::Read {
-    let enc = crate::app::file_cmds::enc_opt(opts).ok().flatten();
-    let ro = w.read_opts(enc, crate::app::file_cmds::bad_opt(opts));
-    let mut read = persist::fenc::read(raw, &ro, |f| crate::app::file_cmds::with_ff(f, opts));
+    let enc = args.enc();
+    let ro = w.read_opts(enc, args.bad());
+    let mut read = persist::fenc::read(raw, &ro, |f| crate::app::file_cmds::with_ff(f, args));
     if new && !read.fmt.binary {
         read.fmt.encoding = enc.unwrap_or(w.fileencoding);
     }

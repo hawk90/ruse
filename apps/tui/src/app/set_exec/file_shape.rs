@@ -37,7 +37,9 @@ impl OptionHost<'_> {
             // `'fileformat'` changes how the file is written, so the buffer is modified (nvim); `:setglobal`
             // sets the format of buffers without a file.
             (Opt::FileFormat, OptVal::Str(name)) => {
-                let eol = crate::persist::encoding::Eol::from_name(name).unwrap_or_default();
+                let Some(eol) = crate::persist::encoding::Eol::from_name(name) else {
+                    return unchecked("fileformat", name);
+                };
                 if level == OptionLevel::Global {
                     self.files.write.fileformat = eol;
                 } else {
@@ -54,7 +56,13 @@ impl OptionHost<'_> {
             // `'fileencoding'` (RFC-0025 §4.2): the encoding the next write uses, so the buffer is modified
             // when it changes (nvim); `:setglobal` sets the encoding of buffers without a file.
             (Opt::FileEncoding, OptVal::Text(name)) => {
-                let enc = crate::persist::codec::FileEncoding::from_name(&name).unwrap_or_default();
+                // The name `fenc_value` (or the config's check) gave, the table's canonical one: no second
+                // lookup with a fallback (#2495).
+                let Some(enc) =
+                    crate::persist::codec::FileEncoding::from_canonical(name.as_bytes())
+                else {
+                    return unchecked("fileencoding", &name);
+                };
                 if level == OptionLevel::Global {
                     self.files.write.fileencoding = enc;
                 } else {
@@ -140,4 +148,10 @@ impl OptionHost<'_> {
             }
         }
     }
+}
+
+/// A file-shape value that did not come through its check: a bug in the caller. A debug build stops;
+/// a release build leaves the file's shape as it was rather than fall back to UTF-8 or Unix.
+fn unchecked(opt: &str, name: &str) {
+    debug_assert!(false, "unchecked '{opt}' value {name:?}");
 }

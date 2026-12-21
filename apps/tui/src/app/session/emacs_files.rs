@@ -351,17 +351,21 @@ impl Session {
                     }
                     ReadFor::SaveAs { buf, rest } => {
                         let name = crate::persist::backup::expand(typed.trim());
-                        self.write_new_file(buf, &name);
+                        // A failed write ends save-some-buffers with its error kept, and its `then`
+                        // (the exit under `C-x C-c`) does not run: Emacs signals the error out of
+                        // `save-some-buffers`.
+                        if !self.write_new_file(buf, &name) {
+                            return;
+                        }
+                        // The next buffer's question, or the end, which clears the echo area as
+                        // `map-y-or-n-p` does (`(message "")`), however many buffers it asked about.
                         match *rest {
                             EmacsPrompt::SaveSome {
                                 queue,
                                 at,
                                 saved,
                                 then,
-                            } if queue.len() > 1 || at > 0 => {
-                                self.save_some_next(queue, at, saved, then)
-                            }
-                            EmacsPrompt::SaveSome { then, .. } => self.emacs_then(then, true),
+                            } => self.save_some_next(queue, at, saved, then),
                             other => self.ask(other),
                         }
                     }
@@ -423,10 +427,11 @@ impl Session {
         }
     }
 
-    /// `write-file` of the buffer `buf`, which has no file, to `name`.
-    fn write_new_file(&mut self, buf: DocumentId, name: &str) {
+    /// `write-file` of the buffer `buf`, which has no file, to `name`. Returns whether it was written (an
+    /// empty name writes nothing).
+    fn write_new_file(&mut self, buf: DocumentId, name: &str) -> bool {
         if name.is_empty() {
-            return;
+            return false;
         }
         let focus = self.ed.ws.focused_buffer();
         if focus != buf {
@@ -447,23 +452,39 @@ impl Session {
             highlighters,
             ..
         } = self;
-        crate::app::file_cmds::ex_write(&spec, ws, files, highlighters, status);
+        let written = crate::app::file_cmds::ex_write(&spec, ws, files, highlighters, status);
         if focus != buf {
             self.ed.ws.focus_buffer(focus);
         }
+        written
     }
 }
 
-/// The default directory a file prompt starts from, `~`-abbreviated as Emacs shows it.
+/// The default directory a file prompt starts from, `~`-abbreviated as Emacs shows it
+/// (`abbreviate-file-name`, by the one `~` rule `:~` uses).
 fn default_dir() -> String {
-    let dir = std::env::current_dir()
-        .map(|d| format!("{}/", d.display()))
+    let cwd = std::env::current_dir()
+        .map(|d| d.display().to_string())
         .unwrap_or_default();
-    let home = std::env::var("HOME").unwrap_or_default();
-    match dir.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => dir,
+    dir_shown(&cwd, &std::env::var("HOME").unwrap_or_default())
+}
+
+/// [`default_dir`] for the working directory `cwd` and the home directory `home`: `cwd` with a
+/// trailing `/`, `~`-abbreviated. A home of `/` abbreviates nothing: Emacs 31.1 keeps `/` there, where
+/// Vim's `:~` ([`crate::input::home_relative_to`]) writes `~`.
+fn dir_shown(cwd: &str, home: &str) -> String {
+    if cwd.is_empty() {
+        return String::new();
     }
+    let dir = if cwd.ends_with('/') {
+        cwd.to_string()
+    } else {
+        format!("{cwd}/")
+    };
+    if home.trim_end_matches('/').is_empty() {
+        return dir;
+    }
+    crate::input::home_relative_to(&dir, home).unwrap_or(dir)
 }
 
 /// A file prompt's purpose after an edit: a confirmed new name needs confirming again.
@@ -473,3 +494,6 @@ fn unconfirmed(p: ReadFor) -> ReadFor {
         other => other,
     }
 }
+
+#[cfg(test)]
+mod tests;
