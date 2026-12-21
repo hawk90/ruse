@@ -72,8 +72,8 @@ fn session(dir: &crate::TestDir) -> Session {
     })
 }
 
-/// `opt`'s value in `s`: the global copy, and the focused window's.
-fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) {
+/// The option host over `s`, as `:set` builds it.
+fn host(s: &mut Session) -> OptionHost<'_> {
     let Session {
         ed:
             super::Editing {
@@ -95,7 +95,7 @@ fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) 
         terminals,
         ..
     } = s;
-    let host = OptionHost {
+    OptionHost {
         ws,
         recorded,
         engine,
@@ -112,8 +112,60 @@ fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) 
         terminals,
         win_height: 0,
         screen_rows: 0,
-    };
+    }
+}
+
+/// `opt`'s value in `s`: the global copy, and the focused window's.
+fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) {
+    let host = host(s);
     (host.get(opt, true), host.get(opt, false))
+}
+
+/// #2495 round 1: a `'fileencoding'` or `'fileformat'` value reaches the file's shape only as the name the
+/// check gave (`fenc_value`, the table's `'ff'` values); any other name is a bug in its caller, never a
+/// silent UTF-8 or Unix.
+#[test]
+#[should_panic(expected = "unchecked")]
+fn an_unchecked_fileencoding_is_never_utf8_by_default() {
+    let dir = crate::TestDir::new("fenc-unchecked");
+    let mut s = session(&dir);
+    let mut h = host(&mut s);
+    h.put(
+        crate::input::set_cmd::Opt::FileEncoding,
+        ruse_core::OptionLevel::Local,
+        OptVal::Text("LATIN1".into()),
+    );
+}
+
+/// The same for `'fileformat'`.
+#[test]
+#[should_panic(expected = "unchecked")]
+fn an_unchecked_fileformat_is_never_unix_by_default() {
+    let dir = crate::TestDir::new("ff-unchecked");
+    let mut s = session(&dir);
+    let mut h = host(&mut s);
+    h.put(
+        crate::input::set_cmd::Opt::FileFormat,
+        ruse_core::OptionLevel::Local,
+        OptVal::Str("amiga"),
+    );
+}
+
+/// A checked name still lands.
+#[test]
+fn a_checked_fileencoding_is_the_files() {
+    let dir = crate::TestDir::new("fenc-checked");
+    let mut s = session(&dir);
+    let mut h = host(&mut s);
+    h.put(
+        crate::input::set_cmd::Opt::FileEncoding,
+        ruse_core::OptionLevel::Local,
+        OptVal::Text("latin1".into()),
+    );
+    assert_eq!(
+        h.get(crate::input::set_cmd::Opt::FileEncoding, false),
+        OptVal::Text("latin1".into())
+    );
 }
 
 /// A spec default as a TOML value: a bare YAML scalar of a string key gets quotes; a double-quoted
