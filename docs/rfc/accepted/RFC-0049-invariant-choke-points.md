@@ -955,10 +955,17 @@ Normative where it differs from § Slices and R3.
    Off Unix it is `wait_or_kill`.
 2. **1e, stdio by class.** `Spec` applies it at spawn: a stdin or stdout the caller leaves unset is null
    (std would inherit the editor's terminal), and stderr is the class's: null for `Shell`, `Helper` and the
-   workspace class, inherited for `Transport` (headless `ruse ssh`, § Whole-project check). A caller may
-   replace stderr only with an owned `child::Sink` (a pipe or a file), which admits no `Stdio::inherit`;
-   the `:!` runner gives its output pipe. `ChildHandle::take_stderr` is gone: no class pipes stderr back.
-3. **1e, `end_all`: not built.** RFC-0050 (#2528) already moved the language servers' end into
+   workspace class, a pipe for `Transport`. A caller may replace stderr only with an owned `child::Sink`
+   (a pipe or a file), which admits no `Stdio::inherit`; the `:!` runner gives its output pipe.
+3. **1e, the agent's stderr is drained, not inherited.** § Whole-project check kept it inherited in
+   headless mode. Since 1c the agent leads its own process group, so ssh writing to the terminal is a
+   background group's write, which `stty tostop` stops with `SIGTTOU` (probed: a child of a PTY session
+   in its own group stopped with signal 22 on its first write). The client copies the pipe to the
+   editor's stderr on a thread (`remote::client::drain_stderr`, listed in `no_unregistered_threads.rs`),
+   and its drop waits for the copy, bounded, so ssh's error is printed before `ruse ssh`'s verdict. Under
+   a TUI the copy would go to the log, as the check says. A headless CTRL-C ends `ruse ssh` alone, not
+   ssh (not in the terminal's foreground group), and no drop runs; ssh is left to its pipes closing.
+4. **1e, `end_all`: not built.** RFC-0050 (#2528) already moved the language servers' end into
    `child::reap::end_server`, a reaper-thread job per server that shares each grace across servers stopped
    together; that is the one owner this item asked for, so no `child::end_all` was added.
 

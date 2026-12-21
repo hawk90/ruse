@@ -53,9 +53,9 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "apps/tui/src/remote/client.rs",
-        2,
-        "the agent client's reader and writer, used by `ruse ssh`'s probe: out of INV-SCHED-1's v0 scope \
-         (D-079)",
+        3,
+        "the agent client's reader, writer and stderr drain (#2474), used by `ruse ssh`'s probe: out of \
+         INV-SCHED-1's v0 scope (D-079)",
     ),
 ];
 

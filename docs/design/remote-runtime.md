@@ -53,8 +53,10 @@ before "remote."
   after a timeout, EOF or framing error the connection is unusable (#1919). Capability negotiation **degrades** a wanted-but-unoffered service (dropped, never a failed
   connect — the mechanism behind acceptance #3, built now so the SSH slice inherits it). The agent is a
   `Transport` child (INV-CHILD, `child::Spec`): its own process group, so `ssh` is signalled with what it
-  started, and the editor's stderr, so ssh's authentication and host-key errors reach a headless user
-  (#2474; under a TUI it would go to a pipe drained into the log, RFC-0049). Dropping the client sends
+  started, and its stderr on a pipe the client copies to the editor's stderr, so ssh's authentication and
+  host-key errors reach a headless user (#2474; under a TUI the copy would go to the log, RFC-0049). Not
+  the terminal itself: from its own process group, ssh's write there would stop it with `SIGTTOU` under
+  `stty tostop`. Dropping the client sends
   `shutdown`, closes the agent's stdin and gives it 1 s to exit by itself (none once the connection broke),
   then sends its group `SIGTERM`, `SIGKILL` 1 s later, and reaps it within 2 s or gives up on it
   (`ChildHandle::end_agent`, #2474). One trivial service,

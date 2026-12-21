@@ -37,6 +37,8 @@ type Inbound = io::Result<Option<Value>>;
 /// A connected Workspace Agent: the child process + the framed stdio threads + the negotiated handshake result.
 pub struct AgentClient {
     child: Option<ChildHandle>,
+    /// Disconnected once the agent's stderr has been copied to the end ([`drain_stderr`]).
+    stderr_done: Option<Receiver<()>>,
     outbox: Option<Sender<Vec<u8>>>,
     inbox: Receiver<Inbound>,
     timeout: Duration,
@@ -58,7 +60,8 @@ impl AgentClient {
 
     /// [`AgentClient::spawn`] with an explicit per-call deadline (the handshake and every later call). The
     /// agent is a `Transport` child: the signal reset (#1819), its own process group, the editor's
-    /// environment (#1934), and the editor's stderr (#2474: ssh's own errors reach a headless user).
+    /// environment (#1934), and its stderr on a pipe drained to the editor's (#2474: ssh's own errors
+    /// reach a headless user, [`drain_stderr`]).
     pub fn spawn_with_timeout(
         mut command: Spec,
         want: &[&str],
@@ -70,7 +73,11 @@ impl AgentClient {
             let _ = child.end_agent(Duration::ZERO);
             return Err(io::Error::other("agent stdio unavailable"));
         };
+        let stderr = child.take_stderr();
         let mut c = AgentClient::connect(Some(child), stdout, stdin, timeout)?;
+        if let Some(err) = stderr {
+            c.stderr_done = Some(drain_stderr(err, io::stderr())?);
+        }
         c.handshake(want)?;
         Ok(c)
     }
@@ -87,6 +94,7 @@ impl AgentClient {
         let (outbox, out_rx) = mpsc::channel();
         let c = AgentClient {
             child,
+            stderr_done: None,
             outbox: Some(outbox),
             inbox,
             timeout,
@@ -310,7 +318,31 @@ impl Drop for AgentClient {
         if let Some(child) = self.child.take() {
             let _ = child.end_agent(if live { EXIT_GRACE } else { Duration::ZERO });
         }
+        // What the agent wrote to stderr before it ended is shown before the client is gone (`ruse ssh`
+        // prints its own verdict next). Bounded: a process that left the agent's group may hold the pipe.
+        if let Some(done) = self.stderr_done.take() {
+            let _ = done.recv_timeout(EXIT_GRACE);
+        }
     }
+}
+
+/// Copy the agent's stderr (`ssh`'s errors, the agent's logs) to `out` on a thread, to its end (#2474).
+/// The `Transport` class pipes it rather than handing the child the terminal: ssh leads its own process
+/// group, so a write of its own to the terminal would stop it with `SIGTTOU` under `stty tostop`. Today the
+/// agent runs only headless (`ruse ssh`), where `out` is the editor's stderr; under a TUI it would be the
+/// log (RFC-0049 § Whole-project check). The receiver disconnects once the copy has ended.
+fn drain_stderr(
+    mut err: impl Read + Send + 'static,
+    mut out: impl Write + Send + 'static,
+) -> io::Result<Receiver<()>> {
+    let (done, rx) = mpsc::channel::<()>();
+    thread::Builder::new()
+        .name("ruse-agent-stderr".into())
+        .spawn(move || {
+            let _ = io::copy(&mut err, &mut out);
+            drop(done);
+        })?;
+    Ok(rx)
 }
 
 #[cfg(test)]
