@@ -536,14 +536,16 @@ mod tests {
     #[test]
     fn an_agent_that_exits_on_the_shutdown_has_its_group_ended() {
         use crate::child::reap::trace::Event;
-        let dir = std::env::temp_dir().join(format!("ruse-agent-group-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let fifo = dir.join("member");
+        let dir = crate::TestDir::new("agent-group");
+        let fifo = dir.path("member");
         let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
         // SAFETY: a valid NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        // The member waits for this test process to go (not for the agent: then it would end by itself).
         let script = format!(
-            "sleep 300 >'{}' </dev/null 2>/dev/null & echo ready; exec cat >/dev/null",
+            "sh -c 'while kill -0 {} 2>/dev/null; do sleep 0.05; done' >'{}' </dev/null 2>/dev/null & \
+             echo ready; exec cat >/dev/null",
+            std::process::id(),
             fifo.display()
         );
         let (c, pid, _) = agent(&script);
@@ -559,7 +561,6 @@ mod tests {
         drop(c);
         let events = trace(pid, since);
         let member_gone = eof.recv_timeout(HANG_GUARD);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(
             matches!(member_gone, Ok(Ok(0))),
             "the member outlived the agent's end: {member_gone:?}, {events:?}"
@@ -603,9 +604,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_process_outside_the_group_that_holds_stderr_does_not_hold_the_drop() {
-        let hold = "sys.stderr.write(\"held %d\\n\" % os.getpid())\nsys.stderr.flush()\n\
-                    os.execvp(\"sleep\", [\"sleep\", \"300\"])";
-        let (c, _, out) = agent(&outsider(hold));
+        // The holder lasts until this test process goes (or the test kills it).
+        let hold = format!(
+            "sys.stderr.write(\"held %d\\n\" % os.getpid())\nsys.stderr.flush()\n\
+             while True:\n    try:\n        os.kill({}, 0)\n    except OSError:\n        break\n    \
+             time.sleep(0.05)",
+            std::process::id()
+        );
+        let (c, _, out) = agent(&outsider(&hold));
         let returned = drop_returns(c);
         let held = out.text();
         if let Some(pid) = held
