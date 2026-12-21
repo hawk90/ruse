@@ -457,6 +457,7 @@ impl LspCoordinator {
             .chain(self.diagnostics.keys())
             .copied()
             .chain(self.diag_jobs.buffer_ids())
+            .chain(self.reopen_ids())
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.

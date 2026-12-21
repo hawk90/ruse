@@ -81,6 +81,10 @@ impl Session {
     /// read and never accumulate: `macro_undo` (`document_mut`), `alt_file` (compared with the live focus;
     /// ids only grow, so a wiped id never matches one), the snippet session, the trace watch, and the
     /// modal prompts (`emacs_prompt`, `changed_prompt`, the buffer picker), which end on their next key.
+    /// In the LSP coordinator (whose `buffer_ids` this chains, the supervisor's reopen lists included):
+    /// `diag_store`'s `released`, the buffers whose diagnostic sets were dropped, a queue the next
+    /// `DiagStore::follow` drains (it may name a wiped buffer until then); and a pending `workspace/executeCommand`,
+    /// which acts on the whole workspace and outlives the buffer it was run from (#2249).
     pub(crate) fn assert_no_retired_ids(&self) {
         let ws = &self.ed.ws;
         let docs = self
