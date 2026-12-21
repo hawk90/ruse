@@ -351,7 +351,12 @@ impl Session {
                     }
                     ReadFor::SaveAs { buf, rest } => {
                         let name = crate::persist::backup::expand(typed.trim());
-                        self.write_new_file(buf, &name);
+                        // A failed write ends save-some-buffers with its error kept, and its `then`
+                        // (the exit under `C-x C-c`) does not run: Emacs signals the error out of
+                        // `save-some-buffers`.
+                        if !self.write_new_file(buf, &name) {
+                            return;
+                        }
                         // The next buffer's question, or the end, which clears the echo area as
                         // `map-y-or-n-p` does (`(message "")`), however many buffers it asked about.
                         match *rest {
@@ -422,10 +427,11 @@ impl Session {
         }
     }
 
-    /// `write-file` of the buffer `buf`, which has no file, to `name`.
-    fn write_new_file(&mut self, buf: DocumentId, name: &str) {
+    /// `write-file` of the buffer `buf`, which has no file, to `name`. Returns whether it was written (an
+    /// empty name writes nothing).
+    fn write_new_file(&mut self, buf: DocumentId, name: &str) -> bool {
         if name.is_empty() {
-            return;
+            return false;
         }
         let focus = self.ed.ws.focused_buffer();
         if focus != buf {
@@ -446,10 +452,11 @@ impl Session {
             highlighters,
             ..
         } = self;
-        crate::app::file_cmds::ex_write(&spec, ws, files, highlighters, status);
+        let written = crate::app::file_cmds::ex_write(&spec, ws, files, highlighters, status);
         if focus != buf {
             self.ed.ws.focus_buffer(focus);
         }
+        written
     }
 }
 

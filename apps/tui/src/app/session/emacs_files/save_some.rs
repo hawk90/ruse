@@ -85,9 +85,8 @@ impl Session {
         }
     }
 
-    /// Save buffer `id` (`save-buffer`); a buffer without a file reads one first. Returns false while a
-    /// file name is being read.
-    fn save_one(&mut self, id: DocumentId, rest: EmacsPrompt) -> bool {
+    /// Save buffer `id` (`save-buffer`); a buffer without a file reads one first.
+    fn save_one(&mut self, id: DocumentId, rest: EmacsPrompt) -> Saved {
         if !self.ed.files.contains_key(&id) {
             self.ask(EmacsPrompt::ReadFile {
                 prompt: "File to save in: ".into(),
@@ -97,7 +96,7 @@ impl Session {
                     rest: Box::new(rest),
                 },
             });
-            return false;
+            return Saved::Reading;
         }
         let Session {
             ed: Editing {
@@ -105,8 +104,11 @@ impl Session {
             },
             ..
         } = self;
-        crate::app::abandon::write_buffer(ws, files, id, status);
-        true
+        if crate::app::abandon::write_buffer(ws, files, id, status) {
+            Saved::Yes
+        } else {
+            Saved::Failed
+        }
     }
 
     /// Go on after save-some-buffers' question at `at`.
@@ -205,7 +207,9 @@ impl Session {
                 saved: saved + 1,
                 then: then.clone(),
             };
-            if self.save_one(id, next) {
+            // A failed write ends the queue with its error, as Emacs's error out of
+            // `save-some-buffers` does; `then` (the exit under `C-x C-c`) never runs (#2499).
+            if self.save_one(id, next) == Saved::Yes {
                 self.save_some_next(queue, at, saved + 1, then);
             }
         } else if plain(key, 'n') || key.code == KeyCode::Backspace {
@@ -225,7 +229,9 @@ impl Session {
                             },
                         ..
                     } = self;
-                    crate::app::abandon::write_buffer(ws, files, b, status);
+                    if !crate::app::abandon::write_buffer(ws, files, b, status) {
+                        return; // the error stays; the rest and `then` do not run
+                    }
                 }
             }
             self.ed.status.clear();
@@ -237,7 +243,7 @@ impl Session {
                 saved: saved + 1,
                 then: then.clone(),
             };
-            if self.save_one(id, done) {
+            if self.save_one(id, done) == Saved::Yes {
                 self.ed.status.clear();
                 self.emacs_then(then, true);
             }
@@ -250,6 +256,17 @@ impl Session {
             self.ask(here);
         }
     }
+}
+
+/// What [`Session::save_one`] did with its buffer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Saved {
+    /// Written.
+    Yes,
+    /// A buffer without a file: its name is being read (`ReadFor::SaveAs` goes on from there).
+    Reading,
+    /// The write failed; its error is on the status line.
+    Failed,
 }
 
 /// `project-current`'s root for `save-some-buffers-root`: the nearest directory above the working one

@@ -214,3 +214,56 @@ fn write_file_follows_the_new_name_unless_told_not_to() {
         assert_eq!(h.session().highlighters.contains_key(&id), kept, "{follow}");
     }
 }
+
+/// Make `dir` read-only (no new entries), so a write into it fails.
+#[cfg(unix)]
+fn read_only_dir(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+/// A save-as into a directory it cannot write ends `save-some-buffers` with the error kept, and the
+/// `C-x C-c` that asked does not exit: Emacs signals the error out of `save-some-buffers`, so nothing after
+/// it runs, and the buffer is not lost.
+#[cfg(unix)]
+#[test]
+fn a_failed_save_as_ends_the_queue_with_its_error() {
+    let dir = TestDir::new("emacs-save-fail");
+    let locked = dir.path("locked");
+    read_only_dir(&locked);
+    let target = locked.join("out.txt");
+    for exit in [true, false] {
+        let mut h = with_vars(Headless::emacs(""), |v| {
+            v.buffer_offer_save = "always".into()
+        });
+        h.keys(if exit { "n<C-x><C-c>" } else { "n<C-x>s" });
+        assert!(h.status().starts_with("Save buffer "), "{}", h.status());
+        h.keys(&format!("y{}<CR>", target.display()));
+        assert!(!target.exists());
+        assert!(h.status_is_error(), "{exit}: {:?}", h.status());
+        assert!(!h.quit(), "{exit}: the buffer would be lost");
+        assert_eq!(h.text(), "n", "{exit}");
+    }
+}
+
+/// The same for a buffer with a file whose directory cannot be written (`y`, `.` and `!`): the error stays
+/// and `C-x C-c` does not exit.
+#[cfg(unix)]
+#[test]
+fn a_failed_save_of_a_file_buffer_ends_the_queue_with_its_error() {
+    let dir = TestDir::new("emacs-save-fail-file");
+    std::fs::create_dir_all(dir.path("locked")).unwrap();
+    let f = dir.file("locked/f.txt", "one\n");
+    for answer in ["y", ".", "!"] {
+        let mut h = Headless::visiting(Profile::Emacs, &f);
+        read_only_dir(f.parent().unwrap());
+        h.keys(&format!("x<C-x><C-c>{answer}"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\n", "{answer}");
+        assert!(h.status_is_error(), "{answer}: {:?}", h.status());
+        assert!(!h.quit(), "{answer}: the buffer would be lost");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(f.parent().unwrap(), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+}
