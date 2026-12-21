@@ -522,7 +522,7 @@ mod tests {
                 detail: None,
                 snippet: false,
                 documentation: None,
-                additional: Vec::new(),
+                additional: Some(Vec::new()),
                 raw: serde_json::Value::Null.into(),
                 resolved: false,
             })

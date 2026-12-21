@@ -489,7 +489,7 @@ impl Headless {
                 detail: None,
                 snippet: true,
                 documentation: None,
-                additional: Vec::new(),
+                additional: Some(Vec::new()),
                 raw: serde_json::json!({"label": label}).into(),
                 resolved: false,
             }]);

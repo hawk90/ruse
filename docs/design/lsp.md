@@ -1277,7 +1277,12 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   a still-valid index) merges `detail` + `documentation` +
   `additionalTextEdits` via the pure `apply_resolve` — which NEVER touches `insert`/`snippet` (no duplicate
   insert). On accept the item's `additionalTextEdits` (auto-import) are applied WITH the insert as
-  one `Lsp` transaction (one undo step), the caret shift-corrected for imports landing above it.
+  one `Lsp` transaction (one undo step), the caret shift-corrected for imports landing above it. One
+  `additionalTextEdits` entry that cannot be read (with the item or from its resolve) refuses the accept
+  whole: nothing is inserted and the status says `completion refused: the server sent an additional edit
+  that is not a well-formed text edit` (`lsp.edit_refused`), D-093's rule for a formatting reply (#2560).
+  **Deviation from nvim v0.13.0** (probed): nvim inserts the word, then `apply_text_edits` throws on the bad
+  edit before applying any, so the word stays without its import and an error is shown.
   `apply_resolve` + `ingest_resolve` are mock-tested. LSP 3.17 scopes `additionalTextEdits` to the completed
   document (a `TextEdit[]` with no URI), so there are no cross-file ones to apply: an edit elsewhere can
   only come from the item's `command` through a server `workspace/applyEdit`, and a completion item's

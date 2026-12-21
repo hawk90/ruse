@@ -880,7 +880,7 @@ mod tests {
             detail: None,
             snippet: false,
             documentation: None,
-            additional: Vec::new(),
+            additional: Some(Vec::new()),
             raw: serde_json::json!({"label": label}).into(),
             resolved: false,
         }
@@ -1291,7 +1291,7 @@ mod tests {
             ws.place_focused_cursor(BytePos(at));
             let mut c = LspCoordinator::new(PathBuf::from("/"), true);
             let mut hash = item("Hash");
-            hash.additional = vec![extra];
+            hash.additional = Some(vec![extra]);
             c.completion = Some(CompletionMenu::new(vec![hash]));
             let (mut recorded, mut status) = (Vec::new(), Status::default());
             let enter = KeyEvent::from(KeyCode::Enter);
@@ -1328,6 +1328,56 @@ mod tests {
         assert!(status.text().starts_with("completion refused"), "{status}");
     }
 
+    /// #2560 (D-093's rule): an item whose `additionalTextEdits` hold one edit that cannot be read, with
+    /// the item or from its resolve, refuses the accept whole: neither the word nor the readable import goes
+    /// in, and the status names the cause (`lsp.edit_refused`). Before, the bad edit was dropped and the
+    /// rest applied.
+    #[test]
+    fn a_malformed_additional_edit_refuses_the_accept_whole() {
+        let import = json!({"newText": "use x;\n",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}});
+        let bad = json!({"newText": "BAD", "range": {"start": {"line": 0}}});
+        let accept = |reply: serde_json::Value, resolve: Option<serde_json::Value>| {
+            let mut ws = Workspace::new(&b"Ha\n"[..]);
+            ws.apply(&ruse_core::Command::EnterInsert);
+            ws.place_focused_cursor(BytePos(2));
+            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut items = lsp::protocol::parse_completion(reply.into());
+            if let Some(resolved) = resolve {
+                lsp::protocol::apply_resolve(&mut items[0], &resolved.into());
+            }
+            c.completion = Some(CompletionMenu::new(items));
+            let (mut recorded, mut status) = (Vec::new(), Status::default());
+            let enter = KeyEvent::from(KeyCode::Enter);
+            assert!(c.on_completion_key(
+                enter,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
+            assert!(c.completion.is_none(), "the menu closes");
+            let text = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
+            (text, status)
+        };
+        let with =
+            |edits: serde_json::Value| json!([{"label": "Hash", "additionalTextEdits": edits}]);
+
+        let (text, status) = accept(with(json!([import.clone(), bad.clone()])), None);
+        assert_eq!(text, "Ha\n", "nothing is inserted");
+        assert_eq!(status.text(), completion::COMPLETION_MALFORMED);
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        // From the item's resolve: the same.
+        let resolve = json!({"label": "Hash", "additionalTextEdits": [import.clone(), bad]});
+        let (text, status) = accept(with(json!([])), Some(resolve));
+        assert_eq!(text, "Ha\n");
+        assert_eq!(status.text(), completion::COMPLETION_MALFORMED);
+        // Control: the readable import alone lands with the word.
+        let (text, status) = accept(with(json!([import])), None);
+        assert_eq!(text, "use x;\nHash\n");
+        assert_eq!(status.text(), "completed: Hash");
+    }
+
     /// #1014: the shape rust-analyzer's postfix items take once `snippetSupport` is advertised (`x.if`):
     /// a snippet body plus an additional edit deleting the receiver `x.`, ending where the typed prefix
     /// starts. Both apply as one batch, and the caret lands at `$0`, inside the block.
@@ -1341,7 +1391,7 @@ mod tests {
         let mut postfix = item("if");
         postfix.insert = "if x {\n    $0\n}".to_string();
         postfix.snippet = true;
-        postfix.additional = vec![((0, 0), (0, 2), String::new())];
+        postfix.additional = Some(vec![((0, 0), (0, 2), String::new())]);
         c.completion = Some(CompletionMenu::new(vec![postfix]));
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let enter = KeyEvent::from(KeyCode::Enter);

@@ -2534,7 +2534,9 @@ related:
   - `'nomodifiable'` is enforced in the core too: `EditorState::apply_edits` refuses a batch to a buffer that is
     not modifiable, whichever buffer it targets (B2).
   - A formatting reply with a malformed edit is refused whole (B3's rule); a completion's
-    `additionalTextEdits` keep dropping a malformed edit (a follow-up).
+    `additionalTextEdits` kept dropping a malformed edit (a follow-up). *Amended by #2560 (2026-12-21): a
+    malformed one refuses the completion accept whole (nothing inserted, `lsp.edit_refused`); nvim v0.13.0
+    inserts the word and applies none of the edits (probed), a recorded deviation.*
   - `:untrust` answers each queued server `applyEdit` (declined) before it stops the server.
   - **Undo is unchanged:** each entry is one `Lsp`-origin undo step in its own buffer, no undo step spans
     buffers, and two entries for one file are two steps.

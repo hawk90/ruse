@@ -22,6 +22,10 @@ pub(super) use parse_job::ParseJob;
 /// `lsp.edit_refused`.
 const COMPLETION_REFUSED: &str =
     "completion refused: its edits could not be applied (overlapping, out of range or too large)";
+/// Status shown when an accepted item's `additionalTextEdits` hold an edit that cannot be read: nothing is
+/// inserted (#2560, D-093's rule for a formatting reply or a workspace edit).
+pub(super) const COMPLETION_MALFORMED: &str =
+    "completion refused: the server sent an additional edit that is not a well-formed text edit";
 
 /// The open completion popup menu (pum): the reply's candidates, those the typed prefix keeps, and the
 /// highlighted one (F-014 #5). The typed prefix an accepted item replaces is recomputed at accept time,
@@ -602,6 +606,17 @@ impl LspCoordinator {
             return;
         };
         self.close_completion();
+        // One unreadable `additionalTextEdits` entry refuses the accept whole: neither the word nor the
+        // other edits go in, as a formatting reply with one is refused (#2560, D-093). nvim v0.13.0 inserts
+        // the word, then its `apply_text_edits` throws on the bad edit before applying any of them (probed).
+        let Some(additional) = &item.additional else {
+            status.give(Msg::coded(
+                Kind::Warning,
+                COMPLETION_MALFORMED,
+                crate::codes::LSP_EDIT_REFUSED,
+            ));
+            return;
+        };
         // The replaced span is the identifier typed before the cursor NOW, recomputed from the current
         // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is whole chars,
         // so `start` is never inside a UTF-8 sequence.
@@ -645,7 +660,7 @@ impl LspCoordinator {
         let lines = lsp::model::LineStarts::new(&snap);
         let mut edits = Vec::new();
         let mut shift: isize = 0;
-        for &((sl, sc), (el, ec), ref t) in &item.additional {
+        for &((sl, sc), (el, ec), ref t) in additional {
             let s = lines.lsp_pos_to_byte(sl, sc);
             let e = lines.lsp_pos_to_byte(el, ec);
             if e <= start {
