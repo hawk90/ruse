@@ -10,6 +10,7 @@ use super::{
     Command, Editing, ExCmd, ExCompletion, Feed, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode,
     Pending, PickOutcome, Prefix, Session, E35,
 };
+use crate::app::lsp_coordinator::Warns;
 
 /// `:rename`'s prompt answered after focus or the cursor left the symbol it was opened on (#1019).
 const RENAME_MOVED: &str = "rename cancelled: the cursor moved while the name was asked";
@@ -176,6 +177,7 @@ impl Session {
             engine,
             lsp,
             ui_opts,
+            readonly,
             ..
         } = self;
         let revision = frame.doc.revision();
@@ -183,7 +185,11 @@ impl Session {
         // An accept waiting for its item's resolve (#1018) holds the keys typed meanwhile; one that gets
         // here anyway (a headless run feeds keys without the hold) finishes it first.
         let now = std::time::Instant::now();
-        if lsp.finish_held_accept(now, true, ws, status, &mut |ws, ex| {
+        let warns = Warns {
+            files,
+            read_only: readonly,
+        };
+        if lsp.finish_held_accept(now, true, ws, warns, status, &mut |ws, ex| {
             run_ex(ex, ws, recorded)
         }) {
             if let Some(accepted) = lsp.take_accepted_snippet() {
@@ -193,7 +199,13 @@ impl Session {
         }
         // F-014 #5: the completion pum owns the keystream while open (nav / accept / dismiss); `<C-x><C-o>`
         // in Vim/Native Insert opens it. Each returns whether it consumed the key (so the loop `continue`s).
-        if lsp.on_completion_key(key, ws, status, &mut |ws, ex| run_ex(ex, ws, recorded)) {
+        let warns = Warns {
+            files,
+            read_only: readonly,
+        };
+        if lsp.on_completion_key(key, ws, warns, status, &mut |ws, ex| {
+            run_ex(ex, ws, recorded)
+        }) {
             // An accepted snippet item starts its tabstop session (#1017).
             if let Some(accepted) = lsp.take_accepted_snippet() {
                 self.start_snippet(accepted);

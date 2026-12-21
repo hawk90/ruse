@@ -1001,6 +1001,16 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   split a character or are too large`), a server `workspace/applyEdit` is replied `{applied: false,
   failureReason, failedChange}`, and a refused format or completion says `formatting refused` /
   `completion refused` with the same code.
+  **One apply (#2563, D-093):** every server-supplied edit goes through `workspace_edit.rs`: a check builds a
+  `Checked` edit (only that module can: `check_workspace_edit` for a `WorkspaceEdit`, `check_focused` for a
+  formatting reply or a completion accept with its `additionalTextEdits`, the buffer `'modifiable'` and the
+  batch one the core takes), and `apply_checked`, the only apply (`apply_lsp_edits` is private to it outside
+  the tests), changes the buffers and gives W10 for each `'readonly'` buffer it changed that was unmodified
+  and had not warned (`ReadOnly::warns_on_change`), after the reply's own report. So `:fmt` into a
+  `'readonly'` buffer is applied with W10, as nvim v0.13.0's `vim.lsp.buf.format` does (probed: applied,
+  `v:warningmsg` W10, none on a second format; a `'nomodifiable'` buffer errors `Buffer is not
+  'modifiable'`, where ruse says `formatting refused`). A completion accept is checked and warned the same
+  way; Insert mode on a `'readonly'` buffer has usually warned already.
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;

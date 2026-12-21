@@ -264,6 +264,41 @@ fn a_server_edit_into_a_readonly_buffer_applies_with_w10() {
     assert_eq!(status.text(), W10);
 }
 
+/// #2563: a formatting reply into a `'readonly'` buffer is applied with W10, once, after its report, as any
+/// server edit is (one apply, `apply_checked`). nvim v0.13.0 (probed, `vim.lsp.buf.format` on a buffer with
+/// `'readonly'` set): the edit applies, `v:warningmsg` is W10; a second format gives none.
+#[test]
+fn a_format_reply_into_a_readonly_buffer_applies_with_w10() {
+    let mut r = Rig::new("lsp-2563-format-ro", "a\n", &[]);
+    r.files.get_mut(&r.a).unwrap().read_only = true;
+    let mut ro = ReadOnly::default();
+    let format = |r: &mut Rig, ro: &mut ReadOnly| {
+        r.c.queue_format_edits(&r.ws, vec![insert("F")]);
+        let mut status = Status::default();
+        let mut recorded = Vec::new();
+        let snapshot = r.ws.focused().doc.bytes().to_vec();
+        let repaint = r.c.apply_pending(
+            &mut r.ws,
+            &mut r.files,
+            &mut Highlighters::new(),
+            ro,
+            &snapshot,
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert_eq!(repaint, crate::app::repaint::Repaint::Now);
+        status
+    };
+    let status = format(&mut r, &mut ro);
+    assert_eq!(r.texts(), ["Fa\n"]);
+    assert_eq!(status.text(), W10, "W10 is what the status shows");
+    assert_eq!(status.code(), Some(crate::codes::W10));
+    // The buffer is modified now: the next format warns no more (nvim's `b_did_warn`).
+    let status = format(&mut r, &mut ro);
+    assert_eq!(r.texts(), ["FFa\n"]);
+    assert_eq!(status.text(), "formatted");
+}
+
 /// A code action picked by a key that edits the focused `'readonly'` buffer warns once: the key's own W10
 /// (`ReadOnly::warn`) does not repeat the edit's.
 #[test]

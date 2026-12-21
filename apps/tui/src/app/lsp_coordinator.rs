@@ -13,11 +13,9 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
-use ruse_core::{
-    BytePos, DocumentId, ExCmd, ExOutcome, Stamped, TransactionOrigin, ViewId, Workspace,
-};
+use ruse_core::{BytePos, DocumentId, ExCmd, ExOutcome, Stamped, ViewId, Workspace};
 #[cfg(test)]
-use ruse_core::{Freshness, FreshnessCounts, Revision};
+use ruse_core::{Freshness, FreshnessCounts, Revision, TransactionOrigin};
 
 use crate::app::dispatch::Files;
 #[cfg(test)]
@@ -45,6 +43,9 @@ mod supervisor;
 mod sync_poll;
 mod trust;
 mod workspace_edit;
+#[cfg(test)]
+use workspace_edit::apply_lsp_edits;
+pub(crate) use workspace_edit::{apply_server_edits, Warns};
 
 pub use completion::open_menu_for_bench;
 pub(crate) use completion::AcceptedSnippet;
@@ -60,29 +61,6 @@ use trust::{LIBRARY_NOTICE, OUTSIDE_ROOT_NOTICE};
 /// Where the coordinator's writes to the focused buffer go: the session records each resolved command in
 /// the trace and runs it (`dispatch::run_ex`, RFC-0020 R6).
 pub(crate) type Record<'a> = &'a mut dyn FnMut(&mut Workspace, ExCmd) -> ExOutcome;
-
-/// Apply a server's resolved byte edits to the focused buffer as one `Lsp`-origin undo group, through the
-/// trace (`ex_edits`, RFC-0020 R6). Returns whether the batch applied (`apply_edits` refuses a bad one whole).
-///
-/// Each batch is an undo step of its own (#2350): the undo sync runs only before a typed key, and two
-/// batches share the `Lsp` origin, so with no key between them they would join. nvim 0.13 applies each
-/// reply in a main-loop wake of its own, and so in an undo block of its own. Emacs joins two batches applied
-/// with no command between them until its 10 s boundary timer runs; the Emacs profile does not (one server
-/// reply is one undo step in both profiles). The sync is recorded, so a replay undoes as the session did.
-pub(crate) fn apply_lsp_edits(
-    ws: &mut Workspace,
-    rec: Record<'_>,
-    edits: Vec<(BytePos, BytePos, String)>,
-) -> bool {
-    if !ws.focused().doc.history().is_synced() {
-        rec(ws, ExCmd::UndoSync);
-    }
-    let ex = ExCmd::Edits {
-        origin: TransactionOrigin::Lsp,
-        edits,
-    };
-    rec(ws, ex) == ExOutcome::Applied(true)
-}
 
 /// The completion popup as the renderer paints it: every item of the reply, the indexes of those it shows
 /// (#2362), the selected one among them, and the first item it showed (#2059).
@@ -1131,13 +1109,13 @@ mod tests {
         let mut recorded = Vec::new();
         let mut status = Status::default();
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert!(
-            c.on_completion_key(enter, ws, &mut status, &mut |ws, ex| run_ex(
-                ex,
-                ws,
-                &mut recorded
-            ))
-        );
+        assert!(c.on_completion_key(
+            enter,
+            ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded)
+        ));
         String::from_utf8(ws.focused().doc.bytes().to_vec()).expect("valid UTF-8")
     }
 
@@ -1170,9 +1148,13 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let bs = KeyEvent::from(KeyCode::Backspace);
         assert!(
-            !c.on_completion_key(bs, ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            }),
+            !c.on_completion_key(
+                bs,
+                ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ),
             "Backspace is never consumed: it always deletes"
         );
         let cur = ws.focused().view.cursor().0;
@@ -1250,19 +1232,25 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let enter = KeyEvent::from(KeyCode::Enter);
         assert!(
-            !c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            }),
+            !c.on_completion_key(
+                enter,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ),
             "<CR> after the close goes on to the editor"
         );
 
         // With the pum closed a Backspace is the editor's alone: no live-filter re-request is armed.
         let bs = KeyEvent::from(KeyCode::Backspace);
-        assert!(
-            !c.on_completion_key(bs, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            })
-        );
+        assert!(!c.on_completion_key(
+            bs,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+        ));
         assert!(!c.refilter, "a closed pum sends no refilter");
 
         // Multi-byte text before the start: the pum stays at the start, then the Backspace before it
@@ -1280,11 +1268,13 @@ mod tests {
         for (ch, open) in [('é', true), ('한', true), ('·', false)] {
             let (mut ws, mut c) = open_menu("wi");
             let key = KeyEvent::from(KeyCode::Char(ch));
-            assert!(
-                !c.on_completion_key(key, &mut ws, &mut status, &mut |ws, ex| {
-                    run_ex(ex, ws, &mut recorded)
-                })
-            );
+            assert!(!c.on_completion_key(
+                key,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
             assert_eq!(c.completion.is_some(), open, "{ch:?}");
             assert_eq!(c.refilter, open, "{ch:?}");
         }
@@ -1305,11 +1295,13 @@ mod tests {
             c.completion = Some(CompletionMenu::new(vec![hash]));
             let (mut recorded, mut status) = (Vec::new(), Status::default());
             let enter = KeyEvent::from(KeyCode::Enter);
-            assert!(
-                c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
-                    run_ex(ex, ws, &mut recorded)
-                })
-            );
+            assert!(c.on_completion_key(
+                enter,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
             let text = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
             (text, ws.focused().view.cursor().0, status)
         };
@@ -1353,11 +1345,13 @@ mod tests {
         c.completion = Some(CompletionMenu::new(vec![postfix]));
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert!(
-            c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            })
-        );
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+        ));
         let got = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
         assert_eq!(got, "if x {\n    \n}\n", "{status}");
         assert_eq!(ws.focused().view.cursor().0, "if x {\n    ".len());

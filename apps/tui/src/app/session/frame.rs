@@ -686,10 +686,15 @@ impl Session {
     fn finish_held_accept(&mut self) -> Repaint {
         let recorded = &mut self.ed.recorded;
         let now = std::time::Instant::now();
+        let warns = crate::app::lsp_coordinator::Warns {
+            files: &self.ed.files,
+            read_only: &mut self.readonly,
+        };
         let accepted = self.lsp.finish_held_accept(
             now,
             false,
             &mut self.ed.ws,
+            warns,
             &mut self.ed.status,
             &mut |ws, ex| run_ex(ex, ws, recorded),
         );

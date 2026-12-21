@@ -279,19 +279,26 @@ impl Headless {
 
     /// Apply `edits` (`(start, end, text)` byte edits) to the focused buffer the way a language server's
     /// formatting, rename, code action or completion edits are applied, through the same session path that
-    /// records them in the trace (RFC-0020 R6). No server runs headless, so this stands in for its response.
-    /// Returns whether the batch applied.
+    /// records them in the trace (RFC-0020 R6), checked then applied as a server's are (D-093). No server
+    /// runs headless, so this stands in for its response. Returns whether the batch applied.
     pub fn lsp_edits(&mut self, edits: &[(usize, usize, &str)]) -> bool {
         self.stale = true;
         let edits = edits
             .iter()
             .map(|&(s, e, t)| (ruse_core::BytePos(s), ruse_core::BytePos(e), t.to_string()))
             .collect();
-        let recorded = &mut self.s.ed.recorded;
-        crate::app::lsp_coordinator::apply_lsp_edits(
-            &mut self.s.ed.ws,
-            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, recorded),
+        let ed = &mut self.s.ed;
+        let recorded = &mut ed.recorded;
+        let warns = crate::app::lsp_coordinator::Warns {
+            files: &ed.files,
+            read_only: &mut self.s.readonly,
+        };
+        crate::app::lsp_coordinator::apply_server_edits(
             edits,
+            &mut ed.ws,
+            warns,
+            &mut ed.status,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, recorded),
         )
     }
 

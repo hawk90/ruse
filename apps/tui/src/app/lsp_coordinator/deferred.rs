@@ -6,11 +6,11 @@ use ruse_core::{BytePos, ExCmd, Freshness, Stamped, Workspace};
 
 use super::navigation::not_local_file;
 use super::workspace_edit::{
-    apply_workspace_edit, malformed_edit, report_workspace_edit, server_edit_reply, to_byte_edits,
-    unversioned_fresh, warn_read_only, Applied, Buffers, STALE_REASON, STALE_SERVER_EDIT,
-    UNSOLICITED_EDIT, UNSOLICITED_REASON,
+    apply_focused_edits, apply_workspace_edit, malformed_edit, report_workspace_edit,
+    server_edit_reply, to_byte_edits, unversioned_fresh, warn_read_only, Applied, Buffers, Warns,
+    STALE_REASON, STALE_SERVER_EDIT, UNSOLICITED_EDIT, UNSOLICITED_REASON,
 };
-use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
+use super::{GotoJump, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::app::repaint::Repaint;
@@ -111,8 +111,16 @@ impl LspCoordinator {
                 match ledits {
                     Some(ledits) if !ledits.is_empty() => {
                         let edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
-                        if apply_lsp_edits(ws, rec, edits) {
+                        // Checked, then applied, as every server edit is (D-093): W10 for a 'readonly'
+                        // buffer, after the report so the status shows it, as nvim warns (#2563).
+                        let warns = Warns {
+                            files: &*files,
+                            read_only: &mut *read_only,
+                        };
+                        let done = apply_focused_edits(edits, ws, warns, rec);
+                        if let Ok(applied @ Applied { aborted: None, .. }) = done {
                             status.info("formatted");
+                            warn_read_only(&Ok(applied), status);
                         } else {
                             // A batch refused whole is not reported as formatted (#774).
                             status.give(Msg::coded(

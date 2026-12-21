@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{BytePos, DocumentId, ExCmd, Freshness, Mode, Revision, Workspace};
 
-use super::{apply_lsp_edits, LspCoordinator, LspKind, Record};
+use super::workspace_edit::{apply_focused_edits, warn_read_only, Warns};
+use super::{LspCoordinator, LspKind, Record};
 
 mod parse_job;
 use crate::app::dispatch::{is_ctrl, Files};
@@ -429,6 +430,7 @@ impl LspCoordinator {
         &mut self,
         key: KeyEvent,
         ws: &mut Workspace,
+        warns: Warns<'_>,
         status: &mut Status,
         rec: Record<'_>,
     ) -> bool {
@@ -482,7 +484,7 @@ impl LspCoordinator {
                 self.refilter = false;
                 return true;
             }
-            self.accept_selected(ws, status, rec);
+            self.accept_selected(ws, warns, status, rec);
             return true;
         }
         // Live-filter: an identifier char or a Backspace that stays at or after the completion's start (the
@@ -560,6 +562,7 @@ impl LspCoordinator {
         now: Instant,
         force: bool,
         ws: &mut Workspace,
+        warns: Warns<'_>,
         status: &mut Status,
         rec: Record<'_>,
     ) -> bool {
@@ -575,13 +578,20 @@ impl LspCoordinator {
             self.close_completion();
             return true;
         }
-        self.accept_selected(ws, status, rec);
+        self.accept_selected(ws, warns, status, rec);
         true
     }
 
     /// Accept the pum's selected item: replace the typed prefix with its text, apply its
-    /// `additionalTextEdits` in the same undo step, and close the pum.
-    fn accept_selected(&mut self, ws: &mut Workspace, status: &mut Status, rec: Record<'_>) {
+    /// `additionalTextEdits` in the same undo step, and close the pum. The edits are checked, then applied,
+    /// as every server edit is (D-093): W10 for a `'readonly'` buffer that has not warned yet.
+    fn accept_selected(
+        &mut self,
+        ws: &mut Workspace,
+        warns: Warns<'_>,
+        status: &mut Status,
+        rec: Record<'_>,
+    ) {
         let item = self.completion.take().and_then(|menu| {
             let (item, rest) = menu.take_selected();
             self.trash(rest);
@@ -644,14 +654,17 @@ impl LspCoordinator {
             edits.push((BytePos(s), BytePos(e), t.clone()));
         }
         edits.push((BytePos(start), BytePos(cursor), text));
-        if !apply_lsp_edits(ws, rec, edits) {
-            status.give(Msg::coded(
-                Kind::Warning,
-                COMPLETION_REFUSED,
-                crate::codes::LSP_EDIT_REFUSED,
-            ));
-            return;
-        }
+        let applied = match apply_focused_edits(edits, ws, warns, rec) {
+            Ok(applied) if applied.aborted.is_none() => applied,
+            _ => {
+                status.give(Msg::coded(
+                    Kind::Warning,
+                    COMPLETION_REFUSED,
+                    crate::codes::LSP_EDIT_REFUSED,
+                ));
+                return;
+            }
+        };
         let base = (start as isize + shift).max(0) as usize;
         let caret_pos = base + caret;
         rec(ws, ExCmd::Place(BytePos(caret_pos)));
@@ -665,6 +678,7 @@ impl LspCoordinator {
             });
         }
         status.echo(format!("completed: {}", item.label));
+        warn_read_only(&Ok(applied), status);
     }
 
     /// A key Insert mode typed that the pum did not take (#1018): with `enabled`
@@ -951,14 +965,24 @@ mod tests {
         // A key typed over the menu, as the session runs it: the pum sees it, the editor types it, and
         // the next pass refilters.
         let mut key = |c: &mut LspCoordinator, ws: &mut Workspace, code: KeyCode| {
-            assert!(!c.on_completion_key(KeyEvent::from(code), ws, &mut status, &mut rec));
+            assert!(!c.on_completion_key(
+                KeyEvent::from(code),
+                ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut rec
+            ));
             let at = ws.focused().view.cursor().0;
             let edit = match code {
                 KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),
                 _ => (BytePos(at - 1), BytePos(at), String::new()),
             };
             let end = edit.0 .0 + edit.2.len();
-            assert!(super::apply_lsp_edits(ws, &mut rec, vec![edit]));
+            assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+                ws,
+                &mut rec,
+                vec![edit]
+            ));
             ws.place_focused_cursor(BytePos(end));
             assert!(std::mem::take(&mut c.refilter), "the key live-filters");
             let snap = ws.focused().doc.snapshot();
@@ -1050,14 +1074,24 @@ mod tests {
             );
         };
         let mut key = |c: &mut LspCoordinator, ws: &mut Workspace, code: KeyCode| {
-            assert!(!c.on_completion_key(KeyEvent::from(code), ws, &mut status, &mut rec));
+            assert!(!c.on_completion_key(
+                KeyEvent::from(code),
+                ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut rec
+            ));
             let at = ws.focused().view.cursor().0;
             let edit = match code {
                 KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),
                 _ => (BytePos(at - 1), BytePos(at), String::new()),
             };
             let end = edit.0 .0 + edit.2.len();
-            assert!(super::apply_lsp_edits(ws, &mut rec, vec![edit]));
+            assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+                ws,
+                &mut rec,
+                vec![edit]
+            ));
             ws.place_focused_cursor(BytePos(end));
             assert!(std::mem::take(&mut c.refilter), "the key live-filters");
             let snap = ws.focused().doc.snapshot();
@@ -1116,7 +1150,13 @@ mod tests {
         key(&mut c, &mut ws, KeyCode::Char('q'));
         assert_eq!(shown(&c), "");
         let esc = KeyEvent::from(KeyCode::Esc);
-        assert!(!c.on_completion_key(esc, &mut ws, &mut status, &mut rec));
+        assert!(!c.on_completion_key(
+            esc,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert!(c.completion.is_none() && c.completion_req.is_none());
     }
 
@@ -1189,13 +1229,33 @@ mod tests {
         // Read before the key holds the accept, so `now` is before the wait runs out however late the
         // check below runs (#2297).
         let now = Instant::now();
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert!(c.accept_held(), "the accept waits");
         assert_eq!(text(&ws), "Ha", "nothing is inserted yet");
-        assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert!(!c.finish_held_accept(
+            now,
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         c.pending.clear(); // the reply took the request off the pending map
         c.ingest_resolve(7, Freshness::Current, 0, &import.clone().into());
-        assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            now,
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(text(&ws), "use x::Hash;\nHash");
         assert_eq!(ws.focused().view.cursor().0, "use x::Hash;\nHash".len());
         assert!(!c.accept_held() && c.completion.is_none());
@@ -1205,9 +1265,22 @@ mod tests {
         // The wait runs out: the item goes in as it stands.
         let (mut ws, mut c) = insert_at_end("Ha");
         resolvable(&mut c, &ws, 7);
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         let late = Instant::now() + Duration::from_secs(60);
-        assert!(c.finish_held_accept(late, false, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            late,
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(text(&ws), "Hash");
 
         // The resolve failed (its pending entry went): it is asked again at accept; one that cannot be
@@ -1215,18 +1288,44 @@ mod tests {
         let (mut ws, mut c) = insert_at_end("Ha");
         resolvable(&mut c, &ws, 7);
         c.pending.clear();
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert!(c.accept_held() && c.pending_resolve == Some(0));
         c.pending_resolve = None;
-        assert!(c.finish_held_accept(Instant::now(), false, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            Instant::now(),
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(text(&ws), "Hash");
 
         // Insert mode left before the accept finishes (a goto or server edit ran first this pass).
         let (mut ws, mut c) = insert_at_end("Ha");
         resolvable(&mut c, &ws, 7);
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         ws.apply(&ruse_core::Command::EnterNormal);
-        assert!(c.finish_held_accept(Instant::now(), true, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            Instant::now(),
+            true,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(
             text(&ws),
             "Ha",
@@ -1239,9 +1338,22 @@ mod tests {
         resolvable(&mut c, &ws, 7);
         c.pending.clear();
         c.pending_resolve = Some(0);
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert!(c.accept_held());
-        assert!(c.finish_held_accept(Instant::now(), true, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            Instant::now(),
+            true,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(text(&ws), "Hash");
     }
 
@@ -1257,12 +1369,20 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
         let edit = vec![(BytePos(1), BytePos(1), "a".to_string())];
-        assert!(super::apply_lsp_edits(&mut ws, &mut rec, edit)); // a key: R+1
+        assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+            &mut ws, &mut rec, edit
+        )); // a key: R+1
         ws.place_focused_cursor(BytePos(2));
         let enter = KeyEvent::from(KeyCode::Enter);
         // Read before the key holds the accept, so `now` is before the wait runs out (#2297).
         let now = Instant::now();
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert!(c.accept_held());
         assert_eq!(c.pending_resolve, Some(0), "resolved again at R+1");
         // The pass sends it (at R+1); the old reply, at R, would be Behind and is superseded anyway.
@@ -1270,10 +1390,24 @@ mod tests {
         c.pending.clear();
         in_flight(&mut c, &ws, 8);
         c.ingest_resolve(7, Freshness::Behind, 0, &import.clone().into());
-        assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert!(!c.finish_held_accept(
+            now,
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         c.pending.clear();
         c.ingest_resolve(8, Freshness::Current, 0, &import.clone().into());
-        assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            now,
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(text(&ws), "use x::Hash;\nHash");
     }
 
@@ -1289,13 +1423,26 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert!(!c.refilter, "no refilter is sent while the accept waits");
         let ins = LspCoordinator::insert_doc(&ws);
         let other = json!({"items": [{"label": "Hat"}]});
         c.ingest_completion(3, Freshness::Current, other.into(), 2, b"Ha", ins);
         let late = Instant::now() + Duration::from_secs(60);
-        assert!(c.finish_held_accept(late, false, &mut ws, &mut status, &mut rec));
+        assert!(c.finish_held_accept(
+            late,
+            false,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut rec
+        ));
         assert_eq!(text(&ws), "Hash");
     }
 
