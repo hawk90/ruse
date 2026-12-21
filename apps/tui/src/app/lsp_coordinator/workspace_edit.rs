@@ -507,14 +507,15 @@ pub(crate) fn apply_server_edits(
 
 /// Apply one batch of byte edits to the focused buffer as one `Lsp`-origin undo group, through the trace
 /// (`ex_edits`, RFC-0020 R6). Whether the batch applied (`apply_edits` refuses a bad one whole). Only
-/// [`apply_checked`] calls it outside the tests, which type with it.
+/// [`apply_checked`] calls it: it is private to this module, and the tests reach it only through the
+/// `#[cfg(test)]` wrapper [`apply_lsp_edits_for_test`], so no other path can apply server edits unchecked.
 ///
 /// Each batch is an undo step of its own (#2350): the undo sync runs only before a typed key, and two
 /// batches share the `Lsp` origin, so with no key between them they would join. nvim 0.13 applies each
 /// reply in a main-loop wake of its own, and so in an undo block of its own. Emacs joins two batches applied
 /// with no command between them until its 10 s boundary timer runs; the Emacs profile does not (one server
 /// reply is one undo step in both profiles). The sync is recorded, so a replay undoes as the session did.
-pub(super) fn apply_lsp_edits(
+fn apply_lsp_edits(
     ws: &mut Workspace,
     rec: Record<'_>,
     edits: Vec<(BytePos, BytePos, String)>,
@@ -527,6 +528,17 @@ pub(super) fn apply_lsp_edits(
         edits,
     };
     rec(ws, ex) == ExOutcome::Applied(true)
+}
+
+/// Test-only entry to [`apply_lsp_edits`], which tests use to type an edit as a reply would; it does not
+/// exist outside the tests.
+#[cfg(test)]
+pub(super) fn apply_lsp_edits_for_test(
+    ws: &mut Workspace,
+    rec: Record<'_>,
+    edits: Vec<(BytePos, BytePos, String)>,
+) -> bool {
+    apply_lsp_edits(ws, rec, edits)
 }
 
 /// The only apply of server-supplied edits: a [`Checked`] edit, each entry as one `Lsp`-origin undo step in

@@ -772,7 +772,8 @@ Jumplist entries name no buffer yet, so `<C-o>` from the target does not cross b
 buffer's revision as last synced to the server (completion and resolve: the revision the request read its
 position from), filled in `send`, and its place in the send order; each reply is `Stamped` with them and
 judged by the core's one rule through `Stamped::admit`, the only way to a reply's payload (RFC-0049 slice 6,
-#2481: the fields are private): `ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`,
+#2481: the fields are private; a dropped payload comes back in `Admitted::Drop` only to be freed, which the
+type does not yet enforce, #2591): `ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`,
 declared once in `LspKind::lag`:
 hover is `Show` (position-free text, applied while behind, dropped once its buffer is closed); every other
 reply is `Exact`, applied only while its buffer is unchanged since the request. Per reply kind, a reply older
@@ -1009,8 +1010,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   **One apply (#2563, D-093):** every server-supplied edit goes through `workspace_edit.rs`: a check builds a
   `Checked` edit (only that module can: `check_workspace_edit` for a `WorkspaceEdit`, `check_focused` for a
   formatting reply or a completion accept with its `additionalTextEdits`, the buffer `'modifiable'` and the
-  batch one the core takes), and `apply_checked`, the only apply (`apply_lsp_edits` is private to it outside
-  the tests), changes the buffers and gives W10 for each `'readonly'` buffer it changed that was unmodified
+  batch one the core takes), and `apply_checked`, the only apply (`apply_lsp_edits` is a private fn of that module;
+  tests reach it through a `#[cfg(test)]` wrapper, and a call from elsewhere does not compile), changes the buffers and gives W10 for each `'readonly'` buffer it changed that was unmodified
   and had not warned (`ReadOnly::warns_on_change`), after the reply's own report. So `:fmt` into a
   `'readonly'` buffer is applied with W10, as nvim v0.13.0's `vim.lsp.buf.format` does (probed: applied,
   `v:warningmsg` W10, none on a second format; a `'nomodifiable'` buffer errors `Buffer is not

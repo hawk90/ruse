@@ -1161,6 +1161,9 @@ features:
     # the wire index) and a declined code action runs no command. Was a per-entry skip. A 'readonly' buffer
     # is edited with W10 once per unwarned, unmodified buffer, as nvim (judged per edited buffer, D-093).
     # Pinned by a test; the table is docs/design/lsp.md.
+    # #2560 (D-093 amended): a completion item with a malformed additionalTextEdits entry refuses the accept
+    # whole (nothing inserted, lsp.edit_refused); nvim inserts the word and applies none (recorded deviation).
+    # #2563: :fmt (and a completion accept) into a 'readonly' buffer applies with W10, as nvim's format does.
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports
     # the credential-shaped names each received (:checkhealth, a once-per-session notice, `lsp.env` counts)
     # and opt-in lsp.env.drop / lsp.env.pass (user/machine only) hold names back. The report and notice are

@@ -304,7 +304,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `Latest::admit` is private to it; `freshness()` stays as a probe that gives no payload. The compile-fail
   doctest on `Stamped` plants a read of the payload past the rule and sees it rejected. Every LSP reply and
   every diagnostics conversion (`Lag::Rebase`, per buffer) reaches its payload only through `admit`
-  (`LspCoordinator::admit`); a picked code action with no origin is dropped. What stays at E: the TUI stamps
+  (`LspCoordinator::admit`); a picked code action with no origin is dropped. So the rule runs and is counted
+  for every result; honouring the verdict rests on the consumer, as `Admitted::Drop` hands the payload back
+  to be freed (an opaque discard is #2591). What stays at E: the TUI stamps
   (a request's revision, recorded in `send`/`send_at`), so the stamp itself is not proved (not T); and a
   solicited server `workspace/applyEdit` is judged per entry by document version, not by a `Stamped`, and only
   counted under the consumer (`count_unstamped`, #2256).)* Observable ordering is

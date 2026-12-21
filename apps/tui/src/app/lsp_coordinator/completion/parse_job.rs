@@ -319,7 +319,7 @@ mod tests {
         let mut recorded = Vec::new();
         let edit = vec![(BytePos(6), BytePos(6), "d".to_string())];
         let mut rec = |ws: &mut Workspace, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded);
-        assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+        assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
             &mut ws, &mut rec, edit
         ));
         ws.place_focused_cursor(BytePos(7));
@@ -370,7 +370,7 @@ mod tests {
         let mut recorded = Vec::new();
         let mut rec = |ws: &mut Workspace, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded);
         let edit = vec![(BytePos(4), BytePos(4), "x y".to_string())];
-        assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+        assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
             &mut ws, &mut rec, edit
         ));
         ws.place_focused_cursor(BytePos(7));

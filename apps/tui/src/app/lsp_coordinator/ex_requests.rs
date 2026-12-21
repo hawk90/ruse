@@ -175,7 +175,9 @@ impl LspCoordinator {
         // The actions were computed against the buffer at request time; one picked after that buffer
         // changed (or closed) would edit at stale positions, so it is dropped whole. One with no origin to
         // judge it by (already taken by an earlier pick of the same list) is dropped too, never applied
-        // unjudged (RFC-0049 slice 6, INV-ASYNC-ORDER).
+        // unjudged (RFC-0049 slice 6, INV-ASYNC-ORDER). That drop is logged (`no_origin`) but not counted
+        // in `FreshnessCounts`: with no stamp there is no freshness to file it under, and its reply was
+        // already counted once, when its origin was admitted.
         let Some(origin) = self.actions_origin.take() else {
             crate::log::query_stale_dropped(LspKind::CodeAction.consumer(), "no_origin");
             status.warn(UNJUDGED_CODE_ACTION);

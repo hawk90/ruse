@@ -304,7 +304,9 @@ impl LspCoordinator {
                 });
             }
             // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render;
-            // `None` when one cannot be read (#2418). A reply with no edits changes nothing: judged now.
+            // `None` when one cannot be read (#2418). A reply with no edits changes nothing: judged (and
+            // counted) now, silently, stale or not: there is nothing to discard (#2481; it used to warn
+            // "formatting discarded" when stale). Rename's empty reply below is the same.
             LspKind::Format => match lsp::protocol::parse_text_edits(&result) {
                 Some(edits) if edits.is_empty() => {
                     let _ = self.admit(kind, Stamped::new(doc, base, seq, ()), ws);

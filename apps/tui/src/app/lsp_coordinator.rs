@@ -44,7 +44,7 @@ mod sync_poll;
 mod trust;
 mod workspace_edit;
 #[cfg(test)]
-use workspace_edit::apply_lsp_edits;
+use workspace_edit::apply_lsp_edits_for_test;
 pub(crate) use workspace_edit::{apply_server_edits, Warns};
 
 pub use completion::open_menu_for_bench;
@@ -1120,7 +1120,7 @@ mod tests {
     fn type_edit(ws: &mut Workspace, s: usize, e: usize, t: &str) {
         let mut recorded = Vec::new();
         let edits = vec![(BytePos(s), BytePos(e), t.to_string())];
-        assert!(apply_lsp_edits(
+        assert!(apply_lsp_edits_for_test(
             ws,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
             edits
@@ -1400,6 +1400,54 @@ mod tests {
         let (text, status) = accept(with(json!([import])), None);
         assert_eq!(text, "use x;\nHash\n");
         assert_eq!(status.text(), "completed: Hash");
+    }
+
+    /// #2563 (review M5): a completion accept is a server edit like any other (one apply): on a
+    /// `'readonly'` buffer not modified and not warned yet (the menu opened with nothing typed, as
+    /// `<C-x><C-o>` at once can), the accept gives W10 once; a second accept, the buffer now modified, none.
+    #[test]
+    fn a_completion_accept_into_a_readonly_buffer_warns_once() {
+        let mut ws = Workspace::new(&b"\n"[..]);
+        ws.apply(&ruse_core::Command::EnterInsert);
+        let id = ws.focused_buffer();
+        let mut files = Files::new();
+        let mut ro = crate::app::dispatch::ReadOnly::default();
+        ro.set(&mut files, id, true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut accept = |ws: &mut Workspace, label: &str| {
+            c.completion = Some(CompletionMenu::new(vec![item(label)]));
+            let (mut recorded, mut status) = (Vec::new(), Status::default());
+            let warns = Warns {
+                files: &files,
+                read_only: &mut ro,
+            };
+            assert!(c.on_completion_key(
+                KeyEvent::from(KeyCode::Enter),
+                ws,
+                warns,
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
+            let w10 = status
+                .history()
+                .codes()
+                .into_iter()
+                .filter(|c| *c == Some(crate::codes::W10))
+                .count();
+            (status, w10)
+        };
+        let (status, w10) = accept(&mut ws, "Hash");
+        assert_eq!(ws.focused().doc.bytes(), b"Hash\n");
+        assert_eq!(w10, 1, "one W10");
+        assert_eq!(
+            status.text(),
+            crate::app::dispatch::W10,
+            "after the accept's own report"
+        );
+        // The typed `Hash` is the prefix the next item replaces.
+        let (_, w10) = accept(&mut ws, "Hashing");
+        assert_eq!(ws.focused().doc.bytes(), b"Hashing\n");
+        assert_eq!(w10, 0, "modified now: no second W10");
     }
 
     /// #1014: the shape rust-analyzer's postfix items take once `snippetSupport` is advertised (`x.if`):
@@ -2067,6 +2115,44 @@ mod tests {
         let status = apply(&mut c, &mut ws, &mut files);
         assert_eq!(status.text(), "formatted");
         assert_eq!(ws.document(a).unwrap().bytes(), b"2let x = 1;\n");
+    }
+
+    /// Step 3 for code actions on arrival (#2481 review M4): with list 2 held, list 1, requested earlier on
+    /// the same buffer state, arrives and is dropped as superseded; the picker and the origin it is judged
+    /// by stay on list 2.
+    #[test]
+    fn an_older_code_action_list_does_not_replace_the_held_one() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        pend(&mut c, &ws, 1, LspKind::CodeAction, a);
+        pend(&mut c, &ws, 2, LspKind::CodeAction, a);
+        let (seq1, seq2) = (
+            c.pending[&("fake".to_string(), 1)].seq,
+            c.pending[&("fake".to_string(), 2)].seq,
+        );
+        assert!(seq1 < seq2);
+        let list =
+            |title: &str| json!([{"title": title, "command": {"title": title, "command": "x"}}]);
+        assert_eq!(
+            reply(&mut c, &ws, 2, &list("two")).text(),
+            "1 code action(s)"
+        );
+        let late = reply(&mut c, &ws, 1, &list("one"));
+        assert_eq!(late.text(), "", "the older list is not announced");
+        let titles: Vec<_> = c
+            .pending_actions
+            .as_ref()
+            .expect("list 2 is held")
+            .iter()
+            .map(|a| a.title.clone())
+            .collect();
+        assert_eq!(titles, ["two"]);
+        let base = ws.document(a).unwrap().revision();
+        let held = c.actions_origin.as_ref().expect("an origin is held");
+        assert!(held.is_newer_than(&Stamped::new(a, base, seq1, ())));
+        assert!(!held.is_newer_than(&Stamped::new(a, base, seq2, ())));
+        assert_eq!(c.counts("lsp.code_action").stale_dropped, 1);
     }
 
     /// #1014, RFC-0048 slice 1: a code action whose edit creates, renames or deletes files is planned

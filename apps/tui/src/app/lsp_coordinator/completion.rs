@@ -1020,7 +1020,7 @@ mod tests {
                 _ => (BytePos(at - 1), BytePos(at), String::new()),
             };
             let end = edit.0 .0 + edit.2.len();
-            assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+            assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
                 ws,
                 &mut rec,
                 vec![edit]
@@ -1129,7 +1129,7 @@ mod tests {
                 _ => (BytePos(at - 1), BytePos(at), String::new()),
             };
             let end = edit.0 .0 + edit.2.len();
-            assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+            assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
                 ws,
                 &mut rec,
                 vec![edit]
@@ -1411,7 +1411,7 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
         let edit = vec![(BytePos(1), BytePos(1), "a".to_string())];
-        assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+        assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
             &mut ws, &mut rec, edit
         )); // a key: R+1
         ws.place_focused_cursor(BytePos(2));

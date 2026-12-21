@@ -22,8 +22,10 @@ use crate::workspace::Workspace;
 
 /// An async result and the document state it was computed against: the buffer, its revision, and the
 /// request it answers. Its fields are private: the payload is reached only through [`Stamped::admit`],
-/// which applies the whole rule (INV-ASYNC-ORDER, RFC-0049 slice 6), so no consumer can use a result the
-/// rule did not take. [`Stamped::freshness`] stays as a probe that gives no payload.
+/// which applies the whole rule (INV-ASYNC-ORDER, RFC-0049 slice 6), so the rule runs and is counted for
+/// every result a consumer takes. Honouring the verdict rests on the consumer: a dropped result's payload
+/// comes back in [`Admitted::Drop`] to be freed, and the type does not stop a consumer using it (an opaque
+/// discard is #2591). [`Stamped::freshness`] stays as a probe that gives no payload.
 ///
 /// ```
 /// use ruse_core::{Admitted, FreshnessCounts, Lag, Latest, Stamped, Workspace};
@@ -35,7 +37,7 @@ use crate::workspace::Workspace;
 ///
 /// The payload is not a field a consumer can read past the rule:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// use ruse_core::{Stamped, Workspace};
 /// let ws = Workspace::new(&b"x"[..]);
 /// let r = Stamped::new(ws.focused_buffer(), ws.focused().doc.revision(), 1, 7u8);
@@ -129,6 +131,8 @@ pub enum Admitted<T> {
     /// `Behind`), or drop it without that snapshot.
     Rebase(T),
     /// Drop it, for this reason; the payload is handed back so the consumer can free it where it likes.
+    /// Not using it is the consumer's part: the rule ran and counted the drop, but the type still lets
+    /// the payload out (#2591).
     Drop(T, Dropped),
 }
 
