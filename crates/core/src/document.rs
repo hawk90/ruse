@@ -918,6 +918,10 @@ impl Document {
     /// it was before its run of changes, as one undoable change (so `u` undoes it), keeping the current text
     /// so the next `U` redoes. Returns the caret (the column the line was saved with), or `None` when there
     /// is nothing to restore.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: `U` builds its own transaction, which `apply_inner` applies"
+    )]
     pub fn line_undo_tracked(
         &mut self,
         cursor: BytePos,
@@ -980,6 +984,10 @@ impl Document {
     /// Re-read the text as `bytes` in ONE undo step of its own (the changed lines only), carrying `tracked`
     /// through it, then mark the result saved: an `'autoread'` reload that `u` takes back (#619). Returns
     /// whether it applied.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: an 'autoread' reload builds its re-read's transaction"
+    )]
     pub fn reload_tracked(&mut self, bytes: Vec<u8>, tracked: &mut [Tracked]) -> bool {
         let edit = Edit::lines_changed(self.bytes(), bytes);
         let Ok(edits) = EditList::new(vec![edit]) else {
@@ -1000,6 +1008,10 @@ impl Document {
     /// text's lines but its last that differs from the old one, at column 0; else, when the line count
     /// changed, the line after the shorter text's lines; else `cursor`, where the cursor stood. Returns
     /// whether the step was recorded.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: `:e!` under 'undoreload' builds its re-read's transaction"
+    )]
     pub fn reread_undoable(
         &mut self,
         bytes: Vec<u8>,

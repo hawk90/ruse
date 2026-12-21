@@ -298,6 +298,10 @@ impl Workspace {
     }
 
     /// [`Workspace::add_buffer`] for a buffer of kind `kind` (a terminal's, RFC-0040 R4).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: a new buffer's document under a fresh id; nothing is replaced"
+    )]
     pub fn add_buffer_of(
         &mut self,
         kind: crate::BufferKind,

@@ -132,11 +132,15 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-TXN** — *(PARTLY ENFORCED — rung C for every `Document` method that changes the text (RFC-0049 slice
   0c, #2475): `apply`, `apply_tracked`, `undo`, `redo`, `undo_chronological`, `undo_from`, `redo_from`,
   `chronological_from`, the `undo`/`redo`/`chronological`/`line_undo`/`retract` `_tracked` family,
-  `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`. Each
-  sanctioned site carries `#[expect(clippy::disallowed_methods, reason = "INV-TXN: …")]` on its function: the
-  delegating `Document` fns, `EditorState::apply_txn`, `on_the_emptied_line`, `UndoStep::take` and
-  `line_undo_at` (`crates/core/src/editor/mod.rs`), and the whole-text re-reads in
-  `crates/core/src/workspace/buffers.rs` (sanctioned exceptions, INV-BUFFER-KIND, D-081). Unit tests are exempt
+  `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`, with
+  `Document::new` (a new Document put over a live one through `Workspace::document_mut` replaces its text
+  with no transaction) and `Transaction::new`. Each sanctioned site carries
+  `#[expect(clippy::disallowed_methods, reason = "INV-TXN: …")]` on its function: the delegating `Document`
+  fns and the ones that build their own transaction (`line_undo_tracked`, `reload_tracked`,
+  `reread_undoable`), `EditorState::new`, `apply_txn`, `apply_ex_edit`, `apply_planned_txn`,
+  `on_the_emptied_line`, `UndoStep::take` and `line_undo_at` (`crates/core/src/editor/mod.rs`), and in
+  `crates/core/src/workspace/buffers.rs` the new buffer (`add_buffer_of`) and the whole-text re-reads
+  (sanctioned exceptions, INV-BUFFER-KIND, D-081). Unit tests are exempt
   at the crate roots, and the test and bench files that drive a bare `Document` carry a file-level `allow`.
   One canary per banned path (`crates/core/src/document/canary.rs`) is the planted violation and fails the
   build if a path stops resolving. The `txn_only_mutation` scan (`spec/architecture.yaml`) keeps only the

@@ -362,6 +362,10 @@ mod view;
 
 impl EditorState {
     /// A fresh editor over `initial` bytes, cursor at the start, Normal mode, marked saved (loaded content).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the editor's own document, made with its view; nothing is replaced"
+    )]
     pub fn new(initial: impl Into<Vec<u8>>) -> EditorState {
         let mut doc = Document::new(DocumentId::FIRST, initial);
         doc.mark_saved();
@@ -420,6 +424,10 @@ impl EditorState {
     /// CON-TXN-ONLY-MUTATION allows. The edit takes the default [`GroupHint::Continue`]: the undo step ends
     /// where the frontend syncs, before each typed command (Vim's `u_sync`), so every edit of one typed Ex
     /// line, `|`-chained commands included, is one undo step, and two typed lines are two (#1259).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the Ex line commands build their transaction here and apply it through `apply_txn`"
+    )]
     pub(crate) fn apply_ex_edit(
         &mut self,
         list: EditList,
@@ -632,6 +640,10 @@ impl UndoStep {
 impl EditorState {
     /// Apply a plan's edits as one transaction whose cursor is `start`, where the change began, its edits
     /// making Vim undo entries as `undo_entry` says (#1612).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: a plan's edits become one transaction, applied through `apply_txn`"
+    )]
     fn apply_planned_txn(
         &mut self,
         edits: EditList,

@@ -6,7 +6,10 @@
 //! ever called.
 
 use super::Document;
-use crate::transaction::TransactionOrigin;
+use super::DocumentId;
+use crate::edit::EditList;
+use crate::pos::Revision;
+use crate::transaction::{Transaction, TransactionOrigin};
 
 #[expect(
     clippy::disallowed_methods,
@@ -134,4 +137,20 @@ const _: () = {
 )]
 const _: () = {
     let _: fn(Document, Vec<u8>, TransactionOrigin) -> Document = Document::replacing;
+};
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: canary for `ruse_core::document::Document::new`"
+)]
+const _: () = {
+    let _: fn(DocumentId, Vec<u8>) -> Document = Document::new;
+};
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: canary for `ruse_core::transaction::Transaction::new`"
+)]
+const _: () = {
+    let _: fn(Revision, EditList, TransactionOrigin) -> Transaction = Transaction::new;
 };
