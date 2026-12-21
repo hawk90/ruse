@@ -49,7 +49,10 @@ pub(super) fn wait(mut done: impl FnMut() -> bool, what: &str) {
 
 /// A coordinator in a directory that does not exist, a workspace, and a woken scheduler.
 fn rig(name: &str) -> (LspCoordinator, Workspace, Scheduler) {
-    let c = LspCoordinator::new(PathBuf::from(format!("/nonexistent-ruse-{name}")), true);
+    let c = LspCoordinator::new(
+        PathBuf::from(format!("/nonexistent-ruse-{name}")),
+        crate::trust::Trusted::test(true),
+    );
     (
         c,
         Workspace::new(&b"fn main() {}\n"[..]),
@@ -328,7 +331,10 @@ fn the_schedule_restarts_after_its_backoff_and_fails_at_the_fifth() {
     assert_eq!(s.wake(t, false), None, "a failed kind wakes nothing");
 
     // The coordinator's timer is zero for a restart due, and the backoff's for one waiting.
-    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-schedule"), true);
+    let mut c = LspCoordinator::new(
+        PathBuf::from("/nonexistent-ruse-schedule"),
+        crate::trust::Trusted::test(true),
+    );
     let mut s = Supervised::new(ServerState::Starting);
     s.on_crash(t);
     c.supervised.insert(RA.to_string(), s);
@@ -384,7 +390,10 @@ fn the_crash_count_decays_while_ready() {
 #[test]
 fn the_checkhealth_row_names_each_state() {
     let t = Instant::now();
-    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-health"), true);
+    let mut c = LspCoordinator::new(
+        PathBuf::from("/nonexistent-ruse-health"),
+        crate::trust::Trusted::test(true),
+    );
     let mut put = |key: &str, state: ServerState, crashes: u32, session: u32| {
         let mut s = Supervised::new(state);
         s.crashes = crashes;
@@ -454,7 +463,7 @@ impl Rig {
     pub(super) fn new(name: &str) -> Rig {
         let dir = crate::TestDir::new(name);
         let cwd = std::fs::canonicalize(&*dir).expect("canonical");
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         c.root_switch = false;
         // The credential notice is not the subject.
         c.env_acknowledged = true;

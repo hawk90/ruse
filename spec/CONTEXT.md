@@ -89,7 +89,8 @@ holds, or it holds only below C; the registry names the rung and the gate.
   and one bounded teardown. (INV-CHILD *partly*: one owner, `child/`: `Spec::spawn(ChildClass)` applies the
   signal reset, own session or group and environment, `ChildHandle` carries every operation on a child, and
   `child::groups` is the registry suspend and the watchdog signal (#2470-#2472); stdio by class and the
-  agent's bounded end are #2474; the gate is #2468)
+  agent's SIGTERM-first, bounded end (#2474); the gate is #2468; the teardown's shape is per escalation,
+  held by tests)
 - Expected failures = typed errors; impossible states = asserts; log once at boundaries; blast radius is
   bounded; status is a per-component state machine. (INV-ERR-CLASS *partly*, INV-FAIL-BOUNDED
   *partly*: no `catch_unwind`, one panic hook, external bounds per site;
@@ -103,8 +104,9 @@ holds, or it holds only below C; the registry names the rung and the gate.
   (INV-RENDER-PROFILE *partly*: pinned for one client; INV-QUERY-SNAPSHOT *partly*: `DocumentSnapshot`
   is immutable, but no query boundary exists; INV-RENDER-IR *not yet enforced*: there is no Render Tree, the
   render IR is deferred by D-039)
-- No code executes before a workspace-trust decision. (INV-TRUST-1 *partly*: predicates each consumer calls;
-  the `Trusted` token is #2477)
+- No code executes before a workspace-trust decision. (INV-TRUST-1 *partly*: a language server starts only
+  with a `Trusted` token built at the user's decision (#2477); a file's root and the `.ruse/` layer are
+  predicates each consumer calls)
 - Deferred by D-039, kept for when it is re-earned: the client/remote type boundary. (INV-REMOTE-FIRST)
 - One fact, one home: state in spec/ YAML, prose in docs/, generated files not hand-edited. (ENG-DOC-001)
 

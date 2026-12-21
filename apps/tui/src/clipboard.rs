@@ -35,9 +35,7 @@
 //! For v0 `*` and `+` are the SAME clipboard (the core routes both to one slot). That is exactly right on
 //! macOS/Windows; on X11 `*` is really the PRIMARY selection — an accepted, documented v0 divergence.
 
-use std::process::Stdio;
-
-use crate::child::{ChildClass, ChildHandle, Spec};
+use crate::child::{ChildClass, ChildHandle, Io, Spec};
 use std::time::{Duration, Instant};
 
 use ruse_core::Clipboard;
@@ -239,13 +237,10 @@ impl Clipboard for SystemClipboard {
 
 /// Spawn `tool` as a `Helper` child (its own process group, so ending it also ends what it started; the
 /// signal reset, #1819; the editor's environment, #1934) with the given stdin and stdout; stderr is
-/// discarded.
-fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<ChildHandle> {
+/// discarded (the class's, #2474).
+fn spawn((prog, args): Tool, stdin: Io, stdout: Io) -> Option<ChildHandle> {
     let mut spec = Spec::new(prog);
-    spec.args(args)
-        .stdin(stdin)
-        .stdout(stdout)
-        .stderr(Stdio::null());
+    spec.args(args).stdin(stdin).stdout(stdout);
     spec.spawn(ChildClass::Helper).ok()
 }
 
@@ -258,7 +253,7 @@ fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<ChildHandle>
 #[cfg(unix)]
 fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
     let deadline = Instant::now() + timeout;
-    let mut child = spawn(tool, Stdio::null(), Stdio::piped())?;
+    let mut child = spawn(tool, Io::Null, Io::Piped)?;
     let bytes = child
         .take_stdout()
         .and_then(|mut out| pipe_io::read_until(&mut out, deadline, cap));
@@ -280,7 +275,7 @@ fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
 #[cfg(unix)]
 fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
-    let Some(mut child) = spawn(tool, Stdio::piped(), Stdio::null()) else {
+    let Some(mut child) = spawn(tool, Io::Piped, Io::Null) else {
         return false;
     };
     // Dropping stdin after the write sends EOF, so the tool can finish.
@@ -400,7 +395,7 @@ mod pipe_io {
 fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     let deadline = Instant::now() + timeout;
-    let mut child = spawn(tool, Stdio::null(), Stdio::piped())?;
+    let mut child = spawn(tool, Io::Null, Io::Piped)?;
     let Some(stdout) = child.take_stdout() else {
         child.kill_and_wait();
         return None;
@@ -427,7 +422,7 @@ fn read_bounded(tool: Tool, timeout: Duration, cap: usize) -> Option<Vec<u8>> {
 fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
     use std::io::Write;
     let deadline = Instant::now() + timeout;
-    let Some(mut child) = spawn(tool, Stdio::piped(), Stdio::null()) else {
+    let Some(mut child) = spawn(tool, Io::Piped, Io::Null) else {
         return false;
     };
     if let Some(mut stdin) = child.take_stdin() {
@@ -455,9 +450,7 @@ fn has(program: &str) -> bool {
         s.arg("-c").arg(format!("command -v {program}"));
         s
     };
-    spec.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    spec.stdin(Io::Null).stdout(Io::Null);
     probe(spec, PROBE_TIMEOUT)
 }
 
@@ -603,9 +596,8 @@ mod tests {
         use std::sync::mpsc;
         let mut spec = Spec::new("sh");
         spec.args(["-c", "echo $$; exec sleep 300"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stdin(Io::Null)
+            .stdout(Io::Piped);
         let mut child = spec.spawn(ChildClass::Helper).expect("sh starts");
         let mut line = String::new();
         BufReader::new(child.take_stdout().expect("stdout"))
@@ -645,7 +637,7 @@ mod tests {
     fn a_probe_reports_its_exit() {
         for (script, found) in [("exit 0", true), ("exit 1", false)] {
             let mut spec = Spec::new("sh");
-            spec.args(["-c", script]).stdin(Stdio::null());
+            spec.args(["-c", script]).stdin(Io::Null);
             assert_eq!(probe(spec, HANG_GUARD), found, "{script}");
         }
     }

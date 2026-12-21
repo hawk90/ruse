@@ -39,7 +39,7 @@ impl Rig {
         let a = ws.focused_buffer();
         let mut files = Files::new();
         opened_file(&mut files, a, &cwd.join("a.rs").display().to_string());
-        let c = LspCoordinator::new(cwd.clone(), true);
+        let c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         Rig {
             _dir: dir,
             cwd,

@@ -282,7 +282,7 @@ mod tests {
         let mut ws = Workspace::new(text.as_bytes());
         ws.apply(&ruse_core::Command::EnterInsert);
         ws.place_focused_cursor(BytePos(text.len()));
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         c.completion_req = Some(rid);
         c.completion_doc = Some(ws.focused_buffer());
         (ws, c)

@@ -5,25 +5,35 @@
 //! to signal or reap by, so no other code can start, signal or reap a child (clippy bans the calls,
 //! `clippy.toml`; `reap`'s pid functions are private to `child/`).
 //!
-//! | Class | Sites | Signals | Session or group | Environment | Registry |
-//! | --- | --- | --- | --- | --- | --- |
-//! | [`ChildClass::Shell`] | `:!`, `:r !`, `:w !`, the filters (`shell.rs`) | reset | own session (`setsid`, #1837) | inherited | no |
-//! | [`ChildClass::Helper`] | the clipboard tools and their `PATH` probe (`clipboard.rs`) | reset | own group | inherited | no |
-//! | [`ChildClass::Transport`] | `ruse agent`, `ssh … ruse agent` (`remote/`) | reset | own group | inherited | no |
-//! | Workspace ([`Spec::spawn_workspace`]) | language servers (`lsp/client.rs`) | reset | own group | `lsp.env.*` policy | yes ([`super::groups`]) |
-//! | Terminal ([`super::pty::spawn`]) | `:terminal` (`pty.rs`) | reset | own session, the PTY its terminal | `TERM`, … (`env.rs`) | no |
+//! | Class | Sites | Signals | Session or group | Environment | Stdio | Registry |
+//! | --- | --- | --- | --- | --- | --- | --- |
+//! | [`ChildClass::Shell`] | `:!`, `:r !`, `:w !`, the filters (`shell.rs`) | reset | own session (`setsid`, #1837) | inherited | stderr: the runner's output pipe | no |
+//! | [`ChildClass::Helper`] | the clipboard tools and their `PATH` probe (`clipboard.rs`) | reset | own group | inherited | stderr: null | no |
+//! | [`ChildClass::Transport`] | `ruse agent`, `ssh … ruse agent` (`remote/`) | reset | own group | inherited | stderr: a pipe its client drains | no |
+//! | Workspace ([`Spec::spawn_workspace`], with a [`Trusted`]) | language servers (`lsp/client.rs`) | reset | own group | `lsp.env.*` policy | stderr: null | yes ([`super::groups`]) |
+//! | Terminal ([`super::pty::spawn`]) | `:terminal` (`pty.rs`) | reset | own session, the PTY its terminal | `TERM`, … (`env.rs`) | the PTY | no |
 //!
-//! Stdio stays the caller's to set ([`Spec::stdin`], [`Spec::stdout`], [`Spec::stderr`]); stdio by class
-//! is #2474.
+//! Stdio is by class (#2474): a stdin or stdout the caller does not set is null, never the editor's
+//! terminal, and stderr is the class's unless the caller gives a sink for it ([`Spec::stderr`]). What a
+//! caller may name is typed ([`Io`], [`Source`], [`Sink`]: null, a pipe to the editor, or a pipe end or
+//! file it owns), so [`Stdio::inherit`], std's default and a [`Stdio`] made from the editor's own streams
+//! cannot be named here. A deliberately duplicated terminal fd (a `File` from a dup of fd 0-2, or
+//! `/dev/tty` opened) is not prevented by type (#2597); no site does that. No class inherits stderr. `Transport`'s is a pipe its
+//! client drains ([`ChildHandle::take_stderr`]): headless `ruse ssh` copies it to the editor's stderr, so
+//! ssh's authentication and host-key errors reach the user (RFC-0049 § Whole-project check; under a TUI it
+//! would go to the log). Inherited, it would be a background process group's write to the terminal, which
+//! `stty tostop` stops with `SIGTTOU`.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::time::Duration;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::env::{EnvPolicy, EnvReport};
+use crate::trust::Trusted;
 
 /// Who a child is started for, which decides its spawn policy (the module table). A language server is
 /// started through [`Spec::spawn_workspace`] (its environment comes from the user's policy, and it joins
@@ -41,7 +51,61 @@ pub(crate) enum ChildClass {
 /// What to run: a program, its arguments, its directory, extra environment and stdio. A newtype over
 /// [`Command`] that never hands it out: only [`Spec::spawn`] and [`Spec::spawn_workspace`] run it.
 #[derive(Debug)]
-pub struct Spec(Command);
+pub struct Spec {
+    cmd: Command,
+    /// The caller set stdin: unset, it is null at spawn (std would inherit the editor's terminal).
+    stdin: bool,
+    /// The caller set stdout: unset, it is null at spawn.
+    stdout: bool,
+    /// The sink the caller gave for stderr; `None`: the class's ([`class_stderr`]).
+    stderr: Option<Stdio>,
+}
+
+/// A pipe to the editor or nothing, for a child's stdin, stdout or stderr: the two [`Stdio`] values a
+/// caller may name, so no caller can name [`Stdio::inherit`] (or a [`Stdio`] made from the editor's own
+/// stdin, stdout or stderr) to hand a child the editor's terminal (#2474; a duplicated terminal fd in a
+/// `File` is not prevented by type, #2597).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Io {
+    /// `/dev/null` (what an unset stream is anyway).
+    Null,
+    /// A pipe to the editor ([`ChildHandle::take_stdin`], `take_stdout`, `take_stderr`).
+    Piped,
+}
+
+impl From<Io> for Stdio {
+    fn from(io: Io) -> Stdio {
+        match io {
+            Io::Null => Stdio::null(),
+            Io::Piped => Stdio::piped(),
+        }
+    }
+}
+
+/// Where a child's stdin may come from when the caller names it: [`Io`], or an input it owns (a pipe's
+/// read end, a file), never the editor's own stdin. Sealed: the type rules out [`Stdio`] itself; a `File`
+/// that is a dup of fd 0 or `/dev/tty` still passes (#2597).
+pub trait Source: Into<Stdio> + sealed::Sealed {}
+
+/// Where a child's stdout or stderr may go when the caller names it: [`Io`], or an output it owns (a
+/// pipe's write end, a file), never the editor's own stdout or stderr. Sealed: the type rules out
+/// [`Stdio`] itself; a `File` or `PipeWriter` that is a dup of fd 1-2 or `/dev/tty` still passes (#2597).
+pub trait Sink: Into<Stdio> + sealed::Sealed {}
+
+impl Source for Io {}
+impl Source for std::io::PipeReader {}
+impl Source for std::fs::File {}
+impl Sink for Io {}
+impl Sink for std::io::PipeWriter {}
+impl Sink for std::fs::File {}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::Io {}
+    impl Sealed for std::io::PipeReader {}
+    impl Sealed for std::io::PipeWriter {}
+    impl Sealed for std::fs::File {}
+}
 
 impl Spec {
     /// Run `program` (looked up on `PATH` when it has no `/`).
@@ -50,12 +114,17 @@ impl Spec {
         reason = "INV-CHILD: the one place a Command is built"
     )]
     pub fn new(program: impl AsRef<OsStr>) -> Spec {
-        Spec(Command::new(program))
+        Spec {
+            cmd: Command::new(program),
+            stdin: false,
+            stdout: false,
+            stderr: None,
+        }
     }
 
     /// Add one argument.
     pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Spec {
-        self.0.arg(arg);
+        self.cmd.arg(arg);
         self
     }
 
@@ -65,54 +134,71 @@ impl Spec {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        self.0.args(args);
+        self.cmd.args(args);
         self
     }
 
     /// Set one environment variable on top of what the class gives (a test points `PATH` at a mock).
     pub fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Spec {
-        self.0.env(key, value);
+        self.cmd.env(key, value);
         self
     }
 
     /// Run in `dir`.
     pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Spec {
-        self.0.current_dir(dir);
+        self.cmd.current_dir(dir);
         self
     }
 
-    /// The child's stdin.
-    pub fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Spec {
-        self.0.stdin(cfg);
+    /// The child's stdin (unset: null): [`Io`] or an input the caller owns, never the editor's.
+    pub fn stdin(&mut self, source: impl Source) -> &mut Spec {
+        self.cmd.stdin(source.into());
+        self.stdin = true;
         self
     }
 
-    /// The child's stdout.
-    pub fn stdout(&mut self, cfg: impl Into<Stdio>) -> &mut Spec {
-        self.0.stdout(cfg);
+    /// The child's stdout (unset: null): [`Io`] or an output the caller owns, never the editor's.
+    pub fn stdout(&mut self, sink: impl Sink) -> &mut Spec {
+        self.cmd.stdout(sink.into());
+        self.stdout = true;
         self
     }
 
-    /// The child's stderr.
-    pub fn stderr(&mut self, cfg: impl Into<Stdio>) -> &mut Spec {
-        self.0.stderr(cfg);
+    /// Send the child's stderr to `sink`, an output the caller owns (a `:!` command's output pipe), in
+    /// place of its class's ([`class_stderr`]).
+    pub fn stderr(&mut self, sink: impl Sink) -> &mut Spec {
+        self.stderr = Some(sink.into());
         self
+    }
+
+    /// The stdio the spawn policy gives `class` (`None`: the workspace class, #2474): a stdin or stdout
+    /// left unset is null, and stderr is the caller's sink or the class's ([`class_stderr`]).
+    fn stdio(&mut self, class: Option<ChildClass>) {
+        if !self.stdin {
+            self.cmd.stdin(Stdio::null());
+        }
+        if !self.stdout {
+            self.cmd.stdout(Stdio::null());
+        }
+        let stderr = self.stderr.take().unwrap_or_else(|| class_stderr(class));
+        self.cmd.stderr(stderr);
     }
 
     /// The program, as given.
     pub fn get_program(&self) -> &OsStr {
-        self.0.get_program()
+        self.cmd.get_program()
     }
 
     /// The arguments, as given.
     pub fn get_args(&self) -> impl Iterator<Item = &OsStr> {
-        self.0.get_args()
+        self.cmd.get_args()
     }
 
     /// Start the child as `class`: every signal at its default action and none blocked (#1819), its own
     /// session (`Shell`) or process group (the rest), and the class's environment (#1934).
-    pub(crate) fn spawn(self, class: ChildClass) -> io::Result<ChildHandle> {
-        let mut cmd = self.0;
+    pub(crate) fn spawn(mut self, class: ChildClass) -> io::Result<ChildHandle> {
+        self.stdio(Some(class));
+        let mut cmd = self.cmd;
         super::signals::reset_in_child(&mut cmd);
         let env = match class {
             ChildClass::Shell => {
@@ -135,13 +221,17 @@ impl Spec {
     /// Start a program on the workspace's behalf (a language server, D-077): the signal reset, its own
     /// process group, the environment `policy` builds from `outer`, and a place in the group registry, so
     /// suspend and the watchdog reach its group ([`super::groups`]). The report names (never values) what
-    /// it received and what was held back; it is made whether or not the child starts.
+    /// it received and what was held back; it is made whether or not the child starts. Only with the
+    /// user's trust in the workspace: a language server runs the workspace's code (INV-TRUST-1, #2477).
     pub(crate) fn spawn_workspace(
         self,
+        _trusted: &Trusted,
         policy: &EnvPolicy,
         outer: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> (io::Result<ChildHandle>, EnvReport) {
-        let mut cmd = self.0;
+        let mut this = self;
+        this.stdio(None);
+        let mut cmd = this.cmd;
         super::signals::reset_in_child(&mut cmd);
         own_group(&mut cmd);
         let report = super::env::apply_workspace(&mut cmd, policy, outer);
@@ -153,7 +243,24 @@ impl Spec {
 #[cfg(test)]
 impl From<Command> for Spec {
     fn from(cmd: Command) -> Spec {
-        Spec(cmd)
+        // Its stdin and stdout as the test set them; stderr is still the class's.
+        Spec {
+            cmd,
+            stdin: true,
+            stdout: true,
+            stderr: None,
+        }
+    }
+}
+
+/// A class's stderr when the caller gives no sink (#2474): the agent's (`Transport`) is a pipe its client
+/// drains, so headless `ruse ssh` shows ssh's own errors; every other class's is null. None inherits the
+/// editor's: under the TUI it would draw over the screen, and a child in its own process group that
+/// writes to the terminal is stopped by `SIGTTOU` under `stty tostop`. `None`: the workspace class.
+fn class_stderr(class: Option<ChildClass>) -> Stdio {
+    match class {
+        Some(ChildClass::Transport) => Stdio::piped(),
+        Some(ChildClass::Shell | ChildClass::Helper) | None => Stdio::null(),
     }
 }
 
@@ -270,11 +377,7 @@ impl ChildHandle {
         self.stdout.take()
     }
 
-    /// Take the child's stderr pipe.
-    #[allow(
-        dead_code,
-        reason = "stderr by class is #2474; no site reads a child's stderr yet"
-    )]
+    /// Take the child's stderr pipe: only the `Transport` class pipes it, for its client to drain.
     pub(crate) fn take_stderr(&mut self) -> Option<ChildStderr> {
         self.stderr.take()
     }
@@ -372,6 +475,25 @@ impl ChildHandle {
         super::reap::end_group(self.pid, escalation)
     }
 
+    /// End the remote agent and its whole process group (#2474, `reap::wait_or_end_group`): wait up to
+    /// `exit_grace` for it to exit by itself (its stdin closed), then [`super::TRANSPORT`]: `SIGTERM` to its
+    /// group (ssh and what it started), `SIGKILL`, and a reap bounded by [`super::KILL_GRACE`]. However the
+    /// agent exits, what is left of its group is SIGKILLed before it is reaped, and it is reaped or given up
+    /// on before this returns. Its exit status, `None` when it was given up on.
+    #[cfg(unix)]
+    pub(crate) fn end_agent(self, exit_grace: Duration) -> Option<ExitStatus> {
+        if self.done {
+            return None;
+        }
+        super::reap::wait_or_end_group(self.pid, exit_grace, super::TRANSPORT)
+    }
+
+    /// Off Unix: wait up to `exit_grace` for the agent to exit by itself, then kill and reap it.
+    #[cfg(not(unix))]
+    pub(crate) fn end_agent(self, exit_grace: Duration) -> Option<ExitStatus> {
+        self.wait_or_kill(std::time::Instant::now() + exit_grace)
+    }
+
     /// Send `escalation`'s first signal now and leave the rest to the reaper thread (#1775).
     #[cfg(unix)]
     pub(crate) fn end_in_background(self, escalation: &'static super::Escalation) {
@@ -391,16 +513,6 @@ impl ChildHandle {
         let job = super::reap::end_server(self.pid, watch_until, wake);
         self.done = true;
         job
-    }
-
-    /// `SIGKILL` the child's group and wait for the child, with no deadline. The remote agent's teardown
-    /// as it stands; its SIGTERM-first escalation and bounded reap are #2474.
-    #[cfg(unix)]
-    pub(crate) fn kill_and_wait(self) {
-        if self.done {
-            return;
-        }
-        super::reap::kill_and_wait(self.pid);
     }
 
     /// Off Unix: kill the child and wait for it.
@@ -477,10 +589,7 @@ mod tests {
 
     fn sleeper(class: ChildClass) -> ChildHandle {
         let mut spec = Spec::new("sleep");
-        spec.arg("300")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        spec.arg("300").stdin(Io::Null).stdout(Io::Null);
         spec.spawn(class).expect("sleep starts")
     }
 
@@ -521,7 +630,7 @@ mod tests {
     #[test]
     fn a_reaped_child_is_never_signalled_through_its_handle() {
         let mut spec = Spec::new("sh");
-        spec.args(["-c", "exit 3"]).stdin(Stdio::null());
+        spec.args(["-c", "exit 3"]).stdin(Io::Null);
         let mut child = spec.spawn(ChildClass::Helper).expect("sh starts");
         let pid = pid(&child);
         let since = Instant::now();
@@ -554,5 +663,105 @@ mod tests {
                 "{class:?}: session {sid}, pid {pid}"
             );
         }
+    }
+
+    /// What a child's stdin, stdout and stderr are, as the child itself sees them: `N` for `/dev/null`
+    /// (`-ef` compares the device and inode), `P` for a pipe, `?` for anything else (a terminal, a file).
+    /// Told by its exit code, two bits a descriptor, as its stdout is one of the things looked at.
+    fn stdio_of(spawn: impl FnOnce(Spec) -> io::Result<ChildHandle>) -> String {
+        let script = "n=0; for f in 0 1 2; do k=0; if [ /dev/fd/$f -ef /dev/null ]; then k=1; \
+                      elif [ -p /dev/fd/$f ]; then k=2; fi; n=$((n + (k << (2 * f)))); done; exit $n";
+        let mut spec = Spec::new("sh");
+        spec.args(["-c", script]);
+        let mut child = spawn(spec).expect("sh starts");
+        let code = child
+            .wait(Some(Instant::now() + HANG_GUARD), || false)
+            .expect("our child")
+            .and_then(|s| s.code())
+            .expect("sh exits");
+        (0..3)
+            .map(|f| match (code >> (2 * f)) & 3 {
+                1 => 'N',
+                2 => 'P',
+                _ => '?',
+            })
+            .collect()
+    }
+
+    /// Set in the copy of this test binary that [`unset_stdio_is_null_and_stderr_is_the_classs`] runs.
+    const STDIO_PROBE: &str = "RUSE_STDIO_PROBE";
+
+    /// Stdio by class (#2474): a stdin or stdout the caller leaves unset is null, never the editor's
+    /// terminal; stderr is null for every class but `Transport`, whose stderr is a pipe its client drains
+    /// (never the terminal: a write there from the child's own process group stops it under `stty tostop`).
+    /// A caller's sink replaces the class's. The checks run in a copy of this test binary whose stdin,
+    /// stdout and stderr are pipes, so a stream a child inherited would read `P`, never `N`, however the
+    /// test run itself was started (`</dev/null` included).
+    #[test]
+    fn unset_stdio_is_null_and_stderr_is_the_classs() {
+        let name = "child::spec::tests::unset_stdio_is_null_and_stderr_is_the_classs";
+        if std::env::var_os(STDIO_PROBE).is_some() {
+            return stdio_by_class();
+        }
+        let mut run = Command::new(std::env::current_exe().expect("test binary path"));
+        run.args([name, "--exact", "--test-threads=1", "--nocapture"])
+            .env(STDIO_PROBE, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut copy = run.spawn().expect("re-run the test binary");
+        let stdin = copy.stdin.take(); // held open, not written, until the copy is done
+        let out = copy.wait_with_output().expect("the copy ends");
+        drop(stdin);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "the stdio checks failed\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+        );
+    }
+
+    /// The checks of [`unset_stdio_is_null_and_stderr_is_the_classs`], in the copy with piped stdio.
+    fn stdio_by_class() {
+        for (fd, what) in [(0, "stdin"), (1, "stdout"), (2, "stderr")] {
+            // SAFETY: an fstat into a zeroed struct; `fd` is one of this process's standard streams.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::fstat(fd, &mut st) }, 0, "{what}");
+            assert_eq!(
+                st.st_mode & libc::S_IFMT,
+                libc::S_IFIFO,
+                "the copy's {what} is a pipe"
+            );
+        }
+        for class in [ChildClass::Shell, ChildClass::Helper] {
+            assert_eq!(stdio_of(|s| s.spawn(class)), "NNN", "{class:?}");
+        }
+        let workspace = |s: Spec| {
+            let trusted = Trusted::test(true).expect("a test token");
+            s.spawn_workspace(&trusted, &EnvPolicy::default(), std::env::vars_os())
+                .0
+        };
+        assert_eq!(stdio_of(workspace), "NNN", "the workspace class");
+        assert_eq!(
+            stdio_of(|s| s.spawn(ChildClass::Transport)),
+            "NNP",
+            "Transport"
+        );
+        // That pipe is the client's to drain, not the editor's own stderr passed on.
+        let mut agent = Spec::new("true")
+            .spawn(ChildClass::Transport)
+            .expect("true starts");
+        assert!(
+            agent.take_stderr().is_some(),
+            "Transport's stderr is piped to its client"
+        );
+        let _ = agent.wait(Some(Instant::now() + HANG_GUARD), || false);
+        let (read, write) = io::pipe().expect("a pipe");
+        let sink = stdio_of(|mut s| {
+            s.stderr(write);
+            s.spawn(ChildClass::Helper)
+        });
+        drop(read);
+        assert_eq!(sink, "NNP", "a sink replaces the class's stderr");
     }
 }

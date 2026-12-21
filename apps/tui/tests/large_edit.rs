@@ -44,11 +44,11 @@ fn tally_from(line: usize, setup: &str, keys: &[&str]) -> Vec<(String, scan_mete
 const SCANNED_MAX: usize = 8 << 10;
 
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the scan meter (`ruse_core::pos::scan_meter`) counts only in debug builds"
+)]
 fn edit_and_undo_keys_read_no_whole_buffer() {
-    if !cfg!(debug_assertions) {
-        // The meter counts in debug builds only.
-        return;
-    }
     let keys = [
         "x", "x", "dd", "p", "P", ".", "u", "u", "<C-r>", "i", "a", "b", "<CR>", "<Esc>", "o",
         "<Esc>", "xP", "U", "J", "yyp", ">>",
@@ -72,10 +72,11 @@ fn edit_and_undo_keys_read_no_whole_buffer() {
 /// Changes with no frame between them (a mapping, `:normal`) carry the line index through all of them:
 /// none rebuilds it from the text.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the scan meter (`ruse_core::pos::scan_meter`) counts only in debug builds"
+)]
 fn several_changes_before_a_frame_carry_the_line_index() {
-    if !cfg!(debug_assertions) {
-        return;
-    }
     for (k, t) in tally("", &[":normal xxPdd<CR>", ":normal 5x<CR>"]) {
         assert_eq!(
             t.line_lists, 0,
@@ -94,10 +95,11 @@ fn several_changes_before_a_frame_carry_the_line_index() {
 /// over the buffer): about 2 MB here at the last lines, 15 ms per `?` on 100 MB, while the search itself
 /// read only the lines it stepped over.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the scan meter (`ruse_core::pos::scan_meter`) counts only in debug builds"
+)]
 fn search_keys_near_the_end_read_no_whole_buffer() {
-    if !cfg!(debug_assertions) {
-        return;
-    }
     let back = format!("?{:08}<CR>", LINES - 10);
     let keys = [back.as_str(), "n", "N", "#", "*", "?<CR>", "/kilo<CR>"];
     for (k, t) in tally_from(LINES - 5, "", &keys) {

@@ -944,6 +944,49 @@ first). Normative where it differs from § Slices and R3.
 10. **The `PATH` probe's bound.** `clipboard::has` waits `PROBE_TIMEOUT` (2 s), then ends the probe by
    `TOOL_END` (`SIGTERM`, 100 ms, `SIGKILL`, a reap within `KILL_GRACE`, 2 s): about 4.1 s at worst.
 
+### #2474: slice 1e, as built (2026-12-21)
+
+Normative where it differs from § Slices and R3.
+
+1. **1e, the agent's end.** `ChildHandle::kill_and_wait` (Unix) and `reap::kill_and_wait` are gone.
+   `ChildHandle::end_agent(exit_grace)` waits for the agent's own exit (the client has sent `shutdown` and
+   closed its stdin: 1 s while the connection is live, none once it broke), then runs `child::TRANSPORT`:
+   `SIGTERM` to its group, `SIGKILL` 1 s later, a reap within `KILL_GRACE` (2 s), else it is given up on.
+   Whenever the leader is seen exited (by itself or on a signal), what is left of its group is SIGKILLed
+   while its zombie still holds the group id, and only then is it reaped (`reap::wait_or_end_group`): no
+   member outlives the leader's end, the rule `reap::end_group` keeps for a cancelled shell command (review
+   round 1; before, an agent that exited by itself left its group unsignalled). Off Unix it is
+   `wait_or_kill`.
+2. **1e, stdio by class.** `Spec` applies it at spawn: a stdin or stdout the caller leaves unset is null
+   (std would inherit the editor's terminal), and stderr is the class's: null for `Shell`, `Helper` and the
+   workspace class, a pipe for `Transport`. What a caller may name is typed: `child::Io` (null, or a pipe
+   to the editor), `child::Source` for stdin and `child::Sink` for stdout and stderr (that, or a pipe end or
+   file it owns), sealed, so `Stdio::inherit`, std's default and a `Stdio` made from the editor's own
+   streams cannot be named; a deliberately duplicated terminal fd (a dup of fd 0-2, `/dev/tty`) is not
+   prevented by type (#2597). The `:!` runner gives its output pipe.
+3. **1e, the agent's stderr is drained, not inherited.** § Whole-project check kept it inherited in
+   headless mode. Since 1c the agent leads its own process group, so ssh writing to the terminal is a
+   background group's write, which `stty tostop` stops with `SIGTTOU` (probed: a child of a PTY session
+   in its own group stopped with signal 22 on its first write). The client copies the pipe to the
+   editor's stderr on a thread (`remote::client::drain_stderr`, listed in `no_unregistered_threads.rs`),
+   and its drop waits for the copy, bounded, so ssh's error is printed before `ruse ssh`'s verdict. Under
+   a TUI the copy would go to the log, as the check says. A headless CTRL-C ends `ruse ssh` alone, not
+   ssh (not in the terminal's foreground group), and no drop runs; ssh is left to its pipes closing.
+4. **1e, `end_all`: not built.** RFC-0050 (#2528) already moved the language servers' end into
+   `child::reap::end_server`, a reaper-thread job per server that shares each grace across servers stopped
+   together; that is the one owner this item asked for, so no `child::end_all` was added.
+
+### #2477: slice 1f, as built (2026-12-21)
+
+1. **The token.** `trust::Trusted` has a private field, is neither `Clone` nor `Copy`, and is built
+   only by `Trusted::at_startup` (the startup decision: `RUSE_TRUSTED_WORKSPACES`,
+   `workspace.trusted_roots`) and `Trusted::by_command` (`:trust`). Both constructors are banned by clippy
+   (`disallowed-methods`) outside their one site each (`load_startup`, `grant_trust`), with a canary per
+   path in `trust.rs`. `Spec::spawn_workspace` takes `&Trusted`, and the coordinator holds
+   `Option<Trusted>`, so `:untrust` drops the only one. The workspace children are the language servers
+   only: the programs a config names for the other children (`editor.shell*`, `formatprg`, `equalprg`) are
+   `security_locked` keys a workspace layer never sets (`spec/config-schema.yaml`).
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

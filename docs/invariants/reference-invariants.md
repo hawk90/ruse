@@ -458,8 +458,15 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   process and makes no child. The whole policy has one owner, `apps/tui/src/child/`: a child starts only
   through `child::Spec::spawn(ChildClass)` (`:!` shells, clipboard tools and their `PATH` probe, the remote
   agent), `Spec::spawn_workspace` (language servers) or `child::pty::spawn` (the `:terminal` fork), each of
-  which applies its class's signal reset, own session or group, and environment (`child/spec.rs`, its
-  table); `Spec` never hands out its `Command`. Every operation on a running child goes through its
+  which applies its class's signal reset, own session or group, environment and stdio (`child/spec.rs`, its
+  table); `Spec` never hands out its `Command`. Stdio by class (#2474): a stdin or stdout the caller leaves
+  unset is null, and stderr is the class's (null; the `Transport` class's is a pipe its client drains to
+  headless `ruse ssh`'s stderr) unless the caller gives a `Sink`. What a caller may name is typed
+  (`child::Io`: null or a pipe to the editor; `Source`, `Sink`: that or a pipe end or file it owns), so
+  `Stdio::inherit`, std's default and a `Stdio` made from the editor's own streams cannot be named, and no
+  child inherits the editor's terminal by default. A deliberately duplicated terminal fd (a `File` or
+  `PipeWriter` from a dup of fd 0-2, or `/dev/tty` opened) is not prevented by type; no production site
+  does it (#2597). Every operation on a running child goes through its
   `ChildHandle`, which never hands out a `Child` or a pid to signal by; the ending operations take the
   handle, so a reaped child is never signalled through it. `reap`'s pid functions are private to `child/`
   (visibility; tests, exempt from the ban, reach them). The sanctioned calls carry
@@ -472,10 +479,15 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   stops resolving. The live process groups suspend and the watchdog signal (`child::groups`, #2472) hold the
   `Workspace` class; a leader leaves them under their lock before any reap (`reap::try_reap`), and a pass
   holds the lock across its check and its kill. Not proven: the `cfg(not(unix))` branches of `ChildHandle`
-  (`child/spec.rs`), as no CI job runs clippy on Windows. Rung N for stdio by class (each site sets its own,
-  #2474). The agent's teardown sends its group SIGKILL with no SIGTERM, then an unbounded wait
-  (`ChildHandle::kill_and_wait`, #2474); language servers end through their own escalation
-  (`reap::end_server`), not yet `child::end_all` (#2474).)* Every child
+  (`child/spec.rs`), as no CI job runs clippy on Windows. The teardown's shape (SIGTERM first, SIGKILL
+  last, a bounded reap) is per escalation, each named in `child/reap.rs` (`SHELL`, `TRANSPORT`), at its site
+  (`clipboard::TOOL_END`; `pty::HANGUP`, which sends SIGHUP before SIGTERM) or in `reap::end_server` (language servers, RFC-0050), and checked by
+  each site's tests, not by a gate: the remote agent's end (`ChildHandle::end_agent`, #2474) waits for its
+  own exit, then sends its group SIGTERM, then SIGKILL, then reaps it within `KILL_GRACE`; however the
+  leader exits, what is left of its group is SIGKILLed before the leader is reaped, as `reap::end_group`
+  does for a cancelled shell command (`remote/client.rs` tests, by the reap trace and a member's FIFO).
+  `reap::wait_or_end` (the clipboard tools) leaves the group of a leader that exited by itself alone: a
+  tool may fork the process that serves the selection.)* Every child
   process the editor starts goes through one spawn policy and one teardown: it starts with every signal at its
   default action and none blocked, leads its own session or process group, gets its environment and stdio by
   its class (D-077), and is ended by SIGTERM to its group, then SIGKILL, then a reap bounded by a deadline. No
@@ -485,14 +497,20 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Trust
 
-- **INV-TRUST-1** — *(PARTLY ENFORCED — rung E for the workspace: language servers start only once the
-  workspace is trusted (`trust::workspace_trusted` or `trust::is_trusted` at startup,
-  `apps/tui/src/app/session/event_loop.rs`, then `:trust`; `LspCoordinator`'s `trusted`), a buffer's file is
-  given to a server only inside a trusted root (`trust::file_in_roots`, `app/lsp_coordinator/trust.rs`), and
-  the `.ruse/` config layer loads only under a recorded trust hash (`config/load.rs`). Each is a predicate its
-  consumer calls; nothing proves a spawn passed one. The missing gate is a `Trusted` token only `trust.rs`
-  builds, required by the workspace child class (T, #2477). Plugin and AI principals, capability gating and AI
-  review have no subsystem yet (F-016, F-020).)* No code executes before a workspace-trust decision;
+- **INV-TRUST-1** — *(PARTLY ENFORCED — rung T for the workspace's children (#2477): a language server, the
+  only child run on the workspace's behalf, starts only through `child::Spec::spawn_workspace`, which takes a
+  `trust::Trusted`. Its field is private to `apps/tui/src/trust.rs`, it is neither `Clone` nor `Copy`, and its
+  two constructors are the user's decisions, each banned by clippy (`clippy.toml`) outside its one site:
+  `Trusted::at_startup` (`RUSE_TRUSTED_WORKSPACES`, `workspace.trusted_roots`; `load_startup`,
+  `app/session/event_loop.rs`) and `Trusted::by_command` (`:trust`, `grant_trust`,
+  `app/lsp_coordinator/trust.rs`), with one canary each in `trust.rs`. `LspCoordinator` holds
+  `Option<Trusted>`; `:untrust` drops it. The other children are not the workspace's: the programs a
+  config could name for them (`editor.shell*`, `formatprg`, `equalprg`) are `security_locked`, so a
+  workspace layer never sets them (`spec/config-schema.yaml`). Rung E for the rest: a buffer's file is given
+  to a server only inside a trusted root (`trust::file_in_roots`, `app/lsp_coordinator/trust.rs`), and the
+  `.ruse/` config layer loads only under a recorded trust hash (`config/load.rs`), each a predicate its
+  consumer calls. Plugin and AI principals, capability gating and AI review have no subsystem yet (F-016,
+  F-020).)* No code executes before a workspace-trust decision;
   principals (core/official-plugin/third-party-plugin/workspace-repo/remote/terminal-output/AI) carry
   distinct trust levels; new permissions are never auto-approved; side effects are capability-gated; AI
   changes are reviewed before apply.

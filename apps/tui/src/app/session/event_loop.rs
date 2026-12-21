@@ -419,11 +419,15 @@ struct Startup {
     /// The start-up status line, with the config notice.
     status: String,
     profile: &'static str,
-    trusted: bool,
+    trusted: Option<crate::trust::Trusted>,
 }
 
 /// Load the config layers and decide safe mode, the profile and workspace trust. `status` is the start-up
-/// status line so far.
+/// status line so far. One of the two places a [`crate::trust::Trusted`] is built (INV-TRUST-1, #2477).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TRUST-1: the startup trust decision"
+)]
 fn load_startup(safe_mode: bool, status: String) -> Startup {
     // The config layers (#614): machine, user, and the workspace's `.ruse/config.toml` when its trust record
     // matches. Loading never fails; the problems are diagnostics, shown once on the status line.
@@ -467,8 +471,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
     // INV-TRUST-1 / D-058: language servers execute workspace code (build scripts, proc-macros), so they
     // start only once the user trusts the workspace: the user config's `workspace.trusted_roots` or
     // `RUSE_TRUSTED_WORKSPACES` at startup, or `:trust`.
-    let trusted = crate::trust::workspace_trusted(&cwd)
-        || crate::trust::is_trusted(&cwd, configured_roots(&config));
+    let trusted = crate::trust::Trusted::at_startup(&cwd, configured_roots(&config));
     Startup {
         cwd,
         config,
@@ -984,7 +987,7 @@ mod tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         })
     }

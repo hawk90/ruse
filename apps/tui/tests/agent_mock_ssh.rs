@@ -13,7 +13,7 @@
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use ruse_tui::child::Spec;
 
@@ -91,7 +91,9 @@ fn an_unreachable_host_fails_the_handshake_at_once() {
     let dir = Scratch::new();
     let path = mock_path(&dir);
     let mut cmd = ssh_to("down", &path);
-    cmd.stderr(Stdio::null());
+    // The mock's refusal goes to /dev/null: left to the `Transport` class, its stderr is a pipe the client
+    // copies to this test's own stderr (#2474).
+    cmd.stderr(std::fs::File::create("/dev/null").expect("/dev/null"));
     let err = AgentClient::spawn(cmd, &["fs.readFile"])
         .err()
         .expect("an unreachable host must not connect");
@@ -99,7 +101,9 @@ fn an_unreachable_host_fails_the_handshake_at_once() {
 }
 
 /// `ruse ssh <host>` end to end: the binary builds the ssh command itself, the mock carries it to a local
-/// agent, and the negotiated result is printed; an unreachable host is a failure exit.
+/// agent, and the negotiated result is printed; an unreachable host is a failure exit, and ssh's own
+/// reason reaches the user before `ruse ssh`'s verdict: the `Transport` class pipes the agent's stderr and
+/// the client copies it to the editor's stderr, and has copied all of it before it is gone (#2474).
 #[test]
 fn ruse_ssh_connects_through_the_transport_and_reports_failure() {
     let dir = Scratch::new();
@@ -120,8 +124,13 @@ fn ruse_ssh_connects_through_the_transport_and_reports_failure() {
     );
     let down = run("down");
     assert!(!down.status.success(), "{down:?}");
+    let err = String::from_utf8_lossy(&down.stderr);
+    let verdict = err.find("ruse ssh: agent handshake failed");
+    let reason = err.find("ssh: connect to host down port 22: Connection refused");
+    assert!(verdict.is_some(), "{down:?}");
+    assert!(reason.is_some(), "ssh's own error is shown: {down:?}");
     assert!(
-        String::from_utf8_lossy(&down.stderr).contains("ruse ssh: agent handshake failed"),
-        "{down:?}"
+        reason < verdict,
+        "ssh's error comes before the verdict: {down:?}"
     );
 }

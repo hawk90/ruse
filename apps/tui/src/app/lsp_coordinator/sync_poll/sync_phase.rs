@@ -44,7 +44,7 @@ impl LspCoordinator {
         let (key, cmd, lang) = server?;
         // INV-TRUST-1 / D-058: never spawn a server (which runs workspace code) in an untrusted
         // workspace. Say why once, instead of failing silently.
-        if !self.trusted {
+        if self.trusted.is_none() {
             if !self.trust_notice_shown {
                 self.trust_notice_shown = true;
                 status.warn(UNTRUSTED_NOTICE);
@@ -219,7 +219,7 @@ impl LspCoordinator {
         else {
             return;
         };
-        let keep = self.trusted
+        let keep = self.trusted.is_some()
             && kind == Some(server)
             && self.file_trusted(id, path)
             && (same_path
@@ -280,9 +280,15 @@ impl LspCoordinator {
         // The server runs in the working directory the session started in, not wherever `:cd` went
         // (RFC-0045 R1).
         cmd.current_dir(&self.cwd);
+        // INV-TRUST-1 (#2477): no server without the user's trust; the gates before this one hold it back,
+        // and the spawn needs the token they checked for.
+        let Some(trusted) = self.trusted.as_ref() else {
+            return;
+        };
         let pump = sched.pump();
         let (client, report) = LspClient::spawn_with(
             cmd,
+            trusted,
             (&self.root_uri, folders),
             &self.env_policy,
             std::env::vars_os(),

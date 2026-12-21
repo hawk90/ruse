@@ -10,6 +10,10 @@
 //! (a `mod tests { ... }` or a test-only fn). Comments and string literals are blanked first, so a mention
 //! in prose or a message does not count.
 
+#[allow(
+    dead_code,
+    reason = "a shared module: this scan uses its literal and test-code blanking and file listing"
+)]
 mod source_scan;
 
 use std::path::Path;
@@ -49,9 +53,9 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "apps/tui/src/remote/client.rs",
-        2,
-        "the agent client's reader and writer, used by `ruse ssh`'s probe: out of INV-SCHED-1's v0 scope \
-         (D-079)",
+        3,
+        "the agent client's reader, writer and stderr drain (#2474), used by `ruse ssh`'s probe: out of \
+         INV-SCHED-1's v0 scope (D-079)",
     ),
 ];
 

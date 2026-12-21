@@ -47,6 +47,7 @@ mod workspace_edit;
 use workspace_edit::apply_lsp_edits_for_test;
 pub(crate) use workspace_edit::{apply_server_edits, Warns};
 
+use crate::trust::Trusted;
 pub use completion::open_menu_for_bench;
 pub(crate) use completion::AcceptedSnippet;
 use completion::CompletionMenu;
@@ -137,9 +138,10 @@ pub(crate) struct LspCoordinator {
     #[cfg(test)]
     fake_program: Option<PathBuf>,
     /// The workspace-trust decision (INV-TRUST-1, D-058). Language servers execute workspace code (e.g.
-    /// rust-analyzer runs `build.rs` + proc-macros), so NO server is spawned while this is false. Granted
-    /// only by the user: `RUSE_TRUSTED_WORKSPACES` at startup or `:trust` (`grant_trust`).
-    trusted: bool,
+    /// rust-analyzer runs `build.rs` + proc-macros), so NO server is spawned while this is `None`: a spawn
+    /// needs the token (`Spec::spawn_workspace`, #2477). Granted only by the user: `RUSE_TRUSTED_WORKSPACES`
+    /// or `workspace.trusted_roots` at startup, or `:trust` (`grant_trust`); `:untrust` drops it.
+    trusted: Option<Trusted>,
     /// The one-time "language servers held back: untrusted" notice was shown (not re-set every frame).
     trust_notice_shown: bool,
     /// The user's trusted roots besides the working directory (`workspace.trusted_roots`,
@@ -275,7 +277,7 @@ pub(crate) struct LspCoordinator {
 impl LspCoordinator {
     /// The coordinator for working directory `cwd`, with the library locations of ruse's environment
     /// (none in a unit test, which injects its own through [`LspCoordinator::new_with_libraries`]).
-    pub(crate) fn new(cwd: PathBuf, trusted: bool) -> LspCoordinator {
+    pub(crate) fn new(cwd: PathBuf, trusted: Option<Trusted>) -> LspCoordinator {
         #[cfg(not(test))]
         let libraries = lsp::libraries::Libraries::from_env();
         #[cfg(test)]
@@ -287,7 +289,7 @@ impl LspCoordinator {
     /// the working directory are dropped.
     pub(crate) fn new_with_libraries(
         cwd: PathBuf,
-        trusted: bool,
+        trusted: Option<Trusted>,
         env_libraries: lsp::libraries::Libraries,
     ) -> LspCoordinator {
         let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
@@ -464,9 +466,7 @@ impl LspCoordinator {
     /// server, so a request never goes for a URI the buffer has left (`:saveas` before the next sync,
     /// RFC-0045 R1).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
-        if !self.trusted {
-            return None;
-        }
+        self.trusted.as_ref()?;
         let bid = ws.focused_buffer();
         let bf = files.get(&bid)?;
         let inside = self
@@ -614,7 +614,7 @@ mod tests {
             let mut files = Files::new();
             let mut highlighters = Highlighters::new();
             let mut status = Status::default();
-            let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+            let mut c = LspCoordinator::new(dir.to_path_buf(), crate::trust::Trusted::test(true));
             c.pending_rename = Some(stamped(
                 &ws,
                 ws.focused_buffer(),
@@ -703,7 +703,7 @@ mod tests {
         let a = ws.focused_buffer();
         let mut files = Files::new();
         file_at(&mut files, a, &path_a.display().to_string());
-        let c = LspCoordinator::new(cwd.clone(), true);
+        let c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let mut highlighters = Highlighters::new();
         let mut recorded = Vec::new();
         for text in ["1", "2"] {
@@ -751,7 +751,7 @@ mod tests {
         let a = ws.focused_buffer();
         let mut files = Files::new();
         file_at(&mut files, a, &path_a.display().to_string());
-        let c = LspCoordinator::new(cwd.clone(), true);
+        let c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let mut highlighters = Highlighters::new();
         let mut recorded = Vec::new();
         let entry = |path: &std::path::Path, edits: &[lsp::protocol::LspTextEdit]| {
@@ -842,7 +842,7 @@ mod tests {
         let a = ws.focused_buffer();
         let mut files = Files::new();
         file_at(&mut files, a, &path.display().to_string());
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let overlap = vec![
             ((0, 0), (0, 5), "X".to_string()),
             ((0, 4), (0, 5), "Y".to_string()),
@@ -928,7 +928,10 @@ mod tests {
             json!({"items": [{"label": "width"}, {"label": "window"}, {"label": "wibble"}]});
 
         // STALE by request-id: a response whose id isn't the latest is discarded.
-        let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(
+            std::path::PathBuf::from("/"),
+            crate::trust::Trusted::test(true),
+        );
         c.completion_req = Some(9);
         c.completion_doc = ins;
         c.ingest_completion(
@@ -1017,7 +1020,7 @@ mod tests {
         let doc = ws.focused_buffer();
         let files = Files::new();
         let mut status = Status::default();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let arm = |c: &mut LspCoordinator| {
             c.completion_req = Some(1);
             c.completion_doc = Some(doc);
@@ -1106,7 +1109,7 @@ mod tests {
         let mut ws = Workspace::new(text.as_bytes());
         ws.apply(&ruse_core::Command::EnterInsert);
         ws.place_focused_cursor(BytePos(text.len()));
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         c.completion_req = Some(1);
         c.completion_doc = Some(ws.focused_buffer());
         let ins = LspCoordinator::insert_doc(&ws);
@@ -1313,7 +1316,7 @@ mod tests {
             let mut ws = Workspace::new(text.as_bytes());
             ws.apply(&ruse_core::Command::EnterInsert);
             ws.place_focused_cursor(BytePos(at));
-            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
             let mut hash = item("Hash");
             hash.additional = Some(vec![extra]);
             c.completion = Some(CompletionMenu::new(vec![hash]));
@@ -1365,7 +1368,7 @@ mod tests {
             let mut ws = Workspace::new(&b"Ha\n"[..]);
             ws.apply(&ruse_core::Command::EnterInsert);
             ws.place_focused_cursor(BytePos(2));
-            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
             let mut items = lsp::protocol::parse_completion(reply.into());
             if let Some(resolved) = resolve {
                 lsp::protocol::apply_resolve(&mut items[0], &resolved.into());
@@ -1413,7 +1416,7 @@ mod tests {
         let mut files = Files::new();
         let mut ro = crate::app::dispatch::ReadOnly::default();
         ro.set(&mut files, id, true);
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let mut accept = |ws: &mut Workspace, label: &str| {
             c.completion = Some(CompletionMenu::new(vec![item(label)]));
             let (mut recorded, mut status) = (Vec::new(), Status::default());
@@ -1459,7 +1462,7 @@ mod tests {
         let mut ws = Workspace::new(text.as_bytes());
         ws.apply(&ruse_core::Command::EnterInsert);
         ws.place_focused_cursor(BytePos(4));
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let mut postfix = item("if");
         postfix.insert = "if x {\n    $0\n}".to_string();
         postfix.snippet = true;
@@ -1506,7 +1509,10 @@ mod tests {
     #[test]
     fn ingest_resolve_stale_index_and_merge() {
         let resolved = json!({"detail": "struct HashMap"});
-        let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(
+            std::path::PathBuf::from("/"),
+            crate::trust::Trusted::test(true),
+        );
         c.completion = Some(menu(&["HashMap", "HashSet"], 0));
         let detail0 = |c: &LspCoordinator| {
             c.completion
@@ -1560,7 +1566,10 @@ mod tests {
         );
         let bytes = ws.focused().doc.bytes().to_vec();
         let rev = ws.focused().doc.revision();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-omni"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-omni"),
+            crate::trust::Trusted::test(true),
+        );
         let mut status = Status::default();
         let mut omni = |c: &mut LspCoordinator, key, armed, emacs| {
             c.on_omni_key(key, armed, &ws, &files, &bytes, rev, emacs, &mut status)
@@ -1637,7 +1646,7 @@ mod tests {
         );
         let snap = ws.focused().doc.snapshot();
         let bytes = snap.bytes();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-trust"), false);
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-trust"), None);
 
         let mut status = Status::default();
         c.sync_and_poll(&mut ws, &files, &snap, &mut status);
@@ -1663,7 +1672,10 @@ mod tests {
         // `:trust` grants trust for the session (a second `:trust` is a no-op).
         let mut status = Status::default();
         c.grant_trust(&mut status);
-        assert!(c.trusted && status.contains("trusted"), "{status}");
+        assert!(
+            c.trusted.is_some() && status.contains("trusted"),
+            "{status}"
+        );
         c.grant_trust(&mut status);
         assert_eq!(status, "workspace already trusted");
     }
@@ -1693,7 +1705,7 @@ mod tests {
             outside,
             &other.join("x.rs").display().to_string(),
         );
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", "cat >/dev/null"]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
@@ -1750,7 +1762,7 @@ mod tests {
             term,
             &base.join("term.rs").display().to_string(),
         );
-        let mut c = LspCoordinator::new(base.to_path_buf(), true);
+        let mut c = LspCoordinator::new(base.to_path_buf(), crate::trust::Trusted::test(true));
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", "cat >/dev/null"]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
@@ -1836,7 +1848,7 @@ mod tests {
         use crate::app::repaint::Repaint;
         let mut ws = Workspace::new(&b"fn a() {}\n"[..]);
         let a = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let view = ws.focused_view();
         let apply = |c: &mut LspCoordinator, ws: &mut Workspace| {
             let snapshot = ws.focused().doc.bytes().to_vec();
@@ -1901,7 +1913,7 @@ mod tests {
         let mut files = Files::new();
         let a = ws.focused_buffer();
         let b = ws.add_buffer(&b"fn b() {}\n"[..], None);
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let edit = vec![((0, 0), (0, 0), "// f\n".to_string())];
 
         c.pending_format = Some(stamped(&ws, a, Some(edit.clone())));
@@ -1927,7 +1939,7 @@ mod tests {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let mut files = Files::new();
         let a = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         // The server's reply replaces `main` (bytes 3..7) — computed before the user typed.
         c.pending_format = Some(stamped(
             &ws,
@@ -1957,7 +1969,7 @@ mod tests {
         file_at(&mut files, b, &path_b.display().to_string());
         let uri_a = lsp::path_to_uri(&path_a);
         let uri_b = lsp::path_to_uri(&path_b);
-        let mut c = LspCoordinator::new(root.to_path_buf(), true);
+        let mut c = LspCoordinator::new(root.to_path_buf(), crate::trust::Trusted::test(true));
         // The versions last sent: A at 3, B at 2, each at the buffer's current revision.
         c.lsp_docs.insert(
             a,
@@ -2041,7 +2053,7 @@ mod tests {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let a = ws.focused_buffer();
         let mut files = Files::new();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let action = lsp::protocol::CodeAction {
             title: "Comment".into(),
             edit: vec![(
@@ -2124,7 +2136,7 @@ mod tests {
     fn an_older_code_action_list_does_not_replace_the_held_one() {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let a = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         pend(&mut c, &ws, 1, LspKind::CodeAction, a);
         pend(&mut c, &ws, 2, LspKind::CodeAction, a);
         let (seq1, seq2) = (
@@ -2163,7 +2175,10 @@ mod tests {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
         let mut files = Files::new();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-1014"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-1014"),
+            crate::trust::Trusted::test(true),
+        );
         let action = lsp::protocol::CodeAction {
             title: "Create module".into(),
             edit: lsp::protocol::WorkspaceEdit::Resources(vec![lsp::protocol::Change::Create {
@@ -2222,7 +2237,7 @@ mod tests {
                  "newText": "mod m;\n"}
             ]}
         ]});
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let polled = crate::lsp::client::Polled {
             apply_edits: vec![(json!("s1").into(), json!({ "edit": ops.clone() }).into(), 0)],
             ..Default::default()
@@ -2291,7 +2306,7 @@ mod tests {
         file_at(&mut files, a, &path_a.display().to_string());
         let uri_a = lsp::path_to_uri(&path_a);
         let uri_out = lsp::path_to_uri(&other.join("o.rs"));
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let command = Some(Vec::new());
         let server_edit = |edit: Vec<lsp::protocol::FileEdit>, sent| ServerEdit {
             key: "fake".into(),
@@ -2355,7 +2370,7 @@ mod tests {
             rename_x_in(&lsp::path_to_uri(&path_a)),
             rename_x_in(&lsp::path_to_uri(&other.join("o.rs"))),
         ];
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
 
         c.pending_rename = Some(stamped(&ws, a, edit.clone().into()));
         let status = apply(&mut c, &mut ws, &mut files);
@@ -2414,7 +2429,7 @@ mod tests {
             );
             c.open_solicit("fake", 99, 0, None, Some(0));
         };
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
 
         // The command's reply and the edit in one poll: the edit answers the user; the command retires.
         command_pending(&mut c);
@@ -2501,7 +2516,7 @@ mod tests {
                 .sent
                 .is_some()
         };
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
         let base = ws.document(doc).unwrap().revision();
         c.open_task("fake", 7, "workspace/executeCommand", doc, base);
@@ -2573,7 +2588,10 @@ mod tests {
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
         let files = Files::new();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-deadline"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-deadline"),
+            crate::trust::Trusted::test(true),
+        );
         let dir = crate::TestDir::new("lsp-2010-queued");
         // `initialize` is request 1; the commands below are 2 (answered, after its edit) and 3 (never).
         // Both frames are written once the server has read command 2, which caused them (#2526).
@@ -2685,7 +2703,7 @@ mod tests {
                 .expect("the applyEdit is stashed");
             se.sent.is_some()
         };
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
 
         // The reply in one poll, the edit in a later one: the edit answers the command.
         pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
@@ -2753,7 +2771,10 @@ mod tests {
         let key = "rust-analyzer";
         let path = PathBuf::from("/nonexistent-ruse-2249/a.rs");
         let rev = ws.focused().doc.revision();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-2249"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-2249"),
+            crate::trust::Trusted::test(true),
+        );
         let mut d = doc_sync::LspDoc::opened(&lsp::path_to_uri(&path), 1, rev);
         d.server = key;
         c.lsp_docs.insert(doc, d);
@@ -2800,7 +2821,10 @@ mod tests {
     fn a_retired_server_leaves_no_window() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-2249"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-2249"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         fake_server(
             &mut c,
@@ -2848,7 +2872,7 @@ mod tests {
         let mut files = Files::new();
         file_at(&mut files, a, &path.display().to_string());
         let key = "rust-analyzer";
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let mut d = doc_sync::LspDoc::opened(&uri, 1, ws.document(a).unwrap().revision());
         d.server = key;
         c.lsp_docs.insert(a, d);
@@ -2966,7 +2990,7 @@ mod tests {
         let doc = ws.focused_buffer();
         let mut files = Files::new();
         file_at(&mut files, doc, &path.display().to_string());
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // `initialize` is request 1, the command 2: its reply, then the edit it caused.
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
@@ -3063,7 +3087,10 @@ mod tests {
     fn an_edit_written_before_a_held_command_is_written_is_unsolicited() {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let dir = crate::TestDir::new("lsp-2526-held");
         let cue = dir.join("cue");
@@ -3114,7 +3141,10 @@ mod tests {
     fn an_edit_while_the_command_is_never_written_is_unsolicited() {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let dir = crate::TestDir::new("lsp-2526-unwritten");
         let cue = dir.join("cue");
@@ -3164,7 +3194,10 @@ mod tests {
     fn a_reply_to_a_server_request_does_not_take_a_commands_stamp() {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let dir = crate::TestDir::new("lsp-2526-reply-id");
         let log = dir.join("in.log");
@@ -3232,7 +3265,10 @@ mod tests {
     fn a_late_edit_answers_its_own_command_not_a_newer_one() {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let dir = crate::TestDir::new("lsp-2432-late");
         // `initialize` is request 1, command A 2: A's reply, then the edit A caused, written once the
@@ -3309,7 +3345,7 @@ mod tests {
     fn the_pass_expires_a_due_command_and_the_loop_wakes_for_it() {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         assert_eq!(
             c.wake_ms(Instant::now()),
             None,
@@ -3359,7 +3395,10 @@ mod tests {
     /// names, and never once the user has set `lsp.env.drop` / `lsp.env.pass`.
     #[test]
     fn the_credential_notice_is_shown_once_and_not_after_the_user_decides() {
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-env"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-env"),
+            crate::trust::Trusted::test(true),
+        );
         let mut status = Status::default();
         c.note_env("c", env_report(&[]), &mut status);
         assert_eq!(
@@ -3386,7 +3425,10 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert!(!ack);
 
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-env"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-env"),
+            crate::trust::Trusted::test(true),
+        );
         c.set_env_policy(crate::child::env::EnvPolicy::default(), true);
         let mut status = Status::default();
         c.note_env("rust", env_report(&["GITHUB_TOKEN"]), &mut status);
@@ -3470,7 +3512,7 @@ mod tests {
         ] {
             let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
             let a = ws.focused_buffer();
-            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
             pend(&mut c, &ws, 1, LspKind::Hover, a);
             pend(&mut c, &ws, 2, LspKind::References, a);
             age(&mut ws, a, to);
@@ -3500,7 +3542,7 @@ mod tests {
     fn an_older_reply_arriving_later_is_dropped() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let a = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         pend(&mut c, &ws, 1, LspKind::Hover, a);
         age(&mut ws, a, Freshness::Behind);
         pend(&mut c, &ws, 2, LspKind::Hover, a);
@@ -3517,7 +3559,7 @@ mod tests {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let a = ws.focused_buffer();
         let mut files = Files::new();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let rename = vec![rename_x_in("file:///a.rs")];
         let format = stamped(&ws, a, Some(vec![((0, 0), (0, 0), "x".to_string())]));
         let rename = stamped(&ws, a, rename.into());
@@ -3590,7 +3632,7 @@ mod tests {
             let a = ws.focused_buffer();
             let mut files = Files::new();
             file_at(&mut files, a, &path.display().to_string());
-            let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+            let mut c = LspCoordinator::new(dir.to_path_buf(), crate::trust::Trusted::test(true));
             before(&mut ws);
             let kind = LspKind::Goto {
                 view: ws.focused_view(),
@@ -3694,7 +3736,7 @@ mod tests {
         let a = ws.focused_buffer();
         let mut files = Files::new();
         file_at(&mut files, a, &a_path.display().to_string());
-        let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+        let mut c = LspCoordinator::new(dir.to_path_buf(), crate::trust::Trusted::test(true));
         let target = "fn main() {}\n".len() + 3;
 
         // Same file: the jump is recorded, CTRL-O returns, CTRL-I goes forward again.
@@ -3755,7 +3797,10 @@ mod tests {
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
         let files = Files::new();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-tasks"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-tasks"),
+            crate::trust::Trusted::test(true),
+        );
         // `initialize` is request 1; the hover below is request 2, answered at once. Fd 3 keeps the
         // server's stdout open after the reply (no EOF: it still answers).
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"TASKHOVER"}}"#;
@@ -3854,6 +3899,7 @@ mod tests {
         let policy = crate::child::env::EnvPolicy::default();
         let (client, _) = LspClient::spawn_with(
             fake.into(),
+            &crate::trust::Trusted::test(true).expect("a test token"),
             ("file:///", None),
             &policy,
             std::env::vars_os(),
@@ -3958,7 +4004,10 @@ mod tests {
     fn a_killed_server_leaves_no_lane_task_or_pending_request() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // Reads everything, answers nothing; fd 3 keeps its stdout open (`cat >/dev/null` alone closes it,
         // which is the server's EOF).
@@ -4042,7 +4091,10 @@ mod tests {
         let doc = ws.focused_buffer();
         let dir = crate::TestDir::new("lsp-last-reply");
         let go = dir.join("go");
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // Waits until the test has sent its hover (request 2), then exits at once, leaving behind a
         // process that writes the reply a moment later.
@@ -4092,7 +4144,10 @@ mod tests {
         let doc = ws.focused_buffer();
         let dir = crate::TestDir::new("lsp-exit-grace");
         let go = dir.join("go");
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // Waits for the test's hover, then exits, leaving a process that holds its stdout and writes nothing.
         let script = format!(
@@ -4161,7 +4216,10 @@ mod tests {
     fn a_degraded_server_leaves_no_task_or_pending_request() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-exit"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // Never reads its stdin.
         fake_server(
@@ -4239,7 +4297,7 @@ mod tests {
             },
         );
         let bytes = ws.focused().doc.bytes().to_vec();
-        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         // A code action's edit: `// ` at the start of the buffer's file.
         let comment = || {
             let target = lsp::protocol::EditTarget {
@@ -4386,7 +4444,7 @@ mod tests {
         // `:trust` lets the server start again (its key is no longer marked as tried).
         let mut status = Status::default();
         c.grant_trust(&mut status);
-        assert!(c.trusted && c.supervised.is_empty());
+        assert!(c.trusted.is_some() && c.supervised.is_empty());
     }
 
     /// #773: an error reply to a request the user made is shown as `{label} failed: {message}`, an error
@@ -4397,7 +4455,10 @@ mod tests {
     fn an_error_reply_is_shown_for_a_request_the_user_made_and_logged_once_for_others() {
         let ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-errors"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-errors"),
+            crate::trust::Trusted::test(true),
+        );
         let take = |c: &mut LspCoordinator, rid: i64, error: Value| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -4525,7 +4586,10 @@ mod tests {
         let bytes = ws.focused().doc.bytes().to_vec();
         let mut files = Files::new();
         opened_file(&mut files, doc, "/nonexistent-ruse-dead/a.rs");
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-dead"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-dead"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
         fake_server(&mut c, &mut sched, "exit 0", doc, rev);
@@ -4577,7 +4641,10 @@ mod tests {
     fn a_crashed_server_is_reported_once_with_its_exit_status() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-crash"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-crash"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
         let mut status = Status::default();
@@ -4620,7 +4687,10 @@ mod tests {
     /// event carries the code and is the one log record. No client or lane is left.
     #[test]
     fn a_server_that_cannot_start_is_reported() {
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-spawn"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-spawn"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let mut status = Status::default();
         let lines = crate::log::tests::Capture::run(|| {
@@ -4651,6 +4721,32 @@ mod tests {
         assert!(c.lsp.is_empty() && sched.lanes().is_empty());
     }
 
+    /// INV-TRUST-1 (#2477): once `:untrust` has taken the trust back, no server starts, even when a
+    /// caller past the gates asks for one: the spawn needs the `Trusted` token, and `:untrust` dropped the
+    /// only one. Proved by what started (no client, no lane, no report), not by time.
+    #[test]
+    fn no_server_starts_after_untrust() {
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-untrusted"),
+            crate::trust::Trusted::test(true),
+        );
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let mut status = Status::default();
+        assert_eq!(c.revoke_trust(&mut sched), 0);
+        let mut server = std::process::Command::new("sh");
+        server.args(["-c", "exec cat"]);
+        c.spawn_server(
+            "rust-analyzer",
+            server.into(),
+            None,
+            &mut status,
+            &mut sched,
+        );
+        assert!(c.lsp.is_empty(), "a server started untrusted");
+        assert!(sched.lanes().is_empty());
+        assert_eq!(status.text(), "");
+    }
+
     /// #773, RFC-0046 R2: a server that answers `initialize` with an error never becomes ready; it is retired
     /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin
     /// (#2311); fd 3 keeps its stdout open, so a pass that comes late finds no silent end to report first
@@ -4660,7 +4756,10 @@ mod tests {
     fn an_initialize_error_is_reported() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-init"), true);
+        let mut c = LspCoordinator::new(
+            PathBuf::from("/nonexistent-ruse-init"),
+            crate::trust::Trusted::test(true),
+        );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
         let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;

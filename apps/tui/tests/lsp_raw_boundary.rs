@@ -11,6 +11,10 @@
 //! Test code is not scanned (tests script a server's replies as JSON): files named `tests.rs` or
 //! `*_tests.rs`, and the item after a test-only `cfg`. Comments and string literals are blanked first.
 
+#[allow(
+    dead_code,
+    reason = "a shared module: this scan uses its literal and test-code blanking and file listing"
+)]
 mod source_scan;
 
 use std::path::Path;

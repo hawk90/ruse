@@ -46,12 +46,17 @@ pub(super) enum Place {
 
 impl LspCoordinator {
     /// `:trust` — the user trusts this workspace for the session: language servers may start (the next
-    /// `sync_and_poll` spawns the focused buffer's server). Not persisted (D-058).
+    /// `sync_and_poll` spawns the focused buffer's server). Not persisted (D-058). One of the two places a
+    /// [`crate::trust::Trusted`] is built (INV-TRUST-1, #2477).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TRUST-1: `:trust`, the user's grant"
+    )]
     pub(crate) fn grant_trust(&mut self, status: &mut Status) {
-        status.info(if self.trusted {
+        status.info(if self.trusted.is_some() {
             "workspace already trusted".to_string()
         } else {
-            self.trusted = true;
+            self.trusted = Some(crate::trust::Trusted::by_command());
             self.file_trust.clear();
             self.doc_roots.clear();
             format!(
@@ -71,7 +76,7 @@ impl LspCoordinator {
     /// (RFC-0046 R10). `:trust` starts the servers again, afresh, each once its old one is gone. How many
     /// servers are being stopped.
     pub(crate) fn revoke_trust(&mut self, sched: &mut crate::sched::Scheduler) -> usize {
-        self.trusted = false;
+        self.trusted = None;
         self.trust_notice_shown = false;
         let docs: Vec<DocumentId> = self.buffer_ids().collect();
         for id in docs {
@@ -142,7 +147,7 @@ impl LspCoordinator {
             .filter(|(bf, (p, _, _))| *p == bf.path)
             .map(|(_, (_, place, _))| *place);
         let outside = place == Some(Place::Outside);
-        if !self.trusted {
+        if self.trusted.is_none() {
             (UNTRUSTED_NOTICE, has_server)
         } else if outside {
             (OUTSIDE_ROOT_NOTICE, true)

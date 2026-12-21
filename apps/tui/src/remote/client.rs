@@ -8,10 +8,8 @@
 //! when the peer stays silent (or only sends frames that are not the reply) past the deadline. After a
 //! timeout, an EOF or a framing error the connection is unusable and later calls fail at once.
 
+use crate::child::{ChildClass, ChildHandle, Io, Spec};
 use std::io::{self, BufReader, Read, Write};
-use std::process::Stdio;
-
-use crate::child::{ChildClass, ChildHandle, Spec};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +21,10 @@ use super::protocol::{negotiate, read_message, request, write_message, PROTOCOL_
 /// How long one call (the `initialize` handshake included) waits for its reply before giving up.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long an agent whose stdin was closed after `shutdown` gets to exit by itself before it is ended
+/// (#2474): the local agent exits at once, `ssh` after one round trip to the host.
+pub(crate) const EXIT_GRACE: Duration = Duration::from_secs(1);
+
 /// Frames the reader thread may queue ahead of `call`. Bounded so a peer streaming frames faster than the
 /// client consumes them blocks the reader thread instead of growing memory.
 const INBOX_DEPTH: usize = 16;
@@ -33,6 +35,8 @@ type Inbound = io::Result<Option<Value>>;
 /// A connected Workspace Agent: the child process + the framed stdio threads + the negotiated handshake result.
 pub struct AgentClient {
     child: Option<ChildHandle>,
+    /// Disconnected once the agent's stderr has been copied to the end ([`drain_stderr`]).
+    stderr_done: Option<Receiver<()>>,
     outbox: Option<Sender<Vec<u8>>>,
     inbox: Receiver<Inbound>,
     timeout: Duration,
@@ -54,25 +58,30 @@ impl AgentClient {
 
     /// [`AgentClient::spawn`] with an explicit per-call deadline (the handshake and every later call). The
     /// agent is a `Transport` child: the signal reset (#1819), its own process group, the editor's
-    /// environment (#1934).
+    /// environment (#1934), and its stderr on a pipe drained to the editor's (#2474: ssh's own errors
+    /// reach a headless user, [`drain_stderr`]).
     pub fn spawn_with_timeout(
         mut command: Spec,
         want: &[&str],
         timeout: Duration,
     ) -> io::Result<AgentClient> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        command.stdin(Io::Piped).stdout(Io::Piped);
         let mut child = command.spawn(ChildClass::Transport)?;
         let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
-            child.kill_and_wait();
+            let _ = child.end_agent(Duration::ZERO);
             return Err(io::Error::other("agent stdio unavailable"));
         };
+        let stderr = child.take_stderr();
         let mut c = AgentClient::connect(Some(child), stdout, stdin, timeout)?;
+        if let Some(err) = stderr {
+            c.stderr_done = Some(drain_stderr(err, io::stderr())?);
+        }
         c.handshake(want)?;
         Ok(c)
     }
 
     /// Wire a client to an agent's output (`reader`) and input (`writer`) by starting the reader and writer
-    /// threads. `child` (if any) is killed and reaped on drop.
+    /// threads. `child` (if any) is ended and reaped on drop.
     fn connect(
         child: Option<ChildHandle>,
         reader: impl Read + Send + 'static,
@@ -83,6 +92,7 @@ impl AgentClient {
         let (outbox, out_rx) = mpsc::channel();
         let c = AgentClient {
             child,
+            stderr_done: None,
             outbox: Some(outbox),
             inbox,
             timeout,
@@ -91,7 +101,7 @@ impl AgentClient {
             protocol_version: 0,
             capabilities: Vec::new(),
         };
-        // On a spawn failure `c` drops on return, which kills and reaps the child.
+        // On a spawn failure `c` drops on return, which ends and reaps the child.
         thread::Builder::new()
             .name("ruse-agent-read".into())
             .spawn(move || read_loop(reader, &in_tx))?;
@@ -289,7 +299,8 @@ impl Drop for AgentClient {
     fn drop(&mut self) {
         // Best-effort graceful shutdown on a live connection, then ensure the child is gone (closing its
         // pipes, which also ends the reader and writer threads).
-        if self.broken.is_none() {
+        let live = self.broken.is_none();
+        if live {
             let mut frame = Vec::new();
             if write_message(&mut frame, &request(0, "shutdown", Value::Null)).is_ok() {
                 if let Some(o) = &self.outbox {
@@ -297,12 +308,40 @@ impl Drop for AgentClient {
                 }
             }
         }
+        // The writer thread sends what is queued, then drops the agent's stdin: its EOF.
         self.outbox = None;
-        // SIGKILL to its group, then an unbounded wait: the SIGTERM-first, bounded end is #2474.
+        // INV-CHILD (#2474): a live agent gets [`EXIT_GRACE`] to exit on the `shutdown` and the EOF, one
+        // that stopped answering none; then `SIGTERM` to its group (ssh and what it started), `SIGKILL`,
+        // and a reap bounded by a deadline (`child::TRANSPORT`). Whatever is left of its group when it
+        // exits is SIGKILLed before the reap.
         if let Some(child) = self.child.take() {
-            child.kill_and_wait();
+            let _ = child.end_agent(if live { EXIT_GRACE } else { Duration::ZERO });
+        }
+        // What the agent wrote to stderr before it ended is shown before the client is gone (`ruse ssh`
+        // prints its own verdict next). Bounded: a process that left the agent's group may hold the pipe.
+        if let Some(done) = self.stderr_done.take() {
+            let _ = done.recv_timeout(EXIT_GRACE);
         }
     }
+}
+
+/// Copy the agent's stderr (`ssh`'s errors, the agent's logs) to `out` on a thread, to its end (#2474).
+/// The `Transport` class pipes it rather than handing the child the terminal: ssh leads its own process
+/// group, so a write of its own to the terminal would stop it with `SIGTTOU` under `stty tostop`. Today the
+/// agent runs only headless (`ruse ssh`), where `out` is the editor's stderr; under a TUI it would be the
+/// log (RFC-0049 § Whole-project check). The receiver disconnects once the copy has ended.
+fn drain_stderr(
+    mut err: impl Read + Send + 'static,
+    mut out: impl Write + Send + 'static,
+) -> io::Result<Receiver<()>> {
+    let (done, rx) = mpsc::channel::<()>();
+    thread::Builder::new()
+        .name("ruse-agent-stderr".into())
+        .spawn(move || {
+            let _ = io::copy(&mut err, &mut out);
+            drop(done);
+        })?;
+    Ok(rx)
 }
 
 #[cfg(test)]
@@ -387,6 +426,206 @@ mod tests {
         assert!(c.stat("/").unwrap().is_dir);
         drop(c); // sends `shutdown`; the serve loop returns
         agent.join().unwrap();
+    }
+
+    /// An agent started as a `Transport` child that says `ready` on stdout once `script` (run by `sh`)
+    /// has set itself up, and the client wired to it, its stderr drained to the returned [`Shared`]; with
+    /// its pid.
+    #[cfg(unix)]
+    fn agent(script: &str) -> (AgentClient, libc::pid_t, Shared) {
+        let mut spec = Spec::new("sh");
+        spec.args(["-c", script]).stdin(Io::Piped).stdout(Io::Piped);
+        let mut child = spec.spawn(ChildClass::Transport).expect("sh starts");
+        let pid = libc::pid_t::try_from(child.id()).expect("a pid");
+        let (stdin, mut stdout) = (child.take_stdin().unwrap(), child.take_stdout().unwrap());
+        let err = child.take_stderr().expect("Transport pipes stderr");
+        let mut ready = [0; 6];
+        stdout.read_exact(&mut ready).expect("the agent says ready");
+        assert_eq!(&ready, b"ready\n");
+        let mut c = AgentClient::connect(Some(child), stdout, stdin, HANG_GUARD).unwrap();
+        let shared = Shared::default();
+        c.stderr_done = Some(drain_stderr(err, shared.clone()).unwrap());
+        (c, pid, shared)
+    }
+
+    /// A drain's output, readable by the test while the drain thread writes it.
+    #[derive(Clone, Default)]
+    struct Shared(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Shared {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl Write for Shared {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Drop `c` on another thread and say whether the drop returned within [`HANG_GUARD`].
+    #[cfg(unix)]
+    fn drop_returns(c: AgentClient) -> bool {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            drop(c);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(HANG_GUARD).is_ok()
+    }
+
+    /// The fixture for a process outside the agent's group: `python3` leaves the group (`setsid`), says
+    /// `ready` on the agent's stdout in the agent's place, lets go of stdout, then runs `rest` (Python,
+    /// one statement a line) with the agent's stderr still open. The agent itself waits for its stdin's EOF.
+    #[cfg(unix)]
+    fn outsider(rest: &str) -> String {
+        let py = format!(
+            "import os, sys, time\nos.setsid()\nsys.stdout.write(\"ready\\n\")\nsys.stdout.flush()\n\
+             os.dup2(os.open(os.devnull, os.O_WRONLY), 1)\n{rest}"
+        );
+        format!("python3 -c '{py}' </dev/null & exec cat >/dev/null")
+    }
+
+    /// What the reap trace holds for `pid` since `since` (INV-CHILD's events, not time).
+    #[cfg(unix)]
+    fn trace(pid: libc::pid_t, since: Instant) -> Vec<crate::child::reap::trace::Event> {
+        let (_, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
+        events.into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// #2474: an agent that ignores both the `shutdown` and its stdin's EOF, and `SIGTERM` too, is sent
+    /// `SIGTERM` (first, to its group), then `SIGKILL`, and is reaped before the client's drop returns.
+    /// Before the fix the drop sent `SIGKILL` alone, then waited with no deadline.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_client_ends_the_agent_with_sigterm_then_sigkill_and_reaps_it() {
+        use crate::child::reap::trace::Event;
+        let (c, pid, _) = agent("trap '' TERM; echo ready; exec sleep 300");
+        let since = Instant::now();
+        drop(c);
+        let events = trace(pid, since);
+        let sent: Vec<libc::c_int> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Signal { sig, sent: true } => Some(*sig),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [libc::SIGTERM, libc::SIGKILL],
+            "SIGTERM first, then SIGKILL: {events:?}"
+        );
+        assert!(
+            matches!(events.last(), Some(Event::Waited)),
+            "reaped before the drop returned: {events:?}"
+        );
+    }
+
+    /// #2474: an agent that exits once its stdin closes (the `shutdown`, then the EOF) is sent no `SIGTERM`,
+    /// but what it left in its group is SIGKILLed before it is reaped, as `end_group` ends a group: a
+    /// member that holds a FIFO open dies, so the FIFO's reader sees its EOF. Before the fix the member
+    /// outlived the agent's end.
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_that_exits_on_the_shutdown_has_its_group_ended() {
+        use crate::child::reap::trace::Event;
+        let dir = crate::TestDir::new("agent-group");
+        let fifo = dir.path("member");
+        let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        // The member waits for this test process to go (not for the agent: then it would end by itself).
+        let script = format!(
+            "sh -c 'while kill -0 {} 2>/dev/null; do sleep 0.05; done' >'{}' </dev/null 2>/dev/null & \
+             echo ready; exec cat >/dev/null",
+            std::process::id(),
+            fifo.display()
+        );
+        let (c, pid, _) = agent(&script);
+        // Opening the FIFO waits for the member to open it; its EOF comes once every writer is gone.
+        let (eof_tx, eof) = mpsc::channel();
+        let reader = fifo.clone();
+        thread::spawn(move || {
+            let mut rest = Vec::new();
+            let got = std::fs::File::open(reader).and_then(|mut f| f.read_to_end(&mut rest));
+            let _ = eof_tx.send(got);
+        });
+        let since = Instant::now();
+        drop(c);
+        let events = trace(pid, since);
+        let member_gone = eof.recv_timeout(HANG_GUARD);
+        assert!(
+            matches!(member_gone, Ok(Ok(0))),
+            "the member outlived the agent's end: {member_gone:?}, {events:?}"
+        );
+        let sent: Vec<libc::c_int> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Signal { sig, sent: true } => Some(*sig),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [libc::SIGKILL],
+            "no SIGTERM to an agent that exited by itself; SIGKILL to what it left: {events:?}"
+        );
+        assert!(
+            matches!(events.last(), Some(Event::Waited)),
+            "reaped before the drop returned: {events:?}"
+        );
+    }
+
+    /// #2474: the drop waits for the drain, so all the agent's stderr is copied out before the client is
+    /// gone (`ruse ssh` prints its verdict next): a process outside the agent's group writes to that stderr
+    /// only once the agent is reaped, then exits, and its line is in the drain's output when the drop
+    /// returns.
+    #[cfg(unix)]
+    #[test]
+    fn the_drop_waits_for_the_agents_stderr_to_be_copied() {
+        let leader = "leader = os.getppid()";
+        let wait = "while True:\n    try:\n        os.kill(leader, 0)\n    except OSError:\n        break\n    time.sleep(0.005)";
+        let (c, _, out) = agent(&outsider(&format!(
+            "{leader}\n{wait}\nsys.stderr.write(\"late\\n\")\nsys.stderr.flush()"
+        )));
+        drop(c);
+        assert_eq!(out.text(), "late\n", "copied before the drop returned");
+    }
+
+    /// #2474: the drop's wait for the drain is bounded: a process outside the agent's group that holds the
+    /// agent's stderr open (never killed with the group) does not hold the drop.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_outside_the_group_that_holds_stderr_does_not_hold_the_drop() {
+        // The holder lasts until this test process goes (or the test kills it).
+        let hold = format!(
+            "sys.stderr.write(\"held %d\\n\" % os.getpid())\nsys.stderr.flush()\n\
+             while True:\n    try:\n        os.kill({}, 0)\n    except OSError:\n        break\n    \
+             time.sleep(0.05)",
+            std::process::id()
+        );
+        let (c, _, out) = agent(&outsider(&hold));
+        let returned = drop_returns(c);
+        let held = out.text();
+        if let Some(pid) = held
+            .strip_prefix("held ")
+            .and_then(|p| p.trim().parse::<libc::pid_t>().ok())
+        {
+            // SAFETY: kill touches no memory; the pid is the holder's, which leads its own session.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(
+            returned,
+            "the drop waited on a stderr held open outside the group: {held:?}"
+        );
+        assert!(held.starts_with("held "), "the holder ran: {held:?}");
     }
 
     /// A reply whose `Content-Length` is unparsable (even one followed by a valid reply) is a framing error

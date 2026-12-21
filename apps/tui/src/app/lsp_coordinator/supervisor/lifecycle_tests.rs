@@ -241,7 +241,7 @@ fn a_live_server_receives_shutdown_then_exit() {
             // The stop runs on after the command (RFC-0050): finish it as the loop would.
             r.c.settle_stops(&mut r.sched);
         } else {
-            let fresh = LspCoordinator::new(r.cwd.clone(), true);
+            let fresh = LspCoordinator::new(r.cwd.clone(), crate::trust::Trusted::test(true));
             drop(std::mem::replace(&mut r.c, fresh));
         }
         check(&r, untrust);

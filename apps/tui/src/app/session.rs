@@ -134,7 +134,8 @@ pub(crate) struct SessionInit {
     pub(crate) profile: &'static str,
     pub(crate) term: TermInfo,
     pub(crate) cwd: PathBuf,
-    pub(crate) trusted: bool,
+    /// The user's trust in the workspace, decided at startup (INV-TRUST-1).
+    pub(crate) trusted: Option<crate::trust::Trusted>,
     /// Publish every recoverable buffer to the crash-rescue store and journal file buffers each frame. The
     /// terminal session does; a headless test session does not touch that process-global state.
     pub(crate) rescue: bool,
@@ -707,7 +708,7 @@ mod journal_tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         let j: &'static persist::journal::Journals = Box::leak(Box::new(

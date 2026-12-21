@@ -472,7 +472,7 @@ impl Session {
             profile: "vim",
             term: TermInfo::default(),
             cwd: PathBuf::new(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         std::mem::swap(&mut s.ed.ws, ws);

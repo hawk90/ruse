@@ -166,7 +166,7 @@ impl LspCoordinator {
     /// - A save alone does not heal here: that waits for the next sync of the document, so no full text
     ///   is queued without a revision change behind requests already queued (#2318).
     pub(super) fn sync_moved(&mut self, ws: &Workspace, files: &Files, skip: Option<DocumentId>) {
-        if !self.trusted {
+        if self.trusted.is_none() {
             return;
         }
         let clients = &self.lsp;

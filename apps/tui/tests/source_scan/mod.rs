@@ -6,10 +6,31 @@ use std::path::{Path, PathBuf};
 
 /// `src` with comments, string literals and char literals blanked (newlines kept, so line numbers hold).
 pub fn blank_literals(src: &str) -> String {
+    blank(src, false)
+}
+
+/// `src` with its comments blanked and its literals kept (#2391: a scan for a name that appears only in
+/// strings, such as an environment variable's).
+pub fn blank_comments(src: &str) -> String {
+    blank(src, true)
+}
+
+/// `src` with comments blanked, and literals too unless `literals` keeps them (newlines kept).
+fn blank(src: &str, literals: bool) -> String {
     let b = src.as_bytes();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
     let keep = |out: &mut String, c: u8| out.push(if c == b'\n' { '\n' } else { ' ' });
+    // A literal's bytes `from..to`: blanked, or as they are.
+    let literal = |out: &mut String, from: usize, to: usize| {
+        if literals {
+            out.push_str(&src[from..to]);
+        } else {
+            for &x in &b[from..to] {
+                keep(out, x);
+            }
+        }
+    };
     while i < b.len() {
         let c = b[i];
         if c == b'/' && b.get(i + 1) == Some(&b'/') {
@@ -59,27 +80,19 @@ pub fn blank_literals(src: &str) -> String {
                 .windows(close.len())
                 .position(|w| w == close.as_slice())
                 .map_or(b.len(), |p| j + 1 + p + close.len());
-            for &x in &b[i..end] {
-                keep(&mut out, x);
-            }
+            literal(&mut out, i, end);
             i = end;
         } else if c == b'"' {
-            keep(&mut out, c);
-            i += 1;
-            while i < b.len() && b[i] != b'"' {
-                if b[i] == b'\\' {
-                    keep(&mut out, b[i]);
-                    i += 1;
+            let mut end = i + 1;
+            while end < b.len() && b[end] != b'"' {
+                if b[end] == b'\\' {
+                    end += 1;
                 }
-                if i < b.len() {
-                    keep(&mut out, b[i]);
-                    i += 1;
-                }
+                end += 1;
             }
-            if i < b.len() {
-                keep(&mut out, b[i]);
-                i += 1;
-            }
+            let end = (end + 1).min(b.len());
+            literal(&mut out, i, end);
+            i = end;
         } else if c == b'\'' {
             // A char literal ('x', '\n', '\u{..}'), not a lifetime ('a).
             let lit = if b.get(i + 1) == Some(&b'\\') {
@@ -93,9 +106,7 @@ pub fn blank_literals(src: &str) -> String {
             };
             match lit {
                 Some(end) => {
-                    for &x in &b[i..end] {
-                        keep(&mut out, x);
-                    }
+                    literal(&mut out, i, end);
                     i = end;
                 }
                 None => {
@@ -112,21 +123,22 @@ pub fn blank_literals(src: &str) -> String {
     out
 }
 
-/// Whether a `cfg` predicate (whitespace removed) holds only under `test` (RFC-0049 slice 0b): `test`, an
-/// `all(…)` with such a conjunct, or an `any(…)` whose every alternative is one. `not(…)` never is.
-fn implies_test(pred: &str) -> bool {
+/// Whether a `cfg` predicate (whitespace removed) holds only under `atom` (RFC-0049 slice 0b; `test`,
+/// `debug_assertions`): `atom`, an `all(…)` with such a conjunct, or an `any(…)` whose every alternative
+/// is one. `not(…)` never is.
+fn implies(pred: &str, atom: &str) -> bool {
     let list = |name: &str| {
         pred.strip_prefix(name)
             .and_then(|s| s.strip_prefix('('))
             .and_then(|s| s.strip_suffix(')'))
             .map(split_top)
     };
-    if pred == "test" {
+    if pred == atom {
         true
     } else if let Some(args) = list("all") {
-        args.into_iter().any(implies_test)
+        args.into_iter().any(|a| implies(a, atom))
     } else if let Some(args) = list("any") {
-        !args.is_empty() && args.into_iter().all(implies_test)
+        !args.is_empty() && args.into_iter().all(|a| implies(a, atom))
     } else {
         false
     }
@@ -180,14 +192,15 @@ fn skip_ws(b: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// The offset of the bracket closing the one at `open`, if any.
+/// The offset of the bracket closing the one at `open`, if any (none when `open` holds no opener and a
+/// closer comes first, as after a `#` that starts no attribute).
 fn matching(b: &[u8], open: usize, opener: u8, closer: u8) -> Option<usize> {
     let mut depth = 0usize;
     for (k, &c) in b.iter().enumerate().skip(open) {
         if c == opener {
             depth += 1;
         } else if c == closer {
-            depth -= 1;
+            depth = depth.checked_sub(1)?;
             if depth == 0 {
                 return Some(k);
             }
@@ -297,6 +310,12 @@ fn scope_end(b: &[u8], i: usize) -> usize {
 /// attribute included, and the scope of an inner `#![cfg(test)]`. `cfg_attr(P, cfg(test))` is not
 /// test-only: the item is compiled wherever `P` fails.
 pub fn test_spans(code: &str) -> Vec<(usize, usize)> {
+    cfg_spans(code, "test")
+}
+
+/// The byte spans of the code in `code` (literals blanked) under a `cfg` that holds only under `atom`, as
+/// [`test_spans`] finds them for `test`.
+pub fn cfg_spans(code: &str, atom: &str) -> Vec<(usize, usize)> {
     let b = code.as_bytes();
     let mut spans = Vec::new();
     let mut i = 0;
@@ -324,7 +343,7 @@ pub fn test_spans(code: &str) -> Vec<(usize, usize)> {
         let test = attr
             .strip_prefix("cfg(")
             .and_then(|s| s.strip_suffix(')'))
-            .is_some_and(implies_test);
+            .is_some_and(|p| implies(p, atom));
         if test {
             let end = if inner {
                 scope_end(b, close + 1)

@@ -135,7 +135,7 @@ mod tests {
             profile: "vim",
             term: TermInfo::default(),
             cwd: dir.to_path_buf(),
-            trusted: false,
+            trusted: None,
             rescue: false,
         });
         let keep = s.ed.ws.focused_buffer();
