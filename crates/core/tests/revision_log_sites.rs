@@ -23,7 +23,9 @@
 //! - an inherent `impl RevisionLog` outside its module, `<RevisionLog>`, a `type` alias of it, the type
 //!   handed to a macro, and `RevisionLog as`, each of which would hide a call from the patterns above.
 //!
-//! Raw identifiers are read as plain ones (`r#new` is `new`). A skipped `tests.rs` must be declared under a
+//! The scan is lexical, not a parser: it closes the forms reviewed so far (the plants in
+//! `every_reviewed_way_around_the_gate_is_flagged`), and novel syntax around them rests on review, which is
+//! why INV-TXN stays PARTLY ENFORCED. Raw identifiers are read as plain ones (`r#new` is `new`). A skipped `tests.rs` must be declared under a
 //! test-only `cfg` by its parent. The module's other writes (its lists and byte count) rest on review and on the debug assertion that the
 //! kept lists end at the revision. [`ALLOWED`] holds the allowed sites. It can only shrink: each entry must
 //! match exactly one finding.
@@ -194,12 +196,25 @@ fn grouping_parens(head: &str) -> usize {
     let expr = head.trim_end_matches(|c: char| is_ident(c as u8) || c == '.' || c == ':');
     let before = expr.trim_end_matches('(');
     let run = expr.len() - before.len();
-    let call = before
-        .as_bytes()
-        .last()
-        .is_some_and(|&c| is_ident(c) || matches!(c, b')' | b']' | b'>' | b'!'));
+    // A keyword or a match arm's `=>` before the run starts an expression, not a call (round 2):
+    // `return (self.revision).clone_from(…)`.
+    let word = before
+        .rsplit(|c: char| !is_ident(c as u8))
+        .next()
+        .unwrap_or("");
+    let expression_head = before.ends_with("=>") || EXPRESSION_KEYWORDS.contains(&word);
+    let call = !expression_head
+        && before
+            .as_bytes()
+            .last()
+            .is_some_and(|&c| is_ident(c) || matches!(c, b')' | b']' | b'>' | b'!'));
     run.saturating_sub(usize::from(call))
 }
+
+/// The keywords an expression may follow directly, so a `(` after one groups rather than calls.
+const EXPRESSION_KEYWORDS: &[&str] = &[
+    "return", "match", "if", "while", "in", "break", "else", "let", "yield", "move", "unsafe",
+];
 
 /// The end (exclusive) of the braced group opened at `open`, or the end of the text.
 fn block_end(b: &[u8], open: usize) -> usize {
@@ -870,6 +885,11 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
         ("inner_paren_0_add_assign", "impl RevisionLog { pub(crate) fn f(&mut self) { (self.floor.0).add_assign(1); } }"),
         ("inner_double_paren_0", "impl RevisionLog { pub(crate) fn f(&mut self) { ((self.floor).0).add_assign(1); } }"),
         ("inner_paren_assign", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { (self.revision) = r; } }"),
+        // Review round 2 (#2476): a keyword before the `(` starts an expression, not a call.
+        ("inner_return_paren", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { return (self.revision).clone_from(&r); } }"),
+        ("inner_match_paren", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { match (self.revision).clone_from(&r) { _ => {} } } }"),
+        ("inner_for_in_paren", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { for _ in (self.revision).clone_from(&r) {} } }"),
+        ("inner_arm_paren", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { match x { _ => (self.floor.0).add_assign(1) } } }"),
         ("inner_call_then_paren", "impl RevisionLog { pub(crate) fn f(&mut self) { g((self.floor)).h(); (self.floor).clone_from(&r); } }"),
     ];
     for (name, src) in inner {
