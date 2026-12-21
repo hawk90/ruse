@@ -38,8 +38,6 @@ impl Session {
         let focused_mode = self.ed.ws.focused().view.mode();
         let displayed = self.ed.ws.window_buffers();
         let ids: Vec<DocumentId> = self.terminals.keys().copied().collect();
-        let terminals = &self.terminals;
-        self.terminals_stale.retain(|id| terminals.contains_key(id));
         for id in ids {
             let has_lines = self.ed.ws.document(id).is_some_and(|d| !d.is_empty());
             if id == focused && focused_mode == Mode::Terminal {
