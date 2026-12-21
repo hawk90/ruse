@@ -185,7 +185,7 @@ fn start_watchdog() {
             crate::recover::rescue_on_exit("signal_watchdog");
             // The stuck main thread will not drop the language servers; their groups get the hangup the
             // terminal would have sent a foreground job (#1923).
-            crate::lsp::process::hang_up_all();
+            crate::child::groups::hang_up_all();
             restore_terminal();
             reraise(sig);
         });
@@ -254,7 +254,7 @@ pub fn pending() -> Option<i32> {
 pub fn stop_process_group() {
     #[cfg(unix)]
     {
-        crate::lsp::process::stop_all();
+        crate::child::groups::stop_all();
         let handled = STOP_HANDLED.load(Ordering::SeqCst);
         // SAFETY: `signal` with a valid number and the default action, then a plain kill to this process's
         // own group. POSIX delivers a signal sent to the calling process before `kill` returns, so the
@@ -268,7 +268,7 @@ pub fn stop_process_group() {
         if handled {
             set_handler(libc::SIGTSTP, on_stop);
         }
-        crate::lsp::process::continue_all();
+        crate::child::groups::continue_all();
     }
 }
 

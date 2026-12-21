@@ -4056,7 +4056,7 @@ mod tests {
         assert_eq!(c.revoke_trust(&mut sched), 1);
         assert!(c.lsp.is_empty() && c.supervised.is_empty() && c.lsp_docs.is_empty());
         c.settle_stops(&mut sched);
-        assert!(!crate::lsp::process::is_live(pid), "the server was ended");
+        assert!(!crate::child::groups::is_live(pid), "the server was ended");
         assert!(
             crate::child::reap::peek(pid).is_err(),
             "the server was reaped"

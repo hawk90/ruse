@@ -10,7 +10,7 @@
 //! | [`ChildClass::Shell`] | `:!`, `:r !`, `:w !`, the filters (`shell.rs`) | reset | own session (`setsid`, #1837) | inherited | no |
 //! | [`ChildClass::Helper`] | the clipboard tools and their `PATH` probe (`clipboard.rs`) | reset | own group | inherited | no |
 //! | [`ChildClass::Transport`] | `ruse agent`, `ssh … ruse agent` (`remote/`) | reset | own group | inherited | no |
-//! | Workspace ([`Spec::spawn_workspace`]) | language servers (`lsp/client.rs`) | reset | own group | `lsp.env.*` policy | yes (`lsp::process`) |
+//! | Workspace ([`Spec::spawn_workspace`]) | language servers (`lsp/client.rs`) | reset | own group | `lsp.env.*` policy | yes ([`super::groups`]) |
 //! | Terminal ([`super::pty::spawn`]) | `:terminal` (`pty.rs`) | reset | own session, the PTY its terminal | `TERM`, … (`env.rs`) | no |
 //!
 //! Stdio stays the caller's to set ([`Spec::stdin`], [`Spec::stdout`], [`Spec::stderr`]); stdio by class
@@ -134,7 +134,7 @@ impl Spec {
 
     /// Start a program on the workspace's behalf (a language server, D-077): the signal reset, its own
     /// process group, the environment `policy` builds from `outer`, and a place in the group registry, so
-    /// suspend and the watchdog reach its group (`lsp::process`). The report names (never values) what
+    /// suspend and the watchdog reach its group ([`super::groups`]). The report names (never values) what
     /// it received and what was held back; it is made whether or not the child starts.
     pub(crate) fn spawn_workspace(
         self,
@@ -201,7 +201,7 @@ pub(crate) struct ChildHandle {
 }
 
 impl ChildHandle {
-    /// Own a just-spawned `child`; `register` puts its group in the registry (`lsp::process`) before
+    /// Own a just-spawned `child`; `register` puts its group in the registry ([`super::groups`]) before
     /// anything else can see it.
     #[cfg(unix)]
     fn own(mut child: Child, register: bool) -> io::Result<ChildHandle> {
@@ -214,7 +214,7 @@ impl ChildHandle {
             return Err(io::Error::other("pid out of range"));
         };
         if register {
-            crate::lsp::process::register(pid);
+            super::groups::register(pid);
         }
         // Dropping std's `Child` does nothing to the process: from here it is known by its pid alone.
         Ok(ChildHandle {

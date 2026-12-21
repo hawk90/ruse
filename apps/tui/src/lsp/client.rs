@@ -2385,7 +2385,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn suspend_and_resume_reach_the_server_group() {
-        use super::super::process::{is_live, signal_each};
+        use crate::child::groups::{is_live, signal_members as signal_each};
         let dir = crate::TestDir::new("lsp-group-stop");
         let (c, helper) = server_with_helper(&dir);
         let server = server_pid(&c.child);

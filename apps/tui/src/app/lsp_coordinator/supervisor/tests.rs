@@ -113,7 +113,7 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
     assert_eq!(c.tasks().running().count(), 0);
     // The group is ended by its stop record, which runs on after the pass (RFC-0050).
     c.settle_stops(&mut sched);
-    assert!(!crate::lsp::process::is_live(pid), "its group was ended");
+    assert!(!crate::child::groups::is_live(pid), "its group was ended");
     assert!(crate::child::reap::peek(pid).is_err(), "and reaped");
     let shown: Vec<&str> = status.history().last(None).collect();
     assert_eq!(
@@ -909,7 +909,7 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     let pid = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     r.touch("cue");
     wait(|| r.c.lsp[RA].ended(), "the malformed frame was never read");
-    assert!(crate::lsp::process::is_live(pid), "the server runs on");
+    assert!(crate::child::groups::is_live(pid), "the server runs on");
     let t = Instant::now();
     let lines = crate::log::tests::Capture::run(|| r.pass_at(t));
     assert!(r.c.lsp.is_empty(), "ended in the pass that saw it");

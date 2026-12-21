@@ -103,12 +103,18 @@ fn held(pid: libc::pid_t) -> bool {
 }
 
 /// Reap `pid` if it has exited, without blocking. `Ok(None)` while it runs; `Err` when it is not (or no
-/// longer) our child.
+/// longer) our child. The one place a child is reaped: once it has exited (seen without reaping it), it
+/// leaves the group registry under the registry's lock, and only then is it reaped, so a suspend or a
+/// watchdog pass that holds the lock never signals a pid this reap could have freed (INV-CHILD, #2472).
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
 fn try_reap(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
+    if peek(pid)?.is_none() {
+        return Ok(None);
+    }
+    super::groups::leave(pid);
     loop {
         let mut status = 0;
         // SAFETY: `status` is a valid out-pointer; WNOHANG never blocks.
@@ -341,7 +347,7 @@ static NEXT_SERVER: AtomicU64 = AtomicU64::new(1);
 /// the leader's exit without signalling, and on that exit SIGKILLs what is left of its group and reaps it;
 /// when the watch runs out it sends the group `SIGTERM`, then after `lsp::process::TERM_GRACE` (or at the
 /// leader's exit) `SIGKILL`, and reaps the leader within [`KILL_GRACE`], else gives up on it (the zombie
-/// leaks). Just before the `SIGKILL`'s reap the pid leaves `lsp::process`'s registry, so suspend and the
+/// leaks). Just before the `SIGKILL`'s reap the pid leaves the group registry (`child::groups`), so suspend and the
 /// watchdog never signal a reaped pid. When it ends, the job sets its done flag and wakes the loop through
 /// `wake`, a pump no lane owns (`None`: a blocking driver, which looks at the flag). When no reaper thread
 /// can be started the job runs on the caller's thread instead ([`ServerJob::run_here`]), and that is
@@ -412,7 +418,7 @@ impl ServerEnd {
                 }
                 // Not (or no longer) our child: nothing to signal or reap.
                 Err(_) => {
-                    crate::lsp::process::unregister(self.pid);
+                    super::groups::leave(self.pid);
                     #[cfg(test)]
                     trace::record(self.pid, trace::Event::Reaped(None));
                     return self.finish();
@@ -438,11 +444,10 @@ impl ServerEnd {
         self.finish()
     }
 
-    /// `SIGKILL` the group, take the pid out of the server registry (its guard held only for that), and
-    /// start the reap's grace.
+    /// `SIGKILL` the group and start the reap's grace. The pid leaves the group registry just before its
+    /// reap (`try_reap`).
     fn kill(&mut self, now: Instant) {
         signal(self.pid, libc::SIGKILL);
-        crate::lsp::process::unregister(self.pid);
         self.phase = EndPhase::Kill(now + KILL_GRACE);
     }
 
@@ -480,9 +485,9 @@ pub(crate) mod trace {
         GaveUp,
         /// `waitpid` reaped it, at that moment (the `Reaped` that ends a reaper's job comes after).
         Waited,
-        /// The server pid left `lsp::process`'s registry (RFC-0050: just before its reap).
+        /// The pid left the group registry (`child::groups::leave`, just before its reap).
         Unregistered,
-        /// The loop looked at the server pid's exit (`lsp::process::exited`).
+        /// The loop looked at the server pid's exit (`ChildHandle::exited`).
         Peeked,
     }
 
@@ -1179,7 +1184,7 @@ mod tests {
             .find(|l| l.trim() != "READY")
             .and_then(|l| l.trim().parse().ok())
             .unwrap_or_else(|| panic!("the member's pid: {lines:?}"));
-        crate::lsp::process::register(pid);
+        super::super::groups::register(pid);
         let since = Instant::now();
         let job = end_server(pid, since + HANG_GUARD, None);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
@@ -1216,7 +1221,7 @@ mod tests {
             "the pid left the registry after its reap: {events:?}"
         );
         assert!(
-            !crate::lsp::process::is_live(pid),
+            !super::super::groups::is_live(pid),
             "the reaped pid is still registered"
         );
         drop(job);

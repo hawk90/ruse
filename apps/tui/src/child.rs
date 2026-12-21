@@ -10,6 +10,9 @@
 mod canary;
 // The environment every spawned child starts with, by child class, built in one place (#1934).
 pub(crate) mod env;
+// The live process groups suspend and the watchdog signal as a whole (#2472).
+#[cfg(unix)]
+pub(crate) mod groups;
 // A `:terminal` job's fork and exec on its PTY (#2471).
 #[cfg(unix)]
 pub(crate) mod pty;
@@ -28,9 +31,6 @@ mod spec;
 pub(crate) use reap::{
     finish_background, hurry_background, Escalation, ServerJob, Step, KILL_GRACE, SHELL,
 };
-// `lsp/process.rs`'s group registry signals by pid until it moves here (#2472).
-#[cfg(unix)]
-pub(crate) use reap::signal;
 #[cfg(unix)]
 pub(crate) use spec::ExitWatch;
 pub use spec::Spec;
