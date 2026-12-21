@@ -143,13 +143,31 @@ fn ctrl_backslash_then_another_key_after_exit_closes_the_terminal() {
 /// The shell prompt the Terminal-Normal tests set, so the lines they yank are the same on every platform.
 const PROMPT: &str = "PS1=P> ";
 
+/// The environment of a Terminal-Normal test's editor: [`PROMPT`], and `ENV` naming a startup file that
+/// turns the interactive shell's job control off (`set +m`). These tests read the shell's output line by
+/// line, and with job control on, the shell's own diagnostics share the screen with it: under load,
+/// macOS's `sh` (bash 3.2) once printed `sh: child setpgid (…): Operation not permitted` between the
+/// command line and `seq`'s `1`, shifting every line by one (#1913, and a `verify --full` run in #2470).
+/// The keys under test do not depend on job control.
+fn shell_env(dir: &Scratch) -> [String; 2] {
+    let rc = dir.file("sh.env", b"set +m\n");
+    [PROMPT.to_owned(), format!("ENV={}", rc.display())]
+}
+
+/// Start ruse on `f.txt` with [`shell_env`].
+fn start_terminal_editor(dir: &Scratch) -> Editor {
+    let env = shell_env(dir);
+    let env: Vec<&str> = env.iter().map(String::as_str).collect();
+    Editor::start_env(dir, &[Path::new("f.txt")], &env)
+}
+
 /// Start ruse on `f.txt` holding `one`, open a `:terminal` whose shell prompts `P> `, and run `line` in it,
 /// waiting until its output has all been drawn: `last`, its last line, on a row of its own with the next
 /// prompt below it (#1913). Waiting for `last` alone is met by the echoed command line (`P> seq 1 50`
 /// holds `50`) before any output has arrived.
 fn terminal_after(dir: &Scratch, line: &str, last: &str) -> (Editor, std::path::PathBuf) {
     let file = dir.file("f.txt", b"one\n");
-    let mut ed = Editor::start_env(dir, &[Path::new("f.txt")], &[PROMPT]);
+    let mut ed = start_terminal_editor(dir);
     keys_then_row(&mut ed, ":terminal\r", "P>");
     ed.keys(&format!("{line}\r"));
     wait_rows(&ed, &format!("no {last:?} above a prompt"), |rows| {
@@ -295,7 +313,7 @@ fn lowering_scrollback_drops_the_oldest_lines() {
 fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     let dir = Scratch::new();
     let file = dir.file("f.txt", b"one\n");
-    let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
+    let mut ed = start_terminal_editor(&dir);
     ed.keys(":set scbk=5\r");
     keys_then_row(&mut ed, ":terminal\r", "P>");
     // One command line, so no echo scrolls the screen once `MARK` is drawn. The last `seq` waits for `go`,
@@ -349,7 +367,7 @@ fn output_keeps_arriving_in_terminal_normal() {
     let dir = Scratch::new();
     let file = dir.file("f.txt", b"one\n");
     let out = dir.path("out.txt");
-    let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
+    let mut ed = start_terminal_editor(&dir);
     keys_then_row(&mut ed, ":terminal\r", "P>");
     ed.keys(&format!(
         "until [ -e go ]; do sleep 0.05; done; echo LA''TE\r{TO_NORMAL}"
