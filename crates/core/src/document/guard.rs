@@ -12,22 +12,24 @@
 //! A test that drives a document directly reaches the `&mut Document` through [`DocumentMut::unguarded`],
 //! which is in `clippy.toml`'s INV-TXN `disallowed-methods` list beside `Document::apply`.
 //!
-//! The planted violations, each refused by the compiler:
+//! The planted violations, each refused by the compiler with the error it names (E0594: assignment through a
+//! `Deref`-only value; E0596: a `&mut` borrow of one; E0616: a private field). Stable rustdoc checks only
+//! that each fails to compile; nightly rustdoc also checks the codes (`cargo +nightly test -p ruse-core --doc`):
 //!
-//! ```compile_fail
+//! ```compile_fail,E0594
 //! # use ruse_core::{Document, DocumentId, EditorState, Workspace};
 //! let mut ws = Workspace::new("a\n");
 //! *ws.focused_doc_mut() = Document::new(DocumentId::FIRST, "x"); // assignment: no `DerefMut`
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0596
 //! # use ruse_core::{Document, DocumentId, EditorState, Workspace};
 //! let mut ws = Workspace::new("a\n");
 //! let mut other = Document::new(DocumentId::FIRST, "x");
 //! std::mem::swap(&mut *ws.focused_doc_mut(), &mut other); // swap: no `DerefMut`
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0596
 //! # use ruse_core::{Document, DocumentId, EditorState, Workspace};
 //! let mut ws = Workspace::new("a\n");
 //! let id = ws.focused_buffer();
@@ -35,19 +37,19 @@
 //! let _old = std::mem::replace(&mut *d, Document::new(DocumentId::FIRST, "x")); // replace
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0594
 //! # use ruse_core::{Document, DocumentId, EditorState};
 //! let mut st = EditorState::new("a\n");
 //! *st.doc_mut() = Document::new(DocumentId::FIRST, "x"); // an editor's own document
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0616
 //! # use ruse_core::{Document, DocumentId, EditorState};
 //! let mut st = EditorState::new("a\n");
 //! st.doc = Document::new(DocumentId::FIRST, "x"); // the field is private
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0616
 //! # use ruse_core::{EditorState, Workspace};
 //! let mut ws = Workspace::new("a\n");
 //! *ws.focused_doc_mut() = EditorState::new("x").doc; // #2588's form
@@ -66,6 +68,11 @@
 //! let mut st = EditorState::new("a\n");
 //! st.doc_mut().set_modifiable(false);
 //! assert!(!st.doc().is_modifiable());
+//! drop(d);
+//! let id = ws.focused_buffer();
+//! let mut d = ws.document_mut(id).expect("live");
+//! d.mark_unsaved();
+//! assert_eq!(d.bytes(), b"a\n");
 //! ```
 
 use std::ops::Deref;
@@ -249,5 +256,91 @@ impl Deref for DocumentMut<'_> {
 
     fn deref(&self) -> &Document {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DocumentMut;
+    use crate::anchor::{AnchorNs, AnchorPolicy, Bias, LineGravity};
+    use crate::cause::CauseSeq;
+    use crate::change_log::ChangeLogCap;
+    use crate::document::{BufferKind, Document, DocumentId};
+    use crate::edit::{Edit, EditList};
+    use crate::pos::BytePos;
+    use crate::transaction::{Transaction, TransactionOrigin};
+    use crate::undo::UndoLimits;
+
+    /// Every forwarder changes no text and no revision: the guard lends only what INV-TXN leaves outside the
+    /// transaction path (#2588). Each call is checked on its own against the text and revision before it.
+    #[test]
+    fn no_forwarder_changes_the_text_or_the_revision() {
+        let mut doc = Document::new(DocumentId::FIRST, "one\ntwo\n");
+        let edit = EditList::new(vec![Edit::insert(BytePos(0), "zero\n")]).unwrap();
+        doc.apply(Transaction::new(
+            doc.revision(),
+            edit,
+            TransactionOrigin::UserInput,
+        ))
+        .unwrap();
+        let mut g = DocumentMut::from(&mut doc);
+        let (bytes, rev) = (g.bytes().to_vec(), g.revision());
+        let check = |name: &str, g: &DocumentMut<'_>| {
+            assert_eq!(g.bytes(), &bytes[..], "{name} changed the text");
+            assert_eq!(g.revision(), rev, "{name} changed the revision");
+        };
+        let ns = AnchorNs::new(7);
+        g.set_kind(BufferKind::NoFile);
+        check("set_kind", &g);
+        let a = g.create_line_anchor(BytePos(5), LineGravity::Keep);
+        check("create_line_anchor", &g);
+        g.create_line_anchor_in(ns, BytePos(5), LineGravity::Drop);
+        check("create_line_anchor_in", &g);
+        let b = g.create_anchor(BytePos(1), Bias::Before, AnchorPolicy::Clamp);
+        check("create_anchor", &g);
+        g.create_anchor_in(ns, BytePos(2), Bias::After, AnchorPolicy::Invalidate);
+        check("create_anchor_in", &g);
+        let many = g.create_anchors([(BytePos(3), Bias::After, AnchorPolicy::Clamp)]);
+        check("create_anchors", &g);
+        g.create_anchors_in(ns, [(BytePos(4), Bias::Before, AnchorPolicy::Clamp)]);
+        check("create_anchors_in", &g);
+        g.remove_anchors(many);
+        check("remove_anchors", &g);
+        g.remove_anchor(a);
+        check("remove_anchor", &g);
+        g.clear_anchors(ns);
+        check("clear_anchors", &g);
+        g.pin_tracked(&[]);
+        check("pin_tracked", &g);
+        g.take_pinned();
+        check("take_pinned", &g);
+        g.begin_undo_block();
+        check("begin_undo_block", &g);
+        g.end_undo_block();
+        check("end_undo_block", &g);
+        g.mark_saved();
+        check("mark_saved", &g);
+        g.set_modifiable(false);
+        check("set_modifiable", &g);
+        g.mark_unsaved();
+        check("mark_unsaved", &g);
+        g.sync_undo();
+        check("sync_undo", &g);
+        g.record_changes(true);
+        check("record_changes", &g);
+        g.set_change_log_cap(ChangeLogCap::default());
+        check("set_change_log_cap", &g);
+        g.set_cause(Some(CauseSeq::new().next_cause()));
+        check("set_cause", &g);
+        g.record_change_meta(true);
+        check("record_change_meta", &g);
+        g.drain_change_meta(&mut Vec::new());
+        check("drain_change_meta", &g);
+        g.drain_changes();
+        check("drain_changes", &g);
+        g.set_undo_limits(UndoLimits::default());
+        check("set_undo_limits", &g);
+        g.remove_anchor(b);
+        check("remove_anchor (second)", &g);
     }
 }
