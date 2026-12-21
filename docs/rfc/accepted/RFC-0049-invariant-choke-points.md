@@ -961,8 +961,9 @@ Normative where it differs from § Slices and R3.
    (std would inherit the editor's terminal), and stderr is the class's: null for `Shell`, `Helper` and the
    workspace class, a pipe for `Transport`. What a caller may name is typed: `child::Io` (null, or a pipe
    to the editor), `child::Source` for stdin and `child::Sink` for stdout and stderr (that, or a pipe end or
-   file it owns), sealed, so `Stdio::inherit` and a `Stdio` made from the editor's own streams do not
-   compile; the `:!` runner gives its output pipe.
+   file it owns), sealed, so `Stdio::inherit`, std's default and a `Stdio` made from the editor's own
+   streams cannot be named; a deliberately duplicated terminal fd (a dup of fd 0-2, `/dev/tty`) is not
+   prevented by type (#2597). The `:!` runner gives its output pipe.
 3. **1e, the agent's stderr is drained, not inherited.** § Whole-project check kept it inherited in
    headless mode. Since 1c the agent leads its own process group, so ssh writing to the terminal is a
    background group's write, which `stty tostop` stops with `SIGTTOU` (probed: a child of a PTY session

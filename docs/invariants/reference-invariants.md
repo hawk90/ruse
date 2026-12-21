@@ -463,8 +463,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   unset is null, and stderr is the class's (null; the `Transport` class's is a pipe its client drains to
   headless `ruse ssh`'s stderr) unless the caller gives a `Sink`. What a caller may name is typed
   (`child::Io`: null or a pipe to the editor; `Source`, `Sink`: that or a pipe end or file it owns), so
-  `Stdio::inherit` and a `Stdio` made from the editor's own streams do not compile, and no child inherits
-  the editor's terminal. Every operation on a running child goes through its
+  `Stdio::inherit`, std's default and a `Stdio` made from the editor's own streams cannot be named, and no
+  child inherits the editor's terminal by default. A deliberately duplicated terminal fd (a `File` or
+  `PipeWriter` from a dup of fd 0-2, or `/dev/tty` opened) is not prevented by type; no production site
+  does it (#2597). Every operation on a running child goes through its
   `ChildHandle`, which never hands out a `Child` or a pid to signal by; the ending operations take the
   handle, so a reaped child is never signalled through it. `reap`'s pid functions are private to `child/`
   (visibility; tests, exempt from the ban, reach them). The sanctioned calls carry

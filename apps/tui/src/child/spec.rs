@@ -16,8 +16,9 @@
 //! Stdio is by class (#2474): a stdin or stdout the caller does not set is null, never the editor's
 //! terminal, and stderr is the class's unless the caller gives a sink for it ([`Spec::stderr`]). What a
 //! caller may name is typed ([`Io`], [`Source`], [`Sink`]: null, a pipe to the editor, or a pipe end or
-//! file it owns), so [`Stdio::inherit`] and a [`Stdio`] made from the editor's own streams do not compile
-//! here. No class inherits stderr. `Transport`'s is a pipe its
+//! file it owns), so [`Stdio::inherit`], std's default and a [`Stdio`] made from the editor's own streams
+//! cannot be named here. A deliberately duplicated terminal fd (a `File` from a dup of fd 0-2, or
+//! `/dev/tty` opened) is not prevented by type (#2597); no site does that. No class inherits stderr. `Transport`'s is a pipe its
 //! client drains ([`ChildHandle::take_stderr`]): headless `ruse ssh` copies it to the editor's stderr, so
 //! ssh's authentication and host-key errors reach the user (RFC-0049 § Whole-project check; under a TUI it
 //! would go to the log). Inherited, it would be a background process group's write to the terminal, which
@@ -62,7 +63,8 @@ pub struct Spec {
 
 /// A pipe to the editor or nothing, for a child's stdin, stdout or stderr: the two [`Stdio`] values a
 /// caller may name, so no caller can name [`Stdio::inherit`] (or a [`Stdio`] made from the editor's own
-/// stdin, stdout or stderr) and hand a child the editor's terminal (#2474).
+/// stdin, stdout or stderr) to hand a child the editor's terminal (#2474; a duplicated terminal fd in a
+/// `File` is not prevented by type, #2597).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Io {
     /// `/dev/null` (what an unset stream is anyway).
@@ -81,11 +83,13 @@ impl From<Io> for Stdio {
 }
 
 /// Where a child's stdin may come from when the caller names it: [`Io`], or an input it owns (a pipe's
-/// read end, a file), never the editor's own stdin. Sealed: the type is the enforcement.
+/// read end, a file), never the editor's own stdin. Sealed: the type rules out [`Stdio`] itself; a `File`
+/// that is a dup of fd 0 or `/dev/tty` still passes (#2597).
 pub trait Source: Into<Stdio> + sealed::Sealed {}
 
 /// Where a child's stdout or stderr may go when the caller names it: [`Io`], or an output it owns (a
-/// pipe's write end, a file), never the editor's own stdout or stderr. Sealed: the type is the enforcement.
+/// pipe's write end, a file), never the editor's own stdout or stderr. Sealed: the type rules out
+/// [`Stdio`] itself; a `File` or `PipeWriter` that is a dup of fd 1-2 or `/dev/tty` still passes (#2597).
 pub trait Sink: Into<Stdio> + sealed::Sealed {}
 
 impl Source for Io {}
