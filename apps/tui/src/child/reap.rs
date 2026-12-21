@@ -19,8 +19,8 @@
 //! watches for the leader's exit to an absolute deadline, then sends its group `SIGTERM` and `SIGKILL`, and
 //! reaps it, whatever the event loop is doing meanwhile.
 //!
-//! The waits poll `waitpid(pid, WNOHANG)` on the raw pid, so they also serve a [`std::process::Child`]:
-//! once a helper here has reaped it, the caller must not wait on that `Child` again.
+//! The waits poll `waitpid(pid, WNOHANG)` on the raw pid. Only `child::ChildHandle` calls them, and it
+//! marks itself reaped once one of them reaps its child, so nothing waits on or signals that pid again.
 
 #![cfg(unix)]
 

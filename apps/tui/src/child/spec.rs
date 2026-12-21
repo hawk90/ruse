@@ -454,9 +454,10 @@ fn end_unowned(mut child: Child) {
     let _ = child.wait();
 }
 
-/// A look-only watch on a child's exit ([`ChildHandle::watch`]).
+/// A look-only watch on a child's exit ([`ChildHandle::watch`]). Neither `Clone` nor `Copy`: it is a raw
+/// pid, moved into the one thread that looks, so no copy outlives the handle's reap and peeks a reused pid.
 #[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct ExitWatch(libc::pid_t);
 
 #[cfg(unix)]
