@@ -3,6 +3,7 @@
 //! `publishDiagnostics` into the normalized [`Diag`] model the UI reads. What must cross `lsp/` unread (a
 //! request's params, a reply's result, a completion item to resolve) crosses as an [`Opaque`] (#1015).
 
+use ruse_core::{Bias, BytePos, EditsSince};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -161,7 +162,8 @@ pub const DIFF_BYTES_PER_COST: usize = 8;
 enum Carried {
     /// Carried to these bytes of the new text.
     At(usize, usize),
-    /// An end strictly inside the change: mapped again from its published range.
+    /// An end strictly inside the change: replayed through the edits since (RFC-0051), or with none
+    /// kept, mapped again from its published range.
     Inside,
     /// Its text went with the change: a non-empty range replaced whole, or the character a point is
     /// anchored over deleted (`point_span`), as the store drops them.
@@ -197,6 +199,74 @@ fn carry_diag(
         }
         _ => Carried::Inside,
     }
+}
+
+/// Replay the diagnostic `start..end` of `old` through the edits `es` made since (RFC-0051), by the
+/// store's anchor rules (`diag_store.rs`), edit after edit, as its anchors would have followed them: a
+/// range by its start ([`Bias::After`]) and end ([`Bias::Before`]), dropped when it comes out empty; a point
+/// over the span [`super::model::point_span`] gives it, dropped when that character went; a point with
+/// nothing to cover (`AnchorPolicy::Invalidate`), dropped when deleted text surrounded it.
+fn replay_diag(
+    old: &ruse_core::DocumentSnapshot,
+    start: usize,
+    end: usize,
+    es: &EditsSince,
+) -> Carried {
+    let map = |p: usize, bias: Bias| {
+        let (at, inside) = es.map(BytePos(p), bias);
+        (at.0, inside)
+    };
+    let (a, b, at_end) = if start < end {
+        (start, end, None)
+    } else {
+        match super::model::point_span(old.bytes(), old.line_starts(), start) {
+            (a, b, Some(at_end)) => (a, b, Some(at_end)),
+            (_, _, None) => {
+                let ((a, gone_a), (_, gone_b)) =
+                    (map(start, Bias::After), map(start, Bias::Before));
+                return if gone_a || gone_b {
+                    Carried::Gone
+                } else {
+                    Carried::At(a, a)
+                };
+            }
+        }
+    };
+    let ((a, _), (b, _)) = (map(a, Bias::After), map(b, Bias::Before));
+    match at_end {
+        _ if b <= a => Carried::Gone,
+        None => Carried::At(a, b),
+        Some(true) => Carried::At(b, b),
+        Some(false) => Carried::At(a, a),
+    }
+}
+
+/// The edits `es`, when they are the ones that took `from` to `to` (RFC-0051's target rule: they are read
+/// with the carry's target). Others are a bug at the site that read them: a debug assertion, and in a
+/// release build the carry falls back to the span, as with none kept.
+fn edits_between<'e>(
+    es: Option<&'e EditsSince>,
+    from: &ruse_core::DocumentSnapshot,
+    to: &ruse_core::DocumentSnapshot,
+) -> Option<&'e EditsSince> {
+    let es = es?;
+    let between = es.base() == from.revision() && es.result() == to.revision();
+    debug_assert!(
+        between,
+        "edits {:?}..{:?} read for a carry {:?}..{:?}",
+        es.base(),
+        es.result(),
+        from.revision(),
+        to.revision()
+    );
+    between.then_some(es)
+}
+
+/// What replaying one diagnostic through `es` costs, in [`Converted::remap_cost`] bytes:
+/// [`POSITION_COST`] per list (an empty transaction's included), at least one (RFC-0051: 2.3-3.1 ns per
+/// position per list, measured).
+fn replay_cost_each(es: &EditsSince) -> usize {
+    POSITION_COST * es.lists().len().max(1)
 }
 
 /// `line`'s length in `snap`, its line break included; 0 past the last line.
@@ -274,37 +344,79 @@ impl Converted {
     /// above while the set was converted moves it with its text, as nvim's extmarks follow the edits made
     /// after its handler ran.
     ///
-    /// The edit is read from the two texts: their common prefix and suffix, one span, widened only to
+    /// The change is read from the two texts: their common prefix and suffix, one span, widened only to
     /// character boundaries (`sync::raw_span`; not to the line rules the ranged `didChange` keeps, which
-    /// scan the lines it touches), so no position is carried into a character. Edits at one place (typing, a paste) carry exactly. A diagnostic with an end
-    /// strictly inside the span (text between two edits far apart, or text a change replaced) is mapped
-    /// again from its published range against `to`, as before #2355. One whose non-empty range the change
-    /// replaced whole is dropped, and so is a point whose character went (the span `model::point_span`
-    /// gives it), as the store drops them.
-    pub fn carry(&mut self, from: &ruse_core::DocumentSnapshot, to: &ruse_core::DocumentSnapshot) {
-        self.carry_inner(from, to, None);
+    /// scan the lines it touches), so no position is carried into a character. A diagnostic outside the
+    /// span is carried through it, so text equal in both texts counts as unchanged (a deletion undone
+    /// during the conversion keeps its diagnostic). One with an end strictly inside the span (text between
+    /// two edits far apart, or text a change replaced) is replayed through `edits`, the edits since `from`
+    /// read with `to` (RFC-0051, `Document::edits_since`), edit after edit as its anchors would be, and
+    /// dropped when they drop it; with none kept (`None`), it is mapped again from its published range
+    /// against `to`, as before. One whose non-empty range the change replaced whole is dropped, and so is
+    /// a point whose character went (the span `model::point_span` gives it), as the store drops them.
+    pub fn carry(
+        &mut self,
+        from: &ruse_core::DocumentSnapshot,
+        to: &ruse_core::DocumentSnapshot,
+        edits: Option<&EditsSince>,
+    ) {
+        self.carry_inner(from, to, edits, None);
     }
 
     /// [`Converted::carry`] on the loop, within `budget` (in [`Converted::remap_cost`] bytes): the diff,
-    /// [`POSITION_COST`] per diagnostic carried and the remap of the rest are charged against it (a
-    /// point's span comes from the line index: no line is scanned for it). Over it, the set is left as it is and `false` returned. The diff
-    /// is checked against the budget first, from the longer text's length; when it ran and the rest is
-    /// over, it is charged all the same.
+    /// [`POSITION_COST`] per diagnostic carried, [`POSITION_COST`] per list per diagnostic replayed and the
+    /// remap of the rest are charged against it (a point's span comes from the line index: no line is
+    /// scanned for it). Over it, the set is left as it is and `false` returned. The diff is checked against
+    /// the budget first, from the longer text's length; when it ran and the rest is over, it is charged all
+    /// the same.
     pub fn carry_within(
         &mut self,
         from: &ruse_core::DocumentSnapshot,
         to: &ruse_core::DocumentSnapshot,
+        edits: Option<&EditsSince>,
         budget: &mut usize,
     ) -> bool {
-        self.carry_inner(from, to, Some(budget))
+        self.carry_inner(from, to, edits, Some(budget))
+    }
+
+    /// Replay the whole set, mapped against `from`, through `edits` to `to` (RFC-0051 Q7), within `budget`:
+    /// [`POSITION_COST`] per diagnostic per list, no text read. It is the loop's carry for a text too large
+    /// to diff within the budget, where mapping again by published position would put a diagnostic between
+    /// two edits a line off. A deletion undone during the conversion drops its diagnostic here, as the
+    /// store would, where the span keeps it. `false`, the set left as it is: over the budget, or `edits`
+    /// are not the ones between `from` and `to` (a debug assertion).
+    pub fn replay_within(
+        &mut self,
+        from: &ruse_core::DocumentSnapshot,
+        to: &ruse_core::DocumentSnapshot,
+        edits: &EditsSince,
+        budget: &mut usize,
+    ) -> bool {
+        let Some(es) = edits_between(Some(edits), from, to) else {
+            return false;
+        };
+        let cost = replay_cost_each(es) * self.diags.len();
+        if cost > *budget {
+            return false;
+        }
+        *budget -= cost;
+        let carried = self
+            .diags
+            .iter()
+            .map(|d| replay_diag(from, d.start, d.end, es))
+            .collect();
+        self.settle(carried, Vec::new());
+        true
     }
 
     fn carry_inner(
         &mut self,
         from: &ruse_core::DocumentSnapshot,
         to: &ruse_core::DocumentSnapshot,
+        edits: Option<&EditsSince>,
         budget: Option<&mut usize>,
     ) -> bool {
+        let edits = edits_between(edits, from, to);
         let (old, new) = (from.bytes(), to.bytes());
         let diff = old.len().max(new.len()) / DIFF_BYTES_PER_COST;
         if budget.as_ref().is_some_and(|b| diff > **b) {
@@ -316,30 +428,50 @@ impl Converted {
             }
             return true; // the same text
         };
-        let carried: Vec<Carried> = self
+        let mut carried: Vec<Carried> = self
             .diags
             .iter()
             .map(|d| carry_diag(from, d.start, d.end, span))
             .collect();
-        if let Some(b) = budget {
-            let inside = carried
+        let inside_of = |carried: &[Carried]| {
+            carried
                 .iter()
                 .zip(&self.ranges)
-                .filter_map(|(c, r)| (*c == Carried::Inside).then_some(r));
-            let moved = carried.iter().filter(|c| **c != Carried::Inside).count();
+                .filter_map(|(c, r)| (*c == Carried::Inside).then_some(r))
+                .collect::<Vec<_>>()
+        };
+        if let Some(b) = budget {
+            let inside = carried.iter().filter(|c| **c == Carried::Inside).count();
+            let moved = carried.len() - inside;
+            let inside_cost = match edits {
+                Some(es) => replay_cost_each(es) * inside,
+                None => ranges_cost(to, inside_of(&carried).into_iter()),
+            };
             // A point's span comes from the line index (`point_span`): no line is scanned for it.
-            let cost = diff + ranges_cost(to, inside) + POSITION_COST * moved;
+            let cost = diff + inside_cost + POSITION_COST * moved;
             if cost > *b {
                 *b -= diff; // spent
                 return false;
             }
             *b -= cost;
         }
-        let inside = carried
-            .iter()
-            .zip(&self.ranges)
-            .filter_map(|(c, r)| (*c == Carried::Inside).then_some(r));
-        let mut remapped = map_ranges(&LineStarts::new(to), inside).into_iter();
+        if let Some(es) = edits {
+            // RFC-0051: inside the span, edit after edit, as the anchors would have followed them.
+            for (c, d) in carried.iter_mut().zip(&self.diags) {
+                if *c == Carried::Inside {
+                    *c = replay_diag(from, d.start, d.end, es);
+                }
+            }
+        }
+        let remapped = map_ranges(&LineStarts::new(to), inside_of(&carried).into_iter());
+        self.settle(carried, remapped);
+        true
+    }
+
+    /// Move each diagnostic where `carried` puts it (`Inside`: the next of `remapped`, its published range
+    /// mapped again) and drop those it says are gone.
+    fn settle(&mut self, carried: Vec<Carried>, remapped: Vec<(usize, usize)>) {
+        let mut remapped = remapped.into_iter();
         let mut keep = Vec::with_capacity(carried.len());
         for (d, c) in self.diags.iter_mut().zip(carried) {
             let (start, end) = match c {
@@ -359,7 +491,6 @@ impl Converted {
             let mut k = keep.iter();
             self.ranges.retain(|_| *k.next().unwrap_or(&true));
         }
-        true
     }
 
     /// The heap bytes this holds: its diagnostics, their messages and the published ranges.
@@ -1456,26 +1587,221 @@ mod tests {
         let cost = diff + 2 * POSITION_COST + (3 + 2 * POSITION_COST);
         let mut short = cost - 1;
         let mut over = set.clone();
-        assert!(!over.carry_within(&from, &to, &mut short));
+        assert!(!over.carry_within(&from, &to, None, &mut short));
         assert_eq!(over, set, "left as it was");
         assert_eq!(short, cost - 1 - diff, "the diff ran: charged");
         let mut none = 0;
-        assert!(!over.carry_within(&from, &to, &mut none));
+        assert!(!over.carry_within(&from, &to, None, &mut none));
         assert_eq!(none, 0, "no room for the diff: not run");
         let mut budget = cost + 5;
         let mut within = set.clone();
-        assert!(within.carry_within(&from, &to, &mut budget));
+        assert!(within.carry_within(&from, &to, None, &mut budget));
         assert_eq!(budget, 5);
         let mut free = set.clone();
-        free.carry(&from, &to);
+        free.carry(&from, &to, None);
         assert_eq!(within, free);
         let ranges: Vec<(usize, usize)> = free.diags().iter().map(|d| (d.start, d.end)).collect();
         assert_eq!(ranges, [(0, 2), (6, 8), (13, 15)]);
         // The same text: only the diff is charged, and nothing moves.
         let mut budget = 100;
         let mut same = set.clone();
-        assert!(same.carry_within(&from, &from, &mut budget));
+        assert!(same.carry_within(&from, &from, None, &mut budget));
         assert_eq!((same, budget), (set, 100 - 12 / DIFF_BYTES_PER_COST));
+    }
+
+    /// A document on `text`, a snapshot of it, then `txns` applied (each a list of `(at, delete, insert)`):
+    /// the snapshot before, the one after and the edits since, read together.
+    fn edited(
+        text: &[u8],
+        txns: &[&[(usize, usize, &str)]],
+    ) -> (
+        ruse_core::DocumentSnapshot,
+        ruse_core::DocumentSnapshot,
+        EditsSince,
+    ) {
+        use ruse_core::{Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
+        let mut doc = Document::new(DocumentId::FIRST, text);
+        let from = doc.snapshot();
+        for txn in txns {
+            let edits = txn
+                .iter()
+                .map(|&(at, del, ins)| Edit::replace(BytePos(at), del, ins.as_bytes().to_vec()))
+                .collect();
+            let list = EditList::new(edits).expect("sorted, apart");
+            let txn = Transaction::new(doc.revision(), list, TransactionOrigin::UserInput);
+            doc.apply(txn).expect("in range");
+        }
+        let es = doc.edits_since(from.revision()).expect("kept");
+        (from, doc.snapshot(), es)
+    }
+
+    /// An LSP range: (line, character) to (line, character).
+    type Range = ((u32, u32), (u32, u32));
+
+    /// A set of the ranges `at` converted against `snap`.
+    fn set_of(snap: &ruse_core::DocumentSnapshot, at: &[Range]) -> Converted {
+        let pos = |(l, c): (u32, u32)| json!({"line": l, "character": c});
+        let diags: Vec<Value> = at
+            .iter()
+            .map(|&(s, e)| json!({"range": {"start": pos(s), "end": pos(e)}, "message": "m"}))
+            .collect();
+        let raw = json!({"uri": "file:///x.rs", "diagnostics": diags});
+        Converted::from_value(raw.into(), snap).unwrap()
+    }
+
+    fn spans(c: &Converted) -> Vec<(usize, usize)> {
+        c.diags().iter().map(|d| (d.start, d.end)).collect()
+    }
+
+    /// RFC-0051: with the edits since, a diagnostic inside the span is replayed through each of them by
+    /// the store's rule (start `Bias::After`, end `Bias::Before`, a point over its character); outside
+    /// the span it is carried through the span, as with none. With none (`None`), one inside is mapped
+    /// again from its published range, not left where it was.
+    #[test]
+    fn a_carry_replays_the_edits_inside_the_span_only() {
+        // "////" typed above everything, then "X" at the start of "ee" (P2, a longer line typed).
+        let (from, to, es) = edited(
+            b"aa\nbb\ncc\ndd\nee\n",
+            &[&[(0, 0, "////\n")], &[(17, 0, "X")]],
+        );
+        assert_eq!(to.bytes(), b"////\naa\nbb\ncc\ndd\nXee\n");
+        let at = [
+            ((0, 0), (0, 2)), // "aa", at the start of the first edit: it moves past it
+            ((2, 0), (2, 2)), // "cc", between the edits
+            ((2, 1), (2, 1)), // a point before the second "c"
+            ((4, 0), (4, 2)), // "ee", outside the span
+        ];
+        let set = set_of(&from, &at);
+        let mut with = set.clone();
+        with.carry(&from, &to, Some(&es));
+        assert_eq!(spans(&with), [(5, 7), (11, 13), (12, 12), (18, 20)]);
+        // With none kept: the ones inside are mapped again by line ("aa" onto "////", "cc" onto "bb").
+        let mut without = set.clone();
+        without.carry(&from, &to, None);
+        assert_eq!(spans(&without), [(0, 2), (8, 10), (9, 9), (18, 20)]);
+        // Within a budget: the diff (the longer text's 21 bytes / 8), one position for the one outside,
+        // one per list for each of the three replayed.
+        let cost = 21 / DIFF_BYTES_PER_COST + POSITION_COST + 3 * 2 * POSITION_COST;
+        let mut budget = cost;
+        let mut within = set.clone();
+        assert!(within.carry_within(&from, &to, Some(&es), &mut budget));
+        assert_eq!((budget, &within), (0, &with));
+        let mut short = cost - 1;
+        let mut over = set.clone();
+        assert!(!over.carry_within(&from, &to, Some(&es), &mut short));
+        assert_eq!(over, set, "left as it was");
+
+        // P4 (`dd` on "aa", `u`): the texts are equal, so nothing is replayed and "aa" stays, where the
+        // replay alone drops it (its text deleted, then restored).
+        let (from, to, es) = edited(b"aa\nbb\n", &[&[(0, 3, "")], &[(0, 0, "aa\n")]]);
+        let set = set_of(&from, &[((0, 0), (0, 2))]);
+        let mut kept = set.clone();
+        kept.carry(&from, &to, Some(&es));
+        assert_eq!(spans(&kept), [(0, 2)]);
+        let mut replayed = set.clone();
+        let mut budget = usize::MAX;
+        assert!(replayed.replay_within(&from, &to, &es, &mut budget));
+        assert!(replayed.diags().is_empty(), "the whole-set replay drops it");
+    }
+
+    /// RFC-0051 Q7: the whole-set replay charges one position per diagnostic per list and reads no text;
+    /// a point with nothing to cover (the end of the text after a line break) goes when deleted text
+    /// surrounded it, as its `AnchorPolicy::Invalidate` anchors do.
+    #[test]
+    fn the_whole_set_replay_charges_per_list_and_invalidates_a_bare_point() {
+        // "bc" typed at the end, then "\nbc" deleted: the point at the end was strictly inside it.
+        let (from, to, es) = edited(b"a\n", &[&[(2, 0, "bc")], &[(1, 3, "")]]);
+        assert_eq!(to.bytes(), b"a");
+        let set = set_of(&from, &[((1, 0), (1, 0)), ((0, 0), (0, 1))]);
+        assert_eq!(spans(&set), [(2, 2), (0, 1)]);
+        let mut budget = 2 * 2 * POSITION_COST;
+        let mut short = budget - 1;
+        let mut over = set.clone();
+        assert!(!over.replay_within(&from, &to, &es, &mut short));
+        assert_eq!(
+            (&over, short),
+            (&set, budget - 1),
+            "left as it was, nothing charged"
+        );
+        let mut replayed = set.clone();
+        assert!(replayed.replay_within(&from, &to, &es, &mut budget));
+        assert_eq!(budget, 0);
+        assert_eq!(spans(&replayed), [(0, 1)]);
+    }
+
+    /// RFC-0051's target rule: edits that are not the ones between the two texts (read before a later
+    /// target, or for another base) are a bug at the site that read them: a debug assertion.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "read for a carry")]
+    fn edits_read_for_another_target_are_a_debug_assertion() {
+        let (from, _, es) = edited(b"aa\nbb\n", &[&[(0, 0, "x")]]);
+        let (_, to, _) = edited(b"aa\nbb\n", &[&[(0, 0, "x")], &[(0, 0, "y")]]);
+        let mut set = set_of(&from, &[((1, 0), (1, 2))]);
+        set.carry(&from, &to, Some(&es));
+    }
+
+    /// RFC-0051's target rule, in a release build: edits that are not the ones between the two texts are
+    /// not replayed; the carry falls back to the span, as with none kept.
+    #[test]
+    #[cfg(not(debug_assertions))]
+    fn edits_read_for_another_target_fall_back_to_the_span() {
+        let (from, _, es) = edited(b"aa\nbb\ncc\n", &[&[(0, 0, "x")]]);
+        let (_, to, _) = edited(b"aa\nbb\ncc\n", &[&[(0, 0, "//\n")], &[(10, 0, "X")]]);
+        let set = set_of(&from, &[((1, 0), (1, 2))]);
+        let (mut stale, mut none) = (set.clone(), set);
+        stale.carry(&from, &to, Some(&es));
+        none.carry(&from, &to, None);
+        assert_eq!(stale, none);
+        let mut budget = usize::MAX;
+        assert!(!stale.replay_within(&from, &to, &es, &mut budget));
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::test_cases(256))]
+
+        /// RFC-0051, no regression: with the edits since, every diagnostic outside the span is carried
+        /// exactly as the span alone carries it, and with none (`None`) every diagnostic is; whatever is
+        /// replayed lands within the text.
+        #[test]
+        fn outside_the_span_a_carry_with_edits_is_the_span_carry(
+            init in proptest::collection::vec(proptest::sample::select(b"ab\n".to_vec()), 0..24),
+            txns in proptest::collection::vec(
+                (proptest::prelude::any::<usize>(), 0usize..4,
+                 proptest::collection::vec(proptest::sample::select(b"x\n".to_vec()), 0..3)),
+                1..5),
+            at in proptest::collection::vec((0u32..8, 0u32..4, 0u32..8, 0u32..4), 1..6),
+        ) {
+            use ruse_core::{Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
+            let mut doc = Document::new(DocumentId::FIRST, init);
+            let from = doc.snapshot();
+            for (p, d, ins) in txns {
+                let len = doc.len();
+                let p = p % (len + 1);
+                let list = EditList::new(vec![Edit::replace(BytePos(p), d.min(len - p), ins)])
+                    .expect("one edit");
+                doc.apply(Transaction::new(doc.revision(), list, TransactionOrigin::UserInput))
+                    .expect("in range");
+            }
+            let to = doc.snapshot();
+            let es = doc.edits_since(from.revision()).expect("kept");
+            let span = super::super::sync::raw_span(from.bytes(), to.bytes());
+            for (sl, sc, el, ec) in at {
+                let (s, e) = if (sl, sc) <= (el, ec) { ((sl, sc), (el, ec)) } else { ((el, ec), (sl, sc)) };
+                let set = set_of(&from, &[(s, e)]);
+                let d = &set.diags()[0];
+                let outside = span.is_none_or(|sp| carry_diag(&from, d.start, d.end, sp) != Carried::Inside);
+                let (mut with, mut without) = (set.clone(), set.clone());
+                with.carry(&from, &to, Some(&es));
+                without.carry(&from, &to, None);
+                if outside {
+                    proptest::prop_assert_eq!(&with, &without);
+                }
+                for d in with.diags() {
+                    proptest::prop_assert!(d.start <= d.end && d.end <= to.bytes().len());
+                }
+            }
+        }
     }
 
     /// Carry the ranges `at` (line, start character, end character on that line) published against
@@ -1490,7 +1816,7 @@ mod tests {
             .collect();
         let raw = json!({"uri": "file:///x.rs", "diagnostics": diags});
         let mut set = Converted::from_value(raw.into(), &from).unwrap();
-        set.carry(&from, &to);
+        set.carry(&from, &to, None);
         set.diags().iter().map(|d| (d.start, d.end)).collect()
     }
 
@@ -1555,7 +1881,7 @@ mod tests {
         let mut set = Converted::from_value(raw.into(), &from).unwrap();
         let cost = ((1 << 20) + 1) / DIFF_BYTES_PER_COST + 32 * POSITION_COST;
         let mut budget = cost;
-        assert!(set.carry_within(&from, &to, &mut budget));
+        assert!(set.carry_within(&from, &to, None, &mut budget));
         assert_eq!(budget, 0);
         // Each point stays over the line's last "x", one byte on.
         assert!(set

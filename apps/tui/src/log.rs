@@ -455,6 +455,14 @@ pub(crate) fn lsp_sync_mismatch(server: &str) {
     tracing::error!(event = "lsp.sync_mismatch", server);
 }
 
+/// `lsp.carry_without_edits`: a diagnostics set that came back `Behind` is carried to the current text with
+/// no edits kept since the text it was mapped against (past the document's bound, or across a re-read,
+/// RFC-0051), so it falls back to the span: a diagnostic between two edits is mapped again by its published
+/// position. No field: how often it happens is what would justify a different bound. Routine, so `debug`.
+pub(crate) fn lsp_carry_without_edits() {
+    tracing::debug!(event = "lsp.carry_without_edits");
+}
+
 /// `query.stale_dropped`: an async result was dropped by the freshness rule (D-080, RFC-0039 R2), logged
 /// where it is dropped. `consumer` is a fixed name (`lsp.definition`), `reason` a fixed word: `behind` (its
 /// document changed since), `gone` (the document was closed), `superseded` (a newer one was taken),

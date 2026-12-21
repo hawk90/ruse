@@ -567,21 +567,38 @@ after the deadline loses it: the user runs the request again.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 
-**Carried through the edits made during the conversion (#2355).** A set that comes back behind was mapped
-against the text its publish was read at. It is carried to the current text through the edit between the
-two (`Converted::carry`), as its anchors carry a stored set through later edits: start `Bias::After`, end
-`Bias::Before`. The edit is read from the two texts, their common prefix and suffix (`sync::raw_span`),
-because the core keeps no list of the edits since a revision. The span is widened only to character
-boundaries of both texts (a few bytes at each end), so a replaced character is inside it whole even
-where the old and new characters share leading bytes (`é` to `è`), and no position lands inside a
+**Carried through the edits made during the conversion (#2355, #2428).** A set that comes back behind was
+mapped against the text its publish was read at. It is carried to the current text (`Converted::carry`), as
+its anchors carry a stored set through later edits: start `Bias::After`, end `Bias::Before`. The change is
+read from the two texts first, their common prefix and suffix (`sync::raw_span`). The span is widened only
+to character boundaries of both texts (a few bytes at each end), so a replaced character is inside it whole
+even where the old and new characters share leading bytes (`é` to `è`), and no position lands inside a
 character. It is not widened to the line rules the ranged `didChange` keeps (`sync::span`, RFC-0044):
 those scan the lines the span touches.
-- A diagnostic outside that span is carried exactly: a line typed above moves it with its text.
+- A diagnostic outside that span is carried through it: a line typed above moves it with its text. Text
+  equal in both texts counts as unchanged, so a deletion undone during the conversion keeps its diagnostic,
+  as nvim's extmark undo does.
 - One with an end strictly inside it (text between two edits far apart, or text a change replaced) is
-  mapped again from its published range against the current text, as every behind set was before #2355.
+  replayed through the edits the document kept since the publish's text (`Document::edits_since`, RFC-0051,
+  D-094), edit after edit, by the store's rule (`EditsSince::map`): it stays on its text, where nvim's
+  extmark is. One the replay drops (its range came out empty, or its point's character went) is dropped
+  (RFC-0051 Q3), as nvim's extmark is `invalid`.
+- When the document no longer keeps those edits (more than 256 revisions, a list over 1 MiB, or across a
+  re-read), one inside the span is mapped again from its published range against the current text, as
+  every behind set was before #2355. Such a carry is logged (`lsp.carry_without_edits`).
 - One whose non-empty range the change replaced whole is dropped, as the store drops one whose text is
   deleted. A point is carried over the character the store anchors it over (`model::point_span`) and is
   dropped when that character is deleted.
+
+**The target rule (RFC-0051).** A carry's target is the text as it stands when the carry runs or is
+submitted, and the edits since the publish's text are read from the same document at the same moment, by
+one helper (`DiagJobs::target`). There are four such places: a carry whose job never ran (T1), a conversion
+or carry that came back behind (T2), a carry over the drain's budget sent to the pool (T3, with the target it
+was given), and a carry the pool refused, finished on the next drain (T4). A pool job holds the edits in its
+closure beside its snapshot, never in its input, so a job that never ran or was refused gives back only the
+set and the text it was mapped against, and its edits are read again with a fresh target. `carry` checks
+that the edits start at the publish's text and end at the target (a debug assertion; in a release build a
+mismatch falls back to the span).
 
 **Progress (#2253).** A publish goes back to the pool once. When the edits outpace the worker (a paste,
 key repeat, a macro), that carry comes back behind too. It is then carried to the current text on the
@@ -606,8 +623,14 @@ index (`model::point_span`), so no line is scanned for it, here or when the stor
 `carry/10k_diags_on_10k_lines`, past a line typed above them, reads 53 us; `carry/16_diags_on_one_7mib_line`, a
 byte typed mid-line, reads 0.57 ms where the snapped span (`sync::span`) alone read 20.8 ms in the same
 run (load average ~210: the run's `remap/16_diags_on_1mib_line` read 4.15 ms, so the carry was charged
-~3.6 ms). A carry over the budget (a longer text past ~8 MiB, whose diff charge alone
-is over it) is mapped again from its published ranges instead, within what is left, as before #2355.
+~3.6 ms). A diagnostic replayed through the edits is charged 8 per list (`POSITION_COST`; the RFC measured
+2.3-3.1 ns per position per list): `carry/10k_diags_through_16_edits` measures it. A carry that does not fit
+what is left of the drain's budget (for one set alone, a text past ~8 MiB, whose diff charge alone is over
+it) reads no text when the edits since are kept:
+the whole set is replayed through them, within what is left (RFC-0051 Q7). This drops a diagnostic whose
+deletion was undone during the conversion, as the store would, where the span keeps it. With no edits kept,
+or a replay over what is left (D-094's note, #2253: not held back), the set is mapped again from its
+published ranges instead, as before #2355.
 
 A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
 very long lines) therefore still waits for input to pause, as every set did before #2253.
@@ -684,12 +707,21 @@ Recorded deviations:
   when its handler runs (`diagnostic_lsp_to_vim`, `vim/lsp/diagnostic.lua`). Its extmarks then follow
   the later edits. It ignores the publish's `version` and advertises no `versionSupport`. ruse converts
   on the pool against the text the publish was read at and carries the set through the edits made
-  during the conversion (#2355). The two agree for edits at one place (a line typed above, a paste).
-  For edits far apart made during the conversion, a diagnostic between them is mapped again by its
-  published position against the text after them, and may sit a line off until the next publish
-  (ruse reads the edit from the two texts, one span; carrying each edit would need the core to keep
-  the edits since a revision). ruse also shows the set one or two worker wakes after the publish is
-  read, where nvim shows it on arrival.
+  during the conversion (#2355): through the span outside it, through each kept edit inside it (#2428,
+  RFC-0051). The two agree for edits at one place and for edits far apart (the RFC's P1-P3, probed against
+  nvim 0.13.0). Two differences remain:
+  - **Undo inside the span (P5).** A diagnostic whose text was deleted and the deletion undone during the
+    conversion, inside the span, is dropped; nvim restores its extmark. This is the store's "Undo"
+    deviation above. When the carry does not fit what is left of the drain's budget (for one set alone, a
+    text past ~8 MiB), the whole set is replayed, so this holds outside the span too.
+  - **Text-equal outside the span.** Text equal in both texts outside the span counts as unchanged: a word
+    deleted and retyped identically during the conversion keeps its diagnostic, where nvim invalidates the
+    extmark. This is the price of keeping a deletion undone (P4) as nvim does.
+
+  When the edits since are not used (past the document's bound, across a re-read, or when the whole-set
+  replay does not fit the loop budget), a diagnostic inside the span is mapped again by its published position and may sit a line off until the next publish, as before.
+  ruse also shows the set one or two worker wakes after the publish is read, where nvim shows it on
+  arrival.
 
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;

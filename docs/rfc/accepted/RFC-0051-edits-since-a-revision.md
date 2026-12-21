@@ -556,6 +556,8 @@ published ranges whenever `carry_within` does not fit the drain's budget (the di
 text: it costs `POSITION_COST` per diagnostic per list. Slice 2
 replays the whole set through the edits there (no span, so a P4-type deletion undone inside a text past
 ~8 MiB is dropped, as the store would), and maps again by published range only with `None`, as today.
+(D-094's note, 2026-12-21: a whole-set replay that does not fit what is left of the budget falls through to
+that remap too, rather than to the pool.)
 
 The loop's charge adds `POSITION_COST` per replayed diagnostic per list to `Converted::carry_within`'s cost.
 

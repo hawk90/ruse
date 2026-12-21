@@ -294,7 +294,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   into the state machine; every async response carries a request ID + revision and stale results are dropped.
   Two exceptions (D-080): a `Show` payload with no positions into the text (hover) is applied when behind, and
   a `Rebase` payload (a value that re-derives the changed span, a syntax tree) is carried to the current text
-  first; every other payload with positions is `Exact` and is dropped when behind. *Guards:* ASYNC-1/6/9/17.
+  first; every other payload with positions is `Exact` and is dropped when behind. A behind diagnostics set
+  is the `Rebase` idea applied to a notification: it is carried to `Current` before it is stored, through
+  the span outside it and through `Document::edits_since` inside it, the edits read with the carry's target
+  snapshot (RFC-0051, D-094). *Guards:* ASYNC-1/6/9/17.
 
 ---
 
