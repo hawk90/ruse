@@ -192,3 +192,25 @@ fn file_prompts_start_from_the_abbreviated_directory() {
     h.keys("<C-g><C-x><C-w>");
     assert_eq!(h.status(), format!("Write file: {shown}"));
 }
+
+/// `write-file` picks the major mode from the new name (`change-major-mode-with-file-name` t): a Rust buffer
+/// written as `.txt` loses its Rust highlighting; with the variable nil it keeps it.
+#[test]
+fn write_file_follows_the_new_name_unless_told_not_to() {
+    let dir = TestDir::new("emacs-major-mode");
+    let f = dir.file("f.rs", "fn main() {}\n");
+    for (follow, kept) in [(true, false), (false, true)] {
+        let mut h = with_vars(Headless::visiting(Profile::Emacs, &f), |v| {
+            v.change_major_mode_with_file_name = follow
+        });
+        let id = h.workspace().focused_buffer();
+        assert!(
+            h.session().highlighters.contains_key(&id),
+            "f.rs is highlighted"
+        );
+        h.keys("<C-x><C-w>");
+        let name = dir.path(&format!("g{follow}.txt"));
+        answer_file(&mut h, "Write file: ", &name.display().to_string());
+        assert_eq!(h.session().highlighters.contains_key(&id), kept, "{follow}");
+    }
+}
