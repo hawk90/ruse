@@ -17,7 +17,7 @@ mod target;
 mod write;
 
 pub(crate) use edit::{ex_edit, plus_cmd_line};
-pub(crate) use opts::{bad_opt, enc_opt, with_ff};
+pub(crate) use opts::{with_ff, FileArgs};
 pub(crate) use report::{edit_message, write_report};
 pub(crate) use save::{ex_saveas, ex_write_all};
 pub(crate) use target::{adopt_file, buffer_format, reaches_last_line};

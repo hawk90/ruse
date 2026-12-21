@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use ruse_core::{DocumentId, Workspace};
 
-use super::opts::{enc_opt, with_ff, with_write_opts};
+use super::opts::{with_ff, with_write_opts, FileArgs};
 use super::report::write_report;
 use super::target::{
     adopt_file, append_to, check_other_target, covers_whole, names_own, reaches_last_line,
@@ -75,7 +75,13 @@ struct WriteSource {
 }
 
 impl WriteSource {
-    fn resolve(spec: &WriteSpec, ws: &mut Workspace, files: &Files, w: &WriteOptions) -> Self {
+    fn resolve(
+        spec: &WriteSpec,
+        args: FileArgs,
+        ws: &mut Workspace,
+        files: &Files,
+        w: &WriteOptions,
+    ) -> Self {
         let id = ws.focused_buffer();
         let whole = spec.range.is_none_or(|r| covers_whole(ws, r));
         let to_end = spec.range.is_none_or(|r| reaches_last_line(ws, r));
@@ -97,8 +103,8 @@ impl WriteSource {
             text,
             own,
             read_only,
-            fmt: with_write_opts(base, spec.opts),
-            adopted: with_ff(base, spec.opts),
+            fmt: with_write_opts(base, args),
+            adopted: with_ff(base, args),
         }
     }
 
@@ -133,10 +139,13 @@ pub(crate) fn ex_write(
     highlighters: &mut Highlighters,
     status: &mut Status,
 ) -> bool {
-    if let Err(e) = enc_opt(spec.opts) {
-        status.error(e);
-        return false;
-    }
+    let args = match FileArgs::check(spec.opts) {
+        Ok(args) => args,
+        Err(e) => {
+            status.error(e);
+            return false;
+        }
+    };
     let w = &files.write.clone();
     if spec.if_modified && !ws.focused().doc.is_modified() {
         return true;
@@ -147,7 +156,7 @@ pub(crate) fn ex_write(
             return false;
         }
     }
-    let src = WriteSource::resolve(spec, ws, files, w);
+    let src = WriteSource::resolve(spec, args, ws, files, w);
     let result = match &spec.target {
         // Shell output, below the typed command line from its end (RFC-0027 §3).
         WriteTarget::Command(cmd) => match write_command(&files.shell, cmd, &src, w) {

@@ -4,16 +4,16 @@ use std::path::Path;
 
 use ruse_core::Workspace;
 
-use super::opts::enc_opt;
+use super::opts::FileArgs;
 use super::report::edit_message;
 use crate::app::dispatch::{buffer_for_path, open_file_with, Files, Highlighters};
 use crate::app::messages::{Msg, Status};
-use crate::input::{EditSpec, FileOpts};
+use crate::input::EditSpec;
 use crate::persist;
 
 /// Re-read the focused buffer's file from disk (`:e`, `:e!`, `:e %`), replacing its text; `++ff=` forces
 /// the line ending it is read with. Returns the message to give.
-pub(super) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: FileOpts) -> Msg {
+pub(super) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, args: FileArgs) -> Msg {
     let id = ws.focused_buffer();
     let Some(path) = files.get(&id).map(|bf| bf.path.clone()) else {
         return Msg::error("E32: No file name");
@@ -23,7 +23,7 @@ pub(super) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
             persist::disk::saw(&path, &raw);
             persist::backup::visited(&path);
             // `++enc` is this read's only: the next `:e` detects again (nvim, RFC-0025 evidence 30).
-            let read = crate::app::dispatch::read_with(&files.write, &raw, opts, false);
+            let read = crate::app::dispatch::read_with(&files.write, &raw, args, false);
             let fmt = read.fmt;
             let read_only = files.get(&id).is_some_and(|bf| bf.read_only);
             let msg = edit_message(
@@ -77,10 +77,13 @@ pub(crate) fn ex_edit(
     highlighters: &mut Highlighters,
     status: &mut Status,
 ) -> bool {
-    if let Err(e) = enc_opt(spec.opts) {
-        status.error(e);
-        return false;
-    }
+    let args = match FileArgs::check(spec.opts) {
+        Ok(args) => args,
+        Err(e) => {
+            status.error(e);
+            return false;
+        }
+    };
     let focused = ws.focused_buffer();
     let own = spec
         .file
@@ -88,7 +91,7 @@ pub(crate) fn ex_edit(
         .is_none_or(|f| buffer_for_path(files, Path::new(f)) == Some(focused));
     if !own {
         let file = spec.file.as_deref().expect("another file is named");
-        let opened = open_file_with(file, ws, files, highlighters, spec.opts);
+        let opened = open_file_with(file, ws, files, highlighters, args);
         status.give(opened.status);
         return opened.id.is_some();
     }
@@ -99,7 +102,7 @@ pub(crate) fn ex_edit(
         status.error("E37: No write since last change (add ! to override)");
         false
     } else {
-        status.give(reload_focused_file(ws, files, spec.opts));
+        status.give(reload_focused_file(ws, files, args));
         !status.is_error()
     }
 }

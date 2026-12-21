@@ -92,11 +92,8 @@ impl Session {
                 highlighters,
                 ..
             } = self;
-            let opts = crate::input::FileOpts {
-                bin: literally.then_some(true),
-                ..Default::default()
-            };
-            let opened = crate::app::dispatch::open_file_with(name, ws, files, highlighters, opts);
+            let args = crate::app::file_cmds::FileArgs::literally(literally);
+            let opened = crate::app::dispatch::open_file_with(name, ws, files, highlighters, args);
             status.give(opened.status);
             if opened.id.is_none() {
                 return;
