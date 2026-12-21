@@ -2351,6 +2351,13 @@ mod tests {
         cmd.args(["-c", "trap '' TERM; exec cat >\"$1\"", "sh"])
             .arg(&log);
         let mut c = LspClient::spawn(cmd, "file:///").expect("sh starts");
+        // The event, not a wait (#2594): the server is up once its redirect made the log. Stopped before
+        // that, `sh` may be ended before it opens the file, and the log proves nothing.
+        let until = Instant::now() + HANG_GUARD;
+        while !log.exists() {
+            assert!(Instant::now() < until, "the server never opened its log");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         stop_flushed([&mut c], HANG_GUARD);
         assert_exit_written(&c);
         drop(c);

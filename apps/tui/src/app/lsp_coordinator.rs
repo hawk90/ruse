@@ -13,11 +13,9 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
-use ruse_core::{
-    BytePos, DocumentId, ExCmd, ExOutcome, Stamped, TransactionOrigin, ViewId, Workspace,
-};
+use ruse_core::{BytePos, DocumentId, ExCmd, ExOutcome, Stamped, ViewId, Workspace};
 #[cfg(test)]
-use ruse_core::{Freshness, FreshnessCounts, Revision};
+use ruse_core::{Freshness, FreshnessCounts, Revision, TransactionOrigin};
 
 use crate::app::dispatch::Files;
 #[cfg(test)]
@@ -45,6 +43,9 @@ mod supervisor;
 mod sync_poll;
 mod trust;
 mod workspace_edit;
+#[cfg(test)]
+use workspace_edit::apply_lsp_edits_for_test;
+pub(crate) use workspace_edit::{apply_server_edits, Warns};
 
 pub use completion::open_menu_for_bench;
 pub(crate) use completion::AcceptedSnippet;
@@ -60,29 +61,6 @@ use trust::{LIBRARY_NOTICE, OUTSIDE_ROOT_NOTICE};
 /// Where the coordinator's writes to the focused buffer go: the session records each resolved command in
 /// the trace and runs it (`dispatch::run_ex`, RFC-0020 R6).
 pub(crate) type Record<'a> = &'a mut dyn FnMut(&mut Workspace, ExCmd) -> ExOutcome;
-
-/// Apply a server's resolved byte edits to the focused buffer as one `Lsp`-origin undo group, through the
-/// trace (`ex_edits`, RFC-0020 R6). Returns whether the batch applied (`apply_edits` refuses a bad one whole).
-///
-/// Each batch is an undo step of its own (#2350): the undo sync runs only before a typed key, and two
-/// batches share the `Lsp` origin, so with no key between them they would join. nvim 0.13 applies each
-/// reply in a main-loop wake of its own, and so in an undo block of its own. Emacs joins two batches applied
-/// with no command between them until its 10 s boundary timer runs; the Emacs profile does not (one server
-/// reply is one undo step in both profiles). The sync is recorded, so a replay undoes as the session did.
-pub(crate) fn apply_lsp_edits(
-    ws: &mut Workspace,
-    rec: Record<'_>,
-    edits: Vec<(BytePos, BytePos, String)>,
-) -> bool {
-    if !ws.focused().doc.history().is_synced() {
-        rec(ws, ExCmd::UndoSync);
-    }
-    let ex = ExCmd::Edits {
-        origin: TransactionOrigin::Lsp,
-        edits,
-    };
-    rec(ws, ex) == ExOutcome::Applied(true)
-}
 
 /// The completion popup as the renderer paints it: every item of the reply, the indexes of those it shows
 /// (#2362), the selected one among them, and the first item it showed (#2059).
@@ -103,12 +81,34 @@ fn env_notice(server: &str, received: usize) -> String {
     )
 }
 
-/// A goto-definition reply's target, `(uri, line, UTF-16 column)`, and the View and cursor byte it was
-/// requested from.
+/// A goto-definition reply's target, `(uri, line, UTF-16 column)`, stamped (reached only through the
+/// rule, INV-ASYNC-ORDER), and the View and cursor byte it was requested from, which the apply reads first.
 struct GotoJump {
     view: ViewId,
     cursor: BytePos,
-    target: (String, u32, u32),
+    target: Stamped<(String, u32, u32)>,
+}
+
+/// `payload` stamped for request `seq` so that it stands at `fresh` in the workspace returned with it (a
+/// buffer at the stamped revision, one edited past it, or one wiped): for a test that judges a reply at a
+/// given freshness through the real rule ([`Stamped::admit`]).
+#[cfg(test)]
+fn stamp_at<T>(seq: u64, fresh: Freshness, payload: T) -> (Workspace, Stamped<T>) {
+    let mut ws = Workspace::new(&b"x"[..]);
+    let doc = ws.focused_buffer();
+    let reply = Stamped::new(doc, ws.focused().doc.revision(), seq, payload);
+    match fresh {
+        Freshness::Current => {}
+        Freshness::Behind => {
+            let edit = [(BytePos(0), BytePos(0), "y".to_string())];
+            assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+        }
+        Freshness::Gone => {
+            let other = ws.add_buffer(&b""[..], None);
+            assert!(ws.focus_buffer(other) && ws.remove_buffer(doc));
+        }
+    }
+    (ws, reply)
 }
 
 /// Owns the app-side LSP state and drives one [`LspClient`] per language server.
@@ -239,14 +239,16 @@ pub(crate) struct LspCoordinator {
     /// What completion let go on the loop, for the pass to free on the pool (#2353).
     trash: Vec<Box<dyn Send>>,
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
-    goto_jump: Option<Stamped<GotoJump>>,
-    /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
-    /// A formatting reply's edits; `None` when one of them cannot be read (#2418).
+    goto_jump: Option<GotoJump>,
+    /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render; `None`
+    /// when one of them cannot be read (#2418). A reply with no edits is judged at ingest, not held.
     pending_format: Option<Stamped<Option<Vec<lsp::protocol::LspTextEdit>>>>,
+    /// A rename reply with edits (one with none is judged at ingest, not held).
     pending_rename: Option<Stamped<lsp::protocol::WorkspaceEdit>>,
     pending_refs: Option<Vec<(String, u32, u32)>>,
     pending_actions: Option<Vec<lsp::protocol::CodeAction>>,
-    /// The document state the code actions handed to the picker were computed against.
+    /// The document state the code actions handed to the picker were computed against, and their request:
+    /// the picked action is judged by it (`admit`); with none, it is declined.
     actions_origin: Option<Stamped<()>>,
     /// Server `workspace/applyEdit` requests to apply + reply after render.
     pending_server_edits: Vec<ServerEdit>,
@@ -902,7 +904,7 @@ mod tests {
             detail: None,
             snippet: false,
             documentation: None,
-            additional: Vec::new(),
+            additional: Some(Vec::new()),
             raw: serde_json::json!({"label": label}).into(),
             resolved: false,
         }
@@ -1118,7 +1120,7 @@ mod tests {
     fn type_edit(ws: &mut Workspace, s: usize, e: usize, t: &str) {
         let mut recorded = Vec::new();
         let edits = vec![(BytePos(s), BytePos(e), t.to_string())];
-        assert!(apply_lsp_edits(
+        assert!(apply_lsp_edits_for_test(
             ws,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
             edits
@@ -1131,13 +1133,13 @@ mod tests {
         let mut recorded = Vec::new();
         let mut status = Status::default();
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert!(
-            c.on_completion_key(enter, ws, &mut status, &mut |ws, ex| run_ex(
-                ex,
-                ws,
-                &mut recorded
-            ))
-        );
+        assert!(c.on_completion_key(
+            enter,
+            ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded)
+        ));
         String::from_utf8(ws.focused().doc.bytes().to_vec()).expect("valid UTF-8")
     }
 
@@ -1170,9 +1172,13 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let bs = KeyEvent::from(KeyCode::Backspace);
         assert!(
-            !c.on_completion_key(bs, ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            }),
+            !c.on_completion_key(
+                bs,
+                ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ),
             "Backspace is never consumed: it always deletes"
         );
         let cur = ws.focused().view.cursor().0;
@@ -1250,19 +1256,25 @@ mod tests {
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let enter = KeyEvent::from(KeyCode::Enter);
         assert!(
-            !c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            }),
+            !c.on_completion_key(
+                enter,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ),
             "<CR> after the close goes on to the editor"
         );
 
         // With the pum closed a Backspace is the editor's alone: no live-filter re-request is armed.
         let bs = KeyEvent::from(KeyCode::Backspace);
-        assert!(
-            !c.on_completion_key(bs, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            })
-        );
+        assert!(!c.on_completion_key(
+            bs,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+        ));
         assert!(!c.refilter, "a closed pum sends no refilter");
 
         // Multi-byte text before the start: the pum stays at the start, then the Backspace before it
@@ -1280,11 +1292,13 @@ mod tests {
         for (ch, open) in [('é', true), ('한', true), ('·', false)] {
             let (mut ws, mut c) = open_menu("wi");
             let key = KeyEvent::from(KeyCode::Char(ch));
-            assert!(
-                !c.on_completion_key(key, &mut ws, &mut status, &mut |ws, ex| {
-                    run_ex(ex, ws, &mut recorded)
-                })
-            );
+            assert!(!c.on_completion_key(
+                key,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
             assert_eq!(c.completion.is_some(), open, "{ch:?}");
             assert_eq!(c.refilter, open, "{ch:?}");
         }
@@ -1301,15 +1315,17 @@ mod tests {
             ws.place_focused_cursor(BytePos(at));
             let mut c = LspCoordinator::new(PathBuf::from("/"), true);
             let mut hash = item("Hash");
-            hash.additional = vec![extra];
+            hash.additional = Some(vec![extra]);
             c.completion = Some(CompletionMenu::new(vec![hash]));
             let (mut recorded, mut status) = (Vec::new(), Status::default());
             let enter = KeyEvent::from(KeyCode::Enter);
-            assert!(
-                c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
-                    run_ex(ex, ws, &mut recorded)
-                })
-            );
+            assert!(c.on_completion_key(
+                enter,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
             let text = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
             (text, ws.focused().view.cursor().0, status)
         };
@@ -1336,6 +1352,104 @@ mod tests {
         assert!(status.text().starts_with("completion refused"), "{status}");
     }
 
+    /// #2560 (D-093's rule): an item whose `additionalTextEdits` hold one edit that cannot be read, with
+    /// the item or from its resolve, refuses the accept whole: neither the word nor the readable import goes
+    /// in, and the status names the cause (`lsp.edit_refused`). Before, the bad edit was dropped and the
+    /// rest applied.
+    #[test]
+    fn a_malformed_additional_edit_refuses_the_accept_whole() {
+        let import = json!({"newText": "use x;\n",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}});
+        let bad = json!({"newText": "BAD", "range": {"start": {"line": 0}}});
+        let accept = |reply: serde_json::Value, resolve: Option<serde_json::Value>| {
+            let mut ws = Workspace::new(&b"Ha\n"[..]);
+            ws.apply(&ruse_core::Command::EnterInsert);
+            ws.place_focused_cursor(BytePos(2));
+            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut items = lsp::protocol::parse_completion(reply.into());
+            if let Some(resolved) = resolve {
+                lsp::protocol::apply_resolve(&mut items[0], &resolved.into());
+            }
+            c.completion = Some(CompletionMenu::new(items));
+            let (mut recorded, mut status) = (Vec::new(), Status::default());
+            let enter = KeyEvent::from(KeyCode::Enter);
+            assert!(c.on_completion_key(
+                enter,
+                &mut ws,
+                crate::app::lsp_coordinator::Warns::for_test(),
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
+            assert!(c.completion.is_none(), "the menu closes");
+            let text = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
+            (text, status)
+        };
+        let with =
+            |edits: serde_json::Value| json!([{"label": "Hash", "additionalTextEdits": edits}]);
+
+        let (text, status) = accept(with(json!([import.clone(), bad.clone()])), None);
+        assert_eq!(text, "Ha\n", "nothing is inserted");
+        assert_eq!(status.text(), completion::COMPLETION_MALFORMED);
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        // From the item's resolve: the same.
+        let resolve = json!({"label": "Hash", "additionalTextEdits": [import.clone(), bad]});
+        let (text, status) = accept(with(json!([])), Some(resolve));
+        assert_eq!(text, "Ha\n");
+        assert_eq!(status.text(), completion::COMPLETION_MALFORMED);
+        // Control: the readable import alone lands with the word.
+        let (text, status) = accept(with(json!([import])), None);
+        assert_eq!(text, "use x;\nHash\n");
+        assert_eq!(status.text(), "completed: Hash");
+    }
+
+    /// #2563 (review M5): a completion accept is a server edit like any other (one apply): on a
+    /// `'readonly'` buffer not modified and not warned yet (the menu opened with nothing typed, as
+    /// `<C-x><C-o>` at once can), the accept gives W10 once; a second accept, the buffer now modified, none.
+    #[test]
+    fn a_completion_accept_into_a_readonly_buffer_warns_once() {
+        let mut ws = Workspace::new(&b"\n"[..]);
+        ws.apply(&ruse_core::Command::EnterInsert);
+        let id = ws.focused_buffer();
+        let mut files = Files::new();
+        let mut ro = crate::app::dispatch::ReadOnly::default();
+        ro.set(&mut files, id, true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut accept = |ws: &mut Workspace, label: &str| {
+            c.completion = Some(CompletionMenu::new(vec![item(label)]));
+            let (mut recorded, mut status) = (Vec::new(), Status::default());
+            let warns = Warns {
+                files: &files,
+                read_only: &mut ro,
+            };
+            assert!(c.on_completion_key(
+                KeyEvent::from(KeyCode::Enter),
+                ws,
+                warns,
+                &mut status,
+                &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+            ));
+            let w10 = status
+                .history()
+                .codes()
+                .into_iter()
+                .filter(|c| *c == Some(crate::codes::W10))
+                .count();
+            (status, w10)
+        };
+        let (status, w10) = accept(&mut ws, "Hash");
+        assert_eq!(ws.focused().doc.bytes(), b"Hash\n");
+        assert_eq!(w10, 1, "one W10");
+        assert_eq!(
+            status.text(),
+            crate::app::dispatch::W10,
+            "after the accept's own report"
+        );
+        // The typed `Hash` is the prefix the next item replaces.
+        let (_, w10) = accept(&mut ws, "Hashing");
+        assert_eq!(ws.focused().doc.bytes(), b"Hashing\n");
+        assert_eq!(w10, 0, "modified now: no second W10");
+    }
+
     /// #1014: the shape rust-analyzer's postfix items take once `snippetSupport` is advertised (`x.if`):
     /// a snippet body plus an additional edit deleting the receiver `x.`, ending where the typed prefix
     /// starts. Both apply as one batch, and the caret lands at `$0`, inside the block.
@@ -1349,15 +1463,17 @@ mod tests {
         let mut postfix = item("if");
         postfix.insert = "if x {\n    $0\n}".to_string();
         postfix.snippet = true;
-        postfix.additional = vec![((0, 0), (0, 2), String::new())];
+        postfix.additional = Some(vec![((0, 0), (0, 2), String::new())]);
         c.completion = Some(CompletionMenu::new(vec![postfix]));
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert!(
-            c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            })
-        );
+        assert!(c.on_completion_key(
+            enter,
+            &mut ws,
+            crate::app::lsp_coordinator::Warns::for_test(),
+            &mut status,
+            &mut |ws, ex| { run_ex(ex, ws, &mut recorded) }
+        ));
         let got = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
         assert_eq!(got, "if x {\n    \n}\n", "{status}");
         assert_eq!(ws.focused().view.cursor().0, "if x {\n    ".len());
@@ -1403,17 +1519,17 @@ mod tests {
         };
 
         c.resolve_req = Some(9); // stale id
-        c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into());
+        c.ingest_resolve_at(1, Freshness::Current, 0, &resolved.clone().into());
         assert_eq!(detail0(&c), None);
 
         c.resolve_req = Some(1);
-        c.ingest_resolve(1, Freshness::Behind, 0, &resolved.clone().into()); // stale revision
+        c.ingest_resolve_at(1, Freshness::Behind, 0, &resolved.clone().into()); // stale revision
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, Freshness::Current, 99, &resolved.clone().into()); // bad index → no panic, no change
+        c.ingest_resolve_at(1, Freshness::Current, 99, &resolved.clone().into()); // bad index → no panic, no change
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into()); // fresh + valid → merged
+        c.ingest_resolve_at(1, Freshness::Current, 0, &resolved.clone().into()); // fresh + valid → merged
         assert_eq!(detail0(&c).as_deref(), Some("struct HashMap"));
         assert!(c.completion.as_ref().unwrap().item(0).unwrap().resolved);
     }
@@ -1698,9 +1814,18 @@ mod tests {
         stamped(ws, doc, ())
     }
 
-    /// `payload` stamped as computed against `doc` as it is now.
+    /// `payload` stamped as computed against `doc` as it is now, for a request later than every one
+    /// stamped before it.
     fn stamped<T>(ws: &Workspace, doc: DocumentId, payload: T) -> Stamped<T> {
-        Stamped::new(doc, ws.document(doc).unwrap().revision(), payload)
+        stamped_at(doc, ws.document(doc).unwrap().revision(), payload)
+    }
+
+    /// `payload` stamped as computed against `doc` at `base`, for a request later than every one stamped
+    /// before it.
+    fn stamped_at<T>(doc: DocumentId, base: Revision, payload: T) -> Stamped<T> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 32);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Stamped::new(doc, base, seq, payload)
     }
 
     /// #2446, INV-REPAINT: every reply the ingest leaves for after render asks for another pass once taken
@@ -1732,9 +1857,9 @@ mod tests {
                     let goto = GotoJump {
                         view,
                         cursor: BytePos(0),
-                        target: ("http://a/b".to_string(), 0, 0),
+                        target: stamped(&ws, a, ("http://a/b".to_string(), 0, 0)),
                     };
-                    c.goto_jump = Some(stamped(&ws, a, goto));
+                    c.goto_jump = Some(goto);
                 }
                 1 => c.pending_format = Some(stamped(&ws, a, Some(Vec::new()))),
                 2 => {
@@ -1875,16 +2000,16 @@ mod tests {
         assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
 
         // A rename reply requested before the buffer changed is dropped whole.
-        let before = origin_of(&ws, a);
+        let before = ws.document(a).unwrap().revision();
         let typed = vec![(BytePos(0), BytePos(0), "// \n".to_string())];
         assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
-        c.pending_rename = Some(Stamped::new(before.doc, before.base, edit.into()));
+        c.pending_rename = Some(stamped_at(a, before, edit.into()));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("rename discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
 
         // A code action computed before that edit is dropped when picked.
-        c.actions_origin = Some(before);
+        c.actions_origin = Some(stamped_at(a, before, ()));
         let action = lsp::protocol::CodeAction {
             title: "Rename".into(),
             edit: vec![(target(&uri_a, 3), rename_x(4))].into(),
@@ -1904,6 +2029,130 @@ mod tests {
         );
         assert!(status.contains("code action discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
+    }
+
+    /// RFC-0049 slice 6 (#2481, INV-ASYNC-ORDER): a picked code action is judged by the origin its list was
+    /// stamped with, through `admit`. With no origin left (taken by an earlier pick from a list a newer
+    /// reply replaced), it is dropped, not applied unjudged as before; a second pick with the origin of a
+    /// list already judged is dropped as superseded. Two format replies taken in one pass keep the newer,
+    /// whichever arrives last.
+    #[test]
+    fn a_reply_is_applied_only_through_the_rule() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let action = lsp::protocol::CodeAction {
+            title: "Comment".into(),
+            edit: vec![(
+                lsp::protocol::EditTarget {
+                    uri: "file:///a.rs".into(),
+                    version: None,
+                },
+                vec![((0, 0), (0, 0), "// ".to_string())],
+            )]
+            .into(),
+            command: None,
+        };
+        let pick = |c: &mut LspCoordinator, ws: &mut Workspace, files: &mut Files| {
+            let (mut status, mut recorded) = (Status::default(), Vec::new());
+            c.apply_code_action(
+                &action,
+                ws,
+                files,
+                &mut Highlighters::new(),
+                &mut crate::app::dispatch::ReadOnly::default(),
+                &mut status,
+                &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+            );
+            status
+        };
+        let status = pick(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), ex_requests::UNJUDGED_CODE_ACTION);
+        assert_eq!(
+            ws.document(a).unwrap().bytes(),
+            b"let x = 1;\n",
+            "not applied"
+        );
+        // An origin admitted, then an older one at the same base: superseded (step 3, `Latest`). An action
+        // with no edit and no command changes nothing either way, so only the rule tells them apart.
+        let noop = lsp::protocol::CodeAction {
+            title: "Nothing".into(),
+            edit: Vec::<lsp::protocol::FileEdit>::new().into(),
+            command: None,
+        };
+        let (older, newer) = (stamped(&ws, a, ()), stamped(&ws, a, ()));
+        let mut pick_noop = |c: &mut LspCoordinator, origin| {
+            c.actions_origin = Some(origin);
+            let (mut status, mut recorded) = (Status::default(), Vec::new());
+            c.apply_code_action(
+                &noop,
+                &mut ws,
+                &mut files,
+                &mut Highlighters::new(),
+                &mut crate::app::dispatch::ReadOnly::default(),
+                &mut status,
+                &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+            );
+            status
+        };
+        assert_eq!(pick_noop(&mut c, newer).text(), "");
+        assert_eq!(
+            pick_noop(&mut c, older).text(),
+            "code action discarded: the buffer changed since the request"
+        );
+        drop(pick_noop);
+        let n = c.counts("lsp.code_action");
+        assert_eq!((n.current, n.stale_dropped), (1, 1));
+
+        // Format: the newer reply is held, whichever of the two was taken last; the older is counted as
+        // superseded and never applied.
+        let edit = |t: &str| Some(vec![((0, 0), (0, 0), t.to_string())]);
+        let (first, second) = (stamped(&ws, a, edit("1")), stamped(&ws, a, edit("2")));
+        c.hold(LspKind::Format, |c| &mut c.pending_format, second, &ws);
+        c.hold(LspKind::Format, |c| &mut c.pending_format, first, &ws);
+        assert_eq!(c.counts("lsp.formatting").stale_dropped, 1);
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), "formatted");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"2let x = 1;\n");
+    }
+
+    /// Step 3 for code actions on arrival (#2481 review M4): with list 2 held, list 1, requested earlier on
+    /// the same buffer state, arrives and is dropped as superseded; the picker and the origin it is judged
+    /// by stay on list 2.
+    #[test]
+    fn an_older_code_action_list_does_not_replace_the_held_one() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        pend(&mut c, &ws, 1, LspKind::CodeAction, a);
+        pend(&mut c, &ws, 2, LspKind::CodeAction, a);
+        let (seq1, seq2) = (
+            c.pending[&("fake".to_string(), 1)].seq,
+            c.pending[&("fake".to_string(), 2)].seq,
+        );
+        assert!(seq1 < seq2);
+        let list =
+            |title: &str| json!([{"title": title, "command": {"title": title, "command": "x"}}]);
+        assert_eq!(
+            reply(&mut c, &ws, 2, &list("two")).text(),
+            "1 code action(s)"
+        );
+        let late = reply(&mut c, &ws, 1, &list("one"));
+        assert_eq!(late.text(), "", "the older list is not announced");
+        let titles: Vec<_> = c
+            .pending_actions
+            .as_ref()
+            .expect("list 2 is held")
+            .iter()
+            .map(|a| a.title.clone())
+            .collect();
+        assert_eq!(titles, ["two"]);
+        let base = ws.document(a).unwrap().revision();
+        let held = c.actions_origin.as_ref().expect("an origin is held");
+        assert!(held.is_newer_than(&Stamped::new(a, base, seq1, ())));
+        assert!(!held.is_newer_than(&Stamped::new(a, base, seq2, ())));
+        assert_eq!(c.counts("lsp.code_action").stale_dropped, 1);
     }
 
     /// #1014, RFC-0048 slice 1: a code action whose edit creates, renames or deletes files is planned
@@ -1926,6 +2175,7 @@ mod tests {
         };
         let mut status = Status::default();
         let mut recorded = Vec::new();
+        c.actions_listed_now(&ws);
         c.apply_code_action(
             &action,
             &mut ws,
@@ -1988,13 +2238,12 @@ mod tests {
         assert!(status.contains("no command you ran is pending"), "{status}");
 
         // A rename reply with a file operation is stashed whole, then planned.
-        let origin = origin_of(&ws, a);
         c.pending.insert(
             ("fake".to_string(), 5),
             Pending {
                 kind: LspKind::Rename,
-                doc: origin.doc,
-                base: origin.base,
+                doc: a,
+                base: ws.document(a).unwrap().revision(),
                 seq: 0,
                 deadline: None,
             },
@@ -2152,14 +2401,13 @@ mod tests {
             (se.sent.is_some(), status)
         };
         let command_pending = |c: &mut LspCoordinator| {
-            let origin = origin_of(&ws, ws.focused_buffer());
             let kind = LspKind::ExecuteCommand;
             c.pending.insert(
                 ("fake".to_string(), 99),
                 Pending {
                     kind,
-                    doc: origin.doc,
-                    base: origin.base,
+                    doc: ws.focused_buffer(),
+                    base: ws.focused().doc.revision(),
                     seq: 0,
                     deadline: None,
                 },
@@ -3307,7 +3555,7 @@ mod tests {
         assert!(c.completion.is_none());
         c.completion = Some(menu(&["HashMap"], 0));
         c.resolve_req = Some(2);
-        c.ingest_resolve(
+        c.ingest_resolve_at(
             2,
             Freshness::Gone,
             0,
@@ -4031,6 +4279,7 @@ mod tests {
             command: None,
         };
         let mut status = Status::default();
+        c.actions_listed_now(&ws);
         c.apply_code_action(
             &action,
             &mut ws,

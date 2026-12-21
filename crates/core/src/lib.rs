@@ -136,7 +136,9 @@ pub use registry::{
 };
 pub use revision_log::{EditsSince, MAX_KEPT_BYTES, MAX_KEPT_LISTS};
 pub use snapshot::{AnchorIndex, DocumentSnapshot};
-pub use stamped::{freshness, Freshness, FreshnessCounts, Lag, Latest, Stamped, Verdict};
+pub use stamped::{
+    freshness, Admitted, Dropped, Freshness, FreshnessCounts, Lag, Latest, Stamped, Verdict,
+};
 pub use trace::{doc_hash, Trace, TraceError, MAX_REPLAY_GROWTH, TRACE_FORMAT_VERSION};
 pub use transaction::{GroupHint, Transaction, TransactionOrigin};
 pub use undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};

@@ -448,7 +448,11 @@ the buffer synced last; the others are marked displaced and send their whole tex
 focused, or before a request about them), not from `sync_moved` unless their own text moved. The URI's
 versions are shared, so they rise across the buffers, and a buffer wiped from a shared URI hands its
 version to those left. A server edit for the URI is judged by the buffer whose text the server holds (the one
-not displaced; with every one displaced, none matches), and a command's window records that one version.
+not displaced), and a command's window records that one version. With every one displaced (the holder was
+wiped), no buffer has the text the server computed against: an entry for the URI is declined as stale whatever
+its version, a `changes` entry with none included (#2583), never applied to the first buffer on the path. nvim
+cannot reach this state (one buffer per file name, probed on v0.13.0); after a wipe it applies an edit to a
+copy loaded from disk.
 
 **Closing (#783, RFC-0040 D1).** When the session drains a `BufferWiped` event (`:bw`, `:bd`, an exited
 terminal; `Session::drain_lifecycle`), `forget_buffer` drops the document's entry and sends `didClose` to the
@@ -766,15 +770,21 @@ Jumplist entries name no buffer yet, so `<C-o>` from the target does not cross b
 
 **Reply freshness (#1927, D-080).** Each pending request records the buffer it was sent for and that
 buffer's revision as last synced to the server (completion and resolve: the revision the request read its
-position from), filled in `send`; each reply is `Stamped` with them and judged by the core's one rule,
-`ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`, declared once in `LspKind::lag`:
+position from), filled in `send`, and its place in the send order; each reply is `Stamped` with them and
+judged by the core's one rule through `Stamped::admit`, the only way to a reply's payload (RFC-0049 slice 6,
+#2481: the fields are private; a dropped payload comes back in `Admitted::Drop` only to be freed, which the
+type does not yet enforce, #2591): `ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`,
+declared once in `LspKind::lag`:
 hover is `Show` (position-free text, applied while behind, dropped once its buffer is closed); every other
 reply is `Exact`, applied only while its buffer is unchanged since the request. Per reply kind, a reply older
 than one already taken (a lower base, or an earlier request) is dropped (`Latest`). Where each kind is
 judged: hover and references on arrival; completion and resolve after the drain (with their latest-request
 gate); formatting, rename, goto and a solicited server `workspace/applyEdit` (its entries that name no
-version, each by its own file, #2256) in `apply_pending`, at the moment of application; a code action when
-it is picked. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
+version, each by its own file, #2256, counted but not a `Stamped` reply) in `apply_pending`, at the moment of
+application; a code action when it is picked, by the origin its list was stamped with (with none left, it is
+dropped: `code action discarded: the request it came from is no longer known`). A formatting or rename reply
+with no edits is judged on arrival; one with edits is held for the apply, and of two taken in one pass the
+newer is held, the other dropped as superseded. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
 it was requested from to be live, focused and with its cursor at the requested byte (#948's freshness half):
 a cursor motion or a window or buffer switch with no edit drops it, where nvim and Helix jump anyway
 (positions-history.md); the user repeats it. A dropped formatting, rename, references or code-action reply
@@ -997,6 +1007,16 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   split a character or are too large`), a server `workspace/applyEdit` is replied `{applied: false,
   failureReason, failedChange}`, and a refused format or completion says `formatting refused` /
   `completion refused` with the same code.
+  **One apply (#2563, D-093):** every server-supplied edit goes through `workspace_edit.rs`: a check builds a
+  `Checked` edit (only that module can: `check_workspace_edit` for a `WorkspaceEdit`, `check_focused` for a
+  formatting reply or a completion accept with its `additionalTextEdits`, the buffer `'modifiable'` and the
+  batch one the core takes), and `apply_checked`, the only apply (`apply_lsp_edits` is a private fn of that module;
+  tests reach it through a `#[cfg(test)]` wrapper, and a call from elsewhere does not compile), changes the buffers and gives W10 for each `'readonly'` buffer it changed that was unmodified
+  and had not warned (`ReadOnly::warns_on_change`), after the reply's own report. So `:fmt` into a
+  `'readonly'` buffer is applied with W10, as nvim v0.13.0's `vim.lsp.buf.format` does (probed: applied,
+  `v:warningmsg` W10, none on a second format; a `'nomodifiable'` buffer errors `Buffer is not
+  'modifiable'`, where ruse says `formatting refused`). A completion accept is checked and warned the same
+  way; Insert mode on a `'readonly'` buffer has usually warned already.
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;
@@ -1263,7 +1283,12 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   a still-valid index) merges `detail` + `documentation` +
   `additionalTextEdits` via the pure `apply_resolve` — which NEVER touches `insert`/`snippet` (no duplicate
   insert). On accept the item's `additionalTextEdits` (auto-import) are applied WITH the insert as
-  one `Lsp` transaction (one undo step), the caret shift-corrected for imports landing above it.
+  one `Lsp` transaction (one undo step), the caret shift-corrected for imports landing above it. One
+  `additionalTextEdits` entry that cannot be read (with the item or from its resolve) refuses the accept
+  whole: nothing is inserted and the status says `completion refused: the server sent an additional edit
+  that is not a well-formed text edit` (`lsp.edit_refused`), D-093's rule for a formatting reply (#2560).
+  **Deviation from nvim v0.13.0** (probed): nvim inserts the word, then `apply_text_edits` throws on the bad
+  edit before applying any, so the word stays without its import and an error is shown.
   `apply_resolve` + `ingest_resolve` are mock-tested. LSP 3.17 scopes `additionalTextEdits` to the completed
   document (a `TextEdit[]` with no URI), so there are no cross-file ones to apply: an edit elsewhere can
   only come from the item's `command` through a server `workspace/applyEdit`, and a completion item's
@@ -1411,7 +1436,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   `applyEdit`) is checked whole before any buffer changes, then applied whole. `check_workspace_edit` first
   runs the checks that need no buffer on every entry, so an edit they decline opens no file: a local file, inside
   a trusted root and outside the protected set (`text_target_in`, over the `FsProbe` the resource planner reads,
-  so a remote agent can run it where the files are), and a versioned entry at the version last sent. Then each
+  so a remote agent can run it where the files are), a versioned entry at the version last sent, and no entry
+for a URI only displaced buffers hold (#2583). Then each
   entry's buffer is found (the one whose text the server holds, #2323) or its file opened, and checked: it
   opened, it is `'modifiable'`, and its edits are a batch the core takes (`ruse_core::batch_applies`, the check `EditorState::apply_edits`
   makes, split out) against the text they will meet. For a file named by two entries, the second is checked

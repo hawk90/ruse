@@ -2,15 +2,17 @@
 //! multi-file rename, and server `workspace/applyEdit` requests with their replies. Opening a buffer
 //! mutates `highlighters`, which the frame's `spans` borrow forbids during the poll.
 
-use ruse_core::{BytePos, ExCmd, Freshness, Stamped, Workspace};
+#[cfg(test)]
+use ruse_core::Stamped;
+use ruse_core::{Admitted, BytePos, Dropped, ExCmd, Freshness, Workspace};
 
 use super::navigation::not_local_file;
 use super::workspace_edit::{
-    apply_workspace_edit, malformed_edit, report_workspace_edit, server_edit_reply, to_byte_edits,
-    unversioned_fresh, warn_read_only, Applied, Buffers, STALE_REASON, STALE_SERVER_EDIT,
-    UNSOLICITED_EDIT, UNSOLICITED_REASON,
+    apply_focused_edits, apply_workspace_edit, malformed_edit, report_workspace_edit,
+    server_edit_reply, to_byte_edits, unversioned_fresh, warn_read_only, Applied, Buffers, Warns,
+    STALE_REASON, STALE_SERVER_EDIT, UNSOLICITED_EDIT, UNSOLICITED_REASON,
 };
-use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
+use super::{GotoJump, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::app::repaint::Repaint;
@@ -61,9 +63,8 @@ impl LspCoordinator {
         let goto = self
             .goto_jump
             .take()
-            .filter(|j| self.goto_still_wanted(ws, j, status));
-        let goto = goto.and_then(|j| {
-            let (uri, l, c) = j.payload.target;
+            .and_then(|j| self.goto_still_wanted(ws, j, status));
+        let goto = goto.and_then(|(uri, l, c)| {
             let path = lsp::uri_to_path(&uri);
             if path.is_none() {
                 status.error(not_local_file(&uri));
@@ -100,19 +101,26 @@ impl LspCoordinator {
         // Format edits: one Lsp-origin undo group — only into the buffer they were computed for, and only
         // while it is unchanged since the request (a reply for a buffer since edited or left is dropped).
         if let Some(reply) = self.pending_format.take() {
-            let fresh = reply.freshness(ws);
-            let ledits = reply.payload;
-            if reply.doc != ws.focused_buffer() {
-                self.drop_reply(LspKind::Format, fresh, "moved");
-                status.warn(STALE_FORMAT);
-            } else if !self.admit(LspKind::Format, fresh) {
-                status.warn(STALE_FORMAT);
+            let admitted = if reply.doc() == ws.focused_buffer() {
+                self.admit(LspKind::Format, reply, ws)
             } else {
+                self.drop_reply(LspKind::Format, reply.freshness(ws), "moved");
+                Admitted::Drop(None, Dropped::Behind)
+            };
+            if let Admitted::Apply(ledits) = admitted {
                 match ledits {
                     Some(ledits) if !ledits.is_empty() => {
                         let edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
-                        if apply_lsp_edits(ws, rec, edits) {
+                        // Checked, then applied, as every server edit is (D-093): W10 for a 'readonly'
+                        // buffer, after the report so the status shows it, as nvim warns (#2563).
+                        let warns = Warns {
+                            files: &*files,
+                            read_only: &mut *read_only,
+                        };
+                        let done = apply_focused_edits(edits, ws, warns, rec);
+                        if let Ok(applied @ Applied { aborted: None, .. }) = done {
                             status.info("formatted");
+                            warn_read_only(&Ok(applied), status);
                         } else {
                             // A batch refused whole is not reported as formatted (#774).
                             status.give(Msg::coded(
@@ -130,17 +138,16 @@ impl LspCoordinator {
                         crate::codes::LSP_EDIT_REFUSED,
                     )),
                 }
+            } else {
+                status.warn(STALE_FORMAT);
             }
         }
         // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions),
         // dropped whole when the buffer it was requested from changed since; applied whole or declined
         // whole (#2418).
         if let Some(reply) = self.pending_rename.take() {
-            let fresh = reply.freshness(ws);
-            if !self.admit(LspKind::Rename, fresh) {
-                status.warn(STALE_RENAME);
-            } else {
-                match reply.payload {
+            if let Admitted::Apply(edit) = self.admit(LspKind::Rename, reply, ws) {
+                match edit {
                     edit if edit.is_empty() => {}
                     WorkspaceEdit::Text(edit) => {
                         let mut bufs = Buffers {
@@ -163,6 +170,8 @@ impl LspCoordinator {
                         self.decline_resource_ops(&changes, ws, files, status);
                     }
                 }
+            } else {
+                status.warn(STALE_RENAME);
             }
         }
         // Server-initiated `workspace/applyEdit`: applied only when it answers a user action (an
@@ -257,12 +266,12 @@ impl LspCoordinator {
                 } else {
                     Freshness::Behind
                 };
-                self.admit(LspKind::ExecuteCommand, freshness)
+                self.count_unstamped(LspKind::ExecuteCommand, freshness)
             }
         }
     }
 
-    /// Whether a goto reply still applies (D-080, RFC-0039 R2): `Exact` (its buffer unchanged since the
+    /// The target of a goto reply that still applies (D-080, RFC-0039 R2): `Exact` (its buffer unchanged since the
     /// request), and the View it was requested from is still live, focused and with its cursor at the
     /// requested byte. A cursor motion or a window or buffer switch with no edit drops it too, where nvim
     /// and Helix jump anyway (positions-history.md); the user repeats the request. That drop is silent (the
@@ -271,24 +280,32 @@ impl LspCoordinator {
     fn goto_still_wanted(
         &mut self,
         ws: &Workspace,
-        jump: &Stamped<GotoJump>,
+        jump: GotoJump,
         status: &mut Status,
-    ) -> bool {
-        let GotoJump { view, cursor, .. } = jump.payload;
+    ) -> Option<(String, u32, u32)> {
+        let GotoJump {
+            view,
+            cursor,
+            target,
+        } = jump;
         let kind = LspKind::Goto { view, cursor };
-        let fresh = jump.freshness(ws);
         let here = ws.view_is_live(view)
             && ws.focused_view() == view
             && ws.focused().view.cursor() == cursor;
+        let fresh = target.freshness(ws);
         if fresh != Freshness::Gone && !here {
             self.drop_reply(kind, fresh, "moved");
-            return false;
+            return None;
         }
-        let admitted = self.admit(kind, fresh);
-        if !admitted && here {
-            status.warn(STALE_GOTO);
+        match self.admit(kind, target, ws) {
+            Admitted::Apply(target) => Some(target),
+            Admitted::Rebase(_) | Admitted::Drop(..) => {
+                if here {
+                    status.warn(STALE_GOTO);
+                }
+                None
+            }
         }
-        admitted
     }
 
     /// Whether [`LspCoordinator::apply_pending`] has a reply to take in (#2446): a goto jump, format edits,
@@ -304,13 +321,10 @@ impl LspCoordinator {
     /// Whether [`LspCoordinator::apply_pending`] has an edit batch to apply (format edits, a rename, a
     /// server's `workspace/applyEdit`): the session syncs the journal before it (RFC-0023 §4).
     pub(crate) fn has_edit_batch(&self) -> bool {
-        self.pending_format
-            .as_ref()
-            .is_some_and(|r| r.payload.as_ref().is_some_and(|e| !e.is_empty()))
-            || self
-                .pending_rename
-                .as_ref()
-                .is_some_and(|r| !r.payload.is_empty())
+        // A reply with no edits is not held (ingest judges it at once); a malformed format reply is, and
+        // counts here though it edits nothing.
+        self.pending_format.is_some()
+            || self.pending_rename.is_some()
             || self
                 .pending_server_edits
                 .iter()
@@ -326,7 +340,9 @@ impl LspCoordinator {
         edits: Vec<lsp::protocol::LspTextEdit>,
     ) {
         let doc = ws.focused_buffer();
-        self.pending_format = Some(Stamped::new(doc, ws.focused().doc.revision(), Some(edits)));
+        self.seq += 1;
+        let reply = Stamped::new(doc, ws.focused().doc.revision(), self.seq, Some(edits));
+        self.pending_format = Some(reply);
     }
 
     /// Queue a references list for the picker, as a server's references response does, for a test without

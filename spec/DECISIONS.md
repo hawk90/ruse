@@ -2530,11 +2530,12 @@ related:
     as in nvim (the maintainer's ruling, 2026-12-19): it is edited, and W10 is given for each such buffer the
     edit changes that was itself unmodified and had not warned yet (the rule a key's change follows, judged
     per edited buffer), after the edit's own report so the status shows it. A key that picked the edit does
-    not warn again.
+    not warn again. A formatting reply and a completion accept follow the same rule (#2563: `:fmt` into a
+    `'readonly'` buffer applies with W10, as nvim v0.13.0's `vim.lsp.buf.format` does, probed).
   - `'nomodifiable'` is enforced in the core too: `EditorState::apply_edits` refuses a batch to a buffer that is
     not modifiable, whichever buffer it targets (B2).
   - A formatting reply with a malformed edit is refused whole (B3's rule); a completion's
-    `additionalTextEdits` keep dropping a malformed edit (a follow-up).
+    `additionalTextEdits` kept dropping a malformed edit (a follow-up; see the 2026-12-21 amendment).
   - `:untrust` answers each queued server `applyEdit` (declined) before it stops the server.
   - **Undo is unchanged:** each entry is one `Lsp`-origin undo step in its own buffer, no undo step spans
     buffers, and two entries for one file are two steps.
@@ -2548,7 +2549,13 @@ related:
   but W10 is judged by the edited buffer: nvim's `change_warning` (`change.c`) tests `curbufIsChanged()`, the
   current buffer, so it gives no W10 for a non-current `'readonly'` buffer once the current one is modified,
   by the user or by an earlier entry of the same edit (probed: `[a, b(ro)]` with `a` current, no W10). That
-  quirk is not followed.
+  quirk is not followed. A completion item with a malformed `additionalTextEdits` entry: nvim inserts the
+  word, then its `apply_text_edits` throws before applying any of the edits (probed); ruse refuses the accept
+  whole, nothing inserted (#2560).
+- **Amended 2026-12-21 (#2560) — a malformed additionalTextEdits refuses the accept; the rest is unchanged.**
+  A completion accept whose `additionalTextEdits` (from the item or its resolve) has an entry that is not a
+  well-formed `TextEdit` inserts nothing: the status says `completion refused: …` with `lsp.edit_refused`, as
+  a formatting reply with one is refused. This closes the follow-up the decision left on completion.
 - **Amends:** D-090's capability bullet; RFC-0048 R1, R7 and Q1, and its recorded deviation.
 - **Re-evaluate if:** a server is seen to send an edit with an entry ruse must decline as a habit; a
   cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the

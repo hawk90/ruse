@@ -1103,8 +1103,9 @@ pub struct CompletionItem {
     /// the pum shows the selected item's (#1018).
     pub documentation: Option<String>,
     /// `additionalTextEdits`, e.g. an auto-import, applied with the insert on accept as one undo step
-    /// (F-014). LSP 3.17 scopes them to the completed document: they never name another file.
-    pub additional: Vec<LspTextEdit>,
+    /// (F-014). LSP 3.17 scopes them to the completed document: they never name another file. `None` when
+    /// one cannot be read: the accept is then refused whole, never applied without it (#2560, D-093).
+    pub additional: Option<Vec<LspTextEdit>>,
     /// The ORIGINAL server item JSON — the `completionItem/resolve` request param (carries `data`).
     pub raw: Opaque,
     /// Whether this item has already been resolved (so it is not resolved again).
@@ -1185,13 +1186,15 @@ fn documentation_text(item: &Value) -> Option<String> {
 }
 
 /// The `additionalTextEdits` of a completion/resolve item: a `TextEdit[]` in the completed document (LSP
-/// 3.17 gives them no URI). Absent → none. A malformed one is dropped and the rest kept: the accept applies
-/// them with the completed word, and refusing that accept whole is its own decision (#2418's follow-up).
-pub(in crate::lsp) fn parse_additional_text_edits(item: &Value) -> Vec<LspTextEdit> {
-    item.get("additionalTextEdits")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(parse_text_edit).collect())
-        .unwrap_or_default()
+/// 3.17 gives them no URI). Absent or null → none. `None` when the field is not an array or any edit in it
+/// is malformed ([`parse_edit_array`]): the accept that would apply them is refused whole, as a formatting
+/// reply or a workspace edit with one is (#2560, D-093), never applied without it.
+pub(in crate::lsp) fn parse_additional_text_edits(item: &Value) -> Option<Vec<LspTextEdit>> {
+    match item.get("additionalTextEdits") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(arr)) => parse_edit_array(arr),
+        Some(_) => None,
+    }
 }
 
 /// Whether `item` carries a `data` field — the signal that the server expects a `completionItem/resolve`
@@ -1216,9 +1219,11 @@ pub fn apply_resolve(item: &mut CompletionItem, resolved: &Opaque) {
     if let Some(doc) = documentation_text(resolved) {
         item.documentation = Some(doc);
     }
-    let extra = parse_additional_text_edits(resolved);
-    if !extra.is_empty() {
-        item.additional = extra;
+    // A resolve that sends none keeps the item's own; one with an unreadable edit makes the item's
+    // edits unreadable (#2560).
+    match parse_additional_text_edits(resolved) {
+        Some(extra) if extra.is_empty() => {}
+        extra => item.additional = extra,
     }
 }
 
@@ -1429,7 +1434,7 @@ mod tests {
         }
         apply_resolve(&mut item, &Value::Object(resolved));
         assert_eq!(item.documentation.as_deref(), Some("A hash map."));
-        assert_eq!(item.additional.len(), 1);
+        assert_eq!(item.additional.as_ref().map(Vec::len), Some(1));
         assert_eq!(item.insert, "HashMap");
     }
 
@@ -2146,7 +2151,7 @@ mod tests {
             hm.insert, "HashMap",
             "resolve must NOT change the insert text"
         );
-        assert_eq!(hm.additional.len(), 1); // the import edit
+        assert_eq!(hm.additional.as_ref().map(Vec::len), Some(1)); // the import edit
 
         // A null / non-object result is a no-op beyond marking resolved (fallback keeps the original).
         let mut p2 = plain.clone();

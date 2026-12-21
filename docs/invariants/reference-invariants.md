@@ -298,11 +298,18 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   *Guards:* UI, stability §11.
 - **INV-ASYNC-ORDER** — *(PARTLY ENFORCED — rung T for the policy: every `LspKind` declares its `Lag` in an
   exhaustive match (`apps/tui/src/app/lsp_coordinator/requests.rs`), and D-080's rule is one function
-  (`freshness`, `crates/core/src/stamped.rs`). Rung E for its use: a request records its base revision when
-  sent (`send`, `send_at`), but `Stamped`'s fields are `pub`, the TUI builds every reply's `Stamped` with
-  `Stamped::new` (`sync_poll/ingest.rs`), each handler calls `LspCoordinator::admit` itself, and a picked code
-  action whose request left no origin skips the check (`ex_requests.rs`, `actions_origin`). The missing gate
-  is `Stamped::admit` as the one consuming accessor, with private fields (C, #2481).)* Observable ordering is
+  (`freshness`, `crates/core/src/stamped.rs`). Rung C for its use, by visibility (RFC-0049 slice 6, #2481):
+  `Stamped`'s fields are private and `Stamped::admit(self, ws, lag, &mut Latest, &mut FreshnessCounts) ->
+  Admitted<T>` (`Apply`, `Rebase`, `Drop`) is the one consuming accessor, applying steps 1-4 in one call;
+  `Latest::admit` is private to it; `freshness()` stays as a probe that gives no payload. The compile-fail
+  doctest on `Stamped` plants a read of the payload past the rule and sees it rejected. Every LSP reply and
+  every diagnostics conversion (`Lag::Rebase`, per buffer) reaches its payload only through `admit`
+  (`LspCoordinator::admit`); a picked code action with no origin is dropped. So the rule runs and is counted
+  for every result; honouring the verdict rests on the consumer, as `Admitted::Drop` hands the payload back
+  to be freed (an opaque discard is #2591). What stays at E: the TUI stamps
+  (a request's revision, recorded in `send`/`send_at`), so the stamp itself is not proved (not T); and a
+  solicited server `workspace/applyEdit` is judged per entry by document version, not by a `Stamped`, and only
+  counted under the consumer (`count_unstamped`, #2256).)* Observable ordering is
   preserved by a single-threaded deterministic executor; arbitrary async events are never funneled directly
   into the state machine; every async response carries a request ID + revision and stale results are dropped.
   Two exceptions (D-080): a `Show` payload with no positions into the text (hover) is applied when behind, and

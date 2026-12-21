@@ -507,8 +507,7 @@ impl LspCoordinator {
         let insert_doc = Self::insert_doc(ws);
         self.drop_completion_outside_insert(insert_doc);
         for (rid, reply) in drained.completions {
-            let fresh = reply.freshness(ws);
-            self.submit_completion(rid, fresh, reply.payload, ws, files, sched);
+            self.submit_completion(rid, reply, ws, files, sched);
         }
         // Live-filter: a word char / backspace edited the buffer while the pum was open. A complete list is
         // filtered here; an incomplete one is re-requested now the edit is synced (the sync phase's
@@ -522,8 +521,7 @@ impl LspCoordinator {
         self.send_typed_trigger(ws, files, snapshot, revision);
         // Merge resolve responses (detail/documentation/additionalTextEdits) into the pum item.
         for (rid, idx, reply) in drained.resolves {
-            let fresh = reply.freshness(ws);
-            self.ingest_resolve(rid, fresh, idx, &reply.payload);
+            self.ingest_resolve(rid, idx, reply, ws);
         }
         self.send_pending_resolve(ws, files, revision);
     }

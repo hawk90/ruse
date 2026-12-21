@@ -610,7 +610,7 @@ impl Rig {
             text.to_string(),
         )];
         let mut recorded = Vec::new();
-        assert!(super::super::apply_lsp_edits(
+        assert!(super::super::apply_lsp_edits_for_test(
             &mut self.ws,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
             edits

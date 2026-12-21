@@ -17,7 +17,9 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ruse_core::{Freshness, Workspace};
+#[cfg(test)]
+use ruse_core::Freshness;
+use ruse_core::{Stamped, Workspace};
 
 use super::super::LspCoordinator;
 use crate::app::dispatch::Files;
@@ -85,10 +87,27 @@ impl LspCoordinator {
 
     /// A completion reply the pass took (#2353): unless it is the latest request, admitted by the
     /// freshness rule and for the buffer still in Insert mode (the checks of
-    /// [`LspCoordinator::ingest_completion`]), it is let go; else the pool reads it, superseding a parse
+    /// [`LspCoordinator::take_completion`]), it is let go; else the pool reads it, superseding a parse
     /// still in flight, and [`LspCoordinator::apply_completion_jobs`] opens the menu on it. A job the
     /// pool refuses is read here at once.
     pub(in crate::app::lsp_coordinator) fn submit_completion(
+        &mut self,
+        rid: i64,
+        reply: Stamped<lsp::Opaque>,
+        ws: &Workspace,
+        files: &Files,
+        sched: &mut Scheduler,
+    ) {
+        let insert_doc = Self::insert_doc(ws);
+        if let Some(result) = self.take_completion(rid, reply, ws, insert_doc) {
+            self.submit_read(rid, result, ws, files, sched);
+        }
+    }
+
+    /// [`LspCoordinator::submit_completion`] with a reply stamped so that it is at `fresh`
+    /// ([`super::super::stamp_at`]), judged there, for a test.
+    #[cfg(test)]
+    pub(in crate::app::lsp_coordinator) fn submit_completion_at(
         &mut self,
         rid: i64,
         fresh: Freshness,
@@ -97,11 +116,22 @@ impl LspCoordinator {
         files: &Files,
         sched: &mut Scheduler,
     ) {
-        let insert_doc = Self::insert_doc(ws);
-        if !self.take_completion(rid, fresh, insert_doc) {
-            self.trash(result);
-            return;
+        self.seq += 1;
+        let (judge, reply) = super::super::stamp_at(self.seq, fresh, result);
+        if let Some(result) = self.take_completion(rid, reply, &judge, Self::insert_doc(ws)) {
+            self.submit_read(rid, result, ws, files, sched);
         }
+    }
+
+    /// Hand a taken completion reply to the pool to read.
+    fn submit_read(
+        &mut self,
+        rid: i64,
+        result: lsp::Opaque,
+        ws: &Workspace,
+        files: &Files,
+        sched: &mut Scheduler,
+    ) {
         if let Some(old) = self.parse_job.take() {
             // Cancelled, its result still comes back (empty when it never ran) and is let go there:
             // its task stays in `completion_tasks`, so the diagnostics apply never sees it. The reply or
@@ -282,14 +312,14 @@ mod tests {
         let mut sched = Scheduler::new(Mode::Wake);
 
         let (mut ws, mut c) = asked("let wi", 1);
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
         assert!(c.completion.is_none(), "not read on the loop");
         assert_eq!(jobs(&sched), 1, "read on the pool");
         // A key typed before the read comes back: the menu opens filtered by `wid`.
         let mut recorded = Vec::new();
         let edit = vec![(BytePos(6), BytePos(6), "d".to_string())];
         let mut rec = |ws: &mut Workspace, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded);
-        assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+        assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
             &mut ws, &mut rec, edit
         ));
         ws.place_focused_cursor(BytePos(7));
@@ -299,7 +329,7 @@ mod tests {
 
         // Dismissed before the read comes back: nothing opens; the slot goes to the pool to free.
         let (ws, mut c) = asked("let wi", 1);
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
         c.close_completion();
         assert!(c.parse_job.is_none() && c.trash.len() == 1);
         c.settle_completion(&ws, &files, &mut sched);
@@ -308,17 +338,17 @@ mod tests {
 
         // Superseded by a newer reply: only the newer one opens; the older read is cancelled.
         let (ws, mut c) = asked("let wi", 1);
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
         c.completion_req = Some(2);
         let newer = json!({"items": [{"label": "wide"}]}).into();
-        c.submit_completion(2, Freshness::Current, newer, &ws, &files, &mut sched);
+        c.submit_completion_at(2, Freshness::Current, newer, &ws, &files, &mut sched);
         c.settle_completion(&ws, &files, &mut sched);
         assert_eq!(labels(&c).as_deref(), Some("wide"));
 
         // Not the latest request, or stale: let go at once, freed on the pool, nothing read.
         let (ws, mut c) = asked("let wi", 2);
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
-        c.submit_completion(2, Freshness::Behind, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(2, Freshness::Behind, reply(), &ws, &files, &mut sched);
         assert!(c.parse_job.is_none() && c.trash.len() == 2);
         c.flush_trash(&ws, &mut sched);
         assert_eq!(jobs(&sched), 1, "one job frees both");
@@ -336,11 +366,11 @@ mod tests {
         let mut sched = Scheduler::new(Mode::Wake);
         let (mut ws, mut c) = asked("foo.", 1);
         let items = json!({"items": [{"label": "bar"}, {"label": "yes"}]}).into();
-        c.submit_completion(1, Freshness::Current, items, &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, items, &ws, &files, &mut sched);
         let mut recorded = Vec::new();
         let mut rec = |ws: &mut Workspace, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded);
         let edit = vec![(BytePos(4), BytePos(4), "x y".to_string())];
-        assert!(crate::app::lsp_coordinator::apply_lsp_edits(
+        assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
             &mut ws, &mut rec, edit
         ));
         ws.place_focused_cursor(BytePos(7));
@@ -363,10 +393,10 @@ mod tests {
         let mut sched = Scheduler::new(Mode::Wake);
         let (ws, mut c) = asked("let wi", 1);
         let first = json!({"items": [{"label": "width"}]}).into();
-        c.submit_completion(1, Freshness::Current, first, &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, first, &ws, &files, &mut sched);
         c.completion_req = Some(2);
         let newer = json!({"items": [{"label": "wide"}]}).into();
-        c.submit_completion(2, Freshness::Current, newer, &ws, &files, &mut sched);
+        c.submit_completion_at(2, Freshness::Current, newer, &ws, &files, &mut sched);
         let task = c.parse_job.as_ref().expect("the newer read").task;
         let done = sched.wait(task);
         let rest = c.apply_completion_jobs(done, &ws, &files, &mut sched);
@@ -376,7 +406,7 @@ mod tests {
         assert!(c.completion_tasks.is_empty());
 
         let (ws, mut c) = asked("let wi", 1);
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
         sched.close_owner(ws.focused_buffer());
         let rest = c.apply_completion_jobs(Vec::new(), &ws, &files, &mut sched);
         assert!(
@@ -453,10 +483,10 @@ mod tests {
         let files = Files::new();
         let mut sched = Scheduler::new(Mode::Wake);
         let (ws, mut c) = asked("let wi", 1);
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
         c.settle_completion(&ws, &files, &mut sched);
         assert!(c.trash.is_empty() && c.completion.is_some());
-        c.submit_completion(1, Freshness::Current, reply(), &ws, &files, &mut sched);
+        c.submit_completion_at(1, Freshness::Current, reply(), &ws, &files, &mut sched);
         c.settle_completion(&ws, &files, &mut sched);
         assert!(c.completion.is_some());
         assert!(

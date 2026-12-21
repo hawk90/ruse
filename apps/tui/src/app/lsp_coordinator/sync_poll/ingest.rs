@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ruse_core::{DocumentId, Stamped, Workspace};
+use ruse_core::{Admitted, DocumentId, Stamped, Workspace};
 
 use super::super::supervisor::Cause;
 use super::super::{GotoJump, LspCoordinator, LspKind, Pending, ServerEdit};
@@ -255,8 +255,8 @@ impl LspCoordinator {
     }
 
     /// Dispatch one response by the pending request it answers (removing it), through the freshness rule
-    /// (D-080): a reply older than one its kind already took is dropped; hover (`Show`) and references
-    /// (`Exact`) are judged here. Results that open a buffer or edit are stashed for after render, stamped
+    /// (D-080, `admit`): hover (`Show`) and references (`Exact`) are judged here, a reply older than one
+    /// its kind already took dropped with them. Results that open a buffer or edit are stashed for after render, stamped
     /// with the document state they were computed against, so `apply_pending` judges them when they apply
     /// (#1927); completion and resolve go to `drained` for `apply_drained`.
     fn on_response(
@@ -285,66 +285,78 @@ impl LspCoordinator {
         if matches!(kind, LspKind::ExecuteCommand) {
             return;
         }
-        let stamp = Stamped::new(doc, base, ());
-        if !self.newest(kind, &stamp, seq, ws) {
-            self.trash(result);
-            return;
-        }
+        // Each reply is stamped with the document state its request was computed against and the request's
+        // place in the send order; its payload is reached only through the rule (`admit`,
+        // INV-ASYNC-ORDER), here or, for a reply that opens a buffer or edits, after render.
         match kind {
-            LspKind::Hover => {
-                if self.admit(kind, stamp.freshness(ws)) {
-                    self.hover_panel = lsp::protocol::parse_hover(&result);
-                }
-            }
+            LspKind::Hover => match self.admit(kind, Stamped::new(doc, base, seq, result), ws) {
+                Admitted::Apply(result) => self.hover_panel = lsp::protocol::parse_hover(&result),
+                Admitted::Rebase(result) | Admitted::Drop(result, _) => self.trash(result),
+            },
             // Defer the jump until AFTER render — it may open a buffer (mutating `highlighters`), which
-            // the frame's live `spans` borrow forbids here.
+            // the frame's live `spans` borrow forbids here. A newer goto cancelled this one's
+            // predecessors (`supersedes`), so one is held at most.
             LspKind::Goto { view, cursor } => {
-                self.goto_jump = lsp::protocol::parse_definition(&result).map(|target| {
-                    Stamped::new(
-                        doc,
-                        base,
-                        GotoJump {
-                            view,
-                            cursor,
-                            target,
-                        },
-                    )
+                self.goto_jump = lsp::protocol::parse_definition(&result).map(|target| GotoJump {
+                    view,
+                    cursor,
+                    target: Stamped::new(doc, base, seq, target),
                 });
             }
             // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render;
-            // `None` when one cannot be read (#2418).
-            LspKind::Format => {
-                self.pending_format = Some(Stamped::new(
-                    doc,
-                    base,
-                    lsp::protocol::parse_text_edits(&result),
-                ));
-            }
+            // `None` when one cannot be read (#2418). A reply with no edits changes nothing: judged (and
+            // counted) now, silently, stale or not: there is nothing to discard (#2481; it used to warn
+            // "formatting discarded" when stale). Rename's empty reply below is the same.
+            LspKind::Format => match lsp::protocol::parse_text_edits(&result) {
+                Some(edits) if edits.is_empty() => {
+                    let _ = self.admit(kind, Stamped::new(doc, base, seq, ()), ws);
+                }
+                edits => self.hold(
+                    kind,
+                    |c| &mut c.pending_format,
+                    Stamped::new(doc, base, seq, edits),
+                    ws,
+                ),
+            },
             // A WorkspaceEdit spans files; keep the raw per-file UTF-16 edits and convert each against
             // its own bytes when applied after render (offsets are per-document). One that creates,
             // renames or deletes files is planned then, against the open buffers (RFC-0048).
             LspKind::Rename => {
-                let edit = lsp::protocol::parse_workspace_edit(&result).into();
-                self.pending_rename = Some(Stamped::new(doc, base, edit));
+                let edit: lsp::protocol::WorkspaceEdit =
+                    lsp::protocol::parse_workspace_edit(&result).into();
+                if edit.is_empty() {
+                    let _ = self.admit(kind, Stamped::new(doc, base, seq, ()), ws);
+                } else {
+                    self.hold(
+                        kind,
+                        |c| &mut c.pending_rename,
+                        Stamped::new(doc, base, seq, edit),
+                        ws,
+                    );
+                }
             }
             // Completion: stash for after the drain (ingested against the post-drain cursor).
             LspKind::Completion => drained
                 .completions
-                .push((rid, Stamped::new(doc, base, result))),
+                .push((rid, Stamped::new(doc, base, seq, result))),
             // Resolve: stash for after the drain (merged after the live-filter re-request).
             LspKind::Resolve(idx) => {
                 drained
                     .resolves
-                    .push((rid, idx, Stamped::new(doc, base, result)))
+                    .push((rid, idx, Stamped::new(doc, base, seq, result)))
             }
             LspKind::ExecuteCommand => {}
             // References: locations into the text, so only while the buffer is unchanged; the loop opens
             // its picker after render.
             LspKind::References => {
-                if !self.admit(kind, stamp.freshness(ws)) {
-                    status.warn(STALE_REFERENCES);
-                    return;
-                }
+                let result = match self.admit(kind, Stamped::new(doc, base, seq, result), ws) {
+                    Admitted::Apply(result) => result,
+                    Admitted::Rebase(result) | Admitted::Drop(result, _) => {
+                        self.trash(result);
+                        status.warn(STALE_REFERENCES);
+                        return;
+                    }
+                };
                 let locs = lsp::protocol::parse_locations(&result);
                 if locs.is_empty() {
                     status.echo("no references");
@@ -354,15 +366,24 @@ impl LspCoordinator {
                 }
             }
             // Code actions: stash the edit-bearing actions; the loop opens its picker after render. The
-            // one picked is judged when it applies (`apply_code_action`).
+            // one picked is judged when it applies (`apply_code_action`), by the origin stamped here; a
+            // list older than the one held is dropped.
             LspKind::CodeAction => {
+                let origin = Stamped::new(doc, base, seq, ());
+                if let Some(held) = &self.actions_origin {
+                    if !origin.is_newer_than(held) {
+                        self.drop_reply(kind, origin.freshness(ws), "superseded");
+                        self.trash(result);
+                        return;
+                    }
+                }
                 let actions = lsp::protocol::parse_code_actions(&result);
                 if actions.is_empty() {
                     status.echo("no code actions");
                 } else {
                     status.echo(format!("{} code action(s)", actions.len()));
                     self.pending_actions = Some(actions);
-                    self.actions_origin = Some(stamp);
+                    self.actions_origin = Some(origin);
                 }
             }
         }

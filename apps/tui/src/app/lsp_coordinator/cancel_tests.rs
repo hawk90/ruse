@@ -291,11 +291,13 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     c.resolve_req = Some(5);
     let (mut recorded, mut status) = (Vec::new(), Status::default());
     let esc = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc);
-    assert!(
-        c.on_completion_key(esc, &mut ws, &mut status, &mut |ws, ex| {
-            crate::app::dispatch::run_ex(ex, ws, &mut recorded)
-        })
-    );
+    assert!(c.on_completion_key(
+        esc,
+        &mut ws,
+        crate::app::lsp_coordinator::Warns::for_test(),
+        &mut status,
+        &mut |ws, ex| { crate::app::dispatch::run_ex(ex, ws, &mut recorded) }
+    ));
     assert!(c.completion.is_none() && c.resolve_req.is_none());
     assert_eq!(pending(&c), [3, 6]);
 

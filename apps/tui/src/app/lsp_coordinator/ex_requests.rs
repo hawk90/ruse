@@ -14,6 +14,10 @@ use crate::lsp::{self, LspClient};
 
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
 const STALE_CODE_ACTION: &str = "code action discarded: the buffer changed since the request";
+/// Status shown when a picked code action has no request state left to judge it by (its origin went with
+/// an earlier pick): it is dropped, never applied unjudged (RFC-0049 slice 6).
+pub(super) const UNJUDGED_CODE_ACTION: &str =
+    "code action discarded: the request it came from is no longer known; ask for the actions again";
 
 impl LspCoordinator {
     /// `:fmt` / `:rename {new}` / `:references` / `:codeaction` (F-014). Returns whether the ex line was an
@@ -128,6 +132,15 @@ impl LspCoordinator {
         false
     }
 
+    /// Record that code actions were listed for the focused buffer as it is now, as a code-action reply
+    /// does (its origin), for a test that picks one without a server.
+    #[cfg(test)]
+    pub(crate) fn actions_listed_now(&mut self, ws: &Workspace) {
+        self.seq += 1;
+        let (doc, base) = (ws.focused_buffer(), ws.focused().doc.revision());
+        self.actions_origin = Some(ruse_core::Stamped::new(doc, base, self.seq, ()));
+    }
+
     /// The code actions resolved this frame (the loop opens its generic picker from these).
     pub(crate) fn take_actions(&mut self) -> Option<Vec<lsp::protocol::CodeAction>> {
         self.pending_actions.take()
@@ -160,12 +173,22 @@ impl LspCoordinator {
             return;
         }
         // The actions were computed against the buffer at request time; one picked after that buffer
-        // changed (or closed) would edit at stale positions, so it is dropped whole.
-        if let Some(origin) = self.actions_origin.take() {
-            if !self.admit(LspKind::CodeAction, origin.freshness(ws)) {
-                status.warn(STALE_CODE_ACTION);
-                return;
-            }
+        // changed (or closed) would edit at stale positions, so it is dropped whole. One with no origin to
+        // judge it by (already taken by an earlier pick of the same list) is dropped too, never applied
+        // unjudged (RFC-0049 slice 6, INV-ASYNC-ORDER). That drop is logged (`no_origin`) but not counted
+        // in `FreshnessCounts`: with no stamp there is no freshness to file it under, and its reply was
+        // already counted once, when its origin was admitted.
+        let Some(origin) = self.actions_origin.take() else {
+            crate::log::query_stale_dropped(LspKind::CodeAction.consumer(), "no_origin");
+            status.warn(UNJUDGED_CODE_ACTION);
+            return;
+        };
+        if !matches!(
+            self.admit(LspKind::CodeAction, origin, ws),
+            ruse_core::Admitted::Apply(())
+        ) {
+            status.warn(STALE_CODE_ACTION);
+            return;
         }
         let edit = match &action.edit {
             edit if edit.is_empty() => None,
