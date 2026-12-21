@@ -19,8 +19,8 @@ pub enum TransactionOrigin {
     AiAgent,
     /// An edit replayed from a remote peer.
     RemotePeer,
-    /// The file re-read from disk (`'autoread'`, #1326): not typed, so trace, journal and logs can tell it
-    /// from user input.
+    /// The text re-read from its source: the file from disk (`'autoread'`, #1326; `:e!`), or a terminal's
+    /// screen (a snapshot). Not typed, so trace, journal and logs can tell it from user input.
     Reload,
 }
 

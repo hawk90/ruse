@@ -535,7 +535,7 @@ proptest! {
         }
         // A replacement (`:e!`, a terminal snapshot; RFC-0040 R2) starts with every namespace empty, and
         // no id from before resolves or names a namespace.
-        let doc = Document::replacing(doc, b"ab\nab".to_vec());
+        let doc = Document::replacing(doc, b"ab\nab".to_vec(), TransactionOrigin::Reload);
         for n in 0..NAMESPACES {
             prop_assert_eq!(doc.anchor_count_in(AnchorNs::new(n)), 0, "namespace {} after replacing", n);
         }
@@ -1079,7 +1079,7 @@ proptest! {
                         doc.undo_chronological(older);
                     }
                 }
-                RingOp::LineUndo => { doc.line_undo(BytePos(0)); }
+                RingOp::LineUndo => { doc.line_undo_tracked(BytePos(0), TransactionOrigin::UserInput, &mut []); }
                 RingOp::Limits(l) => doc.set_undo_limits(l),
                 RingOp::Reload(b) => { doc.reload_tracked(b, &mut []); }
                 RingOp::Reread(b) => {
@@ -1088,7 +1088,7 @@ proptest! {
                 }
                 RingOp::Replace(b) => {
                     let prev = std::mem::replace(&mut doc, Document::new(DocumentId::FIRST, Vec::new()));
-                    doc = Document::replacing(prev, b);
+                    doc = Document::replacing(prev, b, TransactionOrigin::Reload);
                     seen.floor = doc.revision();
                 }
                 RingOp::Plant(off, bias, policy) => {

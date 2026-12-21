@@ -184,13 +184,16 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   read-only / generated / streaming / interactive — see [parity/workspace.md](../parity/workspace.md))
   determines which mutation contract applies. *Guards:* the INV-TXN↔INV-UNDO contradiction for
   F-011/WS-5/COM-12 (V-4).
-- **INV-ORIGIN** — *(PARTLY ENFORCED — rung T for transactions: `Transaction::new` takes a
-  `TransactionOrigin`, and neither type has a `Default` (`crates/core/src/transaction.rs`). Not for every
-  record of a change: `ChangeMeta.origin` is an `Option` (`crates/core/src/cause.rs`), `None` for the
-  whole-text replacement of `Document::replacing`, and the undo and redo replay falls back to `UserInput` when
-  its node has no origin (`Document`'s re-apply, `crates/core/src/document.rs`). The missing rung is an origin
-  required in `ChangeMeta` (T, #2476).)* Every mutation has an explicit origin (UserInput | Macro | Plugin |
-  Lsp | AiAgent | RemotePeer | Reload).
+- **INV-ORIGIN** — Every mutation has an explicit origin (UserInput | Macro | Plugin | Lsp | AiAgent |
+  RemotePeer | Reload).
+  *Choke point and gate (rung T, #2476):* `Transaction::new` takes a `TransactionOrigin`, and neither type
+  has a `Default` (`crates/core/src/transaction.rs`). Every record of a change carries one by type:
+  `ChangeMeta.origin` is a `TransactionOrigin`, not an `Option`, built in one place (`Document::note_change`);
+  `Document::replacing` takes the origin of the replace (`Reload` for `:e!` and a terminal snapshot); an undo
+  node's edits and origin are one `Option<NodeChange>` (`crates/core/src/undo.rs`), so every undo, redo,
+  `g-`/`g+` and retract step records the origin of the change it replays, in `ChangeMeta` and the journal's
+  `ChangeEntry` alike. Planted violations: the `compile_fail` doctests on `ChangeMeta`
+  (`crates/core/src/cause.rs`).
   *Guards:* observability, AI-review (SEC-15).
 
 ## Command & Input

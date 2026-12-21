@@ -184,7 +184,7 @@ fn run(doc: &mut Document, op: &Op, log: &mut Vec<ChangeEntry>) {
         }
         Op::LineUndo(at) => {
             let at = (*at).min(doc.len());
-            doc.line_undo(BytePos(at));
+            doc.line_undo_tracked(BytePos(at), TransactionOrigin::UserInput, &mut []);
         }
         Op::Block(true) => doc.begin_undo_block(),
         Op::Block(false) => doc.end_undo_block(),

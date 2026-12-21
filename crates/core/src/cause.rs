@@ -56,15 +56,39 @@ impl CauseSeq {
 }
 
 /// One change as the diagnostic log names it: `forward` took the document from `base_revision` to
-/// `result_revision`, under `cause`. `origin` is the transaction's (an undo step's: its node's), `None`
-/// for a replace ([`crate::Document::replacing`]: a re-read or a terminal snapshot), which is no
-/// transaction.
+/// `result_revision`, under `cause`. `origin` is who made it (INV-ORIGIN, #2476), and every change has
+/// one: the transaction's; an undo step's, the origin of the node whose edits it re-applies; a replace's
+/// ([`crate::Document::replacing`]: a re-read or a terminal snapshot), the one its caller names. No
+/// `Default`: a record cannot be built without it. The planted violations below must not compile:
+///
+/// ```compile_fail
+/// # use ruse_core::{ChangeMeta, Revision};
+/// // INV-ORIGIN: no record without an origin.
+/// let _ = ChangeMeta { cause: None, base_revision: Revision(0), result_revision: Revision(1), origin: None };
+/// ```
+///
+/// ```compile_fail
+/// # use ruse_core::{ChangeMeta, Revision};
+/// // INV-ORIGIN: no defaulted origin either.
+/// let _ = ChangeMeta { cause: None, base_revision: Revision(0), result_revision: Revision(1), ..Default::default() };
+/// ```
+///
+/// ```
+/// # use ruse_core::{ChangeMeta, Revision, TransactionOrigin};
+/// // The same record with its origin compiles, so the two above fail on the origin alone.
+/// let _ = ChangeMeta {
+///     cause: None,
+///     base_revision: Revision(0),
+///     result_revision: Revision(1),
+///     origin: TransactionOrigin::Reload,
+/// };
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ChangeMeta {
     pub cause: Option<Cause>,
     pub base_revision: Revision,
     pub result_revision: Revision,
-    pub origin: Option<TransactionOrigin>,
+    pub origin: TransactionOrigin,
 }
 
 /// How many [`ChangeMeta`] a Document keeps between drains; later changes are only counted.
@@ -132,7 +156,7 @@ mod tests {
             cause: None,
             base_revision: Revision(n),
             result_revision: Revision(n + 1),
-            origin: Some(TransactionOrigin::UserInput),
+            origin: TransactionOrigin::UserInput,
         }
     }
 

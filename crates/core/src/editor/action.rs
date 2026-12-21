@@ -21,7 +21,8 @@ pub(super) enum Action {
     },
     Undo,
     Redo,
-    /// `U`: restore the latest changed line ([`Document::line_undo`]); the cursor comes from the swap.
+    /// `U`: restore the latest changed line ([`Document::line_undo_tracked`]); the cursor comes from the
+    /// swap.
     LineUndo,
     /// `g-`/`g+`: step along chronological creation order (`older` = `g-`), across branches.
     UndoChrono {

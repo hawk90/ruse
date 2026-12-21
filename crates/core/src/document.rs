@@ -113,7 +113,7 @@ pub struct Document {
     saved_node: Option<MonotonicSeq>,
     /// How many times [`Document::mark_saved`] ran: a reader notices a save by its change (RFC-0044 R7).
     saves: u64,
-    /// The line Vim's `U` restores ([`Document::line_undo`]).
+    /// The line Vim's `U` restores ([`Document::line_undo_tracked`]).
     line_undo: LineUndo,
     /// Which text-entry changes make an undo entry of their own (#1631).
     insert_save: undo_cursor::InsertSave,
@@ -161,23 +161,21 @@ impl Document {
     /// cache keyed on `(id, revision)` cannot mistake the new text for the old, #687), and its anchor store
     /// succeeds `prev`'s with every anchor gone and every generation bumped, so no anchor id issued before
     /// resolves, aliases a new anchor or removes one (RFC-0040 R2, D-081, #2074). It keeps `prev`'s
-    /// [`BufferKind`]: a terminal's snapshot is still a terminal.
-    pub fn replacing(prev: Document, initial: impl Into<Vec<u8>>) -> Document {
+    /// [`BufferKind`]: a terminal's snapshot is still a terminal. `origin` is who replaced it, which the change
+    /// record names the replace by (INV-ORIGIN, #2476): [`TransactionOrigin::Reload`] for a re-read.
+    pub fn replacing(
+        prev: Document,
+        initial: impl Into<Vec<u8>>,
+        origin: TransactionOrigin,
+    ) -> Document {
         let (kind, cause, base) = (prev.kind, prev.cause, prev.log.revision());
-        let mut meta = prev.meta;
         let log = prev.log.successor();
-        let revision = log.revision();
         let mut d = Document::starting_at(prev.id, initial, log, prev.anchors.successor());
         d.kind = kind;
         d.cause = cause;
-        // The replace is a change the log names too, with no origin: it is no transaction.
-        meta.push(ChangeMeta {
-            cause,
-            base_revision: base,
-            result_revision: revision,
-            origin: None,
-        });
-        d.meta = meta;
+        d.meta = prev.meta;
+        // The replace is a change the log names too, by the origin of whoever replaced the text.
+        d.note_change(base, origin);
         d
     }
 
@@ -543,7 +541,7 @@ impl Document {
         if txn.edits.is_empty() && txn.undo_entry != undo_cursor::UndoEntry::Whole {
             let base = self.revision();
             self.log.advance(&EditList::default());
-            self.note_change(base, Some(txn.origin));
+            self.note_change(base, txn.origin);
             if self.changes.wants() {
                 self.changes.push(ChangeEntry {
                     base_revision: base,
@@ -610,7 +608,7 @@ impl Document {
         let node = self
             .undo
             .record(txn.edits, inverse, origin, hint, self.revision(), cursor);
-        self.note_change(prev, Some(origin));
+        self.note_change(prev, origin);
         let new_group = self.undo.current_group() != group_before;
         let shape = self.insert_save.shape(joins, new_group, txn.undo_entry);
         self.undo.set_undo_entry(node, shape);
@@ -729,7 +727,7 @@ impl Document {
     /// inverse is applied, and it leaves no undo step, no redo branch and no modified state. Whether there
     /// was such a change to take back.
     pub(crate) fn retract_tracked(&mut self, tracked: &mut [Tracked]) -> bool {
-        let Some((inverse, own_group)) = self.undo.retract() else {
+        let Some((inverse, origin, own_group)) = self.undo.retract() else {
             return false;
         };
         if let Some(g) = own_group {
@@ -739,7 +737,8 @@ impl Document {
                 self.undo_block = Some(false);
             }
         }
-        let to = (self.undo.current_seq(), None);
+        // Recorded with the origin of the change it takes back, as an undo of it is.
+        let to = (self.undo.current_seq(), origin);
         self.reapply(&inverse, to, tracked);
         true
     }
@@ -889,14 +888,10 @@ impl Document {
         self.line_undo.available(self)
     }
 
-    /// Vim `U`: put back the latest changed line as it was before its run of changes, as one undoable
-    /// change (so `u` undoes it), keeping the current text so the next `U` redoes. Returns the caret
-    /// (the column the line was saved with), or `None` when there is nothing to restore.
-    pub fn line_undo(&mut self, cursor: BytePos) -> Option<BytePos> {
-        self.line_undo_tracked(cursor, TransactionOrigin::UserInput, &mut [])
-    }
-
-    /// [`Document::line_undo`] made by `origin`, carrying `tracked` through the change.
+    /// Vim `U` made by `origin`, carrying `tracked` through the change: put back the latest changed line as
+    /// it was before its run of changes, as one undoable change (so `u` undoes it), keeping the current text
+    /// so the next `U` redoes. Returns the caret (the column the line was saved with), or `None` when there
+    /// is nothing to restore.
     pub fn line_undo_tracked(
         &mut self,
         cursor: BytePos,
@@ -1120,9 +1115,10 @@ impl Document {
         self.meta.drain_into(out)
     }
 
-    /// Record the change from `base` to the current revision in the metadata record (one branch when off).
+    /// Record the change from `base` to the current revision in the metadata record (one branch when off):
+    /// the one place a [`ChangeMeta`] is built, so every change it names carries `origin` (INV-ORIGIN).
     #[inline]
-    fn note_change(&mut self, base: Revision, origin: Option<TransactionOrigin>) {
+    fn note_change(&mut self, base: Revision, origin: TransactionOrigin) {
         if self.meta.is_on() {
             self.meta.push(ChangeMeta {
                 cause: self.cause,
@@ -1177,12 +1173,12 @@ impl Document {
 
     /// Re-apply an edit list as a navigation step (undo/redo): advances the revision and moves anchors,
     /// but records no new undo node.
-    /// `node` is the undo node current after it and the origin of the node whose edits these are, for the
-    /// change log.
+    /// `node` is the undo node current after it and the origin of the node whose edits these are, which the
+    /// change log and the change record carry (INV-ORIGIN).
     fn reapply(
         &mut self,
         edits: &EditList,
-        (to_node, origin): (MonotonicSeq, Option<TransactionOrigin>),
+        (to_node, origin): (MonotonicSeq, TransactionOrigin),
         tracked: &mut [Tracked],
     ) {
         let new_text = edits.apply_to(&self.text);
@@ -1193,8 +1189,7 @@ impl Document {
             self.changes.push(ChangeEntry {
                 base_revision: self.revision(),
                 result_revision: self.revision().next(),
-                // Only the root has no origin, and its edits are never re-applied.
-                origin: origin.unwrap_or(TransactionOrigin::UserInput),
+                origin,
                 group_hint: GroupHint::Continue,
                 forward: edits.clone(),
                 inverse: edits.inverse(&self.text),
@@ -1206,7 +1201,7 @@ impl Document {
         self.carry_line_starts(edits);
         let base = self.revision();
         self.log.advance(edits);
-        self.note_change(base, Some(origin.unwrap_or(TransactionOrigin::UserInput)));
+        self.note_change(base, origin);
         self.anchors.apply_change(&old, &self.text, edits);
         self.track_change(&old, edits, tracked);
         self.rebuild_index();
@@ -1594,6 +1589,34 @@ mod text_arc_tests {
         )
     }
 
+    /// INV-ORIGIN (#2476): taking a change back (`retract_tracked`, the emptied line a command left
+    /// unused) records the origin of the change it takes back, in the change record and the journal's log.
+    #[test]
+    fn a_retract_records_the_origin_of_the_change_it_takes_back() {
+        let mut d = Document::new(DocumentId::FIRST, b"a\n".to_vec());
+        d.record_change_meta(true);
+        d.record_changes(true);
+        let _ = d.drain_changes();
+        let list = EditList::new(vec![Edit::insert(BytePos(0), b"\n".to_vec())]).unwrap();
+        d.apply(Transaction::new(
+            d.revision(),
+            list,
+            TransactionOrigin::Macro,
+        ))
+        .unwrap();
+        assert!(d.retract_tracked(&mut []));
+        assert_eq!(d.bytes(), b"a\n");
+        let mut out = Vec::new();
+        d.drain_change_meta(&mut out);
+        let origins: Vec<_> = out.iter().map(|m| m.origin).collect();
+        assert_eq!(origins, [TransactionOrigin::Macro; 2]);
+        let ChangeDrain::Changes(entries) = d.drain_changes() else {
+            panic!("the journal's log keeps both");
+        };
+        let origins: Vec<_> = entries.iter().map(|e| e.origin).collect();
+        assert_eq!(origins, [TransactionOrigin::Macro; 2]);
+    }
+
     fn put(d: &mut Document, at: usize, del: usize, s: &[u8]) {
         let list = EditList::new(vec![Edit::replace(BytePos(at), del, s.to_vec())]).unwrap();
         d.apply(Transaction::new(
@@ -1679,7 +1702,7 @@ mod text_arc_tests {
     fn the_floor_follows_a_replace_and_a_reread() {
         let mut d = Document::new(DocumentId::FIRST, b"one\n".to_vec());
         put(&mut d, 0, 0, b"x");
-        let d = Document::replacing(d, b"two\n".to_vec());
+        let d = Document::replacing(d, b"two\n".to_vec(), TransactionOrigin::Reload);
         assert_eq!(d.revision(), Revision(2));
         assert!(d.edits_since(Revision(1)).is_none());
         assert!(d.edits_since(Revision(2)).unwrap().lists().is_empty());

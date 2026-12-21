@@ -1,7 +1,7 @@
 //! The buffer list: add, focus, cycle, remove, name and reload buffers, and look them up by id.
 
 use super::{BufferInfo, Lifecycle, Replace};
-use crate::{BytePos, Document, DocumentId, View, ViewId, Workspace};
+use crate::{BytePos, Document, DocumentId, TransactionOrigin, View, ViewId, Workspace};
 
 impl Workspace {
     /// The focused buffer, mutably — for a durable save to `mark_saved()` after writing to disk.
@@ -98,7 +98,8 @@ impl Workspace {
         let prev = self.docs.take(id).expect("the focused buffer is live");
         let modifiable = prev.is_modifiable();
         // Its anchors are retired with the old text: an old id never resolves to a new anchor (#2074).
-        let mut doc = Document::replacing(prev, bytes);
+        // A re-read from the file (INV-ORIGIN, #2476).
+        let mut doc = Document::replacing(prev, bytes, TransactionOrigin::Reload);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
         doc.set_modifiable(modifiable);
@@ -204,7 +205,8 @@ impl Workspace {
             .collect();
         let modifiable = old.is_modifiable();
         // Its anchors are retired with the old text: an old id never resolves to a new anchor (#2074).
-        let mut doc = Document::replacing(old, bytes);
+        // A re-read of what the terminal shows, from its screen (INV-ORIGIN, #2476).
+        let mut doc = Document::replacing(old, bytes, TransactionOrigin::Reload);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
         doc.set_modifiable(modifiable);

@@ -520,10 +520,10 @@ pub(crate) fn input(cause: ruse_core::Cause, kind: &'static str) {
 
 /// `change`: one revision bump of `doc` under its cause (RFC-0040 R6): the transaction id is the
 /// document and its `result` revision. `origin` is the transaction's (`user_input`, `macro`, `lsp`,
-/// `reload`, …), or `replace` for a re-read or a terminal snapshot, which is no transaction. Never the
-/// edits. Routine, so `debug`.
+/// `reload`, …; a re-read or a terminal snapshot that replaces the text is `reload` too). Every change has
+/// one (INV-ORIGIN). Never the edits. Routine, so `debug`.
 pub(crate) fn change(m: &ruse_core::ChangeMeta, doc: Option<&Path>) {
-    let origin = m.origin.map_or("replace", |o| match o {
+    let origin = match m.origin {
         ruse_core::TransactionOrigin::UserInput => "user_input",
         ruse_core::TransactionOrigin::Macro => "macro",
         ruse_core::TransactionOrigin::Plugin => "plugin",
@@ -531,7 +531,7 @@ pub(crate) fn change(m: &ruse_core::ChangeMeta, doc: Option<&Path>) {
         ruse_core::TransactionOrigin::AiAgent => "ai_agent",
         ruse_core::TransactionOrigin::RemotePeer => "remote_peer",
         ruse_core::TransactionOrigin::Reload => "reload",
-    });
+    };
     tracing::debug!(
         event = "change",
         cause = cause_no(m.cause),

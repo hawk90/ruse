@@ -103,11 +103,10 @@ struct UndoNode {
     seq: MonotonicSeq,
     /// The undo group this node belongs to; nodes sharing a group id undo/redo together (persistence §6).
     group: u64,
-    /// The transaction (forward + its exact inverse) that produced this node from `parent`. `None` on the
-    /// root. `forward` is applied on redo *into* this node; `inverse` is applied on undo *out* of it.
-    forward: Option<EditList>,
-    inverse: Option<EditList>,
-    origin: Option<TransactionOrigin>,
+    /// The transaction that produced this node from `parent`: its edits, their exact inverse and its
+    /// origin. `None` on the root, and only there: a node with a parent carries all three (INV-ORIGIN,
+    /// #2476).
+    change: Option<NodeChange>,
     result_revision: Revision,
     /// The child `C-r` redoes into: the one most recently left or entered (Vim's `uh_alt_next` order puts
     /// the branch just visited first), else the newest. Set whenever `current` crosses the parent/child edge.
@@ -119,11 +118,27 @@ struct UndoNode {
     undo_entry: UndoEntry,
 }
 
+/// What a non-root node holds: `forward` is applied on redo *into* the node, `inverse` on undo *out* of
+/// it, and `origin` is the transaction's, which every replay of either records (INV-ORIGIN, #2476).
+struct NodeChange {
+    forward: EditList,
+    inverse: EditList,
+    origin: TransactionOrigin,
+}
+
 impl UndoNode {
     /// What the node holds against the byte budget: its forward and inverse payloads (RFC-0026 §1).
     fn cost(&self) -> usize {
-        self.forward.as_ref().map_or(0, EditList::payload_bytes)
-            + self.inverse.as_ref().map_or(0, EditList::payload_bytes)
+        self.change
+            .as_ref()
+            .map_or(0, |c| c.forward.payload_bytes() + c.inverse.payload_bytes())
+    }
+
+    /// The node's change; only the root has none, and no step re-applies the root's.
+    fn change(&self) -> &NodeChange {
+        self.change
+            .as_ref()
+            .expect("a non-root node carries its change")
     }
 }
 
@@ -172,8 +187,8 @@ pub struct UndoStep {
     /// group saved are restored after its last list (Vim's `uh_namedm`, #686).
     pub groups: Vec<u64>,
     /// The node current after each of `edits` is applied, and the origin of the node whose edits it is —
-    /// what the change log names a navigation step by (RFC-0023 §1).
-    pub nodes: Vec<(MonotonicSeq, Option<TransactionOrigin>)>,
+    /// what the change log and the change record name a navigation step by (RFC-0023 §1, INV-ORIGIN).
+    pub nodes: Vec<(MonotonicSeq, TransactionOrigin)>,
     /// `edits[tail..]` belong to the LAST group the step crossed — the one Vim's `u_undoredo` places the
     /// cursor from (each group it crosses overrides the previous placement).
     pub tail: usize,
@@ -230,9 +245,7 @@ impl UndoHistory {
             children: Vec::new(),
             seq: MonotonicSeq(0),
             group: 0,
-            forward: None,
-            inverse: None,
-            origin: None,
+            change: None,
             result_revision: base_revision,
             redo_child: None,
             cursor: 0,
@@ -303,7 +316,11 @@ impl UndoHistory {
             // prior change was undone (nav) or we are at the root there is nothing to join → a new group.
             GroupHint::JoinPrev if mergeable => cur.group,
             // Continue coalesces only within a same-origin session.
-            GroupHint::Continue if mergeable && !self.synced && cur.origin == Some(origin) => {
+            GroupHint::Continue
+                if mergeable
+                    && !self.synced
+                    && cur.change.as_ref().map(|c| c.origin) == Some(origin) =>
+            {
                 cur.group
             }
             _ => self.fresh_group(),
@@ -344,9 +361,11 @@ impl UndoHistory {
             children: Vec::new(),
             seq,
             group,
-            forward: Some(forward),
-            inverse: Some(inverse),
-            origin: Some(origin),
+            change: Some(NodeChange {
+                forward,
+                inverse,
+                origin,
+            }),
             result_revision,
             redo_child: None,
             cursor,
@@ -374,12 +393,13 @@ impl UndoHistory {
 
     /// Take back the newest recorded change as though it was never made: `current` returns to its parent,
     /// the node leaves the tree (its parent's redo child, `seq` and grouping state are restored), and its
-    /// inverse is returned to apply, with the node's group when the node was that group's only one. Only the
+    /// inverse is returned to apply, with its origin and the node's group when the node was that group's
+    /// only one. Only the
     /// change just recorded, with nothing done since, is taken back; `None` otherwise (also when a negative
     /// `'undolevels'` made the change the root, so there is no parent to return to). Unlike
     /// [`UndoHistory::undo`] it leaves no redo branch and no undo step. States the bound dropped when the
     /// change was recorded stay dropped.
-    pub(crate) fn retract(&mut self) -> Option<(EditList, Option<u64>)> {
+    pub(crate) fn retract(&mut self) -> Option<(EditList, TransactionOrigin, Option<u64>)> {
         let (id, redo_child, last_was_nav, synced) = self.last_record.take()?;
         if self.current != id || id.0 + 1 != self.nodes.len() || id == self.root {
             return None;
@@ -399,7 +419,7 @@ impl UndoHistory {
         self.last_was_nav = last_was_nav;
         self.undid_last = false;
         self.synced = synced;
-        node.inverse.map(|inv| (inv, own_group))
+        node.change.map(|c| (c.inverse, c.origin, own_group))
     }
 
     /// One kept node of group `g` is gone; whether it was the group's last.
@@ -516,9 +536,7 @@ impl UndoHistory {
         let node = &mut self.nodes[n];
         let cost = node.cost();
         node.parent = None;
-        node.forward = None;
-        node.inverse = None;
-        node.origin = None;
+        node.change = None;
         let g = node.group;
         self.bytes -= cost;
         if self.leave_group(g) {
@@ -601,14 +619,12 @@ impl UndoHistory {
             if node.group != group {
                 break;
             }
-            out.push(
-                node.inverse
-                    .clone()
-                    .expect("non-root node carries an inverse"),
-            );
+            let change = node.change();
+            out.push(change.inverse.clone());
+            let origin = change.origin;
             undo_entry.push(node.undo_entry);
             groups.push(group);
-            nodes.push((self.nodes[parent].seq, node.origin));
+            nodes.push((self.nodes[parent].seq, origin));
             cursor = node.cursor;
             let child = self.current;
             self.nodes[parent].redo_child = Some(child);
@@ -653,15 +669,11 @@ impl UndoHistory {
         let mut nodes = Vec::new();
         let mut node = first;
         loop {
-            out.push(
-                self.nodes[node]
-                    .forward
-                    .clone()
-                    .expect("non-root node carries a forward"),
-            );
-            undo_entry.push(self.nodes[node].undo_entry);
+            let n = &self.nodes[node];
+            out.push(n.change().forward.clone());
+            undo_entry.push(n.undo_entry);
             groups.push(group);
-            nodes.push((self.nodes[node].seq, self.nodes[node].origin));
+            nodes.push((n.seq, n.change().origin));
             self.current = node;
             match self.redo_target(node) {
                 Some(child) if self.nodes[child].group == group => node = child,
@@ -725,16 +737,11 @@ impl UndoHistory {
             cursor = node.cursor;
             undo_entry.push(node.undo_entry);
             groups.push(node.group);
-            out.push(
-                self.nodes[c]
-                    .inverse
-                    .clone()
-                    .expect("non-root node carries an inverse"),
-            );
-            let parent = self.nodes[c]
-                .parent
-                .expect("a node above the LCA has a parent");
-            nodes.push((self.nodes[parent].seq, self.nodes[c].origin));
+            let change = node.change();
+            out.push(change.inverse.clone());
+            let origin = change.origin;
+            let parent = node.parent.expect("a node above the LCA has a parent");
+            nodes.push((self.nodes[parent].seq, origin));
             self.nodes[parent].redo_child = Some(c);
             c = parent;
         }
@@ -753,13 +760,9 @@ impl UndoHistory {
             }
             undo_entry.push(node.undo_entry);
             groups.push(node.group);
-            nodes.push((node.seq, node.origin));
-            out.push(
-                self.nodes[n]
-                    .forward
-                    .clone()
-                    .expect("non-root node carries a forward"),
-            );
+            let change = node.change();
+            nodes.push((node.seq, change.origin));
+            out.push(change.forward.clone());
         }
         self.current = target;
         self.last_was_nav = true;
@@ -868,10 +871,7 @@ impl UndoHistory {
         );
         let root = self.nodes.get(self.root).expect("the root is live");
         assert!(root.parent.is_none(), "the root has a parent");
-        assert!(
-            root.forward.is_none() && root.inverse.is_none(),
-            "the root carries edits"
-        );
+        assert!(root.change.is_none(), "the root carries a change");
         let mut free = 0;
         let mut prev_seq = None;
         let mut groups: HashMap<u64, usize> = HashMap::new();
@@ -917,10 +917,7 @@ impl UndoHistory {
                     .is_some_and(|p| p.children.contains(&UndoNodeId(i))),
                 "node {i} is missing from its parent's children"
             );
-            assert!(
-                node.forward.is_some() && node.inverse.is_some(),
-                "node {i} lost its edits"
-            );
+            assert!(node.change.is_some(), "node {i} lost its change");
             *groups.entry(node.group).or_insert(0) += 1;
             bytes += node.cost();
         }
@@ -940,12 +937,13 @@ impl UndoHistory {
     }
 
     /// Kept nodes in creation (`seq`) order as `(seq, origin, group)` — the chronological index the
-    /// `g-`/`g+` traversal is built on. Present here so a test can assert branched-away states are retained.
+    /// `g-`/`g+` traversal is built on. The origin is `None` for the root alone, which no change made.
+    /// Present here so a test can assert branched-away states are retained.
     #[must_use]
     pub fn creation_order(&self) -> Vec<(MonotonicSeq, Option<TransactionOrigin>, u64)> {
         self.nodes
             .live()
-            .map(|(_, n)| (n.seq, n.origin, n.group))
+            .map(|(_, n)| (n.seq, n.change.as_ref().map(|c| c.origin), n.group))
             .collect()
     }
 }
