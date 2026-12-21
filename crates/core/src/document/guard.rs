@@ -336,7 +336,7 @@ mod tests {
         check("record_change_meta", &g);
         g.drain_change_meta(&mut Vec::new());
         check("drain_change_meta", &g);
-        g.drain_changes();
+        let _ = g.drain_changes();
         check("drain_changes", &g);
         g.set_undo_limits(UndoLimits::default());
         check("set_undo_limits", &g);
