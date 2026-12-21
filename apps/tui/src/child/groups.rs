@@ -146,8 +146,7 @@ mod tests {
         let mut spec = Spec::new("sh");
         spec.args(["-c", script])
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stdout(Stdio::piped());
         let (child, _) = spec.spawn_workspace(&EnvPolicy::default(), std::env::vars_os());
         let mut child = child.expect("sh starts");
         let mut line = String::new();
@@ -204,10 +203,7 @@ mod tests {
                 .into_iter()
                 .map(|c| {
                     let mut s = Spec::new("sleep");
-                    s.arg("300")
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
+                    s.arg("300").stdin(Stdio::null()).stdout(Stdio::null());
                     s.spawn(c).expect("sleep starts")
                 })
                 .collect();

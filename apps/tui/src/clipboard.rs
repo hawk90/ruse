@@ -239,13 +239,10 @@ impl Clipboard for SystemClipboard {
 
 /// Spawn `tool` as a `Helper` child (its own process group, so ending it also ends what it started; the
 /// signal reset, #1819; the editor's environment, #1934) with the given stdin and stdout; stderr is
-/// discarded.
+/// discarded (the class's, #2474).
 fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<ChildHandle> {
     let mut spec = Spec::new(prog);
-    spec.args(args)
-        .stdin(stdin)
-        .stdout(stdout)
-        .stderr(Stdio::null());
+    spec.args(args).stdin(stdin).stdout(stdout);
     spec.spawn(ChildClass::Helper).ok()
 }
 
@@ -455,9 +452,7 @@ fn has(program: &str) -> bool {
         s.arg("-c").arg(format!("command -v {program}"));
         s
     };
-    spec.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    spec.stdin(Stdio::null()).stdout(Stdio::null());
     probe(spec, PROBE_TIMEOUT)
 }
 
@@ -604,8 +599,7 @@ mod tests {
         let mut spec = Spec::new("sh");
         spec.args(["-c", "echo $$; exec sleep 300"])
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stdout(Stdio::piped());
         let mut child = spec.spawn(ChildClass::Helper).expect("sh starts");
         let mut line = String::new();
         BufReader::new(child.take_stdout().expect("stdout"))

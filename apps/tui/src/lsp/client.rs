@@ -160,15 +160,13 @@ impl LspClient {
         pump: Pump,
         bound: usize,
     ) -> (Option<LspClient>, crate::child::env::EnvReport) {
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let server = Path::new(command.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         // A program started on the workspace's behalf (D-077): the signal reset (#1819), its own process
-        // group (#1923), the environment the user's policy builds, and the group registry.
+        // group (#1923), the environment the user's policy builds, the group registry, and a null stderr
+        // (the class's, #2474).
         let (spawned, report) = command.spawn_workspace(policy, outer);
         crate::log::lsp_env(&server, report.received.len(), report.held_back.len());
         (Self::start(spawned, server, roots, pump, bound), report)

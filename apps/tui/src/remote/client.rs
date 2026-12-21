@@ -23,6 +23,10 @@ use super::protocol::{negotiate, read_message, request, write_message, PROTOCOL_
 /// How long one call (the `initialize` handshake included) waits for its reply before giving up.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long an agent whose stdin was closed after `shutdown` gets to exit by itself before it is ended
+/// (#2474): the local agent exits at once, `ssh` after one round trip to the host.
+pub(crate) const EXIT_GRACE: Duration = Duration::from_secs(1);
+
 /// Frames the reader thread may queue ahead of `call`. Bounded so a peer streaming frames faster than the
 /// client consumes them blocks the reader thread instead of growing memory.
 const INBOX_DEPTH: usize = 16;
@@ -54,7 +58,7 @@ impl AgentClient {
 
     /// [`AgentClient::spawn`] with an explicit per-call deadline (the handshake and every later call). The
     /// agent is a `Transport` child: the signal reset (#1819), its own process group, the editor's
-    /// environment (#1934).
+    /// environment (#1934), and the editor's stderr (#2474: ssh's own errors reach a headless user).
     pub fn spawn_with_timeout(
         mut command: Spec,
         want: &[&str],
@@ -63,7 +67,7 @@ impl AgentClient {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = command.spawn(ChildClass::Transport)?;
         let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
-            child.kill_and_wait();
+            let _ = child.end_agent(Duration::ZERO);
             return Err(io::Error::other("agent stdio unavailable"));
         };
         let mut c = AgentClient::connect(Some(child), stdout, stdin, timeout)?;
@@ -72,7 +76,7 @@ impl AgentClient {
     }
 
     /// Wire a client to an agent's output (`reader`) and input (`writer`) by starting the reader and writer
-    /// threads. `child` (if any) is killed and reaped on drop.
+    /// threads. `child` (if any) is ended and reaped on drop.
     fn connect(
         child: Option<ChildHandle>,
         reader: impl Read + Send + 'static,
@@ -91,7 +95,7 @@ impl AgentClient {
             protocol_version: 0,
             capabilities: Vec::new(),
         };
-        // On a spawn failure `c` drops on return, which kills and reaps the child.
+        // On a spawn failure `c` drops on return, which ends and reaps the child.
         thread::Builder::new()
             .name("ruse-agent-read".into())
             .spawn(move || read_loop(reader, &in_tx))?;
@@ -289,7 +293,8 @@ impl Drop for AgentClient {
     fn drop(&mut self) {
         // Best-effort graceful shutdown on a live connection, then ensure the child is gone (closing its
         // pipes, which also ends the reader and writer threads).
-        if self.broken.is_none() {
+        let live = self.broken.is_none();
+        if live {
             let mut frame = Vec::new();
             if write_message(&mut frame, &request(0, "shutdown", Value::Null)).is_ok() {
                 if let Some(o) = &self.outbox {
@@ -297,10 +302,13 @@ impl Drop for AgentClient {
                 }
             }
         }
+        // The writer thread sends what is queued, then drops the agent's stdin: its EOF.
         self.outbox = None;
-        // SIGKILL to its group, then an unbounded wait: the SIGTERM-first, bounded end is #2474.
+        // INV-CHILD (#2474): a live agent gets [`EXIT_GRACE`] to exit on the `shutdown` and the EOF, one
+        // that stopped answering none; then `SIGTERM` to its group (ssh and what it started), `SIGKILL`,
+        // and a reap bounded by a deadline (`child::TRANSPORT`).
         if let Some(child) = self.child.take() {
-            child.kill_and_wait();
+            let _ = child.end_agent(if live { EXIT_GRACE } else { Duration::ZERO });
         }
     }
 }
@@ -387,6 +395,80 @@ mod tests {
         assert!(c.stat("/").unwrap().is_dir);
         drop(c); // sends `shutdown`; the serve loop returns
         agent.join().unwrap();
+    }
+
+    /// An agent started as a `Transport` child that says `ready` on stdout once `script` (run by `sh`)
+    /// has set itself up, and the client wired to it; with its pid.
+    #[cfg(unix)]
+    fn agent(script: &str) -> (AgentClient, libc::pid_t) {
+        let mut spec = Spec::new("sh");
+        spec.args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut child = spec.spawn(ChildClass::Transport).expect("sh starts");
+        let pid = libc::pid_t::try_from(child.id()).expect("a pid");
+        let (stdin, mut stdout) = (child.take_stdin().unwrap(), child.take_stdout().unwrap());
+        let mut ready = [0; 6];
+        stdout.read_exact(&mut ready).expect("the agent says ready");
+        assert_eq!(&ready, b"ready\n");
+        let c = AgentClient::connect(Some(child), stdout, stdin, HANG_GUARD).unwrap();
+        (c, pid)
+    }
+
+    /// What the reap trace holds for `pid` since `since` (INV-CHILD's events, not time).
+    #[cfg(unix)]
+    fn trace(pid: libc::pid_t, since: Instant) -> Vec<crate::child::reap::trace::Event> {
+        let (_, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
+        events.into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// #2474: an agent that ignores both the `shutdown` and its stdin's EOF, and `SIGTERM` too, is sent
+    /// `SIGTERM` (first, to its group), then `SIGKILL`, and is reaped before the client's drop returns.
+    /// Before the fix the drop sent `SIGKILL` alone, then waited with no deadline.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_client_ends_the_agent_with_sigterm_then_sigkill_and_reaps_it() {
+        use crate::child::reap::trace::Event;
+        let (c, pid) = agent("trap '' TERM; echo ready; exec sleep 300");
+        let since = Instant::now();
+        drop(c);
+        let events = trace(pid, since);
+        let sent: Vec<libc::c_int> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Signal { sig, sent: true } => Some(*sig),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [libc::SIGTERM, libc::SIGKILL],
+            "SIGTERM first, then SIGKILL: {events:?}"
+        );
+        assert!(
+            matches!(events.last(), Some(Event::Waited)),
+            "reaped before the drop returned: {events:?}"
+        );
+    }
+
+    /// #2474: an agent that exits once its stdin closes (the `shutdown`, then the EOF) is reaped with no
+    /// signal at all.
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_that_exits_on_the_shutdown_is_reaped_unsignalled() {
+        use crate::child::reap::trace::Event;
+        let (c, pid) = agent("echo ready; exec cat >/dev/null");
+        let since = Instant::now();
+        drop(c);
+        let events = trace(pid, since);
+        assert!(
+            !events.iter().any(|e| matches!(e, Event::Signal { .. })),
+            "an agent that exited by itself was signalled: {events:?}"
+        );
+        assert!(
+            matches!(events.last(), Some(Event::Waited)),
+            "reaped before the drop returned: {events:?}"
+        );
     }
 
     /// A reply whose `Content-Length` is unparsable (even one followed by a valid reply) is a framing error

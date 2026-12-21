@@ -458,8 +458,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   process and makes no child. The whole policy has one owner, `apps/tui/src/child/`: a child starts only
   through `child::Spec::spawn(ChildClass)` (`:!` shells, clipboard tools and their `PATH` probe, the remote
   agent), `Spec::spawn_workspace` (language servers) or `child::pty::spawn` (the `:terminal` fork), each of
-  which applies its class's signal reset, own session or group, and environment (`child/spec.rs`, its
-  table); `Spec` never hands out its `Command`. Every operation on a running child goes through its
+  which applies its class's signal reset, own session or group, environment and stdio (`child/spec.rs`, its
+  table); `Spec` never hands out its `Command`. Stdio by class (#2474): a stdin or stdout the caller leaves
+  unset is null, and stderr is the class's (null; the `Transport` class's is inherited, for headless
+  `ruse ssh`) unless the caller gives an owned `Sink` (a pipe or a file; the type admits no
+  `Stdio::inherit`). Every operation on a running child goes through its
   `ChildHandle`, which never hands out a `Child` or a pid to signal by; the ending operations take the
   handle, so a reaped child is never signalled through it. `reap`'s pid functions are private to `child/`
   (visibility; tests, exempt from the ban, reach them). The sanctioned calls carry
@@ -472,10 +475,12 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   stops resolving. The live process groups suspend and the watchdog signal (`child::groups`, #2472) hold the
   `Workspace` class; a leader leaves them under their lock before any reap (`reap::try_reap`), and a pass
   holds the lock across its check and its kill. Not proven: the `cfg(not(unix))` branches of `ChildHandle`
-  (`child/spec.rs`), as no CI job runs clippy on Windows. Rung N for stdio by class (each site sets its own,
-  #2474). The agent's teardown sends its group SIGKILL with no SIGTERM, then an unbounded wait
-  (`ChildHandle::kill_and_wait`, #2474); language servers end through their own escalation
-  (`reap::end_server`), not yet `child::end_all` (#2474).)* Every child
+  (`child/spec.rs`), as no CI job runs clippy on Windows. The teardown's shape (SIGTERM first, SIGKILL
+  last, a bounded reap) is per escalation, each named in `child/reap.rs` (`SHELL`, `TRANSPORT`), at its site
+  (`clipboard::TOOL_END`; `pty::HANGUP`, which sends SIGHUP before SIGTERM) or in `reap::end_server` (language servers, RFC-0050), and checked by
+  each site's tests, not by a gate: the remote agent's end (`ChildHandle::end_agent`, #2474) waits for its
+  own exit, then sends its group SIGTERM, then SIGKILL, then reaps it within `KILL_GRACE`
+  (`remote/client.rs` tests, by the reap trace).)* Every child
   process the editor starts goes through one spawn policy and one teardown: it starts with every signal at its
   default action and none blocked, leads its own session or process group, gets its environment and stdio by
   its class (D-077), and is ended by SIGTERM to its group, then SIGKILL, then a reap bounded by a deadline. No

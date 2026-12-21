@@ -29,9 +29,9 @@ mod spec;
 
 #[cfg(unix)]
 pub(crate) use reap::{
-    finish_background, hurry_background, Escalation, ServerJob, Step, KILL_GRACE, SHELL,
+    finish_background, hurry_background, Escalation, ServerJob, Step, KILL_GRACE, SHELL, TRANSPORT,
 };
 #[cfg(unix)]
 pub(crate) use spec::ExitWatch;
-pub use spec::Spec;
 pub(crate) use spec::{ChildClass, ChildHandle};
+pub use spec::{Sink, Spec};

@@ -89,7 +89,8 @@ holds, or it holds only below C; the registry names the rung and the gate.
   and one bounded teardown. (INV-CHILD *partly*: one owner, `child/`: `Spec::spawn(ChildClass)` applies the
   signal reset, own session or group and environment, `ChildHandle` carries every operation on a child, and
   `child::groups` is the registry suspend and the watchdog signal (#2470-#2472); stdio by class and the
-  agent's bounded end are #2474; the gate is #2468)
+  agent's SIGTERM-first, bounded end (#2474); the gate is #2468; the teardown's shape is per escalation,
+  held by tests)
 - Expected failures = typed errors; impossible states = asserts; log once at boundaries; blast radius is
   bounded; status is a per-component state machine. (INV-ERR-CLASS *partly*, INV-FAIL-BOUNDED
   *partly*: no `catch_unwind`, one panic hook, external bounds per site;

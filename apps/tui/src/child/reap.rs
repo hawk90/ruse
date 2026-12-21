@@ -60,6 +60,21 @@ pub(crate) const SHELL: &Escalation = &[
     },
 ];
 
+/// The remote agent (`ruse agent`, or `ssh … ruse agent` and what ssh started, #2474): `SIGTERM` to its
+/// group, so ssh can close its connection and the agent its files, then `SIGKILL` after 1 s, then the reap
+/// within [`KILL_GRACE`], else it is given up on. Before it the client closes the agent's stdin and gives
+/// it a grace to exit by itself (`ChildHandle::end_agent`).
+pub(crate) const TRANSPORT: &Escalation = &[
+    Step {
+        signal: libc::SIGTERM,
+        grace: Duration::from_secs(1),
+    },
+    Step {
+        signal: libc::SIGKILL,
+        grace: KILL_GRACE,
+    },
+];
+
 /// How often a blocking wait polls `waitpid`.
 const POLL: Duration = Duration::from_millis(2);
 
@@ -96,12 +111,6 @@ pub(super) fn signal_member(
     if live.contains(&pid) {
         signal(pid, sig);
     }
-}
-
-/// SIGKILL `pid`'s group and wait for it, no deadline (the agent until #2474).
-pub(super) fn kill_and_wait(pid: libc::pid_t) {
-    signal(pid, libc::SIGKILL);
-    let _ = wait(pid, None, || false);
 }
 
 /// Whether `pid` is still our child and unreaped, so its pid and group id are still its own: [`peek`]
