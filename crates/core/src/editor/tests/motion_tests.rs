@@ -1293,11 +1293,11 @@ mod counted_line_jump_tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(debug_assertions),
+        ignore = "the scan meter (`crate::pos::scan_meter`) counts only in debug builds"
+    )]
     fn counted_line_jumps_read_no_text_before_the_line() {
-        if !cfg!(debug_assertions) {
-            // The meter counts in debug builds only.
-            return;
-        }
         let cases = [
             (Command::Move(20_000, Motion::GotoLine), 19_999),
             (Command::Move(99_999, Motion::GotoLine), 25_999),

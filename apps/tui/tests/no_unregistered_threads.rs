@@ -10,6 +10,10 @@
 //! (a `mod tests { ... }` or a test-only fn). Comments and string literals are blanked first, so a mention
 //! in prose or a message does not count.
 
+#[allow(
+    dead_code,
+    reason = "a shared module: this scan uses its literal and test-code blanking and file listing"
+)]
 mod source_scan;
 
 use std::path::Path;

@@ -913,6 +913,15 @@ transformation pipeline stays dumpable (§3.2).
   arithmetic on user-sized inputs (counts, columns, offsets) saturates or checks explicitly rather than
   relying on the debug-only panic; the suite also runs under `--release` on Rust PRs, `main` and weekly (`rust-release`,
   [ci-cd-and-release.md §1](ci-cd-and-release.md), #899).
+- **A test that needs a debug-only hook is guarded for the release profile** (#2391). A hook is what a
+  release build reads as nothing: a `RUSE_DEBUG_*` environment variable (read under
+  `#[cfg(debug_assertions)]`) or `ruse_core::pos::scan_meter`. A test that uses one, directly or through a
+  helper, carries `#[cfg_attr(not(debug_assertions), ignore = "<the hook> exists only in debug builds")]`
+  (`rust-release` lists it as ignored, with why) or a `cfg(debug_assertions)` on it or its module; a body
+  that returns early in release (`if !cfg!(debug_assertions) { return; }`) passes silently and is refused.
+  Gate: `apps/tui/tests/debug_hook_guards.rs` scans the test code of `apps/tui` and `crates/core`; its
+  allow-list names the tests that use a hook only to make a debug run stricter and hold without it, with
+  why.
 - **Golden/protocol payloads are frozen once published** — a changed byte is a signal, reviewed as a
   breaking change, not silently re-recorded.
 - **A test leaves nothing behind** (#2023, #2311). One owner: `apps/tui/tests/support/hygiene.rs`, shared by
