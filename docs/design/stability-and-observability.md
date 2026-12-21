@@ -79,7 +79,7 @@ all now would be exactly the "pattern names first" over-design warned against ab
   direction, policy or reason), `sched.task.cancelled` (task kind, reason; debug) and `sched.completion.stale`
   (reason `cancelled` or `superseded`; debug) (RFC-0038), and the cause chain (debug, RFC-0040 R6, #949): `input`
   (cause, a fixed kind: `key`, `replayed_key`, `paste`, `pass`, `disk`; never the key; a `pass` only before its first
-  change), `change` (cause, `doc`, base and result revision, origin or `replace`), `change.dropped` (`doc`, count
+  change), `change` (cause, `doc`, base and result revision, origin; a whole-text replace is `reload`, INV-ORIGIN), `change.dropped` (`doc`, count
   past the record's bound) and `frame` (frame number, newest cause, the `doc:revision` pairs shown; only after a
   change) (§5): an idle or streaming loop logs none of them. `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
   **Privacy (§10's default):** no field carries buffer text, a message's text (only its `E486`-style code),

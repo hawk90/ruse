@@ -29,6 +29,15 @@
     clippy::unwrap_used,
     clippy::disallowed_methods
 )]
+// INV-TXN (RFC-0049 R3): unit tests drive a bare `Document` directly; the lib pass still flags production
+// code, where each sanctioned site carries its own `#[expect]`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: unit tests apply, undo and re-read a bare Document directly"
+    )
+)]
 
 pub mod anchor;
 pub mod cells;

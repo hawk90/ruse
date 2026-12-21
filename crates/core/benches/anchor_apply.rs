@@ -7,6 +7,11 @@
 //! store — the number should not grow with `A`. `g_normal/{lines}`: `Document::apply` of one insert into a
 //! document holding two anchors per line, as `:g` places them; it includes the `O(n)` buffer copy.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the bench measures `Document::apply` itself"
+)]
+
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use ruse_core::{
     AnchorPolicy, AnchorStore, Bias, BytePos, Document, DocumentId, Edit, EditList, Transaction,

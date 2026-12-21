@@ -129,9 +129,22 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Transaction & Undo
 
-- **INV-TXN** — *(PARTLY ENFORCED — rung C for building transactions and for the `*_tracked` family: the
-  `txn_only_mutation` scan (`spec/architecture.yaml:56-60`) allows them only in `document.rs`, `editor/mod.rs`
-  and `transaction.rs`, with a planted case in `tools/tests/test_architecture.py:62-66`. Rung T and A for each
+- **INV-TXN** — *(PARTLY ENFORCED — rung C for every `Document` method that changes the text (RFC-0049 slice
+  0c, #2475): `apply`, `apply_tracked`, `undo`, `redo`, `undo_chronological`, `undo_from`, `redo_from`,
+  `chronological_from`, the `undo`/`redo`/`chronological`/`line_undo`/`retract` `_tracked` family,
+  `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`, with
+  `Document::new` (a new Document put over a live one through `Workspace::document_mut` replaces its text
+  with no transaction) and `Transaction::new`. Each sanctioned site carries
+  `#[expect(clippy::disallowed_methods, reason = "INV-TXN: …")]` on its function: the delegating `Document`
+  fns and the ones that build their own transaction (`line_undo_tracked`, `reload_tracked`,
+  `reread_undoable`), `EditorState::new`, `apply_txn`, `apply_ex_edit`, `apply_planned_txn`,
+  `on_the_emptied_line`, `UndoStep::take` and `line_undo_at` (`crates/core/src/editor/mod.rs`), and in
+  `crates/core/src/workspace/buffers.rs` the new buffer (`add_buffer_of`) and the whole-text re-reads
+  (sanctioned exceptions, INV-BUFFER-KIND, D-081). Unit tests are exempt
+  at the crate roots, and the test and bench files that drive a bare `Document` carry a file-level `allow`.
+  One canary per banned path (`crates/core/src/document/canary.rs`) is the planted violation and fails the
+  build if a path stops resolving. The `txn_only_mutation` scan (`spec/architecture.yaml`) keeps only the
+  `Transaction { … }` literal, which clippy cannot see. Rung T and A for each
   application: the text is private (`crates/core/src/document.rs:100`), and a stale base is refused
   (`StaleBaseRevision`, `:526`). Rung C for the revision (RFC-0051, D-094): `RevisionLog`
   (`crates/core/src/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
@@ -140,17 +153,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `crates/core/tests/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
   `Document::replacing`; it flags `&mut <expr>.log`, an assignment to a `.log` field, a moved `.log`, a
   `log` field in a second `Document` literal or pattern, a `Clone`/`Copy`/`Default` on the type, an
-  alias or a second inherent impl of it, `#[path` and `include!(` (source it cannot read; raw identifiers
-  are read as plain ones), and, inside `revision_log.rs`, a write of `.revision` or `.floor` (an assignment
-  or a compound one, through `.0` too, or a `&mut` to it) outside `advance` and `restart`, with planted
+  alias or a second inherent impl of it, `#[path`, a `path =` inside `cfg_attr(` and `include!(` (source
+  it cannot read; raw identifiers are read as plain ones), and, inside `revision_log.rs`, a write of
+  `.revision` or `.floor` (an assignment or a compound one, through `.0` too, a `&mut` to it, or a method
+  call on it other than a listed read such as `next`, #2577) outside `advance` and `restart`, with planted
   fixtures (`the_scan_catches_a_planted_violation`,
   `every_reviewed_way_around_the_gate_is_flagged`). `ruse-core` forbids `unsafe` code outside tests, which
   closes raw reads and writes of the log. The module's own writes of its lists and byte count rest on review
-  and on a debug assertion that the kept lists end at the revision. Not
-  gated: `Document::apply` (`:469`), `undo` and `redo` (`:712`, `:717`), `replacing` (`:165`),
-  `reload_tracked` (`:962`) and `reread_undoable` (`:982`) are `pub` and callable from anywhere; the
-  whole-text replacements are sanctioned exceptions (INV-BUFFER-KIND, D-081). The missing gate is clippy on
-  those `Document` methods (C, #2475).)* Every mutation of an **editable Document** goes through a
+  and on a debug assertion that the kept lists end at the revision, which is what keeps the marker.)* Every mutation of an **editable Document** goes through a
   Transaction carrying `base_revision`; applying a transaction strictly increases the Document revision.
   Direct insert/delete scattered through the code is forbidden. **The edits since a revision compose**
   (RFC-0051): for every `base` that `Document::edits_since` answers, applying its lists in order to the text
@@ -184,13 +194,16 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   read-only / generated / streaming / interactive — see [parity/workspace.md](../parity/workspace.md))
   determines which mutation contract applies. *Guards:* the INV-TXN↔INV-UNDO contradiction for
   F-011/WS-5/COM-12 (V-4).
-- **INV-ORIGIN** — *(PARTLY ENFORCED — rung T for transactions: `Transaction::new` takes a
-  `TransactionOrigin`, and neither type has a `Default` (`crates/core/src/transaction.rs`). Not for every
-  record of a change: `ChangeMeta.origin` is an `Option` (`crates/core/src/cause.rs`), `None` for the
-  whole-text replacement of `Document::replacing`, and the undo and redo replay falls back to `UserInput` when
-  its node has no origin (`Document`'s re-apply, `crates/core/src/document.rs`). The missing rung is an origin
-  required in `ChangeMeta` (T, #2476).)* Every mutation has an explicit origin (UserInput | Macro | Plugin |
-  Lsp | AiAgent | RemotePeer | Reload).
+- **INV-ORIGIN** — Every mutation has an explicit origin (UserInput | Macro | Plugin | Lsp | AiAgent |
+  RemotePeer | Reload).
+  *Choke point and gate (rung T, #2476):* `Transaction::new` takes a `TransactionOrigin`, and neither type
+  has a `Default` (`crates/core/src/transaction.rs`). Every record of a change carries one by type:
+  `ChangeMeta.origin` is a `TransactionOrigin`, not an `Option`, built in one place (`Document::note_change`);
+  `Document::replacing` takes the origin of the replace (`Reload` for `:e!` and a terminal snapshot); an undo
+  node's edits and origin are one `Option<NodeChange>` (`crates/core/src/undo.rs`), so every undo, redo,
+  `g-`/`g+` and retract step records the origin of the change it replays, in `ChangeMeta` and the journal's
+  `ChangeEntry` alike. Planted violations: the `compile_fail` doctests on `ChangeMeta`
+  (`crates/core/src/cause.rs`).
   *Guards:* observability, AI-review (SEC-15).
 
 ## Command & Input

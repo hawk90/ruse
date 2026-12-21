@@ -115,10 +115,18 @@ class TestSourceScan(unittest.TestCase):
             self.assertIn("Command", out, cfg)
 
     def test_the_scan_finds_a_mutation_outside_the_allowed_files(self):
-        # The editor builds transactions; without it on the allow list the rule must see them.
+        # `transaction.rs` builds the literal; without it on the allow list the rule must see it.
         t = yaml.safe_load(open(repo.path("spec/architecture.yaml")))["txn_only_mutation"]
-        self.assertTrue(source_scan.scan(["crates/core/src/editor/mod.rs"], t["forbid"]))
-        self.assertFalse(source_scan.scan(["crates/core/src/editor/mod.rs"], t["forbid"], t["allow"]))
+        self.assertTrue(source_scan.scan(["crates/core/src/transaction.rs"], t["forbid"]))
+        self.assertFalse(source_scan.scan(["crates/core/src/transaction.rs"], t["forbid"], t["allow"]))
+
+    def test_the_scan_finds_a_planted_transaction_literal(self):
+        # RFC-0049 slice 0c: the scan's one pattern catches a struct literal outside the allowed files.
+        import re
+        t = yaml.safe_load(open(repo.path("spec/architecture.yaml")))["txn_only_mutation"]
+        plant = "let t = Transaction { base_revision, edits, origin, ..t };"
+        self.assertTrue(any(re.search(p, plant) for p in t["forbid"]))
+        self.assertFalse(any(re.search(p, "let t = Transaction::new(r, e, o);") for p in t["forbid"]))
 
     def test_comments_and_strings_do_not_count(self):
         # document.rs mentions "View" only in its docs.

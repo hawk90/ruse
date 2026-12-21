@@ -2,6 +2,11 @@
 //! forwards from the start text and backwards through the inverses, bounded with an overflow the writer
 //! cannot miss.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the test drives a bare Document's change log on every mutating path"
+)]
+
 use proptest::prelude::*;
 use ruse_core::{
     apply_command, BytePos, ChangeDrain, ChangeEntry, ChangeKind, ChangeLogCap, CheckpointReason,
@@ -184,7 +189,7 @@ fn run(doc: &mut Document, op: &Op, log: &mut Vec<ChangeEntry>) {
         }
         Op::LineUndo(at) => {
             let at = (*at).min(doc.len());
-            doc.line_undo(BytePos(at));
+            doc.line_undo_tracked(BytePos(at), TransactionOrigin::UserInput, &mut []);
         }
         Op::Block(true) => doc.begin_undo_block(),
         Op::Block(false) => doc.end_undo_block(),

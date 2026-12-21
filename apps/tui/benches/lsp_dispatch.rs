@@ -14,6 +14,11 @@
 //! Its cost is the bytes of the lines its positions are on, each line once (one sorted walk per line,
 //! #2354), so the long-line case is the bound's measure: a few diagnostics on one 1 MiB line.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the bench edits a bare Document to measure the diagnostics remap"
+)]
+
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use serde_json::Value;
 

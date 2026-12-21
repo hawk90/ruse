@@ -3,6 +3,11 @@
 //! schema version, and each Edit record's stored inverse takes the text back, record by record, to the base
 //! it began from (INV-UNDO). Runs the real writer over a real file system, in a state home of its own.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the test applies, undoes and redoes a bare Document to journal its changes"
+)]
+
 #[allow(
     dead_code,
     reason = "the shared test hygiene module: this file uses only its TestDir"

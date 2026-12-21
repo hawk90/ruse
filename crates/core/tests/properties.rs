@@ -6,6 +6,11 @@
 //!
 //! `proptest` is a dev-dependency only; the core crate stays dependency-free at build time.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the property tests apply, undo and re-read a bare Document directly"
+)]
+
 use proptest::prelude::*;
 use ruse_core::{
     anchor::map_byte, apply_command, AnchorId, AnchorNs, AnchorPolicy, Bias, BytePos, Command,
@@ -535,7 +540,7 @@ proptest! {
         }
         // A replacement (`:e!`, a terminal snapshot; RFC-0040 R2) starts with every namespace empty, and
         // no id from before resolves or names a namespace.
-        let doc = Document::replacing(doc, b"ab\nab".to_vec());
+        let doc = Document::replacing(doc, b"ab\nab".to_vec(), TransactionOrigin::Reload);
         for n in 0..NAMESPACES {
             prop_assert_eq!(doc.anchor_count_in(AnchorNs::new(n)), 0, "namespace {} after replacing", n);
         }
@@ -1079,7 +1084,7 @@ proptest! {
                         doc.undo_chronological(older);
                     }
                 }
-                RingOp::LineUndo => { doc.line_undo(BytePos(0)); }
+                RingOp::LineUndo => { doc.line_undo_tracked(BytePos(0), TransactionOrigin::UserInput, &mut []); }
                 RingOp::Limits(l) => doc.set_undo_limits(l),
                 RingOp::Reload(b) => { doc.reload_tracked(b, &mut []); }
                 RingOp::Reread(b) => {
@@ -1088,7 +1093,7 @@ proptest! {
                 }
                 RingOp::Replace(b) => {
                     let prev = std::mem::replace(&mut doc, Document::new(DocumentId::FIRST, Vec::new()));
-                    doc = Document::replacing(prev, b);
+                    doc = Document::replacing(prev, b, TransactionOrigin::Reload);
                     seen.floor = doc.revision();
                 }
                 RingOp::Plant(off, bias, policy) => {

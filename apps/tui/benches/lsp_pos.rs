@@ -6,6 +6,11 @@
 //! Measured on a dev laptop: ~1.6 ms here, against ~5.7 s for the same positions through the one-shot
 //! `lsp_pos_to_byte` (a scan to the line start per call), which is why reply handlers index first.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the bench snapshots a bare Document it makes; nothing replaces a buffer's text"
+)]
+
 use criterion::{criterion_group, criterion_main, Criterion};
 
 // The LSP model is crate-private in `ruse-tui`; the module is self-contained, so the bench compiles it in

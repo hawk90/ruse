@@ -362,6 +362,10 @@ mod view;
 
 impl EditorState {
     /// A fresh editor over `initial` bytes, cursor at the start, Normal mode, marked saved (loaded content).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the editor's own document, made with its view; nothing is replaced"
+    )]
     pub fn new(initial: impl Into<Vec<u8>>) -> EditorState {
         let mut doc = Document::new(DocumentId::FIRST, initial);
         doc.mark_saved();
@@ -391,6 +395,10 @@ impl EditorState {
 
     /// Apply `txn`, carrying this view's marks, change list and jumplist through it (#686). Every edit
     /// the editor makes goes through here or [`EditorState::with_tracked`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the transaction path: every editor edit applies here, carrying the view's positions"
+    )]
     pub(crate) fn apply_txn(&mut self, txn: Transaction) -> Result<crate::pos::Revision, TxnError> {
         self.with_tracked(|doc, t| doc.apply_tracked(txn, t))
     }
@@ -416,6 +424,10 @@ impl EditorState {
     /// CON-TXN-ONLY-MUTATION allows. The edit takes the default [`GroupHint::Continue`]: the undo step ends
     /// where the frontend syncs, before each typed command (Vim's `u_sync`), so every edit of one typed Ex
     /// line, `|`-chained commands included, is one undo step, and two typed lines are two (#1259).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the Ex line commands build their transaction here and apply it through `apply_txn`"
+    )]
     pub(crate) fn apply_ex_edit(
         &mut self,
         list: EditList,
@@ -449,6 +461,10 @@ impl EditorState {
     /// change; when `f` changes nothing, the line is taken back, so the buffer stays emptied and is not
     /// modified. `f` just runs on a buffer that is not empty, in the Emacs profile (whose empty buffer is no
     /// text), on a `'nomodifiable'` buffer, and inside another call of this.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the emptied buffer's line is made and taken back on the transaction path, carrying the view's positions"
+    )]
     pub(crate) fn on_the_emptied_line<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         if !self.makes_the_emptied_line() {
             return f(self);
@@ -603,6 +619,10 @@ enum UndoStep {
 }
 
 impl UndoStep {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the one undo, redo and `g-`/`g+` move, run inside `with_tracked`"
+    )]
     fn take(
         self,
         d: &mut Document,
@@ -620,6 +640,10 @@ impl UndoStep {
 impl EditorState {
     /// Apply a plan's edits as one transaction whose cursor is `start`, where the change began, its edits
     /// making Vim undo entries as `undo_entry` says (#1612).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: a plan's edits become one transaction, applied through `apply_txn`"
+    )]
     fn apply_planned_txn(
         &mut self,
         edits: EditList,
@@ -637,6 +661,10 @@ impl EditorState {
     }
 
     /// `U`: undo the latest changes on one line; where it leaves the cursor.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: `U` applies its transaction inside `with_tracked`"
+    )]
     fn line_undo_at(&mut self, cursor: usize) -> Option<usize> {
         let origin = self.origin;
         self.with_tracked(|d, t| d.line_undo_tracked(BytePos(cursor), origin, t))

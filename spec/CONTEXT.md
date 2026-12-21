@@ -63,9 +63,9 @@ holds, or it holds only below C; the registry names the rung and the gate.
   file's final newline is `'endofline'`. (INV-TEXT-TERMINATED *partly*: kept by `Document::apply` when
   `with_tracked` turns it on, checked by a property test; no assertion yet)
 - All document mutations go through Transactions with revision + origin, each undoable by logical unit;
-  ephemeral/streaming buffers are the stated exception. (INV-TXN *partly*: the
-  `Document` mutators are `pub`, #2475; INV-ORIGIN *partly*: no origin on a
-  whole-text replacement, #2476; INV-UNDO *partly*: the history check runs only under tests;
+  ephemeral/streaming buffers are the stated exception. (INV-TXN *partly*: the `Document` mutators are held
+  by clippy, #2475, and `RevisionLog`'s own writes by review; INV-ORIGIN: every change record carries its
+  origin by type, #2476; INV-UNDO *partly*: the history check runs only under tests;
   INV-BUFFER-KIND *partly*: `BufferKind` on the Document; a `Terminal` replaces its text by snapshot, no undo)
 - Positions are typed; long-lived positions are anchors. (INV-POS-TYPED; INV-ANCHOR *partly*: a
   View's cursor and marks are tracked positions, not store anchors)
@@ -155,7 +155,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slices not yet shipped: none of RFC-0034's five slices is built (the read-only `q:` overlay remains).
 - Function and file size is guidance, not a merge gate: `gov size_report` lists refactor candidates and never fails; splits go through refactor issues. (D-076)
 - Code hygiene in two report-only layers: clean as you code per PR (a smell checklist inside the existing review, new and changed code only) and an end-of-milestone audit (tests → duplication → SRP → signatures → patterns) that judges new code strictly, old code only as a top-5 hotspot over three milestones, fixes only small tested items and files the rest. (D-089)
-  Shipped: dupfind vendoring (`tools/dupfind`, #2400, with its CI fmt, clippy and test steps); the first audit by R2's scope (v0.2.15, `docs/reviews/2026-12-14-v0.2.15.md`). Not yet shipped: the layer A review axis, the driver script, `docs/contributing/patterns.md`.
+  Shipped: dupfind vendoring (`tools/dupfind`, #2400, with its CI fmt, clippy and test steps); the audits by R2's scope (v0.2.15, `docs/reviews/2026-12-14-v0.2.15.md`; v0.2.16, `docs/reviews/2026-12-21-v0.2.16.md`, with dupfind and the clippy lints not run). Not yet shipped: the layer A review axis, the driver script, `docs/contributing/patterns.md`.
 - Every child process gets its environment from one builder by class; language servers inherit everything, ruse reports the credential-shaped names each received (`:checkhealth`, a once-per-session notice), and opt-in `lsp.env.drop`/`lsp.env.pass` (user/machine only, locked) hold names back. (D-077)
   Shipped: slices 1 (`crate::child_env`, #2026), 2a (loader list-item validation, #2045) and 2b (`lsp.env` report and filter, #2048). Rollout complete.
 - Folds are per View: the TUI keys fold state by `ViewId` (copies follow the source and anchor at once; hidden Views' folds follow edits, an intentional divergence); `'foldmethod'`/`'foldlevel'`/`'foldenable'` become core `WindowOptions`; View reuse on `:e`/`:b` follows nvim's `wininfo`. (D-078)
@@ -188,7 +188,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - A language server is stopped without blocking the loop: the loop steps the protocol (`shutdown`, its reply on the lane, `exit`, graces as `wake_ms` timers) and the reaper thread ends the process on an absolute schedule; a kind is held from restarting until its old stop is done (one process per kind); `:untrust` cuts the server off in its own pass and keeps the 500 ms shutdown grace; a second stop escalates at once. (D-092)
   Shipped: slices 1 (the `ServerStop` machine and the reaper's `end_server` job; #2546) and 2 (every in-session stop is a record the loop steps, the held gate, `:untrust`'s cut; #2528), both v0.2.16. Rollout complete.
 - Each document keeps the edits since a revision: a bounded ring (256 lists, 1 MiB, always on) in one `RevisionLog` whose `advance` is the only way the revision moves (INV-TXN clause, rung C, a source-scan gate); `edits_since` answers `None` past the bound or across a replace or `:e!`. A `Behind` diagnostics set keeps the span for what lies outside it and replays the edits inside it; over the loop budget it replays the whole set. (D-094)
-  Slices not yet shipped: v0.2.16: 1 (the core) and 2 (the diagnostics carry) (#2428); follow-ups #2568 and #2569 in v0.2.17.
+  Shipped: slices 1 (the core: `RevisionLog`, `Document::edits_since`; #2578) and 2 (the diagnostics carry replays the edits inside the span; #2580, #2428), both v0.2.16. Follow-ups #2568 and #2569 in v0.2.17.
 - Render parity is checked mechanically against pinned nvim: a headless `screenstring()` grid per screen fixture (window rows and the caret; `'laststatus'` 3, `'scrolloff'` 3, `'splitright'`/`'splitbelow'` until #634, ruse's `'foldtext'` until #637), compared with `Headless::screen()` under a known-divergence ratchet; faces later (#2574). (D-095)
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
