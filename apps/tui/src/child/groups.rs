@@ -197,7 +197,10 @@ mod tests {
                 .into_iter()
                 .map(|c| {
                     let mut s = Spec::new("sleep");
-                    s.arg("300").stdin(Stdio::null()).stdout(Stdio::null());
+                    s.arg("300")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
                     s.spawn(c).expect("sleep starts")
                 })
                 .collect();
