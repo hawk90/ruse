@@ -378,6 +378,11 @@ impl Document {
         let _ = self.anchors.successor();
     }
 }
+impl DocumentId {
+    fn new() -> DocumentId {
+        let _ = RevisionLog::new();
+    }
+}
 fn elsewhere(prev: Document) {
     let _ = prev.log.successor();
     let f = RevisionLog::new;
@@ -397,6 +402,8 @@ mod tests {
         [
             "Document::new: RevisionLog::new",
             "Document::reset: RevisionLog::new",
+            // A `new` of another type is not `Document::new`.
+            "DocumentId::new: RevisionLog::new",
             "elsewhere: RevisionLog::new",
             "Document::replacing: log.successor",
             "elsewhere: log.successor",
@@ -412,12 +419,15 @@ mod tests {
     // Against the real allow-list, the extra log in `Document::reset` and `elsewhere` fails.
     let found = scan("document.rs", src);
     let problems = check(&found, ALLOWED);
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("Document::reset: RevisionLog::new")),
-        "{problems:?}"
-    );
+    for site in [
+        "Document::reset: RevisionLog::new",
+        "DocumentId::new: RevisionLog::new",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(site)),
+            "{site}: {problems:?}"
+        );
+    }
 }
 
 #[test]
