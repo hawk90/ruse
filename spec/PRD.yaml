@@ -1187,6 +1187,9 @@ features:
     # buffer, focused or not; a stored set is anchored in the document's anchor store and follows edits.
     # #2355: a publish is read against the text it was taken at and carried through the edits made while
     # it was converted (a line typed above moves it with its text, as nvim's extmarks do).
+    # #2428 (RFC-0051, D-094): inside the span between the two texts, through each edit the document kept
+    # (Document::edits_since), so edits far apart land where nvim's extmarks do; P5 (a deletion undone
+    # inside the span) and text-equal outside it stay recorded deviations (docs/design/lsp.md).
     # Still to come: versionSupport and the version-stamped drop of a Behind publish (#2253, #1014).
     # WORKSPACE FOLDERS (RFC-0045 slice 1, D-086, #2006): still one process per server kind. `initialize`
     # sends the canonical working directory as `rootUri` (#2313) and first workspace folder, declares

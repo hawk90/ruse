@@ -333,7 +333,9 @@ byte position through them by the anchor store's rule and says whether a deletio
 most 256 lists and 1 MiB of payload (`MAX_KEPT_LISTS`, `MAX_KEPT_BYTES`, constants); a `base` older than
 what it keeps, or before a `replacing` or an `:e!` under `'undoreload'` (which retire the anchors too),
 answers `None`, and the consumer falls back to what it did without the edits. The revision moves only
-through `RevisionLog::advance`, which keeps the list (INV-TXN, rung C).
+through `RevisionLog::advance`, which keeps the list (INV-TXN, rung C). The first reader is the LSP
+diagnostics carry (#2428, [lsp.md](lsp.md) § Carried through the edits made during the conversion), which
+reads the edits together with its target snapshot.
 
 Ordering is enforced by the single-threaded deterministic executor ([architecture.md §8](../architecture/architecture.md)):
 results are *ingested* on the main loop in arrival order, but **applied** only after the freshness check,

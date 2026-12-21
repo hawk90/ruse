@@ -121,7 +121,40 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
         b.iter_batched(
             || set.clone(),
             |mut s| {
-                s.carry(&snap, &later);
+                s.carry(&snap, &later, None);
+                s
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    // RFC-0051: 16 one-byte transactions spread over the text (the first above every diagnostic, the
+    // last below them), so every diagnostic is inside the span and replayed through 16 lists. The edits
+    // are read with the later snapshot, as the carry's target rule reads them.
+    let mut doc = ruse_core::Document::new(ruse_core::DocumentId::FIRST, source());
+    let base = doc.snapshot();
+    for i in 0..16usize {
+        let at = ruse_core::BytePos(i * (LINES / 15) * 40);
+        let list = ruse_core::EditList::new(vec![ruse_core::Edit::insert(at, b"x".to_vec())])
+            .expect("one edit");
+        let txn = ruse_core::Transaction::new(
+            doc.revision(),
+            list,
+            ruse_core::TransactionOrigin::UserInput,
+        );
+        doc.apply(txn).expect("in range");
+    }
+    let (through, edits) = (doc.snapshot(), doc.edits_since(base.revision()));
+    let edits = edits.expect("16 lists are kept");
+    assert_eq!(edits.lists().len(), 16);
+    let base_set = ruse_tui::lsp_convert_diagnostics(
+        ruse_tui::lsp_dispatch_diagnostics(msg.clone(), &base).expect("a publish"),
+    )
+    .expect("the params parse");
+    g.bench_function("carry/10k_diags_through_16_edits", |b| {
+        b.iter_batched(
+            || base_set.clone(),
+            |mut s| {
+                s.carry(&base, &through, Some(&edits));
                 s
             },
             BatchSize::LargeInput,
@@ -141,7 +174,7 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
         b.iter_batched(
             || big_set.clone(),
             |mut s| {
-                s.carry(&big, &big_later);
+                s.carry(&big, &big_later, None);
                 s
             },
             BatchSize::LargeInput,
@@ -165,7 +198,7 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
         b.iter_batched(
             || seven_set.clone(),
             |mut s| {
-                s.carry(&seven_snap, &seven_later);
+                s.carry(&seven_snap, &seven_later, None);
                 s
             },
             BatchSize::LargeInput,

@@ -934,6 +934,56 @@ mod tests {
         assert!(!screen.contains("2:2 [E] bad"), "{screen}");
     }
 
+    /// #2428 (RFC-0051): both profiles' edits reach the carry the same way. A publish converts while the
+    /// worker is held, "//" is typed above the first line and "X" at the start of the last, and the set
+    /// lands where nvim 0.13.0 puts it (the RFC's P2): "aa" on line 1, "cc" on line 3, "ee" after "X".
+    #[test]
+    fn both_profiles_carry_a_set_through_each_edit_typed_during_its_conversion() {
+        use crate::sched::{Output, TaskKind};
+        for (profile, keys) in [
+            (Profile::Vim, "O//<Esc>GIX<Esc>"),
+            (Profile::Emacs, "//<CR><C-n><C-n><C-n><C-n>X"),
+        ] {
+            let mut h = Headless::with_size(profile, "aa\nbb\ncc\ndd\nee\n", 40, 10);
+            let doc = h.workspace().focused_buffer();
+            let (open, gate) = std::sync::mpsc::channel::<()>();
+            let block = Box::new(move || {
+                let _ = gate.recv();
+                Output::JournalHash([0; 32])
+            });
+            let rev = h.workspace().focused().doc.revision();
+            let s = &mut h.s;
+            assert!(s
+                .sched
+                .submit(TaskKind::JournalHash, doc, rev, block)
+                .is_some());
+            let at = |l: u32| serde_json::json!({"start": {"line": l, "character": 0}, "end": {"line": l, "character": 2}});
+            let params = serde_json::json!({"uri": "file:///a.rs", "diagnostics": [
+                {"range": at(0), "severity": 1, "message": "L0"},
+                {"range": at(2), "severity": 1, "message": "L2"},
+                {"range": at(4), "severity": 1, "message": "L4"},
+            ]});
+            s.lsp.submit_publishes(
+                &mut s.ed.ws,
+                vec![(doc, params.into())],
+                Vec::new(),
+                &mut s.sched,
+            );
+            h.keys(keys);
+            assert_eq!(h.text(), "//\naa\nbb\ncc\ndd\nXee\n", "{profile:?}");
+            open.send(()).expect("the worker waits");
+            let s = &mut h.s;
+            s.lsp.settle_diagnostics(&mut s.ed.ws, &mut s.sched);
+            let got: Vec<(usize, usize)> = s
+                .lsp
+                .diagnostics_for(doc)
+                .iter()
+                .map(|d| (d.start, d.end))
+                .collect();
+            assert_eq!(got, [(3, 5), (9, 11), (16, 18)], "{profile:?}");
+        }
+    }
+
     /// #1003: a window on a buffer with diagnostics shows its sign column, sign and underline when
     /// another buffer has the focus, as nvim's does (`'signcolumn'` auto).
     #[test]
