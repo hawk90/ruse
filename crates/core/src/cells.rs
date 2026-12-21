@@ -284,6 +284,7 @@ fn emojilike(c: char) -> bool {
 /// emoji-like char from U+1F000 on that is not East Asian ambiguous, which the terminal width may call 1
 /// (U+1F3F3 `🏳`, a lone regional indicator `🇰`).
 #[must_use]
+#[inline]
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-WIDTH: the one width model's char table (East Asian width, nvim's emoji rule)"
@@ -303,6 +304,7 @@ pub fn char_cells(c: char) -> usize {
 /// Whether `c` is a printable char of no width of its own (a combining mark, a zero-width joiner, VS16):
 /// it rides on the glyph before it. A control char is not (it has no terminal width at all).
 #[must_use]
+#[inline]
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-WIDTH: the one width model's zero-width test"

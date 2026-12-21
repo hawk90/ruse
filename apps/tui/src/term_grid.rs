@@ -15,7 +15,6 @@
 
 use std::collections::VecDeque;
 
-use unicode_segmentation::UnicodeSegmentation;
 use vte::{Params, Perform};
 
 use crate::screen::CellStyle;
@@ -555,20 +554,17 @@ impl Grid {
             && self
                 .at(row, col)
                 .is_some_and(|cell| !cell.continuation && !cell.text.is_empty());
-        if !on_glyph {
+        if !on_glyph || !joins(&self.cells[row as usize][col as usize].text, c) {
             return false;
-        }
-        let text = &self.cells[row as usize][col as usize].text;
-        if !ruse_core::cells::zero_width(c) && !continues(text, c) {
-            return false;
-        }
-        let mut joined = text.clone();
-        if joined.chars().count() <= COMBINING_MAX {
-            joined.push(c);
         }
         self.rep.push_mark(c);
         self.wrap_next = false;
-        if w == 1 && self.cols > 1 && glyph_cols(&joined) == 2 {
+        let text = &mut self.cells[row as usize][col as usize].text;
+        if text.chars().count() <= COMBINING_MAX {
+            text.push(c);
+        }
+        if w == 1 && self.cols > 1 && glyph_cols(text) == 2 {
+            let joined = std::mem::take(text);
             if col + 1 >= self.cols {
                 let cell = &mut self.cells[row as usize][col as usize];
                 *cell = GridCell::blank(cell.style);
@@ -582,7 +578,6 @@ impl Grid {
             self.advance_past(self.cx, 2);
             return true;
         }
-        self.cells[row as usize][col as usize].text = joined;
         self.advance_past(col, w);
         true
     }
@@ -882,17 +877,80 @@ fn glyph_cols(text: &str) -> u16 {
     }
 }
 
-/// Whether `c` continues the grapheme cluster `text` holds (UAX #29, as nvim's vterm asks
-/// `utf_iscomposing`): a flag's second regional indicator, a char after a zero-width joiner, a variation
-/// selector. A char that starts a new cluster does not.
-fn continues(text: &str, c: char) -> bool {
-    if c.is_ascii() || text.is_empty() {
+/// The columns a lone char takes as a glyph: [`glyph_cols`] of the one-char cluster, which for one char is its
+/// [`ruse_core::cells::char_cells`] (a mark alone is one column, as libvterm counts it).
+fn char_cols(c: char) -> u16 {
+    if ruse_core::cells::char_cells(c) >= 2 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Whether `c` joins the glyph `text` holds: it has no width of its own, or it continues the glyph's grapheme
+/// cluster ([`continues`]). An ASCII char never joins (as before #2503; a Prepend char before it, which UAX #29
+/// would join, is not handled).
+fn joins(text: &str, c: char) -> bool {
+    if c.is_ascii() {
         return false;
     }
-    let mut joined = String::with_capacity(text.len() + c.len_utf8());
-    joined.push_str(text);
-    joined.push(c);
-    joined.graphemes(true).nth(1).is_none()
+    let Some(last) = text.chars().next_back() else {
+        return false;
+    };
+    // Two chars of a plain run (CJK, kana, Hangul, Latin, Greek, Cyrillic or emoji text) never share a cluster:
+    // no UAX #29 rule but GB999 applies to the pair, so the full test is skipped on the common path.
+    if plain(last) && plain(c) {
+        return false;
+    }
+    ruse_core::cells::zero_width(c) || continues(text, c)
+}
+
+/// Whether `c` is a printable char of a plain run: two such chars side by side never share a UAX #29 cluster.
+/// Each is Grapheme_Cluster_Break Other (an Extended_Pictographic one joins only after a zero-width joiner,
+/// which is not plain), a precomposed Hangul syllable (LV or LVT, which join only jamo), and InCB None: the
+/// ranges hold no Extend, SpacingMark, Prepend, ZWJ, regional indicator, Hangul jamo, Indic consonant or
+/// linker (`plain_ranges_never_share_a_cluster` checks every char against unicode-segmentation).
+fn plain(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x20..=0x7e
+            | 0xc0..=0x24f
+            | 0x370..=0x3ff
+            | 0x400..=0x482
+            | 0x48a..=0x4ff
+            | 0x3001..=0x3029
+            | 0x3041..=0x3096
+            | 0x30a1..=0x30fa
+            | 0x3400..=0x4dbf
+            | 0x4e00..=0x9fff
+            | 0xac00..=0xd7a3
+            | 0xff01..=0xff60
+            | 0x2600..=0x27bf
+            | 0x1f300..=0x1f3fa
+            | 0x1f400..=0x1f64f
+            | 0x1f680..=0x1f6ff
+            | 0x1f900..=0x1f9ff
+    )
+}
+
+/// Whether `c` continues the grapheme cluster `text` holds (UAX #29, as nvim's vterm asks
+/// `utf_iscomposing`): a flag's second regional indicator, a char after a zero-width joiner, a variation
+/// selector. A char that starts a new cluster does not. The test runs on a stack copy of `text` and `c`: a
+/// glyph holds at most [`COMBINING_MAX`] marks after its char, so it always fits.
+fn continues(text: &str, c: char) -> bool {
+    const CAP: usize = 4 * (COMBINING_MAX + 2);
+    let mut buf = [0u8; CAP];
+    let n = text.len();
+    if n + c.len_utf8() > CAP {
+        return false;
+    }
+    buf[..n].copy_from_slice(text.as_bytes());
+    let end = n + c.encode_utf8(&mut buf[n..]).len();
+    let Ok(joined) = std::str::from_utf8(&buf[..end]) else {
+        return false;
+    };
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(n, end, true);
+    cursor.is_boundary(joined, 0) == Ok(false)
 }
 
 /// Copy the top-left overlap of `old` into a fresh `rows × cols` screen (blanks fill the rest). No reflow — good enough for slice 2.
@@ -921,11 +979,11 @@ fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
 impl Perform for Grid {
     fn print(&mut self, c: char) {
         let c = self.charsets.map(c);
-        if self.combine(c) {
+        if !c.is_ascii() && self.combine(c) {
             return;
         }
         // A mark with no glyph to join prints as a lone glyph one column wide, as libvterm counts it.
-        let w = glyph_cols(c.encode_utf8(&mut [0; 4]));
+        let w = char_cols(c);
         // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
         // with DECAWM reset (libvterm).
         if self.wrap_next {
@@ -1663,6 +1721,61 @@ mod tests {
         assert_eq!(text(&g, 0).chars().count(), 1 + COMBINING_MAX);
     }
 
+    /// Each char in `plain`'s ranges behaves as `a` (Other), `😀` (Other, Extended_Pictographic), `가` (LV) or
+    /// `각` (LVT) does against every
+    /// Grapheme_Cluster_Break class on either side (and in the contexts GB9c, GB11 and GB12 read), and those
+    /// four never share a cluster with each other, so two plain chars never do and `joins` may skip the full
+    /// UAX #29 test for them.
+    #[test]
+    fn plain_ranges_never_share_a_cluster() {
+        use unicode_segmentation::UnicodeSegmentation;
+        let sides = [
+            "a",
+            "\r",
+            "\n",
+            "\u{1}",
+            "\u{301}",
+            "\u{200d}",
+            "\u{1f600}\u{200d}",
+            "\u{1f1f0}",
+            "\u{600}",
+            "\u{903}",
+            "\u{1100}",
+            "\u{1161}",
+            "\u{11a8}",
+            "\u{ac00}",
+            "\u{ac01}",
+            "\u{1f600}",
+            "\u{915}\u{94d}",
+            "\u{915}",
+            "\u{fe0f}",
+            "\u{a9}",
+        ];
+        let count = |s: String| s.graphemes(true).count();
+        let like = |c: char, model: char| {
+            sides.iter().all(|side| {
+                count(format!("{side}{c}")) == count(format!("{side}{model}"))
+                    && count(format!("{c}{side}")) == count(format!("{model}{side}"))
+            })
+        };
+        let models = ['a', '\u{1f600}', '\u{ac00}', '\u{ac01}'];
+        for p in models {
+            for c in models {
+                assert_eq!(count(format!("{p}{c}")), 2, "{p:?} then {c:?}");
+            }
+        }
+        let mut checked = 0;
+        for c in (0..=0x10_ffff)
+            .filter_map(char::from_u32)
+            .filter(|&c| super::plain(c))
+        {
+            assert!(models.iter().any(|&m| like(c, m)), "{c:?} is not plain");
+            assert!(!ruse_core::cells::zero_width(c), "{c:?}");
+            checked += 1;
+        }
+        assert!(checked > 39_000, "{checked}");
+    }
+
     /// One piece of hostile terminal output: a CSI/ESC sequence with arbitrary (often huge) parameters, a
     /// wide or combining character, a C0 control, or raw bytes.
     fn chunk() -> impl proptest::strategy::Strategy<Value = Vec<u8>> {
@@ -1694,6 +1807,13 @@ mod tests {
                 "\u{4e2d}",
                 "\u{301}",
                 "\u{1f600}",
+                // Cluster chars (#2503): a glyph INV-WIDTH calls wide that the per-char width did not, a
+                // regional indicator, a heart a VS16 widens, the VS16, a zero-width joiner.
+                "\u{1f3f3}",
+                "\u{1f1f0}",
+                "\u{2764}",
+                "\u{fe0f}",
+                "\u{200d}",
                 "a",
                 "\t",
                 "\r\n",
