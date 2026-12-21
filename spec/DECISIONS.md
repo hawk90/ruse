@@ -2655,4 +2655,5 @@ related:
   `'foldtext'` (every fold row would be listed under #637 and hide its width and fill).
 - **Re-evaluate:** when faces are compared (#2574); when #634 lands (drop `'splitright'`/`'splitbelow'` and the
   width rule) and #637 (drop the `'foldtext'`); on each nvim repin (D-088), as for the vim corpus.
-- Refs: D-034, D-043, D-088, #634, #637, #1622, #2092, #2103, #2572, #2573, #2574, #2575.
+- Refs: D-034, D-043, D-088, [RFC-0052](../docs/rfc/accepted/RFC-0052-screen-differential-oracle.md), #634, #637,
+  #1622, #2092, #2103, #2572, #2573, #2574, #2575, #2576.
