@@ -262,6 +262,19 @@ mod tests {
         assert_eq!(log.since(Revision(3)).map(|e| e.lists().len()), Some(1));
     }
 
+    /// A list whose payload equals the byte cap fits: it is kept, alone (the cap is inclusive).
+    #[test]
+    fn a_list_at_the_byte_cap_is_kept() {
+        let list = ins(0, &[b'x'; 16]);
+        let mut log = lowered(usize::MAX, list.payload_bytes());
+        log.advance(&ins(0, b"a"));
+        log.advance(&list);
+        assert!(log.since(Revision(0)).is_none(), "the older list made room");
+        let es = log.since(Revision(1)).expect("the list at the cap is kept");
+        assert_eq!(es.lists().len(), 1);
+        assert_eq!(log.bytes, list.payload_bytes());
+    }
+
     #[test]
     fn a_zero_entry_cap_answers_nothing_but_the_current_revision() {
         let mut log = lowered(0, MAX_KEPT_BYTES);

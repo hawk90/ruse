@@ -13,12 +13,15 @@
 //!   `<expr>.log` used as a value (a move, `addr_of_mut!`, `&raw`);
 //! - `log` bound or initialised in a `Self { … }` / `Document { … }` literal or pattern outside
 //!   `Document::starting_at`;
-//! - in `revision_log.rs`, an assignment to `.revision` or `.floor` outside `advance` and `restart`;
+//! - in `revision_log.rs`, a write of `.revision` or `.floor` outside `advance` and `restart`: an
+//!   assignment or a compound one (`+=`, …), through `.0` too, or a `&mut` to it;
+//! - `#[path` and `include!(`, which would bring in source the scan does not read;
 //! - a `Clone`, `Copy` or `Default` on `RevisionLog`, derived or implemented (any path to either);
 //! - an inherent `impl RevisionLog` outside its module, `<RevisionLog>`, a `type` alias of it, the type
 //!   handed to a macro, and `RevisionLog as`, each of which would hide a call from the patterns above.
 //!
-//! The module's other writes (its lists and byte count) rest on review and on the debug assertion that the
+//! Raw identifiers are read as plain ones (`r#new` is `new`). A skipped `tests.rs` must be declared under a
+//! test-only `cfg` by its parent. The module's other writes (its lists and byte count) rest on review and on the debug assertion that the
 //! kept lists end at the revision. [`ALLOWED`] holds the allowed sites. It can only shrink: each entry must
 //! match exactly one finding.
 
@@ -108,8 +111,32 @@ fn squeeze(code: &str) -> (String, Vec<usize>) {
         }
         out.push(c);
         at.extend(std::iter::repeat_n(i, c.len_utf8()));
+        // A raw identifier names the same item: `r#new` is `new`.
+        let n = out.len();
+        if n >= 3 && out.ends_with("r#") {
+            let before = out.as_bytes()[n - 3];
+            if !is_ident(before)
+                && code[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            {
+                out.truncate(n - 2);
+                at.truncate(n - 2);
+            }
+        }
     }
     (out, at)
+}
+
+/// Whether `rest`, the text right after a place, assigns to it: `=` (not `==` or `=>`), or a compound
+/// assignment (`+=`, `-=`, `<<=`, …).
+fn is_assignment(rest: &str) -> bool {
+    let b = rest.as_bytes();
+    match b.first() {
+        Some(b'=') => !matches!(b.get(1), Some(b'=' | b'>')),
+        Some(b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'&' | b'|') => b.get(1) == Some(&b'='),
+        Some(b'<') => rest.starts_with("<<="),
+        Some(b'>') => rest.starts_with(">>="),
+        _ => false,
+    }
 }
 
 fn is_ident(c: u8) -> bool {
@@ -320,6 +347,12 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
             item: format!("{}: {what}", context(at[i], &fns, &impls)),
         });
     };
+    // Source the scan cannot see: a module read from another path, or text included from a file.
+    for pat in ["#[path", "include!("] {
+        for i in find_word(&sq, pat) {
+            push(i, &format!("{pat} in core"));
+        }
+    }
     // Inside `impl RevisionLog`, `Self` is the type.
     let in_log_impl = |i: usize| context(at[i], &fns, &impls).starts_with("RevisionLog::");
     for (pat, what) in [
@@ -376,8 +409,12 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
     };
     for &field in fields {
         for i in find_word(&sq, field) {
-            let rest = &sb[i + field.len()..];
-            if rest.first() == Some(&b'=') && rest.get(1) != Some(&b'=') {
+            // `.revision.0` is a write of the revision too (`Revision`'s field is `pub`).
+            let mut rest = &sq[i + field.len()..];
+            if field != ".log" {
+                rest = rest.strip_prefix(".0").unwrap_or(rest);
+            }
+            if is_assignment(rest) {
                 push(i, &format!("assignment to {field}"));
             }
         }
@@ -389,9 +426,16 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
             .iter()
             .take_while(|&&c| is_ident(c) || matches!(c, b'.' | b':' | b'(' | b')' | b'[' | b']'))
             .count();
-        let expr = &sq[from..from + n];
-        if expr.ends_with(".log") || expr.ends_with(".log)") {
+        let expr = sq[from..from + n].trim_end_matches(')');
+        if expr.ends_with(".log") {
             push(i, "&mut <expr>.log");
+        }
+        if file == "revision_log.rs" {
+            for field in [".revision", ".floor"] {
+                if expr.ends_with(field) || expr.ends_with(&format!("{field}.0")) {
+                    push(i, &format!("&mut <expr>{field}"));
+                }
+            }
         }
     }
     // `<expr>.log` used as a value: moved out (`let l = self.log;`, `f(self.log)`). A method call on it
@@ -477,18 +521,42 @@ fn scan_core() -> Vec<Finding> {
     rust_files(&root, &mut files);
     let mut found = Vec::new();
     for p in files {
-        if p.file_name().is_some_and(|n| n == "tests.rs") {
-            continue; // `editor/tests.rs` is `#[cfg(test)] mod tests;`
-        }
         let label = p
             .strip_prefix(&root)
             .expect("under src")
             .to_string_lossy()
             .replace('\\', "/");
+        if p.file_name().is_some_and(|n| n == "tests.rs") {
+            // A `tests.rs` is skipped only when its parent declares it under `cfg(test)`.
+            if !declared_under_test(&p) {
+                found.push(Finding {
+                    file: label,
+                    line: 1,
+                    item: "<top>: tests.rs not declared under cfg(test)".to_string(),
+                });
+            }
+            continue;
+        }
         let src = std::fs::read_to_string(&p).expect("readable source");
         found.extend(scan(&label, &src));
     }
     found
+}
+
+/// Whether the module file `dir/tests.rs` is declared by its parent (`dir/mod.rs` or `dir.rs`) as
+/// `mod tests;` and only under a test-only `cfg`.
+fn declared_under_test(tests_rs: &Path) -> bool {
+    let dir = tests_rs.parent().expect("a file has a parent");
+    let parents = [dir.join("mod.rs"), dir.with_extension("rs")];
+    parents.iter().any(|parent| {
+        let Ok(src) = std::fs::read_to_string(parent) else {
+            return false;
+        };
+        let code = blank_literals(&src);
+        let declared = squeeze(&code).0.contains("mod tests;");
+        let outside_tests = squeeze(&blank_tests(&code)).0.contains("mod tests;");
+        declared && !outside_tests
+    })
 }
 
 /// Check `found` against `allowed`: every finding must be allowed, and every allowed entry must match
@@ -664,6 +732,10 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
         ("successor_ws", "impl Document { fn f(self) -> RevisionLog { self.log . successor() } }"),
         ("successor_other_name", "impl Document { fn f(self) -> RevisionLog { let l = self.log; l.successor() } }"),
         ("use_glob_fn", "use RevisionLog::new as mk;\nfn f() { mk(); }"),
+        // Review round 2: a raw identifier, and source the scan cannot read.
+        ("raw_ident_new", "fn f() { let _ = RevisionLog::r#new(); }"),
+        ("path_attr", "#[path = \"elsewhere.rs\"]\nmod elsewhere;"),
+        ("include", "include!(\"elsewhere.rs\");"),
     ];
     let mut missed = Vec::new();
     for (name, src) in plants {
@@ -684,6 +756,12 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
         ("inner_write_floor", "impl RevisionLog { pub(crate) fn lower(&mut self) { self.floor = Revision::ZERO; } }"),
         ("inner_empty_at", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { RevisionLog::empty_at(r, (1,1)) } }"),
         ("inner_self_empty_at", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { Self::empty_at(r, (1,1)) } }"),
+        // Review round 2: `Revision`'s field is `pub`, and a `&mut` to a field writes it too.
+        ("inner_revision_0_add", "impl RevisionLog { pub(crate) fn f(&mut self) { self.revision.0 += 1; } }"),
+        ("inner_revision_0_set", "impl RevisionLog { pub(crate) fn f(&mut self) { self.revision.0 = 0; } }"),
+        ("inner_replace_revision", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { let _ = std::mem::replace(&mut self.revision, r); } }"),
+        ("inner_ref_floor", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { let p = &mut self.floor; *p = r; } }"),
+        ("inner_floor_sub", "impl RevisionLog { pub(crate) fn f(&mut self) { self.floor.0 -= 1; } }"),
         ("inner_literal", "impl RevisionLog { pub(crate) fn at(r: Revision) -> Self { Self { revision: r, floor: r } } }"),
     ];
     for (name, src) in inner {

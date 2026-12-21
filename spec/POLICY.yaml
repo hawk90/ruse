@@ -30,6 +30,7 @@ principles:
     practice:
       summary: All document changes apply through a Transaction with base revision and origin.
       evidence: [transaction-origin, revision-increment, undo-round-trip-test, revision-log-sites]
+      notes: ruse-core forbids unsafe code outside tests (crates/core/src/lib.rs, RFC-0051 review), so no raw read or write can copy or replace a document's RevisionLog past the revision-log-sites scan.
     antipattern:
       summary: Mutating document state directly / scattered insert-delete calls.
       refs: [TEXT-9, TEXT-10, CORE-6]
