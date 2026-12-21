@@ -2616,3 +2616,42 @@ related:
   multi-reader log; when the anchor store gains undo restore.
 - Refs: D-001, D-064, D-067, D-080, D-081, D-085, D-091, #2246, #2253, #2355, #2357, #2428, #2475, #2568,
   #2569, INV-TXN, INV-ANCHOR, INV-FAIL-BOUNDED, INV-ASYNC-ORDER.
+
+## D-095 — The screen differential oracle reads nvim's headless grid with `screenstring()`, and compares window rows and the caret · decided
+- **Context:** #2103 item 1. Slice A (#2572) grounded each render golden in a hand-run nvim v0.13.0 capture
+  (`screenstring()` per cell, the caret from `win_screenpos()` + `winline()`/`wincol()`). Slice B makes that
+  comparison mechanical: for a fixture (lines, terminal size, options, keys, resize steps), ruse's frame
+  (`Headless::screen()`) against pinned nvim's grid, under the known-divergence ratchet the parity corpora use.
+- **Decision:**
+  - **Drive nvim headless and read `screenstring()`, not `nvim --embed` with `nvim_ui_attach`.** `--embed`
+    needs a msgpack-RPC client, which Python's stdlib lacks (a hand-rolled decoder or a new dev dependency, D-034),
+    and its redraw stream is asynchronous (wait for `flush`). The headless default grid is composited (splits
+    included, `ext_multigrid` off), resizable through `'columns'`/`'lines'`, read synchronously after the keys,
+    and gives a wide glyph's right half as `""`. One fresh `nvim -u NONE -i NONE -n` per fixture; the pin
+    check, the binary choice and the feed contract (batch `nvim_feedkeys(.., 'xt')`, or `"feed": "typed"`,
+    #1622) are `tools/parity/oracle.py`'s (imported, or its Lua copied as text). `--embed` is the upgrade path
+    only if attribute comparison outgrows `nvim__inspect_cell`.
+  - **The normalisation.** Compared: every screen row but the last two (ruse's bar and its message line;
+    nvim's global status line and command line), trailing blanks trimmed, a wide glyph's right half left out;
+    and the caret cell. nvim runs `'laststatus'` 3 (one bar, `─` dividers, as ruse), `'scrolloff'` 3 (ruse's
+    default), `'splitright'`/`'splitbelow'` (the side ruse opens a split on) and a `'foldtext'` that paints
+    ruse's summary `▸ N lines: text`, so a closed fold is compared by its row, width and fill, not its words
+    (#637). Until #634, splits keep every window at least `'winwidth'` 20 columns wide, or the case would
+    compare #634. A fixture with a tab sets `'tabstop'` (ruse ships 4, nvim 8). A fixture's `set` runs in both
+    (nvim's `:set`; ruse's `Headless::set_options`, where a refused option is a divergence). Out of scope: the
+    bar's text, colours and faces (text first; faces are #2574), menus, pickers, images, conceal, and every
+    ruse-only feature.
+  - **Evidence rules.** A fixture's keys must end in Normal mode with no error message in nvim, or the oracle
+    refuses it; every fixture is captured under both feeds, and a batch frame that typed keys would not show is
+    refused (#1622). `--selftest` reproduces frames known without the harness (identity, wrap, wide glyphs, the
+    caret on a tab, a split, a resize, the fold summary) and is deterministic across runs and feeds.
+  - **Layout.** Inputs in `tools/parity/fixtures/screen/i<issue>.jsonl`; the corpus in
+    `tests/parity/screen/fixtures/corpus.yaml` (JSON-as-YAML, the pin recorded); the list in
+    `tests/parity/screen/known-divergences.txt` (`name # #<issue>: what differs`, checked open by
+    `divergence_issues.py`); the ratchet test `apps/tui/tests/screen_parity.rs` (no nvim in PR CI); the corpus's
+    pin integrity in `gov parity_oracle`. The weekly recapture in `oracle.yml` is a merge-gate path (#2575).
+- **Rejected:** `--embed` now (above); comparing the whole screen (the bar is ruse-only); nvim at its own
+  `'foldtext'` (every fold row would be listed under #637 and hide its width and fill).
+- **Re-evaluate:** when faces are compared (#2574); when #634 lands (drop `'splitright'`/`'splitbelow'` and the
+  width rule) and #637 (drop the `'foldtext'`); on each nvim repin (D-088), as for the vim corpus.
+- Refs: D-034, D-043, D-088, #634, #637, #1622, #2092, #2103, #2572, #2573, #2574, #2575.

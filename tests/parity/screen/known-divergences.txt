@@ -1,0 +1,16 @@
+# Screen fixtures where ruse's window rows or caret differ from pinned nvim's (#2103, D-095). The corpus is
+# tests/parity/screen/fixtures/corpus.yaml (tools/parity/screen_oracle.py); apps/tui/tests/screen_parity.rs is
+# the ratchet: it fails on an unlisted divergence and on a listed fixture that now matches.
+# One fixture name per line, then `# #<issue>: what differs`, citing the OPEN issue that will fix it;
+# `python3 tools/parity/divergence_issues.py` checks it is open. Never a feed artifact (#1622).
+
+# The window layout (#634): ruse tiles its windows in one row or one column, and gives an odd row to the window
+# first in order; nvim nests splits in a layout tree and, under 'splitbelow', gives the odd row to the new window.
+scr_split_odd_rows # #634: :split at 10 window rows: nvim (splitbelow) 4 rows, the divider, 5; ruse 5, the divider, 4
+scr_vsplit_then_split # #634: :vsplit then :split: nvim splits the right window (20|20, the right one 6/6); ruse re-tiles three full-width windows stacked
+
+# A window's height changes (#2092): nvim keeps the cursor's relative row (scroll_to_fraction); ruse does not.
+scr_resize_rows # #2092: 24x8 to 24x14 with the cursor on line 20: nvim's top line 16, the cursor on row 4; ruse's 17, row 3
+
+# 'cpoptions' beyond nvim's default (#2573).
+scr_showbreak_cpo_n # #2573: `:set cpo+=n` is not supported, so 'showbreak' is not drawn in the number column
