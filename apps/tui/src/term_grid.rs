@@ -1808,12 +1808,15 @@ mod tests {
                 "\u{301}",
                 "\u{1f600}",
                 // Cluster chars (#2503): a glyph INV-WIDTH calls wide that the per-char width did not, a
-                // regional indicator, a heart a VS16 widens, the VS16, a zero-width joiner.
+                // regional indicator, a heart a VS16 widens, the VS16, a zero-width joiner, and whole
+                // clusters (a widened heart, a flag) so a resize often cuts one.
                 "\u{1f3f3}",
                 "\u{1f1f0}",
                 "\u{2764}",
                 "\u{fe0f}",
                 "\u{200d}",
+                "\u{2764}\u{fe0f}",
+                "\u{1f1f0}\u{1f1f7}",
                 "a",
                 "\t",
                 "\r\n",
