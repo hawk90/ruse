@@ -42,10 +42,11 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   the filters, the clipboard tools, language servers and the remote agent spawn through
   `std::process::Command`, which resets only SIGPIPE and the mask, so a signal ignored when ruse started
   (`nohup`) would still reach them; a `pre_exec` hook makes the same async-signal-safe reset there (#1819).
-  The shell-outs and the filters also start in a new session (`child_signals::new_session`, `setsid`,
+  The shell-outs and the filters also start in a new session (`ChildClass::Shell`, `setsid`,
   #1837), so they have no controlling terminal: a read of `/dev/tty` fails at once instead of stopping on
   `SIGTTIN`, as nvim's `:!` does, and the shell leads the process group a CTRL-C cancel signals.
-  Both paths share `apps/tui/src/child_signals.rs`.
+  Both paths share `apps/tui/src/child/signals.rs`; the PTY fork itself is `child::pty::spawn`, and every
+  other child starts through `child::Spec::spawn` (INV-CHILD, #2471).
   A dedicated reader thread reads the master in chunks of at most `pty::READ_CHUNK` (4 KiB) and sends
   them over a bounded `sync_channel` of `pty::CHANNEL_CHUNKS` (64) chunks, so a flooding child queues at
   most 256 KiB ahead of the editor (#770, #1759); on a full channel the reader waits (re-checking every
@@ -53,7 +54,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   disconnects on EOF (child exit). `Drop` closes the outgoing queue and the wake pipe, which wakes the
   reader's and the writer's `poll` even while another process still holds the slave open, joins both
   threads, closes the master, hangs up the child's process group (`SIGHUP`), and hands it to one
-  process-wide reaper thread (`apps/tui/src/reap.rs`, shared with the shell-outs and
+  process-wide reaper thread (`apps/tui/src/child/reap.rs`, shared with the shell-outs and
   the clipboard tools, #1774), so closing a terminal (`:bd!`) never waits on the child (#1775). As in nvim (`proc_stop`, `children_kill_cb`, `KILL_TIMEOUT_MS`), the reaper sends `SIGTERM` to a child still there after 2 s and `SIGKILL` after 2 s more (#1788), reaps it (`waitpid`), and gives up after 2 s
   more (an unkillable zombie leaks rather than holding the reaper). At exit the editor waits for the reaper
   (`pty::finish_reaping`) so no child outlives it.
@@ -86,7 +87,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
   `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
-- **Child environment** (`apps/tui/src/child_env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
+- **Child environment** (`apps/tui/src/child/env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
   talks to the grid, not to the terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
   nvim 0.12.6 does for `:terminal` (`create_environment`, `eval/funcs.c`), it gets `TERM=xterm-256color`:
   the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color

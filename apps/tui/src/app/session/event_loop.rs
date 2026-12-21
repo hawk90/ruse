@@ -509,7 +509,7 @@ fn user_trusted_roots(config: &crate::config::Config) -> Vec<PathBuf> {
 /// machine config set either key (a workspace value for these locked keys never loads).
 pub(super) fn lsp_env_policy(
     config: &crate::config::Config,
-) -> (crate::child_env::EnvPolicy, bool) {
+) -> (crate::child::env::EnvPolicy, bool) {
     let list = |key: &str| match config.get(key) {
         Some(crate::config::Effective {
             value: crate::config::Value::List(items),
@@ -519,7 +519,7 @@ pub(super) fn lsp_env_policy(
     };
     let (drop, pass) = (list("lsp.env.drop"), list("lsp.env.pass"));
     let acknowledged = drop.is_some() || pass.is_some();
-    let policy = crate::child_env::EnvPolicy {
+    let policy = crate::child::env::EnvPolicy {
         drop: drop.unwrap_or_default(),
         pass: pass.unwrap_or_default(),
     };

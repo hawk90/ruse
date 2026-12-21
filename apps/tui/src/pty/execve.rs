@@ -1,7 +1,7 @@
 //! The C strings a PTY child's `execve` takes (#1804): its environment as `KEY=VALUE` entries and the paths
 //! `execvp` would try for its program. Both are built in the PARENT, before the fork, so the child only walks
 //! ready `CString`s between fork and exec. What the environment holds is decided by
-//! [`crate::child_env`] (`ChildClass::Terminal`).
+//! [`crate::child::env`] (`ChildClass::Terminal`).
 
 use std::ffi::{CString, OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};

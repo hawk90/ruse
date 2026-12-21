@@ -455,7 +455,7 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    races the buffer. Their output is capped (4 MiB, or 8× a filter's input), past which the command is ended
    the same way and the output reported truncated (a filter refuses it instead) (#855). The caps stay
    constants, not options: nvim has no cap at all, and an option would need the config loader, which does
-   not exist yet (#1748). The wait-signal-kill-reap steps live in one helper, `apps/tui/src/reap.rs`,
+   not exist yet (#1748). The wait-signal-kill-reap steps live in one helper, `apps/tui/src/child/reap.rs`,
    shared with the terminal's PTY child and the clipboard tools (#1774). It signals a child only while
    `waitid(WNOWAIT)` still finds it unreaped (running or a zombie), and ruse puts SIGCHLD back to its
    default action at startup, so an ignored SIGCHLD handed down by a parent cannot make the kernel reap

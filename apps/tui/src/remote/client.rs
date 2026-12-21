@@ -1,6 +1,6 @@
 //! The client side of the client↔agent split (F-017 slice 1): spawn the agent as a subprocess, handshake
 //! (exchange version + negotiate capabilities, degrading), and issue blocking request→response calls. The
-//! launch [`Command`] is the transport seam — `ruse agent` over a local pipe today, `ssh host ruse agent`
+//! launch [`Spec`] is the transport seam — `ruse agent` over a local pipe today, `ssh host ruse agent`
 //! later — so the client is transport-agnostic.
 //!
 //! Every call has a deadline (#1919): the agent's stdout is read on a reader thread and requests are written
@@ -9,7 +9,9 @@
 //! timeout, an EOF or a framing error the connection is unusable and later calls fail at once.
 
 use std::io::{self, BufReader, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
+
+use crate::child::{ChildClass, ChildHandle, Spec};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,7 +32,7 @@ type Inbound = io::Result<Option<Value>>;
 
 /// A connected Workspace Agent: the child process + the framed stdio threads + the negotiated handshake result.
 pub struct AgentClient {
-    child: Option<Child>,
+    child: Option<ChildHandle>,
     outbox: Option<Sender<Vec<u8>>>,
     inbox: Receiver<Inbound>,
     timeout: Duration,
@@ -46,26 +48,22 @@ impl AgentClient {
     /// capabilities the client needs; the negotiated set (`capabilities()`) is their intersection with the
     /// agent's — a wanted-but-missing capability DEGRADES (dropped), it does not fail the connection. Each
     /// call waits at most [`DEFAULT_CALL_TIMEOUT`].
-    pub fn spawn(command: Command, want: &[&str]) -> io::Result<AgentClient> {
+    pub fn spawn(command: Spec, want: &[&str]) -> io::Result<AgentClient> {
         AgentClient::spawn_with_timeout(command, want, DEFAULT_CALL_TIMEOUT)
     }
 
-    /// [`AgentClient::spawn`] with an explicit per-call deadline (the handshake and every later call).
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "INV-CHILD: remote agent spawn site; moves onto child::Spec (#2471)"
-    )]
+    /// [`AgentClient::spawn`] with an explicit per-call deadline (the handshake and every later call). The
+    /// agent is a `Transport` child: the signal reset (#1819), its own process group, the editor's
+    /// environment (#1934).
     pub fn spawn_with_timeout(
-        mut command: Command,
+        mut command: Spec,
         want: &[&str],
         timeout: Duration,
     ) -> io::Result<AgentClient> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        crate::child_signals::reset_in_child(&mut command); // #1819
-        let mut child = command.spawn()?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
+        let mut child = command.spawn(ChildClass::Transport)?;
+        let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
+            child.kill_and_wait();
             return Err(io::Error::other("agent stdio unavailable"));
         };
         let mut c = AgentClient::connect(Some(child), stdout, stdin, timeout)?;
@@ -76,7 +74,7 @@ impl AgentClient {
     /// Wire a client to an agent's output (`reader`) and input (`writer`) by starting the reader and writer
     /// threads. `child` (if any) is killed and reaped on drop.
     fn connect(
-        child: Option<Child>,
+        child: Option<ChildHandle>,
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
         timeout: Duration,
@@ -288,10 +286,6 @@ fn write_loop(mut writer: impl Write, rx: &Receiver<Vec<u8>>) {
 }
 
 impl Drop for AgentClient {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "INV-CHILD: remote agent teardown (SIGKILL, unbounded wait); bounded escalation in #2474"
-    )]
     fn drop(&mut self) {
         // Best-effort graceful shutdown on a live connection, then ensure the child is gone (closing its
         // pipes, which also ends the reader and writer threads).
@@ -304,9 +298,9 @@ impl Drop for AgentClient {
             }
         }
         self.outbox = None;
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
+        // SIGKILL to its group, then an unbounded wait: the SIGTERM-first, bounded end is #2474.
+        if let Some(child) = self.child.take() {
+            child.kill_and_wait();
         }
     }
 }

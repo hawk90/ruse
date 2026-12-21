@@ -123,7 +123,7 @@ study (2026-12-17), answers:
     anyone asking where else the rule lives.
   - The 11-01 audit (#820) already proposed one display map; the row model has since converged on
     `viewport::Lines`. Child spawning has only partly converged: each spawn site still calls
-    `child_signals` by hand.
+    `child::signals` by hand.
 - **Countermeasure.** Slices of the invariant RFC (for example one `spawn(ChildClass)`); preparatory
   refactoring scheduled first in the milestone that works in the area (RFC-0047 R1).
 - **Re-measure.** Fixes per cluster per milestone; a cluster with no new fix for two milestones is converged.

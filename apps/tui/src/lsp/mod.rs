@@ -62,8 +62,8 @@ pub use client::LspClient;
 pub use model::{counts, Diag};
 pub use protocol::{Opaque, RpcError};
 
+use crate::child::Spec;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use percent_encoding::{percent_decode_str, percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -72,11 +72,7 @@ use percent_encoding::{percent_decode_str, percent_encode, AsciiSet, NON_ALPHANU
 /// e.g. `.ts` and `.js` share `typescript-language-server`, `.c`/`.cpp`/`.h` share `clangd`. A missing binary
 /// is a silent no-op (`LspClient::spawn` → `None`), so an unavailable server never breaks the editor. This
 /// hard-coded map is the seam a config-driven `language-servers` registry replaces later.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: builds the language server's command for its spawn site; moves onto child::Spec (#2471)"
-)]
-pub fn server_for_ext(ext: &str) -> Option<(&'static str, Command, &'static str)> {
+pub fn server_for_ext(ext: &str) -> Option<(&'static str, Spec, &'static str)> {
     let (key, bin, args, lang): (_, _, &[&str], _) = match ext {
         "rs" => ("rust-analyzer", "rust-analyzer", &[], "rust"),
         "py" | "pyi" => ("pyright", "pyright-langserver", &["--stdio"], "python"),
@@ -98,7 +94,7 @@ pub fn server_for_ext(ext: &str) -> Option<(&'static str, Command, &'static str)
         "lua" => ("lua-language-server", "lua-language-server", &[], "lua"),
         _ => return None,
     };
-    let mut cmd = Command::new(bin);
+    let mut cmd = Spec::new(bin);
     cmd.args(args);
     Some((key, cmd, lang))
 }
@@ -115,7 +111,7 @@ pub const SERVER_KEYS: [&str; 6] = [
 
 /// The launch command of the server kind `key` (a key [`server_for_ext`] returns), and the key as the
 /// table spells it; `None` for any other string. A restart starts a kind by its key (RFC-0046 R6b).
-pub fn server_for_key(key: &str) -> Option<(&'static str, Command)> {
+pub fn server_for_key(key: &str) -> Option<(&'static str, Spec)> {
     let ext = match key {
         "rust-analyzer" => "rs",
         "pyright" => "py",

@@ -57,12 +57,9 @@ pub(crate) mod app;
 pub(crate) mod anchor_ns;
 // CTRL-C during a long command: the terminal side of `ruse_core::interrupt` (#682, #898).
 pub(crate) mod breakcheck;
-// INV-CHILD's sanctioned child path (RFC-0049): today the clippy gate's canaries (#2468).
-pub(crate) mod child;
-// The environment every spawned child starts with, by child class, built in one place (#1934).
-pub(crate) mod child_env;
-// Every spawned child starts with default signal dispositions and an empty mask (#1796, #1819).
-pub(crate) mod child_signals;
+// INV-CHILD's sanctioned child path (RFC-0049): the spawn policy (environment, signals), the teardown
+// (`reap`) and the clippy gate's canaries (#2468, #2470).
+pub mod child;
 // Stable error codes: the TUI table (D-082).
 pub(crate) mod codes;
 pub(crate) mod config;
@@ -90,9 +87,6 @@ pub(crate) mod lsp;
 // F-011 PTY-backed terminal buffer (slice 1) — unix-only (a PTY via `libc`); other targets stub `:terminal`.
 #[cfg(unix)]
 pub(crate) mod pty;
-// Ending a child process: wait, signal, kill and reap, on the caller's thread or the reaper's (#1774).
-#[cfg(unix)]
-pub(crate) mod reap;
 pub(crate) mod recover;
 // F-017 remote runtime (slice 1): client↔agent transport foundation — a versioned, capability-negotiated
 // framed protocol over a `ruse agent` subprocess (local pipe today; SSH later). Structurally mirrors `lsp/`.

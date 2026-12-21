@@ -142,7 +142,7 @@ fn a_restart_waits_for_the_old_stop_and_starts_once() {
         run_without_keys(&mut r, "the restart never ran", ready);
     });
     assert!(
-        crate::reap::peek(old).is_err(),
+        crate::child::reap::peek(old).is_err(),
         "the old server was reaped first"
     );
     let got = methods(&r, old);
@@ -432,7 +432,7 @@ fn a_second_stop_hurries_the_first() {
     );
     run_without_keys(&mut r, "the hurried stop never ended", |r| !r.c.held(RA));
     assert_eq!(methods(&r, server).last().map(String::as_str), Some("exit"));
-    assert!(crate::reap::peek(server).is_err(), "reaped");
+    assert!(crate::child::reap::peek(server).is_err(), "reaped");
     let shown = run(&mut r, LspSub::Stop, &[]);
     assert_eq!(shown.code(), Some(crate::codes::E5805), "now none is left");
     hold_shutdown(None);
@@ -499,7 +499,10 @@ fn quit_finishes_a_stop_in_flight_and_the_live_servers() {
         "only the live server is begun at quit"
     );
     for pid in [first, second] {
-        assert!(crate::reap::peek(pid).is_err(), "{pid} reaped at quit");
+        assert!(
+            crate::child::reap::peek(pid).is_err(),
+            "{pid} reaped at quit"
+        );
         let got = methods(&r, pid);
         assert_eq!(
             got.iter().filter(|m| *m == "shutdown").count(),

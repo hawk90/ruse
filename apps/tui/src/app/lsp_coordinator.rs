@@ -161,14 +161,14 @@ pub(crate) struct LspCoordinator {
     /// outside-root notice shown)`. Cleared when the trust decision changes.
     file_trust: HashMap<DocumentId, (PathBuf, Place, bool)>,
     /// What a server does not inherit and keeps anyway (`lsp.env.*`, D-077), read at startup.
-    env_policy: crate::child_env::EnvPolicy,
+    env_policy: crate::child::env::EnvPolicy,
     /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass` (even to `[]`): the user has
     /// decided, so the credential notice is not shown and `:checkhealth` reports `OK`.
     env_acknowledged: bool,
     /// The once-per-session "server received credential-shaped variables" notice was shown.
     env_notice_shown: bool,
     /// Per server (its table key), the names its environment was reported by at spawn.
-    env_reports: std::collections::BTreeMap<String, crate::child_env::EnvReport>,
+    env_reports: std::collections::BTreeMap<String, crate::child::env::EnvReport>,
     /// One client per server (keyed by server command); the buffers opened into them; the normalized
     /// diagnostics.
     lsp: HashMap<String, LspClient>,
@@ -310,7 +310,7 @@ impl LspCoordinator {
             libraries,
             protected,
             file_trust: HashMap::new(),
-            env_policy: crate::child_env::EnvPolicy::default(),
+            env_policy: crate::child::env::EnvPolicy::default(),
             env_acknowledged: false,
             env_notice_shown: false,
             env_reports: std::collections::BTreeMap::new(),
@@ -363,7 +363,7 @@ impl LspCoordinator {
     /// so a reload never changes them) and whether the user or machine config set either key.
     pub(crate) fn set_env_policy(
         &mut self,
-        policy: crate::child_env::EnvPolicy,
+        policy: crate::child::env::EnvPolicy,
         acknowledged: bool,
     ) {
         self.env_policy = policy;
@@ -384,7 +384,7 @@ impl LspCoordinator {
 
     /// `:checkhealth`'s language-server environment rows: per started server, its report, and whether
     /// the user has decided (D-077).
-    pub(crate) fn env_health(&self) -> (Vec<(String, crate::child_env::EnvReport)>, bool) {
+    pub(crate) fn env_health(&self) -> (Vec<(String, crate::child::env::EnvReport)>, bool) {
         let rows = self
             .env_reports
             .iter()
@@ -3100,8 +3100,8 @@ mod tests {
         assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
     }
 
-    fn env_report(received: &[&str]) -> crate::child_env::EnvReport {
-        crate::child_env::EnvReport {
+    fn env_report(received: &[&str]) -> crate::child::env::EnvReport {
+        crate::child::env::EnvReport {
             received: received.iter().map(|s| (*s).to_string()).collect(),
             held_back: Vec::new(),
         }
@@ -3139,7 +3139,7 @@ mod tests {
         assert!(!ack);
 
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-env"), true);
-        c.set_env_policy(crate::child_env::EnvPolicy::default(), true);
+        c.set_env_policy(crate::child::env::EnvPolicy::default(), true);
         let mut status = Status::default();
         c.note_env("rust", env_report(&["GITHUB_TOKEN"]), &mut status);
         assert_eq!(status.text(), "", "acknowledged");
@@ -3603,9 +3603,9 @@ mod tests {
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", script]);
         let pump = sched.pump();
-        let policy = crate::child_env::EnvPolicy::default();
+        let policy = crate::child::env::EnvPolicy::default();
         let (client, _) = LspClient::spawn_with(
-            fake,
+            fake.into(),
             ("file:///", None),
             &policy,
             std::env::vars_os(),
@@ -4056,8 +4056,11 @@ mod tests {
         assert_eq!(c.revoke_trust(&mut sched), 1);
         assert!(c.lsp.is_empty() && c.supervised.is_empty() && c.lsp_docs.is_empty());
         c.settle_stops(&mut sched);
-        assert!(!crate::lsp::process::is_live(pid), "the server was ended");
-        assert!(crate::reap::peek(pid).is_err(), "the server was reaped");
+        assert!(!crate::child::groups::is_live(pid), "the server was ended");
+        assert!(
+            crate::child::reap::peek(pid).is_err(),
+            "the server was reaped"
+        );
         assert!(sched.lanes().is_empty(), "its lanes closed");
         assert!(c.pending.is_empty());
         assert_eq!(c.tasks().running().count(), 0);
@@ -4373,7 +4376,13 @@ mod tests {
         let mut status = Status::default();
         let lines = crate::log::tests::Capture::run(|| {
             let missing = std::process::Command::new("/nonexistent/ruse-no-such-server");
-            c.spawn_server("rust-analyzer", missing, None, &mut status, &mut sched);
+            c.spawn_server(
+                "rust-analyzer",
+                missing.into(),
+                None,
+                &mut status,
+                &mut sched,
+            );
         });
         assert_eq!(
             status.text(),

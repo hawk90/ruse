@@ -113,8 +113,8 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
     assert_eq!(c.tasks().running().count(), 0);
     // The group is ended by its stop record, which runs on after the pass (RFC-0050).
     c.settle_stops(&mut sched);
-    assert!(!crate::lsp::process::is_live(pid), "its group was ended");
-    assert!(crate::reap::peek(pid).is_err(), "and reaped");
+    assert!(!crate::child::groups::is_live(pid), "its group was ended");
+    assert!(crate::child::reap::peek(pid).is_err(), "and reaped");
     let shown: Vec<&str> = status.history().last(None).collect();
     assert_eq!(
         shown
@@ -196,7 +196,7 @@ fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
         assert!(!c.lsp[RA].exit_seen(), "the server waits for its cue");
         std::fs::write(&go, b"").expect("write");
         wait(
-            || matches!(crate::reap::peek(pid), Ok(Some(_))),
+            || matches!(crate::child::reap::peek(pid), Ok(Some(_))),
             "the server never exited",
         );
         let half = crate::lsp::client::EXIT_GRACE / 2;
@@ -275,7 +275,7 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
         "{lines:#?}"
     );
     assert!(
-        crate::reap::peek(pid).is_err(),
+        crate::child::reap::peek(pid).is_err(),
         "its group was ended and reaped"
     );
     assert_eq!(
@@ -721,7 +721,7 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     // Both the EOF and the exit are in before the pass that settles the crash, so it is settled in one
     // pass with the hover it failed, whatever the machine's load.
     wait(
-        || r.c.lsp[RA].ended() && crate::lsp::process::exited(old).is_some(),
+        || r.c.lsp[RA].ended() && matches!(crate::child::reap::peek(old), Ok(Some(_))),
         "the server never exited",
     );
     r.pass();
@@ -736,7 +736,7 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     // The process is ended by its stop record, which runs on after the pass (RFC-0050).
     r.c.settle_stops(&mut r.sched);
     assert!(
-        crate::reap::peek(old).is_err(),
+        crate::child::reap::peek(old).is_err(),
         "the old process was reaped"
     );
     // One report (#2326): the line shows the crash alone, one row, and `:messages` keeps the hover it
@@ -909,14 +909,14 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     let pid = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     r.touch("cue");
     wait(|| r.c.lsp[RA].ended(), "the malformed frame was never read");
-    assert!(crate::lsp::process::is_live(pid), "the server runs on");
+    assert!(crate::child::groups::is_live(pid), "the server runs on");
     let t = Instant::now();
     let lines = crate::log::tests::Capture::run(|| r.pass_at(t));
     assert!(r.c.lsp.is_empty(), "ended in the pass that saw it");
     assert!(r.c.pending.is_empty());
     r.c.settle_stops(&mut r.sched);
     assert!(
-        crate::reap::peek(pid).is_err(),
+        crate::child::reap::peek(pid).is_err(),
         "its group was ended and reaped"
     );
     assert_eq!(
@@ -1166,7 +1166,7 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty());
     assert!(
-        crate::reap::peek(old).is_err(),
+        crate::child::reap::peek(old).is_err(),
         "the old process was reaped"
     );
     r.until("the restart never reopened the document", |r| {

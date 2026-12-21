@@ -2,16 +2,11 @@
 //! subprocess (no SSH) — spawn it, handshake (version + capability negotiation with degradation), and read a
 //! file THROUGH the agent (execution on the agent side, driven by the local client).
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: the test starts the agent (`ruse agent`) as its own child"
-)]
-
 mod support;
 use support::hygiene::{TestDir, TestFile};
 
+use ruse_tui::child::Spec;
 use ruse_tui::remote::client::AgentClient;
-use std::process::Command;
 
 #[test]
 fn client_handshakes_and_reads_a_file_over_the_agent() {
@@ -19,7 +14,7 @@ fn client_handshakes_and_reads_a_file_over_the_agent() {
 
     // Spawn the real agent binary (`ruse agent`). The client WANTS more than the agent offers, so the
     // extra capability must degrade away rather than fail the connection.
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ruse"));
+    let mut cmd = Spec::new(env!("CARGO_BIN_EXE_ruse"));
     cmd.arg("agent");
     let mut client = AgentClient::spawn(cmd, &["fs.readFile", "search"]).expect("spawn agent");
 
@@ -48,7 +43,7 @@ fn client_handshakes_and_reads_a_file_over_the_agent() {
 fn client_writes_stats_and_lists_through_the_agent() {
     let dir = TestDir::new("agent-fs-it");
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ruse"));
+    let mut cmd = Spec::new(env!("CARGO_BIN_EXE_ruse"));
     cmd.arg("agent");
     let mut client =
         AgentClient::spawn(cmd, &["fs.readFile", "fs.writeFile", "fs.stat", "fs.list"])
@@ -96,7 +91,7 @@ fn client_writes_stats_and_lists_through_the_agent() {
 #[test]
 fn a_peer_that_never_replies_fails_the_handshake_with_timed_out() {
     use std::time::{Duration, Instant};
-    let mut cmd = Command::new("sleep");
+    let mut cmd = Spec::new("sleep");
     cmd.arg((support::HANG_GUARD * 5).as_secs().to_string());
     let t = Instant::now();
     let err = AgentClient::spawn_with_timeout(cmd, &["fs.readFile"], Duration::from_millis(200))

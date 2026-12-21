@@ -19,8 +19,8 @@
 //! watches for the leader's exit to an absolute deadline, then sends its group `SIGTERM` and `SIGKILL`, and
 //! reaps it, whatever the event loop is doing meanwhile.
 //!
-//! The waits poll `waitpid(pid, WNOHANG)` on the raw pid, so they also serve a [`std::process::Child`]:
-//! once a helper here has reaped it, the caller must not wait on that `Child` again.
+//! The waits poll `waitpid(pid, WNOHANG)` on the raw pid. Only `child::ChildHandle` calls them, and it
+//! marks itself reaped once one of them reaps its child, so nothing waits on or signals that pid again.
 
 #![cfg(unix)]
 
@@ -70,9 +70,9 @@ const POLL: Duration = Duration::from_millis(2);
 /// its own group.
 #[expect(
     clippy::disallowed_methods,
-    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
-pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
+fn signal(pid: libc::pid_t, sig: libc::c_int) {
     let held = held(pid);
     #[cfg(test)]
     trace::record(pid, trace::Event::Signal { sig, sent: held });
@@ -84,6 +84,24 @@ pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
         libc::kill(-pid, sig);
         libc::kill(pid, sig);
     }
+}
+
+/// Signal a registry member: only under the registry's lock (`live`) and only while it is listed, so its
+/// reap (which leaves first) cannot have run.
+pub(super) fn signal_member(
+    live: &std::sync::MutexGuard<'_, Vec<libc::pid_t>>,
+    pid: libc::pid_t,
+    sig: libc::c_int,
+) {
+    if live.contains(&pid) {
+        signal(pid, sig);
+    }
+}
+
+/// SIGKILL `pid`'s group and wait for it, no deadline (the agent until #2474).
+pub(super) fn kill_and_wait(pid: libc::pid_t) {
+    signal(pid, libc::SIGKILL);
+    let _ = wait(pid, None, || false);
 }
 
 /// Whether `pid` is still our child and unreaped, so its pid and group id are still its own: [`peek`]
@@ -103,12 +121,18 @@ fn held(pid: libc::pid_t) -> bool {
 }
 
 /// Reap `pid` if it has exited, without blocking. `Ok(None)` while it runs; `Err` when it is not (or no
-/// longer) our child.
+/// longer) our child. The one place a child is reaped: once it has exited (seen without reaping it), it
+/// leaves the group registry under the registry's lock, and only then is it reaped, so a suspend or a
+/// watchdog pass that holds the lock never signals a pid this reap could have freed (INV-CHILD, #2472).
 #[expect(
     clippy::disallowed_methods,
-    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
 fn try_reap(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
+    if peek(pid)?.is_none() {
+        return Ok(None);
+    }
+    super::groups::leave(pid);
     loop {
         let mut status = 0;
         // SAFETY: `status` is a valid out-pointer; WNOHANG never blocks.
@@ -169,7 +193,7 @@ pub(crate) fn end(pid: libc::pid_t, escalation: &Escalation) -> Option<ExitStatu
 /// signalled safely afterwards. `Ok(None)` while it runs; `Err` when it is not (or no longer) our child.
 #[expect(
     clippy::disallowed_methods,
-    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
 pub(crate) fn peek(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
     let id = libc::id_t::try_from(pid).map_err(|_| io::Error::from_raw_os_error(libc::ECHILD))?;
@@ -341,7 +365,7 @@ static NEXT_SERVER: AtomicU64 = AtomicU64::new(1);
 /// the leader's exit without signalling, and on that exit SIGKILLs what is left of its group and reaps it;
 /// when the watch runs out it sends the group `SIGTERM`, then after `lsp::process::TERM_GRACE` (or at the
 /// leader's exit) `SIGKILL`, and reaps the leader within [`KILL_GRACE`], else gives up on it (the zombie
-/// leaks). Just before the `SIGKILL`'s reap the pid leaves `lsp::process`'s registry, so suspend and the
+/// leaks). Just before the `SIGKILL`'s reap the pid leaves the group registry (`child::groups`), so suspend and the
 /// watchdog never signal a reaped pid. When it ends, the job sets its done flag and wakes the loop through
 /// `wake`, a pump no lane owns (`None`: a blocking driver, which looks at the flag). When no reaper thread
 /// can be started the job runs on the caller's thread instead ([`ServerJob::run_here`]), and that is
@@ -412,7 +436,7 @@ impl ServerEnd {
                 }
                 // Not (or no longer) our child: nothing to signal or reap.
                 Err(_) => {
-                    crate::lsp::process::unregister(self.pid);
+                    super::groups::leave(self.pid);
                     #[cfg(test)]
                     trace::record(self.pid, trace::Event::Reaped(None));
                     return self.finish();
@@ -438,11 +462,10 @@ impl ServerEnd {
         self.finish()
     }
 
-    /// `SIGKILL` the group, take the pid out of the server registry (its guard held only for that), and
-    /// start the reap's grace.
+    /// `SIGKILL` the group and start the reap's grace. The pid leaves the group registry just before its
+    /// reap (`try_reap`).
     fn kill(&mut self, now: Instant) {
         signal(self.pid, libc::SIGKILL);
-        crate::lsp::process::unregister(self.pid);
         self.phase = EndPhase::Kill(now + KILL_GRACE);
     }
 
@@ -480,9 +503,9 @@ pub(crate) mod trace {
         GaveUp,
         /// `waitpid` reaped it, at that moment (the `Reaped` that ends a reaper's job comes after).
         Waited,
-        /// The server pid left `lsp::process`'s registry (RFC-0050: just before its reap).
+        /// The pid left the group registry (`child::groups::leave`, just before its reap).
         Unregistered,
-        /// The loop looked at the server pid's exit (`lsp::process::exited`).
+        /// The loop looked at the server pid's exit (`ChildHandle::exited`).
         Peeked,
     }
 
@@ -1065,7 +1088,7 @@ mod tests {
             return; // this copy runs only its probe
         }
         crate::pty::lifecycle_tests::run_probe(
-            "reap::tests",
+            "child::reap::tests",
             PROBE_ENV,
             "a_background_end_returns_at_once_and_the_reaper_kills_probe",
         );
@@ -1118,7 +1141,7 @@ mod tests {
             return;
         }
         crate::pty::lifecycle_tests::run_probe(
-            "reap::tests",
+            "child::reap::tests",
             PROBE_ENV,
             "a_server_hurry_never_counts_as_pending_probe",
         );
@@ -1179,7 +1202,7 @@ mod tests {
             .find(|l| l.trim() != "READY")
             .and_then(|l| l.trim().parse().ok())
             .unwrap_or_else(|| panic!("the member's pid: {lines:?}"));
-        crate::lsp::process::register(pid);
+        super::super::groups::register(pid);
         let since = Instant::now();
         let job = end_server(pid, since + HANG_GUARD, None);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
@@ -1216,7 +1239,7 @@ mod tests {
             "the pid left the registry after its reap: {events:?}"
         );
         assert!(
-            !crate::lsp::process::is_live(pid),
+            !super::super::groups::is_live(pid),
             "the reaped pid is still registered"
         );
         drop(job);

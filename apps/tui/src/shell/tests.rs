@@ -3,6 +3,7 @@
 #![allow(clippy::print_stderr)] // test-only skip diagnostics when an expected POSIX tool is absent
 
 use super::*;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// `sh -c`, whatever `$SHELL` the tests run under.
@@ -315,7 +316,7 @@ fn a_shell_pipeline_producer_dies_of_sigpipe() {
 /// blocked, as in nvim. `perl -e` as 'shell' 'shellcmdflag' runs the reporting script directly.
 #[test]
 fn a_shell_command_starts_with_default_dispositions() {
-    use crate::child_signals::{
+    use crate::child::signals::{
         has_perl, ignored_in, with_usr2_ignored_and_usr1_blocked, DISPOSITIONS_PL,
     };
     if !has_perl() {
@@ -549,7 +550,7 @@ fn pid_in(file: &std::path::Path) -> libc::pid_t {
 /// (#1787), so a cancel that waited out the grace would come after it. Judged by the order of the
 /// recorded events, not by a clock that load stretches (#2290); `since` is before the shell started.
 fn returned_before_the_kill(shell: libc::pid_t, since: Instant, returned: Instant) -> bool {
-    let (end, events) = crate::reap::trace::wait_end(shell, since, HANG_GUARD);
+    let (end, events) = crate::child::reap::trace::wait_end(shell, since, HANG_GUARD);
     assert!(
         end.is_some(),
         "the shell {shell} was never reaped: {events:?}"
@@ -559,7 +560,7 @@ fn returned_before_the_kill(shell: libc::pid_t, since: Instant, returned: Instan
         .find_map(|&(at, e)| {
             matches!(
                 e,
-                crate::reap::trace::Event::Signal {
+                crate::child::reap::trace::Event::Signal {
                     sig: libc::SIGKILL,
                     sent: true
                 }
@@ -834,14 +835,14 @@ fn an_interrupted_filter_keeps_output_its_reader_handed_over() {
 
 /// A stop whose `SIGTERM` grace no load outlasts: a group member that ignores `SIGTERM` lives until the
 /// test is done with it.
-static LONG_STOP: &crate::reap::Escalation = &[
-    crate::reap::Step {
+static LONG_STOP: &crate::child::reap::Escalation = &[
+    crate::child::reap::Step {
         signal: libc::SIGTERM,
         grace: HANG_GUARD,
     },
-    crate::reap::Step {
+    crate::child::reap::Step {
         signal: libc::SIGKILL,
-        grace: crate::reap::KILL_GRACE,
+        grace: crate::child::reap::KILL_GRACE,
     },
 ];
 

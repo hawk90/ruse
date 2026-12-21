@@ -324,7 +324,7 @@ fn every_spec_default_is_the_runtime_default() {
     for key in ["lsp.env.drop", "lsp.env.pass"] {
         own(
             key,
-            policy == crate::child_env::EnvPolicy::default(),
+            policy == crate::child::env::EnvPolicy::default(),
             format!("{policy:?}"),
         );
     }

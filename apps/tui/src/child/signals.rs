@@ -17,10 +17,10 @@ use std::process::Command;
     unix,
     expect(
         clippy::disallowed_methods,
-        reason = "INV-CHILD: the spawn policy's signal reset (`pre_exec`); moves into child/ (#2470)"
+        reason = "INV-CHILD: the spawn policy's signal reset (`pre_exec`) in child/"
     )
 )]
-pub(crate) fn reset_in_child(command: &mut Command) {
+pub(super) fn reset_in_child(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -47,10 +47,10 @@ pub(crate) fn reset_in_child(command: &mut Command) {
     unix,
     expect(
         clippy::disallowed_methods,
-        reason = "INV-CHILD: the spawn policy's own session (`pre_exec`, `setsid`); moves into child/ (#2470)"
+        reason = "INV-CHILD: the spawn policy's own session (`pre_exec`, `setsid`) in child/"
     )
 )]
-pub(crate) fn new_session(command: &mut Command) {
+pub(super) fn new_session(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -76,7 +76,7 @@ const LAST_SIGNAL: libc::c_int = 64;
 
 /// An empty signal set, built in the parent so the child does not have to.
 #[cfg(unix)]
-pub(crate) fn empty_sigset() -> libc::sigset_t {
+pub(super) fn empty_sigset() -> libc::sigset_t {
     // SAFETY: a zeroed sigset_t is a valid value to hand sigemptyset, which then initialises it.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -91,7 +91,7 @@ pub(crate) fn empty_sigset() -> libc::sigset_t {
 /// Call only in the child between fork and exec: `signal` and `sigprocmask` are async-signal-safe, and
 /// nothing here allocates.
 #[cfg(unix)]
-pub(crate) unsafe fn reset(empty: &libc::sigset_t) {
+pub(super) unsafe fn reset(empty: &libc::sigset_t) {
     for sig in 1..=LAST_SIGNAL {
         // SAFETY: per this function's contract; an invalid or fixed signal number returns an error.
         unsafe { libc::signal(sig, libc::SIG_DFL) };
