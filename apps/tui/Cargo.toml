@@ -29,10 +29,10 @@ tree-sitter-rust = "0.24.2"
 streaming-iterator = "0.1.9"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-# F-006 render diff: paint by grapheme CLUSTER (so `👨‍👩‍👧` is one cell pair, not three glyphs) with
-# display-cell widths (wide CJK = 2). Same crates the core coordinate layer uses (F-002); in the tree.
+# F-006 render diff: paint by grapheme CLUSTER (so `👨‍👩‍👧` is one cell pair, not three glyphs). Display-cell
+# widths come from ruse-core's one width model (`ruse_core::cells`, INV-WIDTH): no `unicode-width` here
+# (DEP-UNICODE-WIDTH, `allowed_layers: [core]`).
 unicode-segmentation = "1.14.0"
-unicode-width = "0.2.3"
 tree-sitter-json = "0.24.8"
 tree-sitter-python = "0.25.0"
 tree-sitter-bash = "0.25.1"

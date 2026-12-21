@@ -12,8 +12,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::screen::{cluster_width, transcribe};
-
 /// nvim's hit-enter prompt (`:help hit-enter`).
 pub(crate) const HIT_ENTER: &str = "Press ENTER or type command to continue";
 
@@ -32,20 +30,10 @@ pub(crate) enum Shown {
     More(Vec<String>),
 }
 
-/// The cells `g` takes on the screen, a control char as its `^X` transcription ([`transcribe`]).
-fn cells(g: &str) -> usize {
-    match transcribe(g, false) {
-        Some(t) => t
-            .graphemes(true)
-            .map(|c| usize::from(cluster_width(c)))
-            .sum(),
-        None => usize::from(cluster_width(g)),
-    }
-}
-
-/// The cells `s` takes on one row.
+/// The cells `s` takes on one row: the core's width model ([`ruse_core::cells::str_cells`], INV-WIDTH), a
+/// control char as the `^X` the [`crate::screen::Screen`] paints it as.
 pub(crate) fn width(s: &str) -> usize {
-    s.graphemes(true).map(cells).sum()
+    ruse_core::cells::str_cells(s, false)
 }
 
 /// How `message` is shown after a bar prefix `prefix_cells` wide on a screen `cols` wide. `cut` is
@@ -306,7 +294,7 @@ fn cut_start(message: &str, room: usize) -> String {
     let mut tail = Vec::new();
     let mut used = 1;
     for g in message.graphemes(true).rev() {
-        let w = cells(g);
+        let w = width(g);
         if used + w > room {
             break;
         }
@@ -326,7 +314,7 @@ pub(crate) fn wrap(message: &str, cols: usize) -> Vec<String> {
         let mut row = String::new();
         let mut used = 0;
         for g in line.graphemes(true) {
-            let w = cells(g);
+            let w = width(g);
             if used + w > cols && used > 0 {
                 rows.push(std::mem::take(&mut row));
                 used = 0;

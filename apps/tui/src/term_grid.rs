@@ -15,7 +15,7 @@
 
 use std::collections::VecDeque;
 
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
 use vte::{Params, Perform};
 
 use crate::screen::CellStyle;
@@ -530,15 +530,22 @@ impl Grid {
         }
     }
 
-    /// Join a zero-width (combining) char to the last written glyph (#780), as libvterm does (nvim 0.12.6
-    /// `vterm/state.c`): only while the cursor is on that glyph's row, between its first column and the
-    /// column just past it. That covers a pending wrap (the cursor stays on the last column), a
+    /// Join a char to the last written glyph (#780) when it has no width of its own or continues the glyph's
+    /// grapheme cluster ([`continues`]: a flag's second half, a char after a zero-width joiner, a variation
+    /// selector), as nvim v0.13.0's vterm does (`vterm/state.c`, `utf_iscomposing`): only while the cursor is
+    /// on that glyph's row, between its first column and the column just past it. That covers a pending wrap (the cursor stays on the last column), a
     /// right-margin overwrite with DECAWM reset, and a move back onto the glyph or its right half (#1822).
     /// The mark goes on the glyph's left half (the painter skips continuations) and the cursor goes past
     /// the glyph again, re-arming a wrap at the right margin. Returns `false` when the cursor has left the
     /// glyph (a CR, a move elsewhere) or the glyph is gone; the caller then prints the mark as a lone glyph
     /// at the cursor (#1830). At most [`COMBINING_MAX`] marks are kept per cell, so a flood of marks cannot
     /// grow one cell without bound.
+    ///
+    /// The cluster is measured again by the core's width model ([`glyph_cols`], INV-WIDTH), as vterm measures
+    /// it (`utf_ClusterInfo_len`): `❤` and a VS16 together are two columns. A glyph that grows is written
+    /// again two columns wide at its column, or, with no room left on the row, moved to the next row as a wide
+    /// glyph that does not fit is (nvim v0.13.0 in a 4-column terminal: `abc❤` and a VS16 leave `abc` and
+    /// `❤️`).
     fn combine(&mut self, c: char) -> bool {
         let Some((row, col, w)) = self.last_glyph else {
             return false;
@@ -551,12 +558,31 @@ impl Grid {
         if !on_glyph {
             return false;
         }
-        let cell = &mut self.cells[row as usize][col as usize];
-        if cell.text.chars().count() <= COMBINING_MAX {
-            cell.text.push(c);
+        let text = &self.cells[row as usize][col as usize].text;
+        if !ruse_core::cells::zero_width(c) && !continues(text, c) {
+            return false;
+        }
+        let mut joined = text.clone();
+        if joined.chars().count() <= COMBINING_MAX {
+            joined.push(c);
         }
         self.rep.push_mark(c);
         self.wrap_next = false;
+        if w == 1 && self.cols > 1 && glyph_cols(&joined) == 2 {
+            if col + 1 >= self.cols {
+                let cell = &mut self.cells[row as usize][col as usize];
+                *cell = GridCell::blank(cell.style);
+                self.carriage_return();
+                self.line_feed();
+            } else {
+                self.cx = col;
+            }
+            self.write_glyph(&joined, 2);
+            self.last_glyph = Some((self.cy, self.cx, 2));
+            self.advance_past(self.cx, 2);
+            return true;
+        }
+        self.cells[row as usize][col as usize].text = joined;
         self.advance_past(col, w);
         true
     }
@@ -844,6 +870,31 @@ impl Grid {
     }
 }
 
+/// The columns a glyph (a char with the marks and chars that joined it) takes: its cluster's cells in the
+/// core's one width model ([`ruse_core::cells::cluster_width`], INV-WIDTH), as nvim v0.13.0's vterm measures
+/// a cluster (`utf_ClusterInfo_len().cells`): `🏳`, a lone `🇰`, `🇰🇷` and `❤️` two, `1️⃣` and `é` one, a
+/// lone mark one. The screen paints it with the same model, so the two agree on every glyph.
+fn glyph_cols(text: &str) -> u16 {
+    if ruse_core::cells::cluster_width(text) >= 2 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Whether `c` continues the grapheme cluster `text` holds (UAX #29, as nvim's vterm asks
+/// `utf_iscomposing`): a flag's second regional indicator, a char after a zero-width joiner, a variation
+/// selector. A char that starts a new cluster does not.
+fn continues(text: &str, c: char) -> bool {
+    if c.is_ascii() || text.is_empty() {
+        return false;
+    }
+    let mut joined = String::with_capacity(text.len() + c.len_utf8());
+    joined.push_str(text);
+    joined.push(c);
+    joined.graphemes(true).nth(1).is_none()
+}
+
 /// Copy the top-left overlap of `old` into a fresh `rows × cols` screen (blanks fill the rest). No reflow — good enough for slice 2.
 /// A wide glyph left without its right half becomes a blank with the glyph's pen, as xterm and VTE do, so no
 /// lone left half survives (#1785): one whose right half falls past the new right edge, and one a 1-column
@@ -858,8 +909,7 @@ fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
             continue;
         }
         for c in 0..dst.len() {
-            let wide = !dst[c].continuation
-                && dst[c].text.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
+            let wide = !dst[c].continuation && glyph_cols(&dst[c].text) == 2;
             if wide && !dst.get(c + 1).is_some_and(|n| n.continuation) {
                 dst[c] = GridCell::blank(dst[c].style);
             }
@@ -871,12 +921,11 @@ fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
 impl Perform for Grid {
     fn print(&mut self, c: char) {
         let c = self.charsets.map(c);
-        let w = UnicodeWidthChar::width(c).unwrap_or(0) as u16;
-        if w == 0 && self.combine(c) {
+        if self.combine(c) {
             return;
         }
         // A mark with no glyph to join prints as a lone glyph one column wide, as libvterm counts it.
-        let w = w.max(1);
+        let w = glyph_cols(c.encode_utf8(&mut [0; 4]));
         // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
         // with DECAWM reset (libvterm).
         if self.wrap_next {
@@ -1680,7 +1729,7 @@ mod tests {
                 // No lone half of a wide glyph, after a resize too (#1785).
                 for (r, row) in g.cells.iter().enumerate() {
                     for (c, cell) in row.iter().enumerate() {
-                        let wide = cell.text.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
+                        let wide = super::glyph_cols(&cell.text) == 2;
                         let next_cont = row.get(c + 1).is_some_and(|n| n.continuation);
                         proptest::prop_assert!(!cell.continuation || (c > 0 && !row[c - 1].continuation),
                             "orphan continuation at ({r},{c})");

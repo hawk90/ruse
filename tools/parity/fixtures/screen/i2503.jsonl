@@ -1,0 +1,4 @@
+# #2503 (INV-WIDTH): option chars nvim takes because they are one cell in the width model, and which ruse
+# refused before its checks used the model (unicode-width alone measured a lone mark 0, and a keycap's VS16 0).
+{"name": "scr_showbreak_keycap", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "short"], "size": [30, 8], "keys": "", "set": "sbr=1️⃣"}
+{"name": "scr_showbreak_combining", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "short"], "size": [30, 8], "keys": "", "set": "sbr=>́"}
