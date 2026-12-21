@@ -44,8 +44,8 @@ related:
   `tests/parity/screen/fixtures/corpus.yaml`; `apps/tui/tests/screen_parity.rs` replays each fixture through
   ruse's headless session and fails on any divergence not listed, with an open issue, in
   `tests/parity/screen/known-divergences.txt`, and on a listed fixture that now matches.
-- **Result at acceptance.** 56 layout fixtures; 52 match nvim v0.13.0 cell for cell; 4 are listed (#634 twice,
-  #2092, #2573).
+- **Result at acceptance.** 57 layout fixtures; 52 match nvim v0.13.0 cell for cell; 5 are listed (#634 twice,
+  #2092, #2573, #2579).
 
 ## Motivation / Problem
 
@@ -108,16 +108,14 @@ there is reported as a divergence, not skipped.
 - `--selftest` reproduces frames known without the harness (identity, wrap, wide glyphs, the caret on a tab, a
   20|20 `:vsplit`, a resize, the fold summary, an erring fixture refused), checks determinism across runs and
   feeds, and captures every fixture fresh: one that differs from the committed corpus is reported as stale.
-- The keys give no message as wide as the screen: headless nvim writes its messages to stdout, never to its
-  grid, so a message that would grow over the windows (then the hit-enter prompt) cannot be seen. The probe
-  notes the widest message the keys add to `:messages`, and the oracle refuses the fixture when it is as wide as
-  the screen.
-
 By convention (the header of `tools/parity/fixtures/screen/i2103.jsonl`; not enforced by the oracle):
 
 - Split fixtures keep every window at least `'winwidth'` 20 columns wide, or the case would compare #634.
-- ruse's own messages (`folded N lines`, which nvim does not give) also stay narrower than the screen, for the
-  same reason.
+- No message the keys give grows over the windows, except in a fixture about that. The oracle cannot see a
+  message: headless nvim writes its messages to stdout, not to its grid, and the bar and message rows are not
+  compared. A ruse message that grows over the windows shows as a divergence in the window rows
+  (`scr_shortmess_t_fewer_lines`, #2579: nvim cuts a message as wide as the screen in the middle under the default
+  `'shortmess'` T, as a terminal probe shows; ruse grows it to a hit-enter prompt).
 
 ### Layout
 
@@ -166,8 +164,9 @@ A fixture input line, for example:
 | `scr_vsplit_then_split` | #634 | ruse has no layout tree: three full-width windows instead of a nested split |
 | `scr_resize_rows` | #2092 | a window that grows: nvim keeps the cursor's relative row (`scroll_to_fraction`); ruse does not |
 | `scr_showbreak_cpo_n` | #2573 | `:set cpo+=n` is not supported |
+| `scr_shortmess_t_fewer_lines` | #2579 | a message as wide as the screen: nvim cuts it (`'shortmess'` T) and keeps the windows; ruse grows it over them to a hit-enter prompt |
 
-Follow-ups: #2573 (`'cpoptions'` flag `n`), #2574 (faces: a small group table through `nvim__inspect_cell`),
+Follow-ups: #2573 (`'cpoptions'` flag `n`), #2579 (`'shortmess'` T), #2574 (faces: a small group table through `nvim__inspect_cell`),
 #2575 (the weekly recapture), #2576 (record ruse's shipped defaults that differ from nvim's: `ts=4`, `so=3`, the
 split side). A shared `nvim_probe.py` for `oracle.py` and this harness is not planned: the drift test covers the
 copied feed, and sharing the code would mean editing `oracle.py`.

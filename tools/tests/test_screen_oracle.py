@@ -80,10 +80,6 @@ class ScreenFixturesTest(unittest.TestCase):
         self.assertIsNone(screen.settled_problem(OK, {"mode": "n", "emsg": "", "frames": frames}))
         self.assertIsNotNone(screen.settled_problem(OK, {"mode": "i", "emsg": "", "frames": frames}))
         self.assertIsNotNone(screen.settled_problem(OK, {"mode": "n", "emsg": "E492: x", "frames": frames}))
-        self.assertIsNotNone(screen.settled_problem(OK, {"mode": "n", "emsg": "", "wide_message": "10 fewer lines",
-                                                         "frames": frames}))
-        self.assertIsNone(screen.settled_problem(OK, {"mode": "n", "emsg": "", "wide_message": None,
-                                                      "frames": frames}))
 
     def test_feed_artifacts_are_refused_both_ways_round(self):
         one = [{"text": ["x"], "caret": [0, 0]}]

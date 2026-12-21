@@ -18,8 +18,10 @@ THE NORMALISATION, the same for every fixture (stated once; the Rust test states
     (ruse's default), `splitright splitbelow` (where ruse opens a split, #634), and a `'foldtext'` that paints
     ruse's summary `▸ N lines: text` (#637), so a closed fold is compared by its row, its width and its fill,
     not by its summary's words. Only the window rows are compared: the last two rows (ruse's bar, nvim's global
-    status line, and the command line) are ruse-only or message text. A fixture's `set` runs in both editors
-    (nvim's `:set`, ruse's `Headless::set_options`).
+    status line, and the command line) are ruse-only or message text. The oracle cannot see a message: headless
+    nvim writes them to stdout, not to its grid. A ruse message that grows over the windows shows as a divergence
+    in the window rows (#2579). A fixture's `set` runs in both editors (nvim's `:set`, ruse's
+    `Headless::set_options`).
 
 THE FEED is oracle.py's contract (#1622), its Lua copied here as text (oracle.py is not edited by this tool's
 PRs; tools/tests/test_screen_oracle.py fails when the two copies' code drifts apart): by default one batch,
@@ -93,9 +95,6 @@ if input.set ~= nil and input.set ~= '' then
   vim.cmd('set ' .. input.set)
 end
 vim.v.errmsg = ''
--- Headless nvim writes its messages to stdout, never to the grid, so a message that would grow over the windows
--- (as wide as the screen, then the hit-enter prompt) cannot be seen here: the probe notes the widest new message.
-local messages_before = vim.fn.execute('messages')
 -- One frame: the window rows' text (every row above the global status line and the command line) and the
 -- caret cell, 0-based. Read only, after `:redraw!`; a wide glyph's right half is "" (left out, as ruse's golden
 -- leaves it), trailing blanks are trimmed.
@@ -117,14 +116,8 @@ local function observe()
   local st = {
     mode = vim.api.nvim_get_mode().mode,
     emsg = vim.v.errmsg,
-    wide_message = vim.NIL,
     frames = { frame() },
   }
-  local new = vim.fn.execute('messages')
-  if new:sub(1, #messages_before) == messages_before then new = new:sub(#messages_before + 1) end
-  for line in new:gmatch('[^\n]+') do
-    if vim.api.nvim_strwidth(line) >= vim.o.columns then st.wide_message = line end
-  end
   for _, sz in ipairs(input.resize or {}) do
     vim.o.columns = sz[1]
     vim.o.lines = sz[2]
@@ -369,15 +362,11 @@ def load_fixtures(directory: Path = FIXTURE_DIR) -> list[dict]:
 
 def settled_problem(spec: dict, got: dict) -> str | None:
     """Why `got` (a `run_screen` answer) is no evidence for `spec`, or None: the keys must end in Normal mode
-    with no error message, or the fixture's keys do not do what it means; and give no message as wide as the
-    screen, which headless nvim writes to stdout, not over its windows."""
+    with no error message, or the fixture's keys do not do what it means."""
     if got["mode"] != "n":
         return f"`{spec['name']}`: the keys end in mode {got['mode']!r}, not Normal"
     if got["emsg"]:
         return f"`{spec['name']}`: the keys raised {got['emsg']!r} in nvim"
-    if got.get("wide_message"):
-        return (f"`{spec['name']}`: the keys give a message as wide as the screen ({got['wide_message']!r}); "
-                "headless nvim does not show it on the grid, so the frame it grows over cannot be compared")
     return None
 
 
@@ -536,13 +525,6 @@ def selftest() -> int:
     bad = one({"lines": ["a"], "size": [20, 4], "keys": ":nosuchcommand<CR>"})
     if settled_problem({"name": "x"}, bad) is None:
         failures.append(f"an erring fixture is not refused: {bad}")
-    # A message as wide as the screen (`10 fewer lines` at 14 columns) is noted, and such a fixture refused.
-    wide = one({"lines": [str(i) for i in range(12)], "size": [14, 5], "keys": "10dd"})
-    if settled_problem({"name": "x"}, wide) is None:
-        failures.append(f"a screen-wide message is not refused: {wide}")
-    narrow = one({"lines": [str(i) for i in range(12)], "size": [15, 5], "keys": "10dd"})
-    if settled_problem({"name": "x"}, narrow) is not None:
-        failures.append(f"a message narrower than the screen is refused: {narrow}")
     # 4. DETERMINISM: the same fixture twice, batch and typed, reads the same bytes.
     spec = {"lines": ["one two three four five six"], "size": [12, 6], "keys": ":set lbr<CR>w$"}
     runs = [json.dumps(one(spec, typed), sort_keys=True) for typed in (False, False, True, True)]
