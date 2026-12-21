@@ -936,8 +936,11 @@ first). Normative where it differs from § Slices and R3.
    `WNOWAIT`) and, once it has exited, calls `groups::leave` under the registry's lock before its
    `waitpid`. The reaper's server job no longer unregisters by hand. A server SIGKILLed by its end stays a
    member until that reap; a pass that meets it is harmless, as `reap::signal` peeks the leader first and
-   skips one that is no longer held. A pass's `signal_each` takes the registry's guard, so a pass cannot
-   signal with the lock let go; a direct `reap::signal` from inside `child/` still could (review, not type).
+   skips one that is no longer held. A pass signals only through `reap::signal_member`, which takes the
+   registry's guard and signals only a listed pid; `reap::signal` is private to `reap`, so neither a pass
+   that let the lock go nor a pid reused by another of our children can be signalled by the registry
+   (type and visibility). Only contrived misuse stays: `reap::end` or `end_group` called from inside
+   `child/` with a hand-built escalation, which rests on review.
 10. **The `PATH` probe's bound.** `clipboard::has` waits `PROBE_TIMEOUT` (2 s), then ends the probe by
    `TOOL_END` (`SIGTERM`, 100 ms, `SIGKILL`, a reap within `KILL_GRACE`, 2 s): about 4.1 s at worst.
 
