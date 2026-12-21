@@ -29,7 +29,8 @@ impl Session {
         }
     }
 
-    /// A key in View mode (`view-mode-map`), or `None` when View mode does not bind it.
+    /// A key in View mode (`view-mode-map`): whether View mode bound it (and ran it); `false` when the
+    /// buffer is not in View mode or View mode does not bind `key`.
     pub(crate) fn view_key(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
         let id = self.ed.ws.focused_buffer();
         let Some(&from_read_only) = self.view_mode.get(&id) else {
