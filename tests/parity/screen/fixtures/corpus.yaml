@@ -752,6 +752,30 @@
       }
     },
     {
+      "name": "scr_fold_wide_edge",
+      "lines": [
+        "가나다라마바사",
+        "x",
+        "y"
+      ],
+      "size": [
+        16,
+        5
+      ],
+      "keys": "zfj",
+      "expect": {
+        "text": [
+          "▸ 2 lines: 가나>",
+          "y",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
       "name": "scr_split",
       "lines": [
         "line 1",

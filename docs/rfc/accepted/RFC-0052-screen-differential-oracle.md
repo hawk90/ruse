@@ -44,7 +44,7 @@ related:
   `tests/parity/screen/fixtures/corpus.yaml`; `apps/tui/tests/screen_parity.rs` replays each fixture through
   ruse's headless session and fails on any divergence not listed, with an open issue, in
   `tests/parity/screen/known-divergences.txt`, and on a listed fixture that now matches.
-- **Result at acceptance.** 55 layout fixtures; 51 match nvim v0.13.0 cell for cell; 4 are listed (#634 twice,
+- **Result at acceptance.** 56 layout fixtures; 52 match nvim v0.13.0 cell for cell; 4 are listed (#634 twice,
   #2092, #2573).
 
 ## Motivation / Problem
@@ -88,7 +88,8 @@ nvim runs with:
 - `laststatus=3` (one bar and `─` dividers, as ruse) and `scrolloff=3` (ruse's default);
 - `splitright splitbelow` (the side ruse opens a split on), until #634;
 - a `'foldtext'` that paints ruse's summary `▸ N lines: text` (`folds::summary`), until #637, so a closed fold is
-  compared by its row, its width, its fill and the `>` at a wide-glyph edge, not by its words.
+  compared by its row, its width, its fill and the `>` at a wide-glyph edge (`scr_fold_wide_edge`), not by its
+  words.
 
 A fixture's `set` runs in both editors: nvim's `:set`, ruse's `Headless::set_options`. An option ruse refuses
 there is reported as a divergence, not skipped.
@@ -107,7 +108,16 @@ there is reported as a divergence, not skipped.
 - `--selftest` reproduces frames known without the harness (identity, wrap, wide glyphs, the caret on a tab, a
   20|20 `:vsplit`, a resize, the fold summary, an erring fixture refused), checks determinism across runs and
   feeds, and captures every fixture fresh: one that differs from the committed corpus is reported as stale.
+- The keys give no message as wide as the screen: headless nvim writes its messages to stdout, never to its
+  grid, so a message that would grow over the windows (then the hit-enter prompt) cannot be seen. The probe
+  notes the widest message the keys add to `:messages`, and the oracle refuses the fixture when it is as wide as
+  the screen.
+
+By convention (the header of `tools/parity/fixtures/screen/i2103.jsonl`; not enforced by the oracle):
+
 - Split fixtures keep every window at least `'winwidth'` 20 columns wide, or the case would compare #634.
+- ruse's own messages (`folded N lines`, which nvim does not give) also stay narrower than the screen, for the
+  same reason.
 
 ### Layout
 
@@ -139,7 +149,7 @@ A fixture input line, for example:
 
 - **Files:** the five above, plus `tools/tests/test_screen_oracle.py` (the harness's pure parts and the drift
   guard), `spec/DECISIONS.md` (D-095), `spec/CONTEXT.md`, testing-and-benchmarks.md §1.7 and
-  governance-model.md §3.
+  governance-model.md ("The seven layers", the change layer's differential-testing row).
 - **Gov:** `gov parity_oracle` gains a `neovim screen` axis: the corpus's recorded pin must match
   `spec/parity/upstreams.yaml`, and `--selftest` runs when the pinned nvim is present.
 - **CI:** PR CI runs no nvim; the corpus is committed and `screen_parity.rs` replays it in well under a second.

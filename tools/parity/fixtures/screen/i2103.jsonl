@@ -1,6 +1,8 @@
 # #2103 slice B: screen fixtures for the differential oracle (tools/parity/screen_oracle.py).
 # Splits keep every window at least 20 columns wide and nvim runs 'splitright'/'splitbelow' (#634).
 # A fixture with a tab sets 'tabstop': ruse ships 4 (editor.tab_width), nvim 8.
+# Messages, nvim's and ruse's own (`folded N lines`), stay narrower than the screen: headless nvim never
+# shows one on its grid, so a message that grows over the windows cannot be compared (the oracle refuses nvim's).
 {"name": "scr_wrap", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "short", "third line here"], "size": [30, 8], "keys": "$"}
 {"name": "scr_wrap_top", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "short", "third line here"], "size": [30, 8], "keys": ""}
 {"name": "scr_wrap_scrolled", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "line 1", "line 2", "line 3"], "size": [30, 8], "keys": "G"}
@@ -24,6 +26,7 @@
 {"name": "scr_fold_number", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12"], "size": [24, 8], "keys": "jzf3j", "set": "nu"}
 {"name": "scr_fold_long_summary", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "x", "y"], "size": [24, 6], "keys": "zfj"}
 {"name": "scr_fold_below_cursor", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14", "line 15", "line 16", "line 17", "line 18", "line 19", "line 20", "line 21", "line 22", "line 23", "line 24", "line 25", "line 26", "line 27", "line 28", "line 29", "line 30"], "size": [24, 10], "keys": ":10,25fold<CR>9G"}
+{"name": "scr_fold_wide_edge", "lines": ["가나다라마바사", "x", "y"], "size": [16, 5], "keys": "zfj"}
 {"name": "scr_split", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14", "line 15", "line 16", "line 17", "line 18", "line 19", "line 20", "line 21", "line 22", "line 23", "line 24", "line 25", "line 26", "line 27", "line 28", "line 29", "line 30"], "size": [30, 13], "keys": ":split<CR>"}
 {"name": "scr_split_moved", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14", "line 15", "line 16", "line 17", "line 18", "line 19", "line 20", "line 21", "line 22", "line 23", "line 24", "line 25", "line 26", "line 27", "line 28", "line 29", "line 30"], "size": [30, 13], "keys": ":split<CR>15G"}
 {"name": "scr_split_odd_rows", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14", "line 15", "line 16", "line 17", "line 18", "line 19", "line 20", "line 21", "line 22", "line 23", "line 24", "line 25", "line 26", "line 27", "line 28", "line 29", "line 30"], "size": [30, 12], "keys": ":split<CR>"}

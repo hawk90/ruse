@@ -80,6 +80,10 @@ class ScreenFixturesTest(unittest.TestCase):
         self.assertIsNone(screen.settled_problem(OK, {"mode": "n", "emsg": "", "frames": frames}))
         self.assertIsNotNone(screen.settled_problem(OK, {"mode": "i", "emsg": "", "frames": frames}))
         self.assertIsNotNone(screen.settled_problem(OK, {"mode": "n", "emsg": "E492: x", "frames": frames}))
+        self.assertIsNotNone(screen.settled_problem(OK, {"mode": "n", "emsg": "", "wide_message": "10 fewer lines",
+                                                         "frames": frames}))
+        self.assertIsNone(screen.settled_problem(OK, {"mode": "n", "emsg": "", "wide_message": None,
+                                                      "frames": frames}))
 
     def test_feed_artifacts_are_refused_both_ways_round(self):
         one = [{"text": ["x"], "caret": [0, 0]}]
@@ -113,7 +117,8 @@ class ScreenFixturesTest(unittest.TestCase):
 
     def test_a_set_may_not_change_the_normalised_options(self):
         for held in ("ls=2", "laststatus=0", "ch=2", "so=0", "scrolloff=5", "nospr", "nosplitbelow",
-                     "nu sb!", "invspr", "so&"):
+                     "nu sb!", "invspr", "so&", "lines=10", "columns=80", "co=80", "window=5", "stal=2",
+                     "showtabline=2", "wbr=x", "winbar=x"):
             self.assertIsNotNone(screen.fixture_problem({**OK, "set": held}), held)
         for free in ("nu", "nonu", "nowrap", "siso=5", "sbr=>>", "nuw=6", "list lcs=space:."):
             self.assertIsNone(screen.fixture_problem({**OK, "set": free}), free)
