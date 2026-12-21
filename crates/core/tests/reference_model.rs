@@ -8,6 +8,11 @@
 //! invariant walker ([`Document::assert_invariants`]). Neovim's `marktree_spec.lua` and Emacs's
 //! `test-overlay-randomly` are the upstream shape of this test.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the test checks a bare Document against a reference model"
+)]
+
 use proptest::prelude::*;
 use ruse_core::{
     AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, Edit, EditList, LineGravity,

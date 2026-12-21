@@ -51,13 +51,14 @@ forbidden_module_edges:
   # Renderer/plugin edges return with the deferred render-model / plugin-protocol boundaries (D-039).
 
 # CON-TXN-ONLY-MUTATION / INV-TXN (#691, #983): every document mutation goes through the transaction path that
-# carries a view's marks and records the change. Building a Transaction or calling the `*_tracked` apply and
-# undo family is allowed only in the files below; anything else edits through `EditorState`/`Workspace`.
+# carries a view's marks and records the change. Since RFC-0049 slice 0c (#2475) clippy holds the `Document`
+# methods that change the text (`clippy.toml`, `disallowed-methods`, one `#[expect]` per sanctioned site), so
+# this scan keeps only what clippy cannot see: a `Transaction { … }` struct literal (its fields are `pub`),
+# which skips `Transaction::new` and its defaults. (`-> Transaction {` in `document.rs` is a return type.)
 txn_only_mutation:
   paths: ["crates/*/src/**/*.rs", "apps/*/src/**/*.rs"]
-  allow: [crates/core/src/document.rs, crates/core/src/editor/mod.rs, crates/core/src/transaction.rs]
-  forbid: ['\bTransaction::new\s*\(', '\bTransaction\s*\{', '\.apply_tracked\s*\(',
-           '\.(undo|redo|chronological|line_undo)_tracked\s*\(']
+  allow: [crates/core/src/document.rs, crates/core/src/transaction.rs]
+  forbid: ['\bTransaction\s*\{']
 
 # What `ruse arch deps` enforces.
 rules:

@@ -5,6 +5,11 @@
 //! paid only when no line starts were built before the change). `snapshot` is a second
 //! `Document::snapshot()` at one revision: flat across sizes (a few `Arc` clones).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the bench edits a bare Document to measure the line index after an edit"
+)]
+
 // The line index lives in the `ruse-tui` library, so this bench imports it rather than re-compiling the
 // module via `#[path]` — the frontend-lib split made `ruse_tui::line_index` reachable.
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};

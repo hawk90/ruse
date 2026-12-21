@@ -6,6 +6,11 @@
 //!
 //! `proptest` is a dev-dependency only; the core crate stays dependency-free at build time.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the property tests apply, undo and re-read a bare Document directly"
+)]
+
 use proptest::prelude::*;
 use ruse_core::{
     anchor::map_byte, apply_command, AnchorId, AnchorNs, AnchorPolicy, Bias, BytePos, Command,

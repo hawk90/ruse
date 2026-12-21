@@ -91,6 +91,10 @@ impl Workspace {
     /// focused cursor keeps its line and column, clamped into the new text (nvim's `do_ecmd` under
     /// `'nostartofline'`, #2187). Splits of this buffer see the new content (shared Document). Recorded as
     /// [`Lifecycle::Replaced`] with [`Replace::Reload`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: `:e!` past 'undoreload' replaces the text (a sanctioned whole-text re-read, INV-BUFFER-KIND, D-081)"
+    )]
     pub fn reload_focused(&mut self, bytes: impl Into<Vec<u8>>) {
         let place = self.focused_place();
         let id = self.focused_buffer();
@@ -122,6 +126,10 @@ impl Workspace {
     /// line count). The undo history stays, the result is marked saved, and every anchor is retired as on a
     /// replace (D-081). Recorded as [`Lifecycle::Replaced`] with [`Replace::Reload`], like the replace, so
     /// the frontend drops the shown windows' folds the same way. Returns whether a step was recorded.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: `:e!` under 'undoreload' re-reads inside `with_tracked` (a sanctioned re-read, D-081)"
+    )]
     pub fn reload_focused_undoable(&mut self, bytes: impl Into<Vec<u8>>) -> bool {
         let place = self.focused_place();
         let id = self.focused_buffer();
@@ -179,6 +187,10 @@ impl Workspace {
     /// one (a full scrollback, #1847): every other view's cursor and top line move up by as many, so the
     /// cursor stays on its text, or on the first line once its text is gone, as in nvim. Returns whether
     /// `id` is live; a replace is recorded as [`Lifecycle::Replaced`] with [`Replace::Snapshot`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: a terminal snapshot replaces the text (a sanctioned whole-text re-read, INV-BUFFER-KIND, D-081)"
+    )]
     pub fn replace_snapshot(
         &mut self,
         id: DocumentId,
@@ -246,6 +258,10 @@ impl Workspace {
     /// which `u` takes back while the file is under `'undoreload'`), then mark it saved. Every view of it
     /// keeps its place, clamped into the new text. `'nomodifiable'` does not stop a reload. Returns whether
     /// the text changed.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: an 'autoread' reload re-reads inside `with_tracked`, or with no view to carry (a sanctioned re-read, D-081)"
+    )]
     pub fn reload_undoable(&mut self, id: DocumentId, bytes: Vec<u8>) -> bool {
         let Some(doc) = self.document(id) else {
             return false;

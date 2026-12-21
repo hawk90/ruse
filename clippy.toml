@@ -61,4 +61,24 @@ disallowed-methods = [
     # crossterm's level-triggered source with a zero timeout (that source then looks at nothing).
     { path = "crossterm::event::poll", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
     { path = "crossterm::event::read", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
+    # INV-TXN (RFC-0049 R3, slice 0c #2475): the `Document` methods that change the text. Edits go through
+    # `EditorState::apply_txn` and its siblings, undo moves through `UndoStep::take`, and whole-text re-reads
+    # through `workspace/buffers.rs`; each sanctioned site carries `#[expect(clippy::disallowed_methods,
+    # reason = "INV-TXN: …")]` on its function. One canary per path (`crates/core/src/document/canary.rs`).
+    { path = "ruse_core::document::Document::apply", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::apply_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::undo", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::redo", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::undo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::redo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::chronological_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::undo_chronological", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::undo_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::redo_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::chronological_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::line_undo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::retract_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::reload_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::reread_undoable", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::document::Document::replacing", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
 ]

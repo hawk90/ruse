@@ -3,6 +3,11 @@
 //! (document & coordinate model), or F-005 (undo/redo with logical grouping) in `spec/PRD.yaml`, proving
 //! the kernel design end-to-end in code — the "prove the design in code" step, not a UI.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the kernel tests apply and undo transactions on a bare Document"
+)]
+
 use ruse_core::{
     pos, AnchorPolicy, Bias, BytePos, Document, DocumentId, Edit, EditList, GroupHint, Revision,
     Transaction, TransactionOrigin, TxnError,

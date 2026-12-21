@@ -145,6 +145,8 @@ pub struct Document {
     meta: ChangeMetaLog,
 }
 
+mod canary;
+
 /// nvim's message for a change to a buffer with `'nomodifiable'`.
 pub const E21: &str = "E21: Cannot make changes, 'modifiable' is off";
 
@@ -707,11 +709,19 @@ impl Document {
     /// Undo the last change **group** on the current lineage, returning the new revision, or `None` at the
     /// root. Re-applies each node's inverse (a whole insert session / operator undoes in one step) and moves
     /// `current` to the node below the group — the revision advances (INV-TXN §2) but no new node is created.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: delegates to `undo_from`, an undo move of the document's own history"
+    )]
     pub fn undo(&mut self) -> Option<Revision> {
         self.undo_from(BytePos(0)).map(|_| self.revision())
     }
 
     /// Redo the next change **group** along the newest branch, or `None` if there is nothing to redo.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: delegates to `redo_from`, a redo move of the document's own history"
+    )]
     pub fn redo(&mut self) -> Option<Revision> {
         self.redo_from(BytePos(0)).map(|_| self.revision())
     }
@@ -764,22 +774,38 @@ impl Document {
     /// previously-created state, `g+` (`older = false`) to the next — crossing branches so a state
     /// abandoned by a new edit is still reachable (Vim `g-`/`g+`). Returns the new revision, or
     /// `None` at either end. Re-applies the transforming edits; no new node is created.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: delegates to `chronological_from`, a `g-`/`g+` move of the document's own history"
+    )]
     pub fn undo_chronological(&mut self, older: bool) -> Option<Revision> {
         self.chronological_from(older, BytePos(0))
             .map(|_| self.revision())
     }
 
     /// [`Document::undo`] that also says where Vim leaves the cursor; `cursor` is the caret before it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: delegates to `undo_tracked` with nothing tracked"
+    )]
     pub fn undo_from(&mut self, cursor: BytePos) -> Option<UndoCursor> {
         self.undo_tracked(cursor, &mut [])
     }
 
     /// [`Document::redo`] that also says where Vim leaves the cursor; `cursor` is the caret before it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: delegates to `redo_tracked` with nothing tracked"
+    )]
     pub fn redo_from(&mut self, cursor: BytePos) -> Option<UndoCursor> {
         self.redo_tracked(cursor, &mut [])
     }
 
     /// [`Document::undo_chronological`] that also says where Vim leaves the cursor.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: delegates to `chronological_tracked` with nothing tracked"
+    )]
     pub fn chronological_from(&mut self, older: bool, cursor: BytePos) -> Option<UndoCursor> {
         self.chronological_tracked(older, cursor, &mut [])
     }
@@ -1031,6 +1057,10 @@ impl Document {
     }
 
     /// Record `txn`, a re-read, as an undo step of its own, then mark the result saved.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: a re-read's own transaction, applied for `reload_tracked` and `reread_undoable`"
+    )]
     fn reread_step(&mut self, txn: Transaction, tracked: &mut [Tracked]) -> bool {
         self.sync_undo();
         let ok = self.apply_tracked(txn, tracked).is_ok();

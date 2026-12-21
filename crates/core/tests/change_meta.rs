@@ -2,6 +2,11 @@
 //! revision bump on every path, stamped with the cause set when the change was made, off by default, and
 //! the same cause on the journal's [`ruse_core::ChangeEntry`].
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the test drives a bare Document's change record on every mutating path"
+)]
+
 use proptest::prelude::*;
 use ruse_core::{
     BufferKind, BytePos, Cause, CauseSeq, ChangeDrain, ChangeMeta, Document, DocumentId, Edit,

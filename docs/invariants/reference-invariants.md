@@ -129,9 +129,18 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Transaction & Undo
 
-- **INV-TXN** — *(PARTLY ENFORCED — rung C for building transactions and for the `*_tracked` family: the
-  `txn_only_mutation` scan (`spec/architecture.yaml:56-60`) allows them only in `document.rs`, `editor/mod.rs`
-  and `transaction.rs`, with a planted case in `tools/tests/test_architecture.py:62-66`. Rung T and A for each
+- **INV-TXN** — *(PARTLY ENFORCED — rung C for every `Document` method that changes the text (RFC-0049 slice
+  0c, #2475): `apply`, `apply_tracked`, `undo`, `redo`, `undo_chronological`, `undo_from`, `redo_from`,
+  `chronological_from`, the `undo`/`redo`/`chronological`/`line_undo`/`retract` `_tracked` family,
+  `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`. Each
+  sanctioned site carries `#[expect(clippy::disallowed_methods, reason = "INV-TXN: …")]` on its function: the
+  delegating `Document` fns, `EditorState::apply_txn`, `on_the_emptied_line`, `UndoStep::take` and
+  `line_undo_at` (`crates/core/src/editor/mod.rs`), and the whole-text re-reads in
+  `crates/core/src/workspace/buffers.rs` (sanctioned exceptions, INV-BUFFER-KIND, D-081). Unit tests are exempt
+  at the crate roots, and the test and bench files that drive a bare `Document` carry a file-level `allow`.
+  One canary per banned path (`crates/core/src/document/canary.rs`) is the planted violation and fails the
+  build if a path stops resolving. The `txn_only_mutation` scan (`spec/architecture.yaml`) keeps only the
+  `Transaction { … }` literal, which clippy cannot see. Rung T and A for each
   application: the text is private (`crates/core/src/document.rs:100`), and a stale base is refused
   (`StaleBaseRevision`, `:526`). Rung C for the revision (RFC-0051, D-094): `RevisionLog`
   (`crates/core/src/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
@@ -146,11 +155,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   fixtures (`the_scan_catches_a_planted_violation`,
   `every_reviewed_way_around_the_gate_is_flagged`). `ruse-core` forbids `unsafe` code outside tests, which
   closes raw reads and writes of the log. The module's own writes of its lists and byte count rest on review
-  and on a debug assertion that the kept lists end at the revision. Not
-  gated: `Document::apply` (`:469`), `undo` and `redo` (`:712`, `:717`), `replacing` (`:165`),
-  `reload_tracked` (`:962`) and `reread_undoable` (`:982`) are `pub` and callable from anywhere; the
-  whole-text replacements are sanctioned exceptions (INV-BUFFER-KIND, D-081). The missing gate is clippy on
-  those `Document` methods (C, #2475).)* Every mutation of an **editable Document** goes through a
+  and on a debug assertion that the kept lists end at the revision, which is what keeps the marker.)* Every mutation of an **editable Document** goes through a
   Transaction carrying `base_revision`; applying a transaction strictly increases the Document revision.
   Direct insert/delete scattered through the code is forbidden. **The edits since a revision compose**
   (RFC-0051): for every `base` that `Document::edits_since` answers, applying its lists in order to the text

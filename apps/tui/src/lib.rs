@@ -16,13 +16,14 @@
     clippy::unwrap_used,
     clippy::disallowed_methods
 )]
-// INV-CHILD (RFC-0049 R3): unit tests spawn, signal and reap their own children directly; the lib pass
-// still flags production code, where each sanctioned site carries its own `#[expect]`.
+// INV-CHILD and INV-TXN (RFC-0049 R3): unit tests spawn, signal and reap their own children directly, and
+// edit, undo and redo a bare `Document` directly; the lib pass still flags production code, where each
+// sanctioned site carries its own `#[expect]`.
 #![cfg_attr(
     test,
     allow(
         clippy::disallowed_methods,
-        reason = "INV-CHILD: unit tests spawn, signal and reap their own test children"
+        reason = "INV-CHILD: unit tests spawn, signal and reap their own test children; INV-TXN: and edit a bare Document"
     )
 )]
 

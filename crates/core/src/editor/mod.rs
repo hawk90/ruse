@@ -391,6 +391,10 @@ impl EditorState {
 
     /// Apply `txn`, carrying this view's marks, change list and jumplist through it (#686). Every edit
     /// the editor makes goes through here or [`EditorState::with_tracked`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the transaction path: every editor edit applies here, carrying the view's positions"
+    )]
     pub(crate) fn apply_txn(&mut self, txn: Transaction) -> Result<crate::pos::Revision, TxnError> {
         self.with_tracked(|doc, t| doc.apply_tracked(txn, t))
     }
@@ -449,6 +453,10 @@ impl EditorState {
     /// change; when `f` changes nothing, the line is taken back, so the buffer stays emptied and is not
     /// modified. `f` just runs on a buffer that is not empty, in the Emacs profile (whose empty buffer is no
     /// text), on a `'nomodifiable'` buffer, and inside another call of this.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the emptied buffer's line is made and taken back on the transaction path, carrying the view's positions"
+    )]
     pub(crate) fn on_the_emptied_line<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         if !self.makes_the_emptied_line() {
             return f(self);
@@ -603,6 +611,10 @@ enum UndoStep {
 }
 
 impl UndoStep {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: the one undo, redo and `g-`/`g+` move, run inside `with_tracked`"
+    )]
     fn take(
         self,
         d: &mut Document,
@@ -637,6 +649,10 @@ impl EditorState {
     }
 
     /// `U`: undo the latest changes on one line; where it leaves the cursor.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TXN: `U` applies its transaction inside `with_tracked`"
+    )]
     fn line_undo_at(&mut self, cursor: usize) -> Option<usize> {
         let origin = self.origin;
         self.with_tracked(|d, t| d.line_undo_tracked(BytePos(cursor), origin, t))

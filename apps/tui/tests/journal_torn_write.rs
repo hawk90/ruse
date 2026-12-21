@@ -3,6 +3,11 @@
 //! garbage and never an error; and the crash path's next write cuts the torn tail before appending, so the
 //! journal replays again. Runs over a real file system, in a state home of its own.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the test edits a bare Document to journal its change"
+)]
+
 #[allow(
     dead_code,
     reason = "the shared test hygiene module: this file uses only its TestDir"

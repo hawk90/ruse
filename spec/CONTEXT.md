@@ -63,8 +63,8 @@ holds, or it holds only below C; the registry names the rung and the gate.
   file's final newline is `'endofline'`. (INV-TEXT-TERMINATED *partly*: kept by `Document::apply` when
   `with_tracked` turns it on, checked by a property test; no assertion yet)
 - All document mutations go through Transactions with revision + origin, each undoable by logical unit;
-  ephemeral/streaming buffers are the stated exception. (INV-TXN *partly*: the
-  `Document` mutators are `pub`, #2475; INV-ORIGIN: every change record carries its
+  ephemeral/streaming buffers are the stated exception. (INV-TXN *partly*: the `Document` mutators are held
+  by clippy, #2475, and `RevisionLog`'s own writes by review; INV-ORIGIN: every change record carries its
   origin by type, #2476; INV-UNDO *partly*: the history check runs only under tests;
   INV-BUFFER-KIND *partly*: `BufferKind` on the Document; a `Terminal` replaces its text by snapshot, no undo)
 - Positions are typed; long-lived positions are anchors. (INV-POS-TYPED; INV-ANCHOR *partly*: a

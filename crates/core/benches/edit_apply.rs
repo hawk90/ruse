@@ -5,6 +5,11 @@
 //! `iter_batched` rebuilds a fresh `Document` per iteration (setup is untimed) because `apply` mutates the
 //! document and consumes a revision, so a batch cannot be reused.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-TXN: the bench measures `Document::apply` itself"
+)]
+
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 use ruse_core::{Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
 
