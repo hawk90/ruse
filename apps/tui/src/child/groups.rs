@@ -190,8 +190,9 @@ mod tests {
             return;
         }
         crate::signals::reset_child_reaping();
-        // A shell that stays the leader (no exec), so a stop never lands mid-exec (macOS undoes those).
-        let server = member("echo READY; while :; do sleep 1; done");
+        // A shell that stays the leader (no exec), so a stop never lands mid-exec (macOS undoes those), and
+        // ends with this probe whatever happens to it (#2311).
+        let server = member(&format!("echo READY; {}", crate::UNTIL_ORPHANED));
         let others: Vec<ChildHandle> =
             [ChildClass::Shell, ChildClass::Helper, ChildClass::Transport]
                 .into_iter()
