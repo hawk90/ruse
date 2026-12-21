@@ -178,14 +178,21 @@ fn find_file_confirms_a_new_name() {
     assert_eq!(h.status(), "(New file)");
 }
 
-/// The file prompts start from the working directory, `~`-abbreviated by `abbreviate-file-name`'s rule.
+/// The file prompts start from the working directory, `~`-abbreviated by `abbreviate-file-name`'s rule
+/// (Emacs 31.1: `(abbreviate-file-name "~/sub/")` is `~/sub/`; a name outside home keeps its root).
 #[test]
 fn file_prompts_start_from_the_abbreviated_directory() {
-    let cwd = format!("{}/", std::env::current_dir().unwrap().display());
-    let shown = crate::input::home_relative(&cwd).unwrap_or(cwd.clone());
-    if std::env::var("HOME").is_ok_and(|h| !h.is_empty() && cwd.starts_with(&format!("{h}/"))) {
-        assert!(shown.starts_with("~/"), "{shown}");
-    }
+    use super::dir_shown;
+    assert_eq!(dir_shown("/home/u/src", "/home/u"), "~/src/");
+    assert_eq!(dir_shown("/home/u", "/home/u/"), "~/");
+    assert_eq!(dir_shown("/home/uv/src", "/home/u"), "/home/uv/src/");
+    assert_eq!(dir_shown("/srv/x", "/home/u"), "/srv/x/");
+    assert_eq!(dir_shown("/srv/x", ""), "/srv/x/");
+    assert_eq!(dir_shown("/", "/home/u"), "/");
+    assert_eq!(dir_shown("", "/home/u"), "");
+    // The prompt shows it for the session's own directory.
+    let cwd = std::env::current_dir().unwrap().display().to_string();
+    let shown = dir_shown(&cwd, &std::env::var("HOME").unwrap_or_default());
     let mut h = Headless::emacs("a\n");
     h.keys("<C-x><C-f>");
     assert_eq!(h.status(), format!("Find file: {shown}"));

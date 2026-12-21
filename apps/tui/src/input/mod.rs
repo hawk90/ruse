@@ -809,7 +809,9 @@ mod ex_table;
 mod nvim_options;
 pub(crate) mod set_cmd;
 pub(crate) use ex::blank;
-pub(crate) use ex::{comment_free, delete_print_flags, home_relative, reuse_last_search};
+pub(crate) use ex::{
+    comment_free, delete_print_flags, home_relative, home_relative_to, reuse_last_search,
+};
 pub(crate) use ex_cmd::{full_command_name, is_substitute_word};
 pub use ex_cmd::{strip_modifiers, ExModifiers};
 pub use ex_extra::{FileCmd, PrintFlags, StartKind, ZSpec};

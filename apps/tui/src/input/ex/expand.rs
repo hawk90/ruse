@@ -175,12 +175,18 @@ pub(crate) fn home_relative(abs: &str) -> Option<String> {
 }
 
 /// [`home_relative`] against the home directory `home`; none when it is empty, or when `abs` only shares
-/// a prefix with it (`/home/ab` is not under `/home/a`).
-fn home_relative_to(abs: &str, home: &str) -> Option<String> {
+/// a prefix with it (`/home/ab` is not under `/home/a`). A home of `/` abbreviates only `/` itself, to `~`
+/// (nvim 0.13 `fnamemodify("/", ":~")`); every other name keeps its root (`/tmp/x/` stays, as nvim's and
+/// Emacs's `abbreviate-file-name` keep it).
+pub(crate) fn home_relative_to(abs: &str, home: &str) -> Option<String> {
     if home.is_empty() {
         return None;
     }
-    let rest = abs.strip_prefix(home.trim_end_matches('/'))?;
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return (abs == "/").then(|| "~".to_string());
+    }
+    let rest = abs.strip_prefix(home)?;
     (rest.is_empty() || rest.starts_with('/')).then(|| format!("~{rest}"))
 }
 
@@ -236,5 +242,10 @@ mod tests {
         assert_eq!(home_relative_to("/h/uv/", "/h/u"), None);
         assert_eq!(home_relative_to("/elsewhere/", "/h/u"), None);
         assert_eq!(home_relative_to("/h/u/", ""), None);
+        // A home of `/` (nvim 0.13 with `HOME=/`: `fnamemodify("/tmp/x/", ":~")` is `/tmp/x/`,
+        // `fnamemodify("/", ":~")` is `~`).
+        assert_eq!(home_relative_to("/tmp/x/", "/"), None);
+        assert_eq!(home_relative_to("/", "/").as_deref(), Some("~"));
+        assert_eq!(home_relative_to("/", "//").as_deref(), Some("~"));
     }
 }

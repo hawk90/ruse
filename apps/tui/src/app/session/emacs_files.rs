@@ -463,10 +463,24 @@ impl Session {
 /// The default directory a file prompt starts from, `~`-abbreviated as Emacs shows it
 /// (`abbreviate-file-name`, by the one `~` rule `:~` uses).
 fn default_dir() -> String {
-    let dir = std::env::current_dir()
-        .map(|d| format!("{}/", d.display()))
+    let cwd = std::env::current_dir()
+        .map(|d| d.display().to_string())
         .unwrap_or_default();
-    crate::input::home_relative(&dir).unwrap_or(dir)
+    dir_shown(&cwd, &std::env::var("HOME").unwrap_or_default())
+}
+
+/// [`default_dir`] for the working directory `cwd` and the home directory `home`: `cwd` with a
+/// trailing `/`, `~`-abbreviated.
+fn dir_shown(cwd: &str, home: &str) -> String {
+    if cwd.is_empty() {
+        return String::new();
+    }
+    let dir = if cwd.ends_with('/') {
+        cwd.to_string()
+    } else {
+        format!("{cwd}/")
+    };
+    crate::input::home_relative_to(&dir, home).unwrap_or(dir)
 }
 
 /// A file prompt's purpose after an edit: a confirmed new name needs confirming again.
