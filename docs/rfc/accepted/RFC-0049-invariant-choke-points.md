@@ -995,15 +995,21 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
 1. **INV-WIDTH, the gate.** The width table has one entry: `crates/core/src/cells.rs`, whose `char_cells`
    and `zero_width` are the only functions that ask `unicode-width`. `clippy.toml` bans
    `unicode_width::UnicodeWidthChar::{width, width_cjk}` and `unicode_width::UnicodeWidthStr::{width,
-   width_cjk}`, each with a canary in `crates/core/src/cells/canary.rs`. `apps/tui` no longer depends on
-   `unicode-width` (DEP-UNICODE-WIDTH already said `allowed_layers: [core]`), so the frontend cannot ask it
-   at all (rung T); the ban covers the core (rung C). A char or byte count used as a width is outside any
-   gate; the registry entry stays `PARTLY` for it.
+   width_cjk}`, each with a canary in `crates/core/src/cells/canary.rs`; every crate of the workspace reads
+   that `clippy.toml`, so the ban covers the frontends too (rung C). `apps/tui` no longer depends on
+   `unicode-width`, so a call there does not compile until the dependency is added back (DEP-UNICODE-WIDTH's
+   `allowed_layers: [core]` records the rule; `tools/rusekit` checks only that the crate names exist). A
+   char or byte count used as a width is outside any gate; the registry entry stays `PARTLY` for it.
 2. **INV-WIDTH, the sites.** `pos.rs::byte_to_cell` was removed by #2496. The TUI's direct sites were routed:
    the terminal grid's glyph width (`term_grid.rs` `print`, `remap`, REP), the painter's lone-mark test
    (`ui/render.rs`), the one-cell checks of `'fillchars'`, `'listchars'` and `'showbreak'`
    (`input/display_opts.rs`), and the conformance test's wide-cell check. Two duplicates of `str_cells`
-   (`ui/message.rs` `cells`, `ui/line_layout.rs` `str_width`) now call it.
+   (`ui/message.rs` `cells`, `ui/line_layout.rs` `str_width`) now call it. Review found two more, measured
+   by bytes or chars: the `:set` listing (`input/set_cmd/show.rs`; nvim keeps `showbreak=↪↪↪` in a 20-cell
+   column) and the palette's columns (`ui/palette.rs`); both measure with `str_cells` now. The grid's
+   join test skips UAX #29 for two chars of a plain run and runs it on a stack buffer otherwise, which keeps
+   non-ASCII output within about 10% of the per-char width it replaced (`benches/term_scroll.rs`
+   `text_*`).
 3. **INV-WIDTH, what changed for the user** (each against nvim v0.13.0, probed 2026-12-22):
    - the terminal grid places grapheme clusters as nvim's vterm does (`utf_iscomposing`,
      `utf_ClusterInfo_len`): `🏳` and a lone `🇰` are two columns (unicode-width said one, and the screen,
