@@ -2623,6 +2623,7 @@ related:
   comparison mechanical: for a fixture (lines, terminal size, options, keys, resize steps), ruse's frame
   (`Headless::screen()`) against pinned nvim's grid, under the known-divergence ratchet the parity corpora use.
 - **Decided by the maintainer (2026-12-21):** confirmed as proposed after independent review round 1 (READY).
+- **Note (2026-12-21):** headless nvim writes its messages to stdout, not to its grid, so the oracle cannot see a message that grows over the windows. A fixture whose message is as wide as the screen is refused (RFC-0052, evidence rules); the decision itself is unchanged.
 - **Decision:**
   - **Drive nvim headless and read `screenstring()`, not `nvim --embed` with `nvim_ui_attach`.** `--embed`
     needs a msgpack-RPC client, which Python's stdlib lacks (a hand-rolled decoder or a new dev dependency, D-034),
