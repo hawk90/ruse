@@ -22,10 +22,10 @@ THE NORMALISATION, the same for every fixture (stated once; the Rust test states
     (nvim's `:set`, ruse's `Headless::set_options`).
 
 THE FEED is oracle.py's contract (#1622), its Lua copied here as text (oracle.py is not edited by this tool's
-PRs; a shared `nvim_probe.py` is a later step): by default one batch, `nvim_feedkeys(keys, 'xt')`; with
-`"feed": "typed"` one key per event-loop turn (`nvim_input`), read once nvim is idle. Every fixture is also
-captured the other way: a batch fixture whose typed answer differs, or a typed one whose batch answer is the
-same, is refused (`feed_problems`), so the corpus never holds a feed artifact.
+PRs; tools/tests/test_screen_oracle.py fails when the two copies' code drifts apart): by default one batch,
+`nvim_feedkeys(keys, 'xt')`; with `"feed": "typed"` one key per event-loop turn (`nvim_input`), read once nvim
+is idle. Every fixture is also captured the other way: a batch fixture whose typed answer differs, or a typed
+one whose batch answer is the same, is refused (`feed_problems`), so the corpus never holds a feed artifact.
 
 Fixture inputs: tools/parity/fixtures/screen/i<issue>.jsonl, one JSON object per line:
     {"name": "scr_wrap", "lines": ["..."], "size": [cols, rows], "keys": "$",
@@ -298,10 +298,31 @@ def fixture_problem(spec: object) -> str | None:
         return f"`feed` {spec['feed']!r} is not one of {', '.join(FEEDS)}"
     if "|" in spec.get("set", ""):
         return "`set` is one :set line, without `|`"
-    # ruse ships 'tabstop' 4 (editor.tab_width), nvim 8: a fixture with a tab names the width it compares.
-    if any("\t" in ln for ln in spec["lines"]) and not re.search(r"(^| )(ts|tabstop)=", spec.get("set", "")):
+    if held := sorted(set_option_names(spec.get("set", "")) & NORMALISED):
+        return f"`set` changes {', '.join(held)}, which the normalisation holds (BASE_SET)"
+    # ruse ships 'tabstop' 4 (editor.tab_width), nvim 8: a fixture with a tab, in its lines or typed by its keys,
+    # names the width it compares.
+    has_tab = (any("\t" in ln for ln in spec["lines"]) or "\t" in spec["keys"]
+               or "<tab>" in spec["keys"].lower())
+    if has_tab and not set_option_names(spec.get("set", "")) & {"ts", "tabstop"}:
         return "a fixture with a tab sets 'tabstop' (`set`: `ts=N`): ruse ships 4, nvim 8"
     return None
+
+
+# The options BASE_SET holds, short and long names: a fixture's `set` may not change them.
+NORMALISED = {"ls", "laststatus", "ch", "cmdheight", "so", "scrolloff", "spr", "splitright", "sb", "splitbelow"}
+
+
+def set_option_names(args: str) -> set[str]:
+    """The option names a `:set` line names (`nonu` and `invnu` name `nu`; `ts=4`, `sw+=2`, `list!` and `so&`
+    name `ts`, `sw`, `list`, `so`)."""
+    names = set()
+    for arg in args.split():
+        name = re.match(r"[A-Za-z0-9_]*", arg).group(0)
+        if name not in NORMALISED and name.startswith(("no", "inv")) and not re.search(r"[=:^+\-]", arg):
+            name = name[3:] if name.startswith("inv") else name[2:]
+        names.add(name)
+    return names
 
 
 def fixture_files(directory: Path = FIXTURE_DIR) -> list[Path]:
@@ -505,21 +526,29 @@ def selftest() -> int:
     runs = [json.dumps(one(spec, typed), sort_keys=True) for typed in (False, False, True, True)]
     if len(set(runs)) != 1:
         failures.append(f"determinism: {runs}")
-    # 5. No committed fixture's frame is a feed artifact (#1622), checked against the committed corpus.
+    # 5. The committed corpus is what nvim shows now (a stale corpus, e.g. after a repin, is said to be one), and
+    #    no fixture's frame is a feed artifact (#1622): each fixture is captured fresh under its own feed, compared
+    #    with the corpus, then under the other feed.
     try:
         corpus = json.loads(DEFAULT_CORPUS.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        failures.append(f"feed check: cannot read {DEFAULT_CORPUS}: {exc}")
+        failures.append(f"corpus check: cannot read {DEFAULT_CORPUS}: {exc}")
     else:
         recorded = {e["name"]: entry_frames(e) for e in corpus["fixtures"]}
-        specs = [s for s in load_fixtures() if s["name"] in recorded]
-        failures += [f"feed check: {p}" for p in feed_problems(specs, recorded)]
+        specs = load_fixtures()
+        if missing := sorted({s["name"] for s in specs} ^ set(recorded)):
+            failures.append(f"corpus check: the corpus and the fixtures differ in {', '.join(missing)}; regenerate")
+        specs = [s for s in specs if s["name"] in recorded]
+        fresh = {s["name"]: run_screen(s)["frames"] for s in specs}
+        failures += [f"corpus check: `{n}` differs from the committed corpus; regenerate it and review the diff"
+                     for n in fresh if fresh[n] != recorded[n]]
+        failures += [f"feed check: {p}" for p in feed_problems(specs, fresh)]
     for f in failures:
         print(f"FAIL: {f}")
     if failures:
         print(f"screen oracle selftest FAILED ({len(failures)} check(s)) — the corpus is NOT trustworthy.")
         return 1
-    print("screen oracle selftest PASSED — identity, known frames, determinism and the feed check hold.")
+    print("screen oracle selftest PASSED — identity, known frames, determinism, the committed corpus and the feed check hold.")
     return 0
 
 

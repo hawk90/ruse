@@ -4,6 +4,7 @@ Nothing here runs nvim; `screen_oracle.py --selftest` covers the probe."""
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,10 @@ PATH = os.path.join(_support.TOOLS, "parity", "screen_oracle.py")
 SPEC = importlib.util.spec_from_file_location("screen_oracle", PATH)
 screen = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(screen)
+ORACLE_SPEC = importlib.util.spec_from_file_location(
+    "oracle_for_drift", os.path.join(_support.TOOLS, "parity", "oracle.py"))
+oracle = importlib.util.module_from_spec(ORACLE_SPEC)
+ORACLE_SPEC.loader.exec_module(oracle)
 
 OK = {"name": "a", "lines": ["x"], "size": [20, 5], "keys": ""}
 
@@ -104,6 +109,37 @@ class ScreenFixturesTest(unittest.TestCase):
                             "resized": [{"size": [20, 5], "text": ["b"], "caret": [0, 1]}]}}
         self.assertEqual(screen.entry_frames(entry), [{"text": ["a"], "caret": [0, 0]},
                                                       {"text": ["b"], "caret": [0, 1]}])
+
+
+    def test_a_set_may_not_change_the_normalised_options(self):
+        for held in ("ls=2", "laststatus=0", "ch=2", "so=0", "scrolloff=5", "nospr", "nosplitbelow",
+                     "nu sb!", "invspr", "so&"):
+            self.assertIsNotNone(screen.fixture_problem({**OK, "set": held}), held)
+        for free in ("nu", "nonu", "nowrap", "siso=5", "sbr=>>", "nuw=6", "list lcs=space:."):
+            self.assertIsNone(screen.fixture_problem({**OK, "set": free}), free)
+
+    def test_keys_that_type_a_tab_name_their_tabstop(self):
+        for keys in ("i<Tab><Esc>", "i<tab><Esc>", "i\t<Esc>"):
+            self.assertIsNotNone(screen.fixture_problem({**OK, "keys": keys}), keys)
+            self.assertIsNone(screen.fixture_problem({**OK, "keys": keys, "set": "ts=8"}), keys)
+
+
+def _typed_feed_code(lua: str) -> list[str]:
+    """The typed feed's code in a probe, `if input.typed then` through the batch `nvim_feedkeys`, without its
+    comments and blank lines."""
+    end = "vim.api.nvim_feedkeys(tc, 'xt', false)"
+    block = lua[lua.index("if input.typed then"):lua.index(end) + len(end)]
+    lines = (re.sub(r"\s+--\s.*$", "", ln).rstrip() for ln in block.split("\n"))
+    return [ln for ln in lines if ln.strip() and not ln.strip().startswith("--")]
+
+
+class TypedFeedDriftTest(unittest.TestCase):
+    """The screen probe carries a copy of oracle.py's typed feed (#1622, D-095): the two must stay one contract."""
+
+    def test_the_copied_typed_feed_matches_oracle_py(self):
+        mine, theirs = _typed_feed_code(screen._LUA), _typed_feed_code(oracle._LUA)
+        self.assertGreater(len(theirs), 50)
+        self.assertEqual(mine, theirs)
 
 
 if __name__ == "__main__":

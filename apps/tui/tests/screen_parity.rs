@@ -238,3 +238,23 @@ fn the_ratchet_fails_both_ways() {
     assert!(parity_ratchet::check(&listed, &fixtures, &[]).is_err());
     assert!(parity_ratchet::check(&["c".to_string()], &fixtures, &[]).is_err());
 }
+
+/// The comparator replays every resize step: a fixture whose frame after the keys matches but whose resized
+/// frame does not diverges, at that step, whatever the known-divergence list holds.
+#[test]
+fn the_comparator_compares_each_resize_step() {
+    let fx = serde_json::json!({
+        "name": "t", "lines": ["abc"], "size": [20, 5], "keys": "",
+        "expect": {
+            "text": ["abc", "~", "~"], "caret": [0, 0],
+            "resized": [{"size": [20, 6], "text": ["abc", "~", "~", "~"], "caret": [0, 0]},
+                        {"size": [20, 4], "text": ["planted"], "caret": [0, 0]}],
+        },
+    });
+    let diffs = fixture_diffs(&fx);
+    assert!(!diffs.is_empty(), "the planted step was not compared");
+    assert!(
+        diffs.iter().all(|d| d.starts_with("resized to 20x4")),
+        "only the planted step differs: {diffs:?}"
+    );
+}
