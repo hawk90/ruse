@@ -198,7 +198,7 @@ fn map_one(a: usize, pos: usize, del: usize, ins: usize, bias: Bias) -> (usize, 
 /// The byte rule over a whole edit set for one anchor at `o`: the edits it reaches, in turn, each
 /// shifted into the frame the edits before it leave — the same answer as applying them one by one, also
 /// for touching edits (#758). Returns the new offset and whether it sat strictly inside a deleted span.
-fn map_byte_inside(es: &[Edit], o: usize, bias: Bias) -> (usize, bool) {
+pub(crate) fn map_byte_inside(es: &[Edit], o: usize, bias: Bias) -> (usize, bool) {
     map_byte_shifted(es, o, bias, |i| es[..i].iter().map(Edit::delta).sum())
 }
 

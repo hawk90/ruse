@@ -324,6 +324,17 @@ The consumer never guesses: raw-offset async payloads are converted to anchors *
 them from `Stale` to `Rebasable`. Payloads that cannot be anchored (e.g. a whole-document reformat) are
 strictly `Current`-or-drop.
 
+**The edits since a revision (RFC-0051, D-094).** A consumer holding a result read at revision `base` can
+ask the document for what happened since: `Document::edits_since(base) -> Option<EditsSince>` returns the
+edit lists applied after `base`, one per revision bump (an empty one for an empty transaction), oldest first,
+shared by `Arc` so the answer can go to a worker with a snapshot. `EditsSince::map(offset, bias)` carries a
+byte position through them by the anchor store's rule and says whether a deletion swallowed it (the flag an
+`AnchorPolicy::Invalidate` anchor keeps), so it agrees with an anchor planted at `base`. The document keeps at
+most 256 lists and 1 MiB of payload (`MAX_KEPT_LISTS`, `MAX_KEPT_BYTES`, constants); a `base` older than
+what it keeps, or before a `replacing` or an `:e!` under `'undoreload'` (which retire the anchors too),
+answers `None`, and the consumer falls back to what it did without the edits. The revision moves only
+through `RevisionLog::advance`, which keeps the list (INV-TXN, rung C).
+
 Ordering is enforced by the single-threaded deterministic executor ([architecture.md §8](../architecture/architecture.md)):
 results are *ingested* on the main loop in arrival order, but **applied** only after the freshness check,
 so a slow answer can never overwrite a newer one. Per-consumer, only the highest `base_revision` result

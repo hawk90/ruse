@@ -922,3 +922,240 @@ proptest! {
         }
     }
 }
+
+/// One step of the edits-since properties (RFC-0051) on a bare `Document`.
+#[derive(Debug, Clone)]
+enum RingOp {
+    /// A transaction of up to four edits (an empty list is an empty transaction), with an undo sync first.
+    Change(Vec<Edit>, bool),
+    Undo,
+    Redo,
+    /// `g-` / `g+`, `n` times (`:earlier n` / `:later n`).
+    Chrono(bool, u8),
+    /// Vim `U`.
+    LineUndo,
+    Limits(UndoLimits),
+    /// An `'autoread'` reload, `:e!` under `'undoreload'`, and a replacing document.
+    Reload(Vec<u8>),
+    Reread(Vec<u8>),
+    Replace(Vec<u8>),
+    /// An anchor planted at the current revision: (offset, bias, policy).
+    Plant(usize, Bias, AnchorPolicy),
+}
+
+fn ring_op() -> impl Strategy<Value = RingOp> {
+    prop_oneof![
+        8 => (prop::collection::vec(edit(), 0..4), any::<bool>()).prop_map(|(e, s)| RingOp::Change(e, s)),
+        2 => Just(RingOp::Undo),
+        1 => Just(RingOp::Redo),
+        1 => (any::<bool>(), 1u8..4).prop_map(|(o, n)| RingOp::Chrono(o, n)),
+        1 => Just(RingOp::LineUndo),
+        1 => undo_limits().prop_map(RingOp::Limits),
+        1 => text().prop_map(RingOp::Reload),
+        1 => text().prop_map(RingOp::Reread),
+        1 => text().prop_map(RingOp::Replace),
+        3 => (0usize..40, bias(), policy()).prop_map(|(o, b, p)| RingOp::Plant(o, b, p)),
+    ]
+}
+
+/// The text at each revision seen, and the revision below which no answer may span (the last replace or
+/// re-read).
+struct Seen {
+    texts: std::collections::BTreeMap<Revision, Vec<u8>>,
+    floor: Revision,
+}
+
+impl Seen {
+    fn new(doc: &Document) -> Seen {
+        let mut texts = std::collections::BTreeMap::new();
+        texts.insert(doc.revision(), doc.bytes().to_vec());
+        Seen {
+            texts,
+            floor: doc.revision(),
+        }
+    }
+
+    /// RFC-0051 criterion 1 and 3: every base since the floor and within the bound answers, and composes:
+    /// its lists applied in order to the text at that base give the current text; no base below answers.
+    fn check(&mut self, doc: &Document) -> Result<(), TestCaseError> {
+        let now = doc.revision();
+        self.texts.insert(now, doc.bytes().to_vec());
+        let kept = Revision(now.0.saturating_sub(ruse_core::MAX_KEPT_LISTS as u64)).max(self.floor);
+        for (&base, text) in &self.texts {
+            // Every answer composes, whatever the base; an answer below the floor is wrong, and a base
+            // since the floor and within the bound must answer.
+            let Some(es) = doc.edits_since(base) else {
+                prop_assert!(
+                    base < kept,
+                    "{:?} is kept but answers None at {:?}",
+                    base,
+                    now
+                );
+                continue;
+            };
+            prop_assert!(
+                base >= self.floor,
+                "{:?} below the floor {:?} answers",
+                base,
+                self.floor
+            );
+            prop_assert_eq!((es.base(), es.result()), (base, now));
+            let carried = es.lists().iter().fold(text.clone(), |t, l| l.apply_to(&t));
+            prop_assert_eq!(
+                carried.as_slice(),
+                doc.bytes(),
+                "from {:?} to {:?}",
+                base,
+                now
+            );
+        }
+        Ok(())
+    }
+}
+
+/// RFC-0051 criterion 2: an anchor planted at `base` resolves where `EditsSince::map` carries its offset,
+/// invalidation included, whenever `edits_since(base)` answers.
+fn check_planted(
+    doc: &Document,
+    planted: &[(AnchorId, Revision, usize, Bias, AnchorPolicy)],
+) -> Result<(), TestCaseError> {
+    for &(id, base, off, bias, policy) in planted {
+        let Some(es) = doc.edits_since(base) else {
+            continue;
+        };
+        let r = doc
+            .resolve_anchor(id)
+            .ok_or_else(|| TestCaseError::fail("an anchor is gone while its base still answers"))?;
+        let (at, inside) = es.map(BytePos(off), bias);
+        prop_assert_eq!(
+            r.offset,
+            at,
+            "{:?} {:?} at {} from {:?}",
+            bias,
+            policy,
+            off,
+            base
+        );
+        prop_assert_eq!(
+            r.invalidated,
+            inside && policy == AnchorPolicy::Invalidate,
+            "{:?} {:?} at {}",
+            bias,
+            policy,
+            off
+        );
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(cases(256))]
+
+    /// RFC-0051 (D-094), criteria 1-3 on a bare Document: through transactions, empty transactions, undo,
+    /// redo, `g-`/`g+` (`:earlier`/`:later`), `U`, any undo bound, an `'autoread'` reload, `:e!` under
+    /// `'undoreload'` and a replacing document, `edits_since` composes from every kept base, answers
+    /// nothing across a replace or a re-read, and carries a planted anchor exactly as the store does.
+    #[test]
+    fn edits_since_composes_and_agrees_with_the_store(
+        init in text(),
+        ops in prop::collection::vec(ring_op(), 0..60),
+    ) {
+        let mut doc = Document::new(DocumentId::FIRST, init);
+        let mut seen = Seen::new(&doc);
+        let mut planted = Vec::new();
+        for op in ops {
+            match op {
+                RingOp::Change(edits, sync) => {
+                    let Ok(list) = EditList::new(edits) else { continue };
+                    if sync {
+                        doc.sync_undo();
+                    }
+                    let _ = doc.apply(Transaction::new(doc.revision(), list, TransactionOrigin::UserInput));
+                }
+                RingOp::Undo => { doc.undo(); }
+                RingOp::Redo => { doc.redo(); }
+                RingOp::Chrono(older, n) => {
+                    for _ in 0..n {
+                        doc.undo_chronological(older);
+                    }
+                }
+                RingOp::LineUndo => { doc.line_undo(BytePos(0)); }
+                RingOp::Limits(l) => doc.set_undo_limits(l),
+                RingOp::Reload(b) => { doc.reload_tracked(b, &mut []); }
+                RingOp::Reread(b) => {
+                    doc.reread_undoable(b, BytePos(0), &mut []);
+                    seen.floor = doc.revision();
+                }
+                RingOp::Replace(b) => {
+                    let prev = std::mem::replace(&mut doc, Document::new(DocumentId::FIRST, Vec::new()));
+                    doc = Document::replacing(prev, b);
+                    seen.floor = doc.revision();
+                }
+                RingOp::Plant(off, bias, policy) => {
+                    let off = off.min(doc.len());
+                    let id = doc.create_anchor(BytePos(off), bias, policy);
+                    planted.push((id, doc.revision(), off, bias, policy));
+                }
+            }
+            seen.check(&doc)?;
+            check_planted(&doc, &planted)?;
+        }
+    }
+
+    /// RFC-0051 criterion 1 through the editor: Vim commands (the final newline kept, Visual, paste, undo,
+    /// `U`, `g-`/`g+`) from text or from the emptied buffer, where a command that adds nothing takes back
+    /// the line it made (`retract_tracked`): every kept base composes, and a planted anchor agrees.
+    #[test]
+    fn edits_since_composes_through_editor_commands(
+        init in text(),
+        empty in any::<bool>(),
+        cmds in prop::collection::vec(prop_oneof![
+            6 => command(),
+            1 => Just(Command::UndoOlder),
+            1 => Just(Command::UndoNewer),
+            1 => Just(Command::LineUndo),
+            // `gi`: on the emptied buffer, the line it makes is taken back (`retract_tracked`).
+            1 => Just(Command::InsertAtLastInsert),
+        ], 0..50),
+        plant in prop::collection::vec((0usize..40, bias(), policy()), 0..4),
+    ) {
+        let mut st = EditorState::new(if empty { Vec::new() } else { init });
+        let mut seen = Seen::new(&st.doc);
+        let mut planted = Vec::new();
+        for (i, c) in cmds.iter().enumerate() {
+            if let Some(&(off, bias, policy)) = plant.get(i) {
+                let off = off.min(st.doc.len());
+                let id = st.doc.create_anchor(BytePos(off), bias, policy);
+                planted.push((id, st.doc.revision(), off, bias, policy));
+            }
+            apply_command(&mut st, c);
+            seen.check(&st.doc)?;
+            check_planted(&st.doc, &planted)?;
+        }
+    }
+}
+
+/// RFC-0051: a command on the emptied buffer that changes nothing (`gi`, #1364) makes the buffer's line
+/// and takes it back (`retract_tracked`, a `reapply`): two revisions, both kept, composing back to the
+/// empty text.
+#[test]
+fn a_retracted_line_is_two_kept_lists() {
+    let mut st = EditorState::new(Vec::new());
+    apply_command(&mut st, &Command::EnterInsert);
+    apply_command(&mut st, &Command::EnterNormal);
+    assert_eq!(st.doc.revision(), Revision::ZERO);
+    apply_command(&mut st, &Command::InsertAtLastInsert);
+    apply_command(&mut st, &Command::EnterNormal);
+    assert_eq!(
+        st.doc.revision(),
+        Revision(2),
+        "the line was made and taken back"
+    );
+    assert!(st.bytes().is_empty());
+    assert!(!st.doc.is_modified());
+    let es = st.doc.edits_since(Revision::ZERO).expect("kept");
+    assert_eq!(es.lists().len(), 2);
+    assert_eq!(es.lists()[0].apply_to(b""), b"\n");
+    let back = es.lists().iter().fold(Vec::new(), |t, l| l.apply_to(&t));
+    assert!(back.is_empty());
+}

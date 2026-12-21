@@ -495,6 +495,10 @@ mod tests {
         any(target_os = "macos", target_os = "linux"),
         target_pointer_width = "64"
     ))]
+    #[allow(
+        unsafe_code,
+        reason = "one FFI call to clock_gettime; the crate denies unsafe code"
+    )]
     fn thread_cpu() -> std::time::Duration {
         #[repr(C)]
         struct Timespec {

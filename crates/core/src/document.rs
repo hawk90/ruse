@@ -20,6 +20,7 @@ use crate::change_log::{ChangeDrain, ChangeEntry, ChangeKind, ChangeLog, ChangeL
 use crate::edit::{Edit, EditError, EditList};
 use crate::line_undo::LineUndo;
 use crate::pos::{BytePos, Revision};
+use crate::revision_log::{EditsSince, RevisionLog};
 use crate::snapshot::{AnchorIndex, DocumentSnapshot};
 use crate::transaction::{GroupHint, Transaction, TransactionOrigin};
 use crate::undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};
@@ -97,7 +98,8 @@ pub struct Document {
     // (`Arc::new`) instead of copying it a second time (`Arc::from(vec)` reallocates + memcpy). Reads still
     // yield `&[u8]` via deref; clones for snapshots stay a refcount bump. Saves one O(n) copy per edit.
     text: Arc<Vec<u8>>,
-    revision: Revision,
+    /// The revision and the edit lists that advanced it (RFC-0051): only [`RevisionLog::advance`] moves it.
+    log: RevisionLog,
     anchors: AnchorStore,
     undo: UndoHistory,
     anchor_index: std::sync::OnceLock<Arc<AnchorIndex>>,
@@ -151,7 +153,7 @@ impl Document {
     /// ([`Document::is_modified`] is true until [`Document::mark_saved`]); a document loaded from disk
     /// marks itself saved at open.
     pub fn new(id: DocumentId, initial: impl Into<Vec<u8>>) -> Document {
-        Document::starting_at(id, initial, Revision::ZERO, AnchorStore::new())
+        Document::starting_at(id, initial, RevisionLog::new(), AnchorStore::new())
     }
 
     /// A document that REPLACES `prev` under its id (a reload from disk, `:e!`; a terminal snapshot):
@@ -161,10 +163,11 @@ impl Document {
     /// resolves, aliases a new anchor or removes one (RFC-0040 R2, D-081, #2074). It keeps `prev`'s
     /// [`BufferKind`]: a terminal's snapshot is still a terminal.
     pub fn replacing(prev: Document, initial: impl Into<Vec<u8>>) -> Document {
-        let revision = prev.revision.next();
-        let (kind, cause, base) = (prev.kind, prev.cause, prev.revision);
+        let (kind, cause, base) = (prev.kind, prev.cause, prev.log.revision());
         let mut meta = prev.meta;
-        let mut d = Document::starting_at(prev.id, initial, revision, prev.anchors.successor());
+        let log = prev.log.successor();
+        let revision = log.revision();
+        let mut d = Document::starting_at(prev.id, initial, log, prev.anchors.successor());
         d.kind = kind;
         d.cause = cause;
         // The replace is a change the log names too, with no origin: it is no transaction.
@@ -181,16 +184,16 @@ impl Document {
     fn starting_at(
         id: DocumentId,
         initial: impl Into<Vec<u8>>,
-        revision: Revision,
+        log: RevisionLog,
         anchors: AnchorStore,
     ) -> Document {
         let text: Arc<Vec<u8>> = Arc::new(initial.into());
         let mut d = Document {
             id,
             text,
-            revision,
+            undo: UndoHistory::new(log.revision()),
+            log,
             anchors,
-            undo: UndoHistory::new(revision),
             anchor_index: std::sync::OnceLock::new(),
             line_starts: std::sync::OnceLock::new(),
             line_starts_before: None,
@@ -232,7 +235,16 @@ impl Document {
     /// The current revision.
     #[must_use]
     pub fn revision(&self) -> Revision {
-        self.revision
+        self.log.revision()
+    }
+
+    /// The edit lists applied since `base`, oldest first (RFC-0051): applying them in order to the text at
+    /// `base` gives the current text. `Some` with no lists at the current revision; `None` when a bump since
+    /// `base` is not kept (past the bound of [`crate::MAX_KEPT_LISTS`] lists or [`crate::MAX_KEPT_BYTES`],
+    /// across a [`Document::replacing`] or a [`Document::reread_undoable`]) or for a future `base`.
+    #[must_use]
+    pub fn edits_since(&self, base: Revision) -> Option<EditsSince> {
+        self.log.since(base)
     }
 
     /// The current document bytes.
@@ -510,10 +522,10 @@ impl Document {
         track: bool,
         tracked: &mut [Tracked],
     ) -> Result<Revision, TxnError> {
-        if txn.base_revision != self.revision {
+        if txn.base_revision != self.revision() {
             return Err(TxnError::StaleBaseRevision {
                 base: txn.base_revision,
-                current: self.revision,
+                current: self.revision(),
             });
         }
         match txn.edits.check_bounds(self.text.len()) {
@@ -529,13 +541,13 @@ impl Document {
         // (INV-UNDO, #765); the revision still advances (INV-TXN).
         // A re-read's step is recorded even when it changes nothing (`UndoEntry::Whole`, #2187).
         if txn.edits.is_empty() && txn.undo_entry != undo_cursor::UndoEntry::Whole {
-            let base = self.revision;
-            self.revision = self.revision.next();
+            let base = self.revision();
+            self.log.advance(&EditList::default());
             self.note_change(base, Some(txn.origin));
             if self.changes.wants() {
                 self.changes.push(ChangeEntry {
                     base_revision: base,
-                    result_revision: self.revision,
+                    result_revision: self.revision(),
                     origin: txn.origin,
                     group_hint: txn.group_hint,
                     forward: EditList::default(),
@@ -546,7 +558,7 @@ impl Document {
                     cause: self.cause,
                 });
             }
-            return Ok(self.revision);
+            return Ok(self.revision());
         }
         // INV-TEXT-TERMINATED (RFC-0024 §4): text that was line-terminated stays so. A change that would
         // leave it without its final newline (typing into the emptied buffer, deleting the last newline)
@@ -570,15 +582,10 @@ impl Document {
         let old = std::mem::replace(&mut self.text, Arc::new(new_text));
         self.carry_line_starts(&txn.edits);
         self.track_change(&old, &txn.edits, tracked);
-        let prev = self.revision;
-        self.revision = self.revision.next();
-        // Internal invariant (INV-TXN §1): a successful apply strictly advances the revision. A debug_assert,
-        // not a Result — a violation here is a bug in Revision, not an expected input failure (stability §1).
-        debug_assert!(
-            self.revision > prev,
-            "apply must strictly advance revision ({prev:?} -> {:?})",
-            self.revision
-        );
+        let prev = self.revision();
+        // INV-TXN §1: the one revision writer strictly advances it and keeps the list as applied, after
+        // `keep_final_newline` (RFC-0051).
+        self.log.advance(&txn.edits);
         self.anchors.apply_change(&old, &self.text, &txn.edits);
         let (origin, mut hint) = (txn.origin, txn.group_hint);
         match self.undo_block {
@@ -602,7 +609,7 @@ impl Document {
             .then(|| (txn.edits.clone(), inverse.clone()));
         let node = self
             .undo
-            .record(txn.edits, inverse, origin, hint, self.revision, cursor);
+            .record(txn.edits, inverse, origin, hint, self.revision(), cursor);
         self.note_change(prev, Some(origin));
         let new_group = self.undo.current_group() != group_before;
         let shape = self.insert_save.shape(joins, new_group, txn.undo_entry);
@@ -610,7 +617,7 @@ impl Document {
         if let Some((forward, inverse)) = logged {
             self.changes.push(ChangeEntry {
                 base_revision: prev,
-                result_revision: self.revision,
+                result_revision: self.revision(),
                 origin,
                 group_hint: txn.group_hint,
                 forward,
@@ -632,7 +639,7 @@ impl Document {
             self.mark_undo.remove(&g);
         }
         self.rebuild_index();
-        Ok(self.revision)
+        Ok(self.revision())
     }
 
     /// Whether a transaction keeps the final newline (INV-TEXT-TERMINATED): Vim's line model keeps it, the
@@ -703,12 +710,12 @@ impl Document {
     /// root. Re-applies each node's inverse (a whole insert session / operator undoes in one step) and moves
     /// `current` to the node below the group — the revision advances (INV-TXN §2) but no new node is created.
     pub fn undo(&mut self) -> Option<Revision> {
-        self.undo_from(BytePos(0)).map(|_| self.revision)
+        self.undo_from(BytePos(0)).map(|_| self.revision())
     }
 
     /// Redo the next change **group** along the newest branch, or `None` if there is nothing to redo.
     pub fn redo(&mut self) -> Option<Revision> {
-        self.redo_from(BytePos(0)).map(|_| self.revision)
+        self.redo_from(BytePos(0)).map(|_| self.revision())
     }
 
     /// [`Document::undo_from`] carrying `tracked` (see [`Document::apply_tracked`]): the restorable ones go
@@ -760,7 +767,7 @@ impl Document {
     /// `None` at either end. Re-applies the transforming edits; no new node is created.
     pub fn undo_chronological(&mut self, older: bool) -> Option<Revision> {
         self.chronological_from(older, BytePos(0))
-            .map(|_| self.revision)
+            .map(|_| self.revision())
     }
 
     /// [`Document::undo`] that also says where Vim leaves the cursor; `cursor` is the caret before it.
@@ -904,7 +911,7 @@ impl Document {
         let len = text.len();
         let list = EditList::new(vec![Edit::replace(BytePos(s), e - s, text)])
             .expect("one edit is disjoint");
-        let txn = Transaction::new(self.revision, list, origin)
+        let txn = Transaction::new(self.revision(), list, origin)
             .with_hint(GroupHint::BreakBefore)
             .with_cursor(BytePos(cursor));
         self.apply_inner(txn, false, tracked)
@@ -957,7 +964,7 @@ impl Document {
         let Ok(edits) = EditList::new(vec![edit]) else {
             return false;
         };
-        let txn = Transaction::new(self.revision, edits, TransactionOrigin::Reload);
+        let txn = Transaction::new(self.revision(), edits, TransactionOrigin::Reload);
         self.reread_step(txn, tracked)
     }
 
@@ -983,7 +990,7 @@ impl Document {
         let edit = Edit::lines_changed(self.bytes(), bytes);
         let ok = match EditList::new(vec![edit]) {
             Ok(edits) => {
-                let txn = Transaction::new(self.revision, edits, TransactionOrigin::Reload)
+                let txn = Transaction::new(self.revision(), edits, TransactionOrigin::Reload)
                     .with_cursor(uh)
                     .with_undo_entry(undo_cursor::UndoEntry::Whole);
                 self.reread_step(txn, tracked)
@@ -995,6 +1002,8 @@ impl Document {
         };
         let anchors = std::mem::replace(&mut self.anchors, AnchorStore::new());
         self.anchors = anchors.successor();
+        // No edit list spans a re-read either, as no anchor does (RFC-0051 Q6).
+        self.log.restart();
         self.rebuild_index();
         ok
     }
@@ -1118,7 +1127,7 @@ impl Document {
             self.meta.push(ChangeMeta {
                 cause: self.cause,
                 base_revision: base,
-                result_revision: self.revision,
+                result_revision: self.revision(),
                 origin,
             });
         }
@@ -1130,7 +1139,7 @@ impl Document {
     /// text instead, and the writer must write that whole text as its new base.
     pub fn drain_changes(&mut self) -> ChangeDrain {
         self.changes
-            .drain(&self.text, self.revision, self.undo.current_seq())
+            .drain(&self.text, self.revision(), self.undo.current_seq())
     }
 
     /// Access to the undo history (for chronological inspection / navigation state).
@@ -1155,7 +1164,7 @@ impl Document {
     pub fn snapshot(&self) -> DocumentSnapshot {
         DocumentSnapshot::new(
             self.id,
-            self.revision,
+            self.revision(),
             self.kind,
             Arc::clone(&self.text),
             Arc::clone(self.line_starts_arc()),
@@ -1182,8 +1191,8 @@ impl Document {
         self.line_undo = line_undo;
         if self.changes.wants() {
             self.changes.push(ChangeEntry {
-                base_revision: self.revision,
-                result_revision: self.revision.next(),
+                base_revision: self.revision(),
+                result_revision: self.revision().next(),
                 // Only the root has no origin, and its edits are never re-applied.
                 origin: origin.unwrap_or(TransactionOrigin::UserInput),
                 group_hint: GroupHint::Continue,
@@ -1195,8 +1204,8 @@ impl Document {
         }
         let old = std::mem::replace(&mut self.text, Arc::new(new_text));
         self.carry_line_starts(edits);
-        let base = self.revision;
-        self.revision = self.revision.next();
+        let base = self.revision();
+        self.log.advance(edits);
         self.note_change(base, Some(origin.unwrap_or(TransactionOrigin::UserInput)));
         self.anchors.apply_change(&old, &self.text, edits);
         self.track_change(&old, edits, tracked);
@@ -1572,5 +1581,201 @@ mod text_arc_tests {
             b"abc",
             "the changes before the sync stay one step"
         );
+    }
+
+    /// The text at `base` carried through `edits_since(base)` (RFC-0051): applying the kept lists in order.
+    fn composed(base_text: &[u8], d: &Document, base: Revision) -> Option<Vec<u8>> {
+        let es = d.edits_since(base)?;
+        assert_eq!((es.base(), es.result()), (base, d.revision()));
+        Some(
+            es.lists()
+                .iter()
+                .fold(base_text.to_vec(), |t, l| l.apply_to(&t)),
+        )
+    }
+
+    fn put(d: &mut Document, at: usize, del: usize, s: &[u8]) {
+        let list = EditList::new(vec![Edit::replace(BytePos(at), del, s.to_vec())]).unwrap();
+        d.apply(Transaction::new(
+            d.revision(),
+            list,
+            TransactionOrigin::UserInput,
+        ))
+        .unwrap();
+    }
+
+    /// RFC-0051: the 257th kept list evicts the oldest; every base still kept composes.
+    #[test]
+    fn the_entry_past_the_cap_evicts_the_oldest_list() {
+        let mut d = Document::new(DocumentId::FIRST, b"".to_vec());
+        let mut texts = vec![d.bytes().to_vec()];
+        for i in 0..crate::MAX_KEPT_LISTS {
+            put(&mut d, 0, 0, &[b'a' + (i % 26) as u8]);
+            texts.push(d.bytes().to_vec());
+        }
+        assert_eq!(
+            composed(&texts[0], &d, Revision::ZERO).as_deref(),
+            Some(d.bytes())
+        );
+        put(&mut d, 0, 0, b"!");
+        assert!(
+            d.edits_since(Revision::ZERO).is_none(),
+            "the oldest list left"
+        );
+        assert_eq!(
+            composed(&texts[1], &d, Revision(1)).as_deref(),
+            Some(d.bytes())
+        );
+        assert_eq!(
+            d.edits_since(Revision(1)).map(|e| e.lists().len()),
+            Some(crate::MAX_KEPT_LISTS)
+        );
+    }
+
+    /// RFC-0051: one list over 1 MiB of payload clears the ring; the floor is the revision it made.
+    #[test]
+    fn a_list_over_the_byte_cap_clears_the_ring() {
+        let mut d = Document::new(DocumentId::FIRST, b"ab\n".to_vec());
+        put(&mut d, 0, 0, b"x");
+        put(&mut d, 0, 0, &vec![b'y'; crate::MAX_KEPT_BYTES]);
+        assert_eq!(d.revision(), Revision(2));
+        assert!(d.edits_since(Revision::ZERO).is_none());
+        assert!(
+            d.edits_since(Revision(1)).is_none(),
+            "no answer spans the big list"
+        );
+        assert!(d.edits_since(Revision(2)).unwrap().lists().is_empty());
+        let at2 = d.bytes().to_vec();
+        put(&mut d, 1, 2, b"z");
+        assert_eq!(composed(&at2, &d, Revision(2)).as_deref(), Some(d.bytes()));
+    }
+
+    /// RFC-0051: the kept list is the one applied, after `keep_final_newline` extended it; an empty
+    /// transaction keeps an empty list, so the revisions stay contiguous.
+    #[test]
+    fn the_kept_list_is_the_list_as_applied() {
+        let mut d = Document::new(DocumentId::FIRST, b"ab\n".to_vec());
+        d.set_keep_final_newline(true);
+        put(&mut d, 2, 1, b"");
+        assert_eq!(d.bytes(), b"ab\n", "the final newline is kept");
+        assert_eq!(
+            composed(b"ab\n", &d, Revision::ZERO).as_deref(),
+            Some(&b"ab\n"[..])
+        );
+        d.apply(Transaction::new(
+            d.revision(),
+            EditList::default(),
+            TransactionOrigin::UserInput,
+        ))
+        .unwrap();
+        let es = d.edits_since(Revision(1)).unwrap();
+        assert_eq!(es.lists().len(), 1);
+        assert!(es.lists()[0].is_empty());
+    }
+
+    /// RFC-0051: a replacing document's log starts one past the one it consumed, so no answer spans the
+    /// replace; `:e!` under `'undoreload'` restarts it (Q6), while an `'autoread'` reload keeps it.
+    #[test]
+    fn the_floor_follows_a_replace_and_a_reread() {
+        let mut d = Document::new(DocumentId::FIRST, b"one\n".to_vec());
+        put(&mut d, 0, 0, b"x");
+        let d = Document::replacing(d, b"two\n".to_vec());
+        assert_eq!(d.revision(), Revision(2));
+        assert!(d.edits_since(Revision(1)).is_none());
+        assert!(d.edits_since(Revision(2)).unwrap().lists().is_empty());
+
+        let mut d = Document::new(DocumentId::FIRST, b"one\n".to_vec());
+        assert!(d.reload_tracked(b"two\n".to_vec(), &mut []));
+        assert_eq!(
+            composed(b"one\n", &d, Revision::ZERO).as_deref(),
+            Some(&b"two\n"[..])
+        );
+        let before = d.revision();
+        assert!(d.reread_undoable(b"three\n".to_vec(), BytePos(0), &mut []));
+        assert!(d.revision() > before);
+        assert!(d.edits_since(before).is_none(), "no list spans a re-read");
+        assert!(d.edits_since(Revision::ZERO).is_none());
+        assert!(d.edits_since(d.revision()).unwrap().lists().is_empty());
+        // Its undo is one more list, kept as any other.
+        let at = d.revision();
+        d.undo().unwrap();
+        assert_eq!(composed(b"three\n", &d, at).as_deref(), Some(&b"two\n"[..]));
+    }
+
+    use proptest::strategy::Strategy as _;
+
+    #[derive(Debug, Clone)]
+    enum CapOp {
+        Put(usize, usize, Vec<u8>),
+        Empty,
+        Undo,
+        Redo,
+        Chrono(bool),
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::test_cases(256))]
+
+        /// RFC-0051 with the bound lowered, so eviction and over-cap clears happen in a short run (review
+        /// round 1): every answer composes; answers are monotone (a base that answers, every later one
+        /// does); the current revision always answers; and what one answer holds is within the bound.
+        #[test]
+        fn a_lowered_bound_still_composes(
+            lists in 1usize..5,
+            bytes in 41usize..160,
+            init in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..12),
+            ops in proptest::collection::vec(proptest::prop_oneof![
+                6 => (0usize..16, 0usize..4, proptest::collection::vec(proptest::prelude::any::<u8>(), 0..60))
+                    .prop_map(|(p, d, b)| CapOp::Put(p, d, b)),
+                1 => proptest::strategy::Just(CapOp::Empty),
+                2 => proptest::strategy::Just(CapOp::Undo),
+                1 => proptest::strategy::Just(CapOp::Redo),
+                1 => proptest::prelude::any::<bool>().prop_map(CapOp::Chrono),
+            ], 0..40),
+        ) {
+            let mut d = Document::new(DocumentId::FIRST, init);
+            d.log.set_cap(lists, bytes);
+            let mut texts = vec![(d.revision(), d.bytes().to_vec())];
+            for op in ops {
+                match op {
+                    CapOp::Put(p, del, ins) => {
+                        let p = p.min(d.len());
+                        let del = del.min(d.len() - p);
+                        let list = EditList::new(vec![Edit::replace(BytePos(p), del, ins)]).unwrap();
+                        d.sync_undo();
+                        d.apply(Transaction::new(d.revision(), list, TransactionOrigin::UserInput))
+                            .unwrap();
+                    }
+                    CapOp::Empty => {
+                        d.apply(Transaction::new(d.revision(), EditList::default(), TransactionOrigin::UserInput))
+                            .unwrap();
+                    }
+                    CapOp::Undo => { d.undo(); }
+                    CapOp::Redo => { d.redo(); }
+                    CapOp::Chrono(older) => { d.undo_chronological(older); }
+                }
+                let now = d.revision();
+                if texts.last().map(|t| t.0) != Some(now) {
+                    texts.push((now, d.bytes().to_vec()));
+                }
+                proptest::prop_assert!(d.edits_since(now).is_some_and(|e| e.lists().is_empty()));
+                let mut answered = false;
+                for (base, text) in &texts {
+                    match d.edits_since(*base) {
+                        Some(es) => {
+                            answered = true;
+                            proptest::prop_assert!(es.lists().len() <= lists);
+                            let kept: usize = es.lists().iter().map(|l| l.payload_bytes()).sum();
+                            proptest::prop_assert!(kept <= bytes, "{} bytes kept past {}", kept, bytes);
+                            let carried = es.lists().iter().fold(text.clone(), |t, l| l.apply_to(&t));
+                            proptest::prop_assert_eq!(carried.as_slice(), d.bytes(), "from {:?}", base);
+                        }
+                        None => {
+                            proptest::prop_assert!(!answered, "{:?} answers None after an earlier base answered", base);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
