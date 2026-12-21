@@ -187,6 +187,20 @@ fn find_word(s: &str, pat: &str) -> Vec<usize> {
     out
 }
 
+/// How many `(` group the place expression that ends `head` (`self.floor` in `((self.floor`): the run of
+/// `(` right before the expression, less one when an identifier or a closing bracket precedes the run, since
+/// that one opens a call's arguments (`f((self.floor` groups once).
+fn grouping_parens(head: &str) -> usize {
+    let expr = head.trim_end_matches(|c: char| is_ident(c as u8) || c == '.' || c == ':');
+    let before = expr.trim_end_matches('(');
+    let run = expr.len() - before.len();
+    let call = before
+        .as_bytes()
+        .last()
+        .is_some_and(|&c| is_ident(c) || matches!(c, b')' | b']' | b'>' | b'!'));
+    run.saturating_sub(usize::from(call))
+}
+
 /// The end (exclusive) of the braced group opened at `open`, or the end of the text.
 fn block_end(b: &[u8], open: usize) -> usize {
     let mut depth = 0usize;
@@ -461,8 +475,25 @@ fn scan(file: &str, src: &str) -> Vec<Finding> {
         for i in find_word(&sq, field) {
             // `.revision.0` is a write of the revision too (`Revision`'s field is `pub`).
             let mut rest = &sq[i + field.len()..];
+            // A parenthesised place is the same place: `(self.revision).clone_from(…)`,
+            // `(self.floor.0).add_assign(1)` (review round 1). Only the parentheses that group the place
+            // are looked past, as many as open right before it; a call's own `)` (`f(self.floor.0).ok()`)
+            // is not.
             if field != ".log" {
-                rest = rest.strip_prefix(".0").unwrap_or(rest);
+                let mut groups = grouping_parens(&sq[..i]);
+                loop {
+                    let mut next = rest.strip_prefix(".0").unwrap_or(rest);
+                    if groups > 0 {
+                        if let Some(n) = next.strip_prefix(')') {
+                            next = n;
+                            groups -= 1;
+                        }
+                    }
+                    if next.len() == rest.len() {
+                        break;
+                    }
+                    rest = next;
+                }
             }
             if is_assignment(rest) {
                 push(i, &format!("assignment to {field}"));
@@ -834,6 +865,12 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
         ("inner_floor_clone_from", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { self.floor.clone_from(&r); } }"),
         ("inner_floor_0_sub_assign_ws", "impl RevisionLog { pub(crate) fn f(&mut self) { self . floor . 0 . sub_assign (1); } }"),
         ("inner_revision_turbofish", "impl RevisionLog { pub(crate) fn f(&mut self) { self.revision.set::<u8>(0); } }"),
+        // Review round 1 (#2476): a parenthesised receiver or place.
+        ("inner_paren_clone_from", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { (self.revision).clone_from(&r); } }"),
+        ("inner_paren_0_add_assign", "impl RevisionLog { pub(crate) fn f(&mut self) { (self.floor.0).add_assign(1); } }"),
+        ("inner_double_paren_0", "impl RevisionLog { pub(crate) fn f(&mut self) { ((self.floor).0).add_assign(1); } }"),
+        ("inner_paren_assign", "impl RevisionLog { pub(crate) fn f(&mut self, r: Revision) { (self.revision) = r; } }"),
+        ("inner_call_then_paren", "impl RevisionLog { pub(crate) fn f(&mut self) { g((self.floor)).h(); (self.floor).clone_from(&r); } }"),
     ];
     for (name, src) in inner {
         let found = scan("revision_log.rs", src);
@@ -848,7 +885,8 @@ fn every_reviewed_way_around_the_gate_is_flagged() {
     // that sets nothing.
     let reads = "impl RevisionLog { pub(crate) fn f(&self) -> bool { \
         self.revision.next() > self.floor.max(Revision::ZERO) \
-        && self.floor.0.checked_sub(1).is_some() && self.revision.0 > 0 } }\n\
+        && self.floor.0.checked_sub(1).is_some() && self.revision.0 > 0 \
+        && usize::try_from(base.0 - self.floor.0).ok().is_some() && f(self.revision).is_ok() } }\n\
         #[cfg_attr(test, allow(dead_code))]\nfn path() {}";
     let found = scan("revision_log.rs", reads);
     assert!(found.is_empty(), "reads flagged: {found:?}");
