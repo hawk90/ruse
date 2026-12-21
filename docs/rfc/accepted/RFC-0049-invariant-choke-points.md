@@ -934,7 +934,12 @@ first). Normative where it differs from § Slices and R3.
    every holder keeps the lock for a bounded time.
 9. **1d, ordering.** `reap::try_reap` is the one place a child is reaped. It peeks the child (`waitid` with
    `WNOWAIT`) and, once it has exited, calls `groups::leave` under the registry's lock before its
-   `waitpid`. The reaper's server job no longer unregisters by hand.
+   `waitpid`. The reaper's server job no longer unregisters by hand. A server SIGKILLed by its end stays a
+   member until that reap; a pass that meets it is harmless, as `reap::signal` peeks the leader first and
+   skips one that is no longer held. A pass's `signal_each` takes the registry's guard, so a pass cannot
+   signal with the lock let go; a direct `reap::signal` from inside `child/` still could (review, not type).
+10. **The `PATH` probe's bound.** `clipboard::has` waits `PROBE_TIMEOUT` (2 s), then ends the probe by
+   `TOOL_END` (`SIGTERM`, 100 ms, `SIGKILL`, a reap within `KILL_GRACE`, 2 s): about 4.1 s at worst.
 
 ## D-record draft
 
