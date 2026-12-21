@@ -154,6 +154,7 @@ fn an_unchecked_fileformat_is_never_unix_by_default() {
 }
 
 /// A release build (no `debug_assert!`) leaves the file's encoding as it was: `latin1` stays, never UTF-8.
+/// The name is one no lookup knows (`LATIN1` would fold to `latin1` and hide a fallback).
 #[cfg(not(debug_assertions))]
 #[test]
 fn an_unchecked_fileencoding_is_never_utf8_by_default() {
@@ -169,7 +170,7 @@ fn an_unchecked_fileencoding_is_never_utf8_by_default() {
     h.put(
         Opt::FileEncoding,
         ruse_core::OptionLevel::Local,
-        OptVal::Text("LATIN1".into()),
+        OptVal::Text("nosuch".into()),
     );
     assert_eq!(
         h.get(Opt::FileEncoding, false),
