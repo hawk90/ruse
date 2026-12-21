@@ -1368,7 +1368,7 @@ mod tests {
             let mut ws = Workspace::new(&b"Ha\n"[..]);
             ws.apply(&ruse_core::Command::EnterInsert);
             ws.place_focused_cursor(BytePos(2));
-            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
             let mut items = lsp::protocol::parse_completion(reply.into());
             if let Some(resolved) = resolve {
                 lsp::protocol::apply_resolve(&mut items[0], &resolved.into());
@@ -1416,7 +1416,7 @@ mod tests {
         let mut files = Files::new();
         let mut ro = crate::app::dispatch::ReadOnly::default();
         ro.set(&mut files, id, true);
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let mut accept = |ws: &mut Workspace, label: &str| {
             c.completion = Some(CompletionMenu::new(vec![item(label)]));
             let (mut recorded, mut status) = (Vec::new(), Status::default());
@@ -2053,7 +2053,7 @@ mod tests {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let a = ws.focused_buffer();
         let mut files = Files::new();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         let action = lsp::protocol::CodeAction {
             title: "Comment".into(),
             edit: vec![(
@@ -2136,7 +2136,7 @@ mod tests {
     fn an_older_code_action_list_does_not_replace_the_held_one() {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let a = ws.focused_buffer();
-        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
         pend(&mut c, &ws, 1, LspKind::CodeAction, a);
         pend(&mut c, &ws, 2, LspKind::CodeAction, a);
         let (seq1, seq2) = (
