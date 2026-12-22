@@ -260,13 +260,15 @@ Source: `Continuation Lines`, `Line Truncation`, `Mode Line`, `Displaying the Cu
 
 ruse draws a window's text in every profile. The chrome around the text is decided per profile in one owner,
 `apps/tui/src/ui/chrome_policy.rs`, which `WinView::resolve` folds into the window's display. The painter
-knows no profile. The policy is the profile's default: a value the user set (`'fillchars'` and `'listchars'` by
-`:set` or in a config file, `'display'` by `:set`) wins in every profile.
+knows no profile. The policy is the profile's default, and a value the user set wins over it. Under the Emacs profile
+only `'fillchars'` (`eob:`) and `'listchars'` (`precedes`) from config.toml reach it today: `:` inserts
+text there, `M-x` has no option command, and `'display'` has no config key. If an Emacs option path lands,
+`:set display&` and `:set all&` must clear `display_set` so the profile's default returns.
 
 | Chrome | nvim (Vim, Native) | Emacs 31.1 | ruse, Emacs profile |
 | --- | --- | --- | --- |
 | A window that starts inside its top line (`C-e` onto a line taller than the window) | `<<<` (or `'listchars'` `precedes`) on its first row | no marker; whole screen rows (pixel scrolling is off) | no marker; a `'listchars'` `precedes` the user set marks it |
-| A last line that does not fit | `@@@` (`'display'` `lastline`/`truncate`), `@` rows (`""`) | as many of its rows as fit, unmarked | its rows that fit, unmarked, unless `'display'` was set |
+| A last line that does not fit | `@@@` (`'display'` `lastline`/`truncate`), `@` rows (`""`) | as many of its rows as fit, unmarked | its rows that fit, unmarked (a `'display'` set by `:set` would mark it; Emacs has no path to set it today) |
 | The rows past the last line | `~` (`'fillchars'` `eob`) | empty | empty, unless `'fillchars'` sets `eob:` |
 | `'number'`, `'list'`, `'showbreak'`, `'breakindent'`, `'cursorline'`, `'colorcolumn'`, `'foldcolumn'` | off by default; drawn when set | `display-line-numbers-mode`, `whitespace-mode` and the like, off by default | drawn when set, as in the Vim profile |
 | The sign column (diagnostics) | `'signcolumn'` `auto` | Flymake marks its margin | drawn, as in the Vim profile |

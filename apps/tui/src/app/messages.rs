@@ -87,8 +87,8 @@ impl Msg {
 
     /// This message given in place of the last one, as nvim gives it with `msg_scroll` off: a Normal-mode
     /// command's message (its line-count report: typed, repeated, from a macro or `:normal`; `g&`'s, see
-    /// [`Status::given_in_place_since`]) and the message for reading a file (`readfile`'s: `:e`, `:r`, `gf`,
-    /// the start file). `'shortmess'` `T` cuts such a message in its middle with `...` rather than grow it
+    /// [`Status::given_in_place_since`]) and the message for reading a file (`readfile`'s: `:e`, `:r`, the
+    /// start file; `gf` once it lands, #640). `'shortmess'` `T` cuts such a message in its middle with `...` rather than grow it
     /// over the windows; a file message is cut at its start by `t` first, and `T` cuts what is left (nvim's
     /// `msg_trunc`). nvim 0.13.0 in a terminal: `10dd` at 14 columns shows `10 fe...lines`; `:r` of a long
     /// path at 46 columns `<te_long_directory_name_here/file.txt" 2L, 4B`, and under `shm-=t`

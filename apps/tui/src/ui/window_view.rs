@@ -41,7 +41,8 @@ pub(crate) struct DisplayGlobals {
     /// The chrome the session's profile draws (#2571): set once, at startup, from the profile.
     pub chrome: crate::ui::chrome_policy::Chrome,
     /// `'display'` was set by the user (`:set`, `:set display&`; it has no config key): its last-line marker
-    /// then wins over the profile's chrome (#2571).
+    /// then wins over the profile's chrome (#2571). Unreachable under the Emacs profile today (no `:set`
+    /// there); an Emacs option path must clear it on `:set display&` / `:set all&`.
     pub display_set: bool,
 }
 

@@ -641,8 +641,8 @@ features:
     # and the start file (without it nvim's wording: "f.txt" [readonly][noeol][dos] 3L, 12B / "g.txt" [New],
     # and CTRL-G's info for a loaded buffer), t cuts a too-long file message (without it, hit-enter), I drops
     # the startup line. #2579: T cuts a message nvim gives in place (a Normal-mode command's line-count report,
-    # typed, repeated, from a macro or :normal; g&'s; the file message of :e, :r and gf) that is too long for its
-    # rows in its middle with ... (nvim's msg_strtrunc: 10dd at 14 columns shows 10 fe...lines), no hit-enter;
+    # typed, repeated, from a macro or :normal; g&'s; the file message of :e and :r, and gf's once it lands,
+    # #640) that is too long for its rows in its middle with ... (nvim's msg_strtrunc: 10dd at 14 columns shows 10 fe...lines), no hit-enter;
     # t cuts a file message at its start first and T cuts what is left (msg_trunc). An Ex command line's own
     # report, errors, the write message, CTRL-G, g CTRL-G and ga are not cut by T. The other flags have no
     # effect: ruse gives none of their messages. A command line closed with no new message leaves the

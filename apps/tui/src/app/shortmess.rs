@@ -10,7 +10,7 @@
 //! - `I`: no startup line (`ruse — :q to quit`), which plays the part of nvim's intro screen.
 //! - `T`: a message given in place (`app::messages::Msg::in_place`: a Normal-mode command's line-count
 //!   report, `10 fewer lines`, `10 lines yanked`, `--No lines in buffer--`, typed, repeated, from a macro or
-//!   `:normal`; `g&`'s; the message `:e`, `:r` and `gf` give for the file they read) that does not fit its
+//!   `:normal`; `g&`'s; the message `:e` and `:r` give for the file they read, and `gf` once it lands, #640) that does not fit its
 //!   rows is cut in its middle with `...` (`10 fe...lines`), with no hit-enter prompt. A file message is cut
 //!   at its start by `t` first, and `T` cuts what is left, so the read message shows `<…` by default and
 //!   the middle cut only under `shm-=t` (nvim's `msg_trunc`; the renderer reads it, `ui::message::Shorten`,

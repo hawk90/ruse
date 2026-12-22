@@ -14,9 +14,12 @@
 //! - the end-of-buffer filler: the rows past the last line show `~` (`'fillchars'` `eob`) in nvim; Emacs
 //!   leaves them empty.
 //!
-//! The policy is each profile's default: a value the user set wins in every profile (`'fillchars'` and
-//! `'listchars'` by `:set` or in a config file, `'display'` by `:set`, which has no config key). A `'fillchars'` with `eob:` draws its filler; a `'display'` that was set draws its last-line
-//! marker; a `'listchars'` `precedes` (with `'list'`) marks the skipped row, since nvim's default has none.
+//! The policy is each profile's default, and a value the user set wins over it: a `'fillchars'` with `eob:`
+//! draws its filler; a `'listchars'` `precedes` (with `'list'`) marks the skipped row, since nvim's default
+//! has none; a `'display'` that was set draws its last-line marker. Under the Emacs profile only the first
+//! two are reachable today, from config.toml (`render.fillchars`, `render.listchars`): `:` inserts text
+//! there, `M-x` has no option command, and `'display'` has no config key. When an Emacs option path lands,
+//! `:set display&` and `:set all&` must clear `DisplayGlobals::display_set` so the profile's default returns.
 //!
 //! Chrome the user turns on (`'number'`, `'list'`, `'showbreak'`, `'breakindent'`, `'cursorline'`,
 //! `'colorcolumn'`, `'foldcolumn'`) is drawn in every profile; so are the sign column, which the language
