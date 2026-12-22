@@ -161,12 +161,25 @@ PLANTED = {
         r"\bEditorState\b": "fn c(e: &EditorState) {}",
         r"\bTransaction\b": "fn d(t: Transaction) {}",
     },
+    ("key-intercepts", "command-path"): {
+        r"\.run\(": "fn a(s: &mut Session) { s.ed.run(Command::EnterNormal); }",
+        r"\.run_reported\(": "fn b(s: &mut Session) { s.ed.run_reported(Command::Undo, 2); }",
+        r"\bdispatch_resolved\(": "fn c(s: &mut Session) { s.dispatch_resolved(cmd, Via::Typed); }",
+        r"\bdispatch_repeat\(": "fn d(s: &mut Session, r: Repeat) { s.dispatch_repeat(r); }",
+        r"\brun_resolved_cmd\(": "fn e(s: &mut Session) { s.run_resolved_cmd(cmd, frame); }",
+        r"\bfinish_owned\(": "fn f(s: &mut Session) { s.finish_owned(acts, frame, 1); }",
+        r"\bfeed_engine\(": "fn g(s: &mut Session) { s.feed_engine(key, frame); }",
+    },
 }
 # What each edge allows, planted beside the violations so an over-broad pattern fails too.
 CLEAN = {
     ("document", "view"): "use crate::transaction::Change;\nfn ok(v: Viewport) {}\n",
     ("kernel", "terminal-backend"): "use std::io::Write;\nfn ok() {}\n",
     ("input", "frontend"): "use crate::input::keys;\nuse crossterm::event::KeyCode;\nfn ok() {}\n",
+    ("key-intercepts", "command-path"): (
+        "fn ok(s: &mut Session) -> Decision { s.ed.step(Step::Normal); run_ex(ex, ws, rec); s.engine.feed(k, m);"
+        " Decision::typed(cmd) }\n"
+    ),
 }
 
 

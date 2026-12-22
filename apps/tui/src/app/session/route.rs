@@ -5,7 +5,7 @@
 use crossterm::event::{KeyEvent, KeyEventKind};
 use ruse_core::{BytePos, ExCmd, GroupKind, Mode};
 
-use super::intercepts::Decision;
+use super::intercepts::{Act, Decision};
 use super::{scrolloff_for, Flow, FrameCtx, Prefix, Session, Via};
 use crate::app::dispatch::note_ex;
 use crate::input::Feed;
@@ -179,24 +179,22 @@ impl Session {
             }
         }
         self.sync_undo_before_typed();
+        let terminal_shot = self.engine.in_terminal_one_shot();
         let visual_append = self.visual_paste_appends(mode, frame.doc.bytes());
         let out = self.engine.paste(&text, mode, visual_append);
         let ro_watch = self.readonly.watch(&self.ed.ws, &self.ed.files);
         let trace_before = (self.ed.recorded.len(), self.ed.ws.focused_buffer());
-        match out {
-            Feed::Cmd(cmd) => {
-                self.dispatch_resolved(cmd, Via::Plain);
-            }
-            Feed::Replay(cmds) => {
-                for cmd in cmds {
-                    self.dispatch_resolved(cmd, Via::Plain);
-                }
-            }
-            Feed::Repeat(r) => self.dispatch_repeat(r),
-            _ => {}
-        }
-        // A paste changes the text as typing does: the snippet's mirrors follow it (#2359).
-        self.follow_snippet();
+        // The paste's commands are finished as a key's are (INV-KEY-ROUTE): the command path, then the
+        // steps after every input. The snippet's mirrors follow it as they follow typing (#2359).
+        let acts = match out {
+            Feed::Cmd(cmd) => vec![Act::Run(cmd, Via::Plain)],
+            Feed::Replay(cmds) => cmds.into_iter().map(|c| Act::Run(c, Via::Plain)).collect(),
+            Feed::Repeat(r) => vec![Act::Repeat(r)],
+            _ => Vec::new(),
+        };
+        let focused_h = self.focused_height(frame);
+        self.finish_owned(acts, frame, focused_h);
+        self.after_input(terminal_shot, frame);
         self.readonly
             .warn(ro_watch, &self.ed.ws, &mut self.ed.status);
         self.trace_watch
@@ -250,9 +248,15 @@ impl Session {
     }
 
     pub(super) fn route(&mut self, raw_key: KeyEvent, from_replay: bool, frame: &FrameCtx) {
-        #[cfg(unix)]
         let terminal_shot = self.engine.in_terminal_one_shot();
         self.route_key(raw_key, from_replay, frame);
+        self.after_input(terminal_shot, frame);
+    }
+
+    /// The steps after every key and every paste, once its commands ran: the snippet's mirrors, Emacs's
+    /// read-only message, a window key's Ex command, and a terminal buffer's mode. `terminal_shot` is
+    /// whether a `t_CTRL-\_CTRL-O` one-shot was in flight before the input.
+    fn after_input(&mut self, terminal_shot: bool, frame: &FrameCtx) {
         self.follow_snippet();
         // A read-only buffer refuses a change in Emacs's words (#619).
         if self.emacs_profile
@@ -282,6 +286,8 @@ impl Session {
         self.keep_terminal_normal();
         #[cfg(unix)]
         self.settle_terminal_one_shot(terminal_shot);
+        #[cfg(not(unix))]
+        let _ = terminal_shot;
     }
 
     pub(super) fn route_key(&mut self, raw_key: KeyEvent, from_replay: bool, frame: &FrameCtx) {
@@ -301,6 +307,23 @@ impl Session {
         match self.intercept(key, frame, focused_h) {
             Decision::Own(acts) => self.finish_owned(acts, frame, focused_h),
             Decision::Pass => self.feed_engine(key, frame),
+        }
+    }
+
+    /// Run what an owner resolved its key to, in order, through the command path (INV-CMD-PATH). A
+    /// command the command path refuses at its fold step ends the run.
+    fn finish_owned(&mut self, acts: Vec<Act>, frame: &FrameCtx, focused_h: usize) {
+        for act in acts {
+            match act {
+                Act::Run(cmd, via) => {
+                    if !self.dispatch_resolved(cmd, via) {
+                        return;
+                    }
+                }
+                Act::Resolve(cmd) => self.run_resolved_cmd(cmd, frame),
+                Act::Repeat(r) => self.dispatch_repeat(r),
+                Act::Scroll(key) => self.scroll_key(key, frame, focused_h),
+            }
         }
     }
 

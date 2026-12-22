@@ -279,16 +279,23 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   D-061), and the end of every `:` line refreshes the special registers' slots (#2271).
   *Guards:* CMD-1.
 
-- **INV-KEY-ROUTE** — *(PARTLY ENFORCED — rung E: one finishing point, which nothing yet proves the only
-  path; the scan is slice 5b, #2480)* A key reaches the editor through one chain, `on_key` → `route` →
-  `route_key`: the macro layer, then the intercepts in a fixed order, then the input engine. Each intercept returns a
+- **INV-KEY-ROUTE** — A key reaches the editor through one chain, `on_key` → `route` → `route_key`: the
+  macro layer, then the intercepts in a fixed order, then the input engine. Each intercept returns a
   decision, `Pass` or `Own` with the commands its key resolved to, and runs none itself; `route_key`'s one
-  finishing point runs them through the command path (INV-CMD-PATH). Whether the engine waits for the key as
-  its own argument (`InputEngine::waits_for_argument`: a find, mark or register char, the command line, an
-  Insert `CTRL-V`/`CTRL-K`/`CTRL-R`/`CTRL-G` prefix, an Emacs prefix key, `ESC` meta or `C-u` argument) is
-  read once per key, and the boundary owners (Emacs View mode, the completion popup, the snippet `<Tab>`,
-  the Normal and Insert chords, `H`/`M`/`L`) are not offered a key it waits for. The choke point is
-  `apps/tui/src/app/session/intercepts.rs` (`intercept`, `finish_owned`; RFC-0049 slice 5a, #2479).
+  finishing point (`finish_owned`, `app/session/route.rs`) runs them through the command path
+  (INV-CMD-PATH), and the steps after every input (`after_input`) follow. A bracketed paste's commands go
+  through the same `finish_owned` and `after_input`. Whether the engine waits for the key as its own
+  argument (`InputEngine::waits_for_argument`: a find, mark or register char, the command line, an Insert
+  `CTRL-V`/`CTRL-K`/`CTRL-R`/`CTRL-G` prefix, an Emacs prefix key, `ESC` meta or `C-u` argument) is read once
+  per key, and the boundary owners (Emacs View mode, the completion popup, the snippet `<Tab>`, the Normal
+  and Insert chords, `H`/`M`/`L`) are not offered a key it waits for.
+  *Choke point and gate (rung C, RFC-0049 slices 5a-5b, #2479 #2480):* the owners live in
+  `apps/tui/src/app/session/intercepts.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
+  `snippet_keys.rs`; the `key-intercepts` → `command-path` edge of `forbidden_module_edges`
+  (`spec/architecture.yaml`, `ruse arch deps`) forbids them a call of `.run(`, `.run_reported(`,
+  `dispatch_resolved(`, `dispatch_repeat(`, `run_resolved_cmd(`, `finish_owned(` or `feed_engine(`
+  (clippy cannot ban a method by caller module), with a planted case per pattern in
+  `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`).
   *Guards:* CMD-1, PARITY.
 
 ## Plugin & Extension

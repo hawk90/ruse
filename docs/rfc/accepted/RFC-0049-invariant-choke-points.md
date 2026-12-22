@@ -1084,6 +1084,24 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    wait check says only that no boundary owner takes an argument. The snippet module stays where it is,
    with its `<Tab>` owner returning a bool the chain wraps.
 
+### #2480: slice 5b, the INV-KEY-ROUTE gate and paste, as built (2026-12-22)
+
+1. **The scan.** The `key-intercepts` → `command-path` edge of `forbidden_module_edges` scans
+   `intercepts.rs`, `intercepts/**`, `emacs_files/view_mode.rs` and `snippet_keys.rs` (its `<Tab>` owner)
+   for `.run(`, `.run_reported(`, `dispatch_resolved(`, `dispatch_repeat(`, `run_resolved_cmd(`,
+   `finish_owned(` and `feed_engine(`; `TestForbiddenEdgesPlanted` plants one line per pattern. A planted
+   `ed.run` in `z_fold.rs` fails `ruse arch deps`. `Editing::step`, `run_ex` (an Ex edit) and the engine's
+   own `feed` stay allowed: they run no `Command`.
+2. **The finishing point.** `finish_owned` moved from `intercepts.rs` to `route.rs`, beside `route_key`, so
+   the scanned module holds no call of the path. The steps `route` ran after `route_key` (the snippet
+   mirrors, Emacs's read-only message, a window key's Ex command, the terminal buffer's mode) are one
+   function, `after_input`.
+3. **Paste.** `on_paste` turns the engine's paste `Feed` into acts (`Act::Repeat` added for a counted
+   Insert) and runs them through `finish_owned`, then `after_input`. Fixed by it: Emacs refused a paste into
+   a read-only buffer with Vim's E21 instead of `Buffer is read-only: #<buffer f.txt>`
+   (`emacs_files.rs`). A paste into a terminal buffer, or with a picker or prompt open, still returns
+   before the engine, as before.
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

@@ -515,7 +515,12 @@ impl Session {
     }
 
     /// Run a scroll key on the focused window ([`run_scroll`]) with the session's own state.
-    pub(super) fn scroll_key(&mut self, key: ScrollKey, frame: &FrameCtx, height: usize) {
+    pub(in crate::app::session) fn scroll_key(
+        &mut self,
+        key: ScrollKey,
+        frame: &FrameCtx,
+        height: usize,
+    ) {
         let so = self.scrolloff_rows();
         let decor = self.scroll_row_decor(key, height);
         let Session {

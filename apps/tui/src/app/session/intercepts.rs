@@ -1,7 +1,7 @@
 //! The key intercepts: the session's owners offered a key before the input engine (INV-KEY-ROUTE, RFC-0049
 //! slice 5a, #2479). Each returns a [`Decision`]: [`Decision::Pass`] hands the key on, [`Decision::Own`]
-//! takes it with the commands it resolved to. No owner runs a command itself: [`Session::route_key`] runs
-//! them, through the command path (INV-CMD-PATH), in [`Session::finish_owned`]. Whether the engine waits for
+//! takes it with the commands it resolved to. No owner runs a command itself: `Session::route_key` runs
+//! them, through the command path (INV-CMD-PATH), in its one finishing point, `Session::finish_owned`. Whether the engine waits for
 //! the key as its own argument is read once per key ([`KeyCtx::waits`]); the owners a waiting engine
 //! outranks (the boundary owners: Emacs View mode, the completion popup, the snippet `<Tab>`, the Normal and
 //! Insert chords, `H`/`M`/`L`) are not offered it. The modal owners (a prompt, a picker, a terminal buffer)
@@ -31,7 +31,7 @@ pub(in crate::app::session) enum Decision {
     Own(Vec<Act>),
 }
 
-/// One step an owner's key resolved to, run by [`Session::finish_owned`].
+/// One step an owner's key resolved to, run by `Session::finish_owned` (`route.rs`).
 #[derive(Clone)]
 pub(in crate::app::session) enum Act {
     /// A command, through the command path with the steps `via` names.
@@ -41,6 +41,8 @@ pub(in crate::app::session) enum Act {
     Resolve(Command),
     /// A scroll key the session runs on the focused window: `i_<PageDown>` after its undo break.
     Scroll(ScrollKey),
+    /// A counted Insert's repeats (a paste's `Feed::Repeat`), through the command path.
+    Repeat(crate::input::Repeat),
 }
 
 impl Decision {
@@ -145,27 +147,6 @@ impl Session {
             return d;
         }
         self.screen_line_owns(key, at, frame, focused_h)
-    }
-
-    /// Run what an owner resolved its key to, in order, through the command path (INV-CMD-PATH). A
-    /// command whose fold step fails (`E490`-like refusals of the command path) ends the run.
-    pub(in crate::app::session) fn finish_owned(
-        &mut self,
-        acts: Vec<Act>,
-        frame: &FrameCtx,
-        focused_h: usize,
-    ) {
-        for act in acts {
-            match act {
-                Act::Run(cmd, via) => {
-                    if !self.dispatch_resolved(cmd, via) {
-                        return;
-                    }
-                }
-                Act::Resolve(cmd) => self.run_resolved_cmd(cmd, frame),
-                Act::Scroll(key) => self.scroll_key(key, frame, focused_h),
-            }
-        }
     }
 
     /// Where the focused view stands for the intercepts.

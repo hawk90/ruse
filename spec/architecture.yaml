@@ -48,6 +48,15 @@ forbidden_module_edges:
       paths: ["apps/tui/src/input/**/*.rs"]
       forbid: ['crate::(?!input\b)[a-z_]+', 'crossterm::(?!event\b)[a-z_]+', '\bWorkspace\b', '\bDocument\b',
                '\bEditorState\b', '\bTransaction\b']
+  - from: key-intercepts
+    to: command-path
+    reason: "A key intercept returns a decision and runs no command; route_key's finishing point runs it (INV-KEY-ROUTE, RFC-0049 slice 5b)"
+    scan:
+      # The owners offered a key before the engine. clippy cannot ban a method by caller module (RFC-0049 R3).
+      paths: ["apps/tui/src/app/session/intercepts/**/*.rs", apps/tui/src/app/session/intercepts.rs,
+              apps/tui/src/app/session/emacs_files/view_mode.rs, apps/tui/src/app/session/snippet_keys.rs]
+      forbid: ['\.run\(', '\.run_reported\(', '\bdispatch_resolved\(', '\bdispatch_repeat\(',
+               '\brun_resolved_cmd\(', '\bfinish_owned\(', '\bfeed_engine\(']
   # Renderer/plugin edges return with the deferred render-model / plugin-protocol boundaries (D-039).
 
 # CON-TXN-ONLY-MUTATION / INV-TXN (#691, #983): every document mutation goes through the transaction path that
@@ -68,4 +77,4 @@ rules:
   - txn_only_mutation        # source scan for direct document mutation — LIVE (#983)
   - inv_exemptions           # INV reason, expect-not-allow, no group or module-wide exemption of a clippy ban — LIVE (RFC-0049 R3, #2467)
 
-refs: [ARCH-LAYER-001, ARCH-FORBID-001, ARCH-OWN-001, ENG-ARCH-001, INV-DOC-VIEW, INV-PLUGIN-NO-CORE]
+refs: [ARCH-LAYER-001, ARCH-FORBID-001, ARCH-OWN-001, ENG-ARCH-001, INV-DOC-VIEW, INV-PLUGIN-NO-CORE, INV-KEY-ROUTE]
