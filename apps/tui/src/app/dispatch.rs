@@ -162,7 +162,8 @@ pub(crate) fn run_prg_operator(
 
 /// Record a command and apply it to the focused window, performing any effects.
 /// [`run_cmd`] for a Normal or Visual command, typed or repeated: its line-count report follows
-/// (`3 fewer lines`, `3 lines yanked`, #1276) unless it failed or gave a message of its own.
+/// (`3 fewer lines`, `3 lines yanked`, #1276) unless it failed or gave a message of its own. Returns
+/// whether this command failed (beeped).
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-CMD-PATH: the command path's executor, with the report"
@@ -175,7 +176,7 @@ pub(crate) fn run_cmd_reported(
     status: &mut Status,
     quit: &mut bool,
     report: i64,
-) {
+) -> bool {
     let pending = crate::app::report::NormalReport::before(&cmd, ws);
     let (serial, beeped_before) = (status.serial(), ws.take_beep());
     run_cmd(cmd, ws, files, recorded, status, quit);
@@ -186,6 +187,7 @@ pub(crate) fn run_cmd_reported(
     if let Some(p) = pending.filter(|_| !beeped && status.serial() == serial) {
         p.give(ws, status, report);
     }
+    beeped
 }
 
 #[expect(
@@ -310,6 +312,10 @@ pub(crate) fn note_ex(ex: ExCmd, recorded: &mut Vec<Command>) {
 /// Apply a counted [`crate::input::Repeat`] one command at a time, as [`run_cmd`] runs each (#683). CTRL-C
 /// ([`ruse_core::interrupt`]) stops it between repetitions; the tail (the `<Esc>` that leaves Insert) runs
 /// anyway, so an interrupted `999999999ix<Esc>` still ends in Normal mode, as in nvim.
+///
+/// A command that fails and leaves Normal mode ends the whole replay, the rest of it unrun (#2518): nvim
+/// stuffs the redo buffer as typeahead, and the failing command's `clearopbeep` flushes it
+/// (`beep_flush`), so `C1<Esc>2.` on the last line, where `2C` fails, does not type `1` after all.
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-CMD-PATH: the command path's executor for a counted repeat"
@@ -324,7 +330,12 @@ pub(crate) fn run_repeat(
     report: i64,
 ) {
     for cmd in r.head {
-        run_cmd_reported(cmd, ws, files, recorded, status, quit, report);
+        if ends_replay(
+            run_cmd_reported(cmd, ws, files, recorded, status, quit, report),
+            ws,
+        ) {
+            return;
+        }
     }
     let literal = literal_text(&r.unit);
     let typeahead = ws.typeahead();
@@ -359,17 +370,21 @@ pub(crate) fn run_repeat(
                         quit,
                     );
                 }
-                if last {
-                    run_unit(
+                if last
+                    && !run_unit(
                         &r.unit, typeahead, ws, files, recorded, status, quit, report,
-                    );
+                    )
+                {
+                    return;
                 }
                 done += u32::try_from(reps).unwrap_or(u32::MAX);
             }
             _ => {
-                run_unit(
+                if !run_unit(
                     &r.unit, typeahead, ws, files, recorded, status, quit, report,
-                );
+                ) {
+                    return;
+                }
                 done += 1;
             }
         }
@@ -381,6 +396,7 @@ pub(crate) fn run_repeat(
 
 /// One repetition of a [`crate::input::Repeat`] unit, command by command. Under `typeahead` it is a batch of
 /// its own (#1650): nvim stuffs each repetition after an `<Esc>`, so a run of its chars ends with it.
+/// `false` when a command failed in Normal mode, which ends the replay ([`run_repeat`]).
 #[allow(clippy::too_many_arguments)]
 #[expect(
     clippy::disallowed_methods,
@@ -395,13 +411,28 @@ fn run_unit(
     status: &mut Status,
     quit: &mut bool,
     report: i64,
-) {
+) -> bool {
     for cmd in unit {
-        run_cmd_reported(cmd.clone(), ws, files, recorded, status, quit, report);
+        if ends_replay(
+            run_cmd_reported(cmd.clone(), ws, files, recorded, status, quit, report),
+            ws,
+        ) {
+            return false;
+        }
     }
     // Off then back on: the next repetition starts a run of its own.
     ws.set_typeahead(false);
     ws.set_typeahead(typeahead);
+    true
+}
+
+/// Whether a replayed command ends its replay (`.`, a count's repeats; #2518): it failed (`beeped`) as a
+/// Normal command, in no Insert, Replace or Visual mode it entered or stays in. nvim stuffs the redo as
+/// typeahead and the failure's `clearopbeep` flushes the rest (`beep_flush`), so nothing after it runs:
+/// `C1<Esc>2.` on the last line, where `2C` fails, types no `1`. The one rule of both replay loops,
+/// [`run_repeat`] and the session's `Feed::Replay`.
+pub(crate) fn ends_replay(beeped: bool, ws: &Workspace) -> bool {
+    beeped && ws.focused().view.mode() == ruse_core::Mode::Normal
 }
 
 /// The largest literal splice one step of a batched count-insert makes ([`run_repeat`]). Every step still

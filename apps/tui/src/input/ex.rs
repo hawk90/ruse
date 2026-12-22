@@ -169,6 +169,9 @@ pub enum Ex {
     Join {
         range: SubRange,
         bang: bool,
+        /// The range was given by two addresses (`:2,2j`, `%`, or an address and a count, `:2j1`): nvim's
+        /// `addr_count >= 2`, with which one line joins nothing (#2518).
+        pair: bool,
     },
     /// `:[range]m {addr}`/`:move` — move the range's lines to after the destination line.
     Move(SubRange, LineAddr),
@@ -753,8 +756,8 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
                 Ex::Delete(range, reg, flags)
             } else if let Some((range, reg, _)) = parse_register_verb(line, false) {
                 Ex::Yank(range, reg)
-            } else if let Some((range, bang)) = parse_join(line) {
-                Ex::Join { range, bang }
+            } else if let Some((range, bang, pair)) = parse_join(line) {
+                Ex::Join { range, bang, pair }
             } else if let Some(dest) = parse_range_verb_dest(line, &["move", "m"]) {
                 dest.map_or_else(
                     |e| e,

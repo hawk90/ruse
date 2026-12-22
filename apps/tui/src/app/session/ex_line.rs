@@ -883,7 +883,7 @@ impl Session {
             ex @ Ex::Substitute(_) => self.ex_substitute(ex),
             Ex::Delete(range, reg, flags) => self.ex_delete(range, reg, flags),
             Ex::Yank(range, reg) => self.ex_yank(range, reg),
-            Ex::Join { range, bang } => self.ex_join(range, bang),
+            Ex::Join { range, bang, pair } => self.ex_join(range, bang, pair),
             // `:[range]m {addr}` — move the range's lines to after the destination line.
             Ex::Move(_, dest) | Ex::Copy(_, dest) if !dest_in_range(&ed.ws, dest) => {
                 ed.status.error("E16: Invalid range");

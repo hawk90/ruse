@@ -590,7 +590,8 @@ fn failed_motion(
     if !op && matches!(m, Motion::WordEnd | Motion::BigWordEnd) {
         return None;
     }
-    motion::fails_with(b, cur, m, count, op, visual, memo).then(|| beep(cur, st.view.mode))
+    motion::fails_with(b, cur, m, count, op, visual, memo)
+        .then(|| beep(motion::failure_cursor(cur, m), st.view.mode))
 }
 
 /// A failed command: no change, the cursor at `cursor`, and a beep ([`Effect::Beep`], #1085).

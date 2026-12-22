@@ -67,3 +67,23 @@ fn gn_with_no_previous_pattern_fails_with_e35() {
     }
     assert_eq!(after("jxdgn."), "abcdef abc\n ij\n");
 }
+
+/// #2518: a `.` whose command fails (a count past the last line) ends there: nvim's `clearopbeep` flushes
+/// the rest of the stuffed redo, so the insert text after a failed `c` is never typed. nvim v0.13.0.
+#[test]
+fn a_repeat_whose_command_fails_types_nothing_after_it() {
+    let after_on = |text: &str, keys: &str| {
+        let mut h = Headless::vim(text);
+        h.keys(keys);
+        h.text()
+    };
+    // `2C` on the last line fails: the `1` is not typed again.
+    assert_eq!(after_on("abc\n", "C1<Esc>2."), "1\n");
+    // `3cc` from the last line fails.
+    assert_eq!(after_on("a\nb\n", "ccx<Esc>j3."), "x\nb\n");
+    assert_eq!(after_on("a\nb\n", "3ccx<Esc>j."), "x\n");
+    // `cj` on the last line fails.
+    assert_eq!(after_on("a\nb\n", "cjX<Esc>."), "X\n");
+    // A count that fits still repeats the text.
+    assert_eq!(after_on("a\nb\nc\n", "ccx<Esc>j2."), "x\nx\n");
+}

@@ -478,9 +478,12 @@ fn range_text(
         addrs.push(cur_line);
     }
     let Some(&last) = addrs.last() else {
-        // No range, but a counted command still needs the cursor's line (`:d 3`).
+        // No range, but a counted command still needs the cursor's line (`:d 3`). A count with no address
+        // is one address to nvim (`addr_count` 1), so a count of one line stays one (`:j 1` joins the next
+        // line where `:2j1` joins nothing, #2518).
         return Ok(match counted(tail, cur_line, nlines)? {
             None => ExRange::Line(rest.to_string()),
+            Some((Some((a, b)), t)) if a == b => ExRange::Line(format!("{a}{t}")),
             Some((Some((a, b)), t)) => ExRange::Line(format!("{a},{b}{t}")),
             Some((None, t)) => ExRange::Line(t),
         });
@@ -493,13 +496,16 @@ fn range_text(
         return Ok(ExRange::Goto(last.clamp(1, nlines) as usize));
     }
     let used = &addrs[addrs.len().saturating_sub(2)..];
-    if used.iter().any(|&a| a < 0 || a > nlines) {
-        return Err(ExRangeError::InvalidRange);
-    }
+    // A backwards range is asked about before it is checked (nvim's `do_one_cmd`: the swap prompt, then
+    // `invalid_range`), so `:4,2d` on one line asks, and only a `y` gives E16, on the swapped `2,4d`
+    // (#2518).
     if let [a, b] = *used {
         if a > b {
             return Ok(ExRange::Backwards(format!("{b},{a}{tail}")));
         }
+    }
+    if used.iter().any(|&a| a < 0 || a > nlines) {
+        return Err(ExRangeError::InvalidRange);
     }
     let (mut first, mut last) = match *used {
         [a, b] => (a, b),
@@ -936,6 +942,13 @@ mod tests {
             Ok(ExRange::Backwards("2,4d".into()))
         );
         assert_eq!(resolve_in(&mut ws, "'a"), Ok(ExRange::Goto(2)));
+        // #2518: a backwards range past the end is asked about first; the swapped range gives E16 on `y`
+        // (nvim v0.13.0's `do_one_cmd`).
+        assert_eq!(
+            resolve_in(&mut ws, "9,2d"),
+            Ok(ExRange::Backwards("2,9d".into()))
+        );
+        assert_eq!(resolve_in(&mut ws, "2,9d"), Err(ExRangeError::InvalidRange));
     }
 
     /// `:d`, `:y`, `:j`, `:>` take a register and a count after the command (nvim v0.12.6).

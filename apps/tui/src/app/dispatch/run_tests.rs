@@ -250,6 +250,31 @@ fn ex_join_drives_end_to_end_like_nvim() {
     assert_eq!(bytes, "a\nb c\nd\n");
 }
 
+/// #2518: one line is no range to `:j` (nvim v0.13.0's `ex_join`): two addresses (`:2,2j`, `:1j1`) join
+/// nothing and one on the last line beeps, the cursor going to that line with its column kept; a count
+/// with no address is one address (`:j1` joins the next line).
+#[test]
+fn ex_join_of_one_line_joins_nothing() {
+    for line in ["1,1j", "1j1", "1,1j!", "%j"] {
+        let buf = if line == "%j" { "ab\n" } else { "ab\nc\n" };
+        let (bytes, cur) = run_ex_oracle(buf, 1, line);
+        assert_eq!((bytes.as_str(), cur), (buf, 1), ":{line}");
+    }
+    // The cursor goes to the addressed line, its column kept: `j$:2,2j` on `a|b c|d` stays at 2.
+    let (bytes, cur) = run_ex_oracle("a\nb c\nd\n", 0, "2,2j");
+    assert_eq!((bytes.as_str(), cur), ("a\nb c\nd\n", 2));
+    let (bytes, cur) = run_ex_oracle("a\nbcd\n", 4, "2,2j");
+    assert_eq!((bytes.as_str(), cur), ("a\nbcd\n", 4));
+    // On the last line: nothing joins, the column stays.
+    let (bytes, cur) = run_ex_oracle("ab \n", 2, "j");
+    assert_eq!((bytes.as_str(), cur), ("ab \n", 2));
+    let (bytes, cur) = run_ex_oracle(" \n", 0, "$j");
+    assert_eq!((bytes.as_str(), cur), (" \n", 0));
+    // A count alone is one address: `:j1` joins the next line.
+    let (bytes, _) = run_ex_oracle("a\nb\nc\n", 0, "j1");
+    assert_eq!(bytes, "a b\nc\n");
+}
+
 #[test]
 fn match_count_message_matches_nvim_pluralization() {
     // Verified vs nvim v0.12.4 headless (`:%s/foo//gn` and friends).

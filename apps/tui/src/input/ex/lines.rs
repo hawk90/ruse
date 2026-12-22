@@ -124,10 +124,11 @@ pub(super) fn parse_line_addr(s: &str) -> Option<LineAddr> {
     })
 }
 
-/// Parse `:[range]j[oin][!]` into `(range, bang)`. The verb is `j`/`jo`/`joi`/`join` (Vim's abbreviations)
-/// after an optional `[0-9,%.$]` range prefix and an optional trailing `!`. A `[count]` argument (Vim's
-/// `:j 3`) was already folded into the range (`app::ex_range`).
-pub(super) fn parse_join(line: &str) -> Option<(SubRange, bool)> {
+/// Parse `:[range]j[oin][!]` into `(range, bang, pair)`. The verb is `j`/`jo`/`joi`/`join` (Vim's
+/// abbreviations) after an optional `[0-9,%.$]` range prefix and an optional trailing `!`. A `[count]`
+/// argument (Vim's `:j 3`) was already folded into the range (`app::ex_range`), as a second address
+/// after an address of its own. `pair` is a range of two addresses (`,` or `%`).
+pub(super) fn parse_join(line: &str) -> Option<(SubRange, bool, bool)> {
     let split = line
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
@@ -137,7 +138,8 @@ pub(super) fn parse_join(line: &str) -> Option<(SubRange, bool)> {
     if !matches!(verb, "j" | "jo" | "joi" | "join") {
         return None;
     }
-    Some((parse_sub_range(range_str)?, bang))
+    let pair = range_str.contains([',', '%']);
+    Some((parse_sub_range(range_str)?, bang, pair))
 }
 
 /// Parse `:[range]>` / `:[range]<` into `(range, left, levels)`. After the optional `[0-9,%.$]` range

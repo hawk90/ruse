@@ -247,8 +247,10 @@ pub(crate) use crate::pos::raw::{line_end, line_start};
 /// - `h`/`l`/`<BS>`/`<Space>` fail when they cannot move at all (a count moves as far as it can); under an
 ///   operator `h`/`l` are a silent no-op instead (`dh` at column 0).
 /// - `j`/`k`/`+`/`-`/`<CR>` fail only on the last (first) line; a count past the edge stops there.
-/// - `w`/`W`/`b`/`B`/`ge`/`gE` fail when they cannot move; `e`/`E` when the last count step cannot. Under an
-///   operator `w`/`W` and `e`/`E` reach the buffer end instead (`$dw`, `$de`).
+/// - `w`/`W` fail when they cannot move; `e`/`E` when the last count step cannot. Under an operator
+///   `w`/`W` and `e`/`E` reach the buffer end instead (`$dw`, `$de`). `b`/`B`/`ge`/`gE` fail when a count
+///   step starts at the buffer start ([`back_word_fails`], #2518).
+/// - `{count}_` (count > 1) on the last line, like `j` there (#2518).
 /// - `f`/`t`/`F`/`T`/`;`/`,` without the count-th match, `}`/`{`/`)`/`(` with count left over, `%` without a
 ///   bracket, `[(`/`])`/`[{`/`]}` without an enclosing one, and `{count}$` (count > 1) on the last line.
 /// - `it`/`at` under an operator outside a tag pair (the block, quote and sentence objects fail through
@@ -293,7 +295,7 @@ pub(crate) fn fails_with(
         Motion::Down | Motion::DownFirstNonBlank => last_line(),
         Motion::WordFwd | Motion::BigWordFwd => !op && still(),
         Motion::WordBack | Motion::BigWordBack | Motion::WordEndBack | Motion::BigWordEndBack => {
-            still()
+            back_word_fails(b, cur, m, n)
         }
         Motion::WordEnd | Motion::BigWordEnd => {
             !op && {
@@ -332,6 +334,9 @@ pub(crate) fn fails_with(
         // `{count}dd`/`yy`/`cc`/`>>` move `count - 1` lines down first (`nv_lineop` → `cursor_down`), so on
         // the last line a count above 1 fails like `j` there (#1176).
         Motion::Line => op && n > 1 && last_line(),
+        // `{count}_` moves `count - 1` lines down first (`nv_lineop` → `cursor_down`), bare or under an
+        // operator, so a count above 1 fails on the last line (#2518).
+        Motion::LineUnderscore => n > 1 && last_line(),
         // `{count}%` past 100 percent has no line to go to: nvim beeps instead of clamping (#761).
         Motion::GotoPercent => count > 100,
         // `it`/`at` outside a tag pair (or a count past its nesting) cancel the operator (#1179). The `at`
@@ -343,6 +348,36 @@ pub(crate) fn fails_with(
             }
         }
         _ => false,
+    }
+}
+
+/// Whether `{n}b`/`B`/`ge`/`gE` fails (#2518): nvim's `bck_word` and `bckend_word` fail only when a
+/// count step STARTS at the buffer start; a step that runs into the start on the way stops there and
+/// succeeds, ending the count. So a step can end at the start and leave a later one to fail only when
+/// it stopped there on its own: on an empty first line (both), or, for `ge`/`gE`, on a first char that
+/// ends a word (the char after it is of another class or the line's end). Then the cursor is left at
+/// the start ([`failure_cursor`]).
+fn back_word_fails(b: &[u8], cur: usize, m: Motion, n: u32) -> bool {
+    if cur == 0 {
+        return true;
+    }
+    let big = matches!(m, Motion::BigWordBack | Motion::BigWordEndBack);
+    let stops_at_start = b.first() == Some(&b'\n')
+        || (matches!(m, Motion::WordEndBack | Motion::BigWordEndBack) && {
+            let c0 = word::char_cls(b, 0, big);
+            let next = next_grapheme(b, 0);
+            c0 != 0 && word::char_cls(b, next, big) != c0
+        });
+    n > 1 && stops_at_start && target(b, cur, m, n - 1) == 0
+}
+
+/// Where a failed motion leaves the cursor (nvim moves it in place before it beeps): the buffer start
+/// for `b`/`B`/`ge`/`gE` (a step that starts there fails, [`back_word_fails`]), else where it stood.
+#[must_use]
+pub(crate) fn failure_cursor(cur: usize, m: Motion) -> usize {
+    match m {
+        Motion::WordBack | Motion::BigWordBack | Motion::WordEndBack | Motion::BigWordEndBack => 0,
+        _ => cur,
     }
 }
 
@@ -767,6 +802,47 @@ mod vim_line_model_tests {
 }
 
 #[cfg(test)]
+mod count_edge_tests {
+    //! #2518: a count that runs past the buffer's edge fails the whole command (nvim v0.13.0).
+    use super::{fails_with, failure_cursor, Motion};
+
+    fn fails(b: &[u8], cur: usize, m: Motion, count: u32, op: bool) -> bool {
+        fails_with(b, cur, m, count, op, false, &std::cell::OnceCell::new())
+    }
+
+    #[test]
+    fn back_word_counts_fail_when_a_step_starts_at_the_buffer_start() {
+        // `\n (x)` from `)`: `3B` stops on the empty first line after two steps, the third starts there;
+        // `b` takes one more step (`)`, `x`, `(`).
+        let b = b"\n (x)";
+        assert!(fails(b, 4, Motion::BigWordBack, 3, true));
+        assert!(!fails(b, 4, Motion::BigWordBack, 2, true));
+        assert!(fails(b, 4, Motion::WordBack, 4, true));
+        assert!(!fails(b, 4, Motion::WordBack, 3, true));
+        assert_eq!(failure_cursor(4, Motion::BigWordBack), 0);
+        // A first line with text: the step that runs into the start stops there and the count ends.
+        assert!(!fails(b"a b", 2, Motion::WordBack, 5, true));
+        assert!(fails(b"a b", 0, Motion::WordBack, 1, true));
+        // `ge` lands on a first char that ends a word (`a b`), so `2ge` from `b` fails; `ab c` does not.
+        assert!(fails(b"a b", 2, Motion::WordEndBack, 2, true));
+        assert!(!fails(b"a b", 2, Motion::WordEndBack, 1, true));
+        assert!(!fails(b"ab c", 3, Motion::WordEndBack, 2, true));
+        assert!(fails(b"\na b", 3, Motion::BigWordEndBack, 3, true));
+        // Not with blanks at the start: ` a` from `a` runs into it.
+        assert!(!fails(b" a", 1, Motion::WordEndBack, 3, true));
+    }
+
+    #[test]
+    fn a_counted_underscore_fails_on_the_last_line() {
+        let b = b"a\nb";
+        assert!(fails(b, 2, Motion::LineUnderscore, 2, true));
+        assert!(fails(b, 2, Motion::LineUnderscore, 2, false));
+        assert!(!fails(b, 2, Motion::LineUnderscore, 1, true));
+        assert!(!fails(b, 0, Motion::LineUnderscore, 5, true));
+    }
+}
+
+#[cfg(test)]
 mod sentence_motion_tests {
     //! Vim `)` / `(` — forward/backward to a sentence start.
     use super::{char_span, target, Motion};
@@ -929,7 +1005,8 @@ mod line_pass_tests {
             Motion::WordBack
             | Motion::BigWordBack
             | Motion::WordEndBack
-            | Motion::BigWordEndBack => still(),
+            | Motion::BigWordEndBack => back_word_fails(b, cur, m, n),
+            Motion::LineUnderscore => n > 1 && last_line,
             Motion::WordEnd | Motion::BigWordEnd => {
                 !op && {
                     let before = if n > 1 { target(b, cur, m, n - 1) } else { cur };
