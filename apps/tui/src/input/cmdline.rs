@@ -678,6 +678,8 @@ mod tests {
             ("a.\u{301}.", "a"),
             ("ab\u{301}", ""),
             ("a \u{3000}", "a"),
+            // A space inside the blank run does not end it (round 2 G4).
+            ("a \u{3000} \u{3000}", "a"),
             ("a\u{3000} ", "a"),
             ("a \u{3000}b", "a \u{3000}"),
             ("x\u{3000}\u{3000}", "x"),
