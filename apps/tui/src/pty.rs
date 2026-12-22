@@ -397,10 +397,7 @@ impl Drop for UnixPty {
         // 3. Hang up the child's process group (`login_tty` made the child a session leader, so its pgid is
         //    its pid) and hand it to the reaper, which sends the group SIGTERM and then SIGKILL as each grace
         //    runs out, and reaps it (#1774, #1788). `trap '' HUP` does not survive this.
-        #[cfg(test)]
-        let escalation = TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(HANGUP);
-        #[cfg(not(test))]
-        let escalation = HANGUP;
+        let (escalation, _) = exit_schedule();
         if let Some(child) = self.child.take() {
             child.end_in_background(escalation);
         }
@@ -420,19 +417,19 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// The hangup schedule and the cut at exit [`finish_reaping`] runs on this thread: [`HANGUP`] and
-/// [`EXIT_HANGUP_GRACE`], or a test's ([`TEST_HANGUP`], [`TEST_EXIT_HANGUP_GRACE`]).
+/// The hangup schedule a PTY dropped on this thread is ended by, and the cut at exit [`finish_reaping`]
+/// gives its grace: [`HANGUP`] and [`EXIT_HANGUP_GRACE`]. One path for the product and the tests: a test
+/// sees the product's values unless it overrides one ([`TEST_HANGUP`], [`TEST_EXIT_HANGUP_GRACE`]).
 fn exit_schedule() -> (&'static crate::child::Escalation, Duration) {
+    let (hangup, cut) = (HANGUP, EXIT_HANGUP_GRACE);
     #[cfg(test)]
-    {
-        let hangup = TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(HANGUP);
-        let cut = TEST_EXIT_HANGUP_GRACE
+    let (hangup, cut) = (
+        TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(hangup),
+        TEST_EXIT_HANGUP_GRACE
             .with(std::cell::Cell::get)
-            .unwrap_or(EXIT_HANGUP_GRACE);
-        (hangup, cut)
-    }
-    #[cfg(not(test))]
-    (HANGUP, EXIT_HANGUP_GRACE)
+            .unwrap_or(cut),
+    );
+    (hangup, cut)
 }
 
 /// At exit, how long a child hung up by [`HANGUP`]'s first step still gets before `SIGTERM` (#1910): just
@@ -1337,6 +1334,24 @@ mod tests {
         let at_return = crate::child::reap::trace::so_far(pid, start);
         drop(rx);
         Some((pid, start, at_return))
+    }
+
+    /// With no test override, `Drop` and [`finish_reaping`] run on the product's schedule (#2508 review):
+    /// [`exit_schedule`] has one path, so this is the value the product build sees too. nvim's numbers:
+    /// SIGHUP, then SIGTERM and SIGKILL 2 s apart; the exit cut 100 ms (#1910).
+    #[test]
+    fn without_an_override_the_exit_schedule_is_the_products() {
+        let (hangup, cut) = super::exit_schedule();
+        let steps: Vec<_> = hangup.iter().map(|s| (s.signal, s.grace)).collect();
+        assert_eq!(
+            steps,
+            [
+                (libc::SIGHUP, Duration::from_secs(2)),
+                (libc::SIGTERM, Duration::from_secs(2)),
+                (libc::SIGKILL, crate::child::KILL_GRACE),
+            ]
+        );
+        assert_eq!(cut, Duration::from_millis(100), "the exit cut");
     }
 
     /// #1775: closing a terminal whose child ignores SIGHUP returns at once; the hangup grace and the
