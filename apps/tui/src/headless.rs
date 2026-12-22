@@ -15,8 +15,11 @@
 //! - The crash-rescue store and the recovery journal are not touched (they are process-global).
 //! - The system clipboard is not installed; `"+`/`"*` stay a no-op.
 //! - Language servers never start: the workspace is untrusted.
-//! - The working directory is the process's, which every test of the binary shares: a `:cd` that would
-//!   change it panics (`Session::cwd_pinned`); `:cd` is tested on the PTY `Editor` (`tests/support`).
+//! - The working directory is the process's, which every other test of the binary (or the fuzzer's
+//!   process) shares: `:cd` moves nothing and reports an error (`Session::cwd_pinned`). A test that types
+//!   one panics after the key, since `:cd` is tested on the PTY `Editor` (`tests/support`), a process of
+//!   its own; a driver of arbitrary keys (the fuzzer, the parity replay) says so with
+//!   [`Headless::arbitrary_keys`] and gets the error only.
 //!
 //! Keys are written in Vim notation ([`parse_keys`]) and decoded the way crossterm decodes a legacy
 //! terminal's bytes, so a test sees the key events a real terminal delivers (`<C-\>` arrives as
@@ -68,6 +71,8 @@ pub struct Headless {
     rows: u16,
     /// The E-number of the last error message a key put on the status line (`"E486"`), or empty.
     emsg: String,
+    /// A refused `:cd` panics after its key (a test's mistake); off for a driver of arbitrary keys.
+    loud_cd: bool,
 }
 
 impl Headless {
@@ -199,6 +204,29 @@ impl Headless {
             cols,
             rows,
             emsg: String::new(),
+            loud_cd: true,
+        }
+    }
+
+    /// This session is driven by arbitrary keys (a fuzzer, a generated or oracle-chosen session): a `:cd`
+    /// is the error it reports, not a mistake of the caller's. The process's working directory stays put
+    /// either way.
+    #[must_use]
+    pub fn arbitrary_keys(mut self) -> Headless {
+        self.loud_cd = false;
+        self
+    }
+
+    /// After a key: a `:cd` the pinned session refused is a test's mistake unless the keys are arbitrary.
+    fn judge_cd(&mut self) {
+        if let Some(target) = self.s.refused_cd.take() {
+            assert!(
+                !self.loud_cd,
+                "a headless session refused `:cd {}`: the working directory is the test process's, \
+                 which the other tests share; test `:cd` on the PTY `Editor` (tests/support), a process \
+                 of its own (#2551)",
+                target.display()
+            );
         }
     }
 
@@ -345,6 +373,7 @@ impl Headless {
         let mut flow = self.s.on_key(key, false, &self.frame);
         self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
         self.note_emsg();
+        self.judge_cd();
         while flow == Flow::Continue {
             let Some((k, from_replay)) = self.s.next_queued() else {
                 break;
@@ -352,6 +381,7 @@ impl Headless {
             flow = self.s.on_key(k, from_replay, &self.frame);
             self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
             self.note_emsg();
+            self.judge_cd();
         }
         flow == Flow::Continue
     }
@@ -921,15 +951,23 @@ mod tests {
         KeyEvent::new(code, mods)
     }
 
-    /// #2551 merge gate: a headless `:cd` would move the working directory every test of the binary shares,
-    /// so it panics before it moves anything (the target does not exist, so a session without the pin
-    /// fails to enter it and moves nothing either). `:cd -` with no previous directory is still E186.
+    /// #2551 merge gate: a headless `:cd` to a directory that exists never moves the process's working
+    /// directory. Driven by arbitrary keys (the fuzzer's case) it is an error and no panic; in a test it
+    /// panics after the key, the directory still unmoved. `:cd -` with no previous directory is E186.
     #[test]
-    #[should_panic(expected = "would move the test process's working directory")]
-    fn a_headless_cd_panics_before_it_moves_the_process() {
-        let mut h = Headless::vim("a\n");
+    fn a_headless_cd_never_moves_the_process() {
+        let here = std::env::current_dir().expect("the working directory");
+        let there = here.parent().unwrap_or(&here).display().to_string();
+        let mut h = Headless::vim("a\n").arbitrary_keys();
         assert_eq!(h.keys(":cd -<CR>").status(), "E186: No previous directory");
-        h.keys(":cd /nonexistent-ruse-cwd-pin<CR>");
+        h.keys(&format!(":cd {there}<CR>"));
+        assert_eq!(h.status(), crate::app::session::CD_PINNED);
+        assert_eq!(std::env::current_dir().ok(), Some(here.clone()));
+        let loud = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Headless::vim("a\n").keys(&format!(":cd {there}<CR>"));
+        }));
+        assert!(loud.is_err(), "a test's headless `:cd` fails loudly");
+        assert_eq!(std::env::current_dir().ok(), Some(here));
     }
 
     /// #778: `:diagnostics` lists where the stored diagnostics stand after the edits made since the

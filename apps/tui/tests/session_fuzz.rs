@@ -136,7 +136,8 @@ const MAX_FUZZ_BUFFER_BYTES: usize = 256 * 1024;
 /// random `ZZ`/`ZQ` may end the session early; the keys after it are then ignored, as in the binary.
 fn run_session(init: &[u8], keys: &[KeyEvent]) -> Result<Headless, TestCaseError> {
     let init = std::str::from_utf8(init).expect("the generator builds UTF-8");
-    let mut h = Headless::vim(init);
+    // Random keys: a `:cd` is the error a pinned session reports, not a crash (#2551 merge gate).
+    let mut h = Headless::vim(init).arbitrary_keys();
     for key in keys {
         h.key(*key);
         let ws = h.workspace();

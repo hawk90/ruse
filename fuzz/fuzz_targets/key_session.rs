@@ -69,7 +69,7 @@ fuzz_target!(|data: &[u8]| {
         .collect();
 
     let abc = alphabet();
-    let mut h = Headless::vim(&init);
+    let mut h = Headless::vim(&init).arbitrary_keys();
     let mut digits = 0;
     for &b in keys.iter().take(400) {
         let key = abc[usize::from(b) % abc.len()];

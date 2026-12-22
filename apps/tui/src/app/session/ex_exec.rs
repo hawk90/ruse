@@ -14,6 +14,7 @@ use super::{
 use ruse_core::{LineAddr, SubRange};
 
 mod files;
+pub(crate) use files::CD_PINNED;
 mod folds;
 mod global;
 mod listings;
