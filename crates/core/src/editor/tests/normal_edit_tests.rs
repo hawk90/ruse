@@ -1896,9 +1896,12 @@ mod operator_span_tests {
     #[test]
     fn space_under_an_operator_counts_the_line_end() {
         let space = |count| Command::Delete(count, Motion::WrapRight);
-        // On a last char: one step takes it, the next the line break.
+        // On a last char: one step takes it, the next goes to the next line's start, which the
+        // exclusive-linewise rule pulls back (`d2<Space>` still deletes only `b`); a third takes `c`.
         let st = run(b"ab\ncd\n", &[Command::MoveRight, space(2)]);
-        assert_eq!(st.bytes(), b"acd\n");
+        assert_eq!(st.bytes(), b"a\ncd\n");
+        let st = run(b"ab\ncd\n", &[Command::MoveRight, space(3)]);
+        assert_eq!(st.bytes(), b"ad\n");
         let st = run(b"ab\ncd\n", &[Command::MoveRight, space(1)]);
         assert_eq!(st.bytes(), b"a\ncd\n");
         // On the last line it takes the last char and stops.
