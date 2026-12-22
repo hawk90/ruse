@@ -421,20 +421,34 @@ impl CmdLine {
         self.edited();
     }
 
-    /// `c_CTRL-W`: delete the word before the caret — trailing blanks, then one run of chars of one Vim
-    /// class (`ex_getln.c`, `mb_get_class`; core's [`ruse_core::char_class`], #2494): `:ab cd<C-w>` leaves
-    /// `ab `, `:a.b<C-w>` leaves `a.`, `:API를<C-w>` leaves `:API` (nvim 0.13.0).
+    /// `c_CTRL-W`: delete the word before the caret, as nvim's `ex_getln.c` does: step back over the cells
+    /// (grapheme clusters, `mb_prevptr`) that start with an ASCII space (`ascii_isspace`), then over one run
+    /// of cells of the class of the cell reached (`mb_get_class` of its base char; core's
+    /// [`ruse_core::char_class`], #2494). A space counts in that run when the class is 0: `:a 　<C-w>`
+    /// leaves `a`. `:ab cd<C-w>` leaves `ab `, `:a.b<C-w>` `a.`, `:API를<C-w>` `API`, `:a.́<C-w>` `a`
+    /// (nvim 0.13.0).
     pub(crate) fn kill_word_before(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation;
         let end = self.byte(self.cursor);
         let head = &self.buffer[..end];
-        let kept = head.trim_end_matches([' ', '\t']).len();
-        let class = head[..kept].chars().next_back().map(ruse_core::char_class);
-        let start = head[..kept]
-            .char_indices()
-            .rev()
-            .take_while(|&(_, c)| c != ' ' && c != '\t' && Some(ruse_core::char_class(c)) == class)
-            .last()
-            .map_or(kept, |(i, _)| i);
+        let cells: Vec<(usize, &str)> = head.grapheme_indices(true).collect();
+        let class = |k: usize| ruse_core::char_class(cells[k].1.chars().next().unwrap_or(' '));
+        let start = match cells.len().checked_sub(1) {
+            None => end,
+            Some(mut p) => {
+                while p > 0 && matches!(cells[p].1.as_bytes()[0], b'\t'..=b'\r' | b' ') {
+                    p -= 1;
+                }
+                let run = class(p);
+                while p > 0 && class(p) == run {
+                    p -= 1;
+                }
+                if class(p) != run {
+                    p += 1;
+                }
+                cells.get(p).map_or(end, |&(i, _)| i)
+            }
+        };
         let removed = self.buffer[start..end].chars().count();
         self.buffer.replace_range(start..end, "");
         self.cursor -= removed;
@@ -659,6 +673,15 @@ mod tests {
             ("x 를..", "x 를"),
             ("é.", "é"),
             ("foo  ", ""),
+            // Cells, of their base char's class; a space joins a class-0 run (nvim 0.13.0).
+            ("a.\u{301}", "a"),
+            ("a.\u{301}.", "a"),
+            ("ab\u{301}", ""),
+            ("a \u{3000}", "a"),
+            ("a\u{3000} ", "a"),
+            ("a \u{3000}b", "a \u{3000}"),
+            ("x\u{3000}\u{3000}", "x"),
+            ("a. ", "a"),
         ] {
             let mut cl = line(text, text.chars().count());
             cl.kill_word_before();
