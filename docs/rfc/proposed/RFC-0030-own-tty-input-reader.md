@@ -8,9 +8,10 @@ summary: >
   It has no escape timeout, drops the modifyOtherKeys form `CSI 27 ; mods ; code ~` (#1118), drops the
   in-band resize report ruse asks for, and spins on EOF. Its parser is private, so no wrapper can fix these.
   This RFC measures five options and proposes: first (v0.2.17) read a private, non-blocking open of the tty
-  under crossterm, as libuv and so nvim do, which closes #2525's loop block; then (v0.2.18) on Unix ruse reads
+  under crossterm, as libuv's `uv_tty_init` does (nvim instead sets the shared fd non-blocking and restores it,
+  which leaks on SIGKILL), which closes #2525's loop block; then (v0.2.18) on Unix ruse reads
   the tty itself and decodes it with crossterm 0.29's parser vendored and patched, with the escape deadline
-  a session timer (`input.ttimeoutlen`). It still produces crossterm `Event`s. crossterm keeps raw mode,
+  a session timer (`input.ttimeoutlen`; the Emacs profile holds a partial only while its keymap reads a key sequence). It still produces crossterm `Event`s. crossterm keeps raw mode,
   output, Windows, and a runtime fallback (`RUSE_INPUT=crossterm`) for at least one release.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
@@ -57,12 +58,16 @@ Two steps, one direction.
    now its inner read returns `EAGAIN` instead of blocking, which its loop already handles, so it goes back to
    its `poll` and serves the wake or the resize. The shell's open of the terminal, shared with fd 1 and 2 and
    with the parent shell, is not touched, so nothing has to be restored on any exit path, SIGKILL included.
-   libuv does this for every tty it reads (`src/unix/tty.c:166-207`), and nvim reads its tty through libuv.
+   This is libuv's `uv_tty_init` rule (`src/unix/tty.c:166-207`), which node's stdin uses. nvim does not do it
+   on Unix: it reads fd 0 through `uv_pipe_open`, which sets `O_NONBLOCK` on the shared description, and restores
+   blocking on stop and suspend (`tui.c:772`, `:1821`, `:1837`); after a SIGKILL the shell keeps a non-blocking
+   fd (probed by the review). Slice 0 is better than nvim here.
 2. **Slices 1-3, v0.2.18, close #1118 and the rest.** On Unix ruse reads that fd itself, once per readiness,
    and decodes it with crossterm 0.29's own parser, vendored under its MIT licence and patched. The decoder
-   holds no clock: when it holds a partial sequence, the session arms a timer, `input.ttimeoutlen` (50 ms under
-   the Vim and Native profiles, as nvim 0.13.0; never under Emacs, as Emacs 31.1), and on expiry the decoder
-   resolves the partial as keys. It adds `CSI 27 ; m ; c ~`, the in-band resize report, modified F3 and
+   holds no clock: when it holds a partial sequence, the session arms a timer, `input.ttimeoutlen` (50 ms, as nvim 0.13.0), and on expiry the
+   decoder resolves the partial as keys. The profile sets the hold policy (`input.escape_hold`): under Emacs, a
+   partial waits without a deadline only while the Emacs keymap reads a key sequence, as Emacs 31.1's
+   `read-key-sequence`; a prompt or picker that takes a bare Esc gets the deadline, as Emacs's `read-event`. It adds `CSI 27 ; m ; c ~`, the in-band resize report, modified F3 and
    hang-up. A self-pipe replaces the self-sent SIGWINCH as the loop's doorbell. The startup probe reads through
    the same decoder, so `caps/typeahead.rs` goes. Then ruse requests modifyOtherKeys where nvim does.
 
@@ -102,7 +107,7 @@ behind `RUSE_INPUT=crossterm`, a runtime switch kept for at least one release.
 | # | Defect | Issue | Evidence |
 | --- | --- | --- | --- |
 | D1 | A lone partial (`ESC [`, `ESC O`) blocks the loop: no wake, no resize, no repaint, no LSP reply is served until a byte arrives that **completes an event** | #2525 (v0.2.17) | **[probed]** ruse: after `i` then `ESC [`, a resize painted 0 bytes in 2 s (3601 bytes with no partial); after one more byte `x`, still 0, since `ESC [ x` is no event and the loop reads again. Same for `ESC O`. **[read]** `tty.rs:147-165`: the inner `loop` calls `read` until an event or `read_count == 0`, and a blocking fd returns 0 only at EOF |
-| D2 | The key after a lone partial is lost with it | new (file it, v0.2.18) | **[probed]** `A`, `ESC [`, then `x`, `y`, `z` 200 ms apart: ruse gives `oneyz` (`ESC [ x` is an invalid CSI; `parse.rs` errors and `Parser::advance` clears the buffer, `tty.rs:262-266`). nvim 0.13.0 resolves the partial after 50 ms: `ESC O` then `xyz` gives `xyz` above `one` (Esc, then `O`) |
+| D2 | The key after a lone partial is lost with it | #2627 (v0.2.18) | **[probed]** `A`, `ESC [`, then `x`, `y`, `z` 200 ms apart: ruse gives `oneyz` (`ESC [ x` is an invalid CSI; `parse.rs` errors and `Parser::advance` clears the buffer, `tty.rs:262-266`). nvim 0.13.0 resolves the partial after 50 ms: `ESC O` then `xyz` gives `xyz` above `one` (Esc, then `O`) |
 | D3 | No escape timeout: a split sequence is decided by where a `read` happened to end | TUX-002, architecture §6.1 | **[probed]** `ESC`, gap, `OAX` in Insert: nvim joins at 0 and 30 ms (Up), splits at 200 ms; ruse splits at 30 ms already. Emacs 31.1 joins `ESC`, gap, `[A` at 30, 300 and 1500 ms; ruse's Emacs profile splits at 0, 30 and 300 ms. **[read]** `parse.rs:35-42`: only the `more` flag of one read decides a lone ESC |
 | D4 | modifyOtherKeys `CSI 27 ; m ; c ~` is dropped, so ruse never asks for it and xterm or tmux users cannot tell `C-i` from Tab, `C-m` from Enter, `C-[` from Esc | #1118 (v0.2.18), #772, #1117 | **[read]** `parse.rs:641-654` (no `27` arm); `caps/sequences.rs:20-23`, `caps/mod.rs:37-40` (never requested). Fixed on crossterm master (#1182), unreleased **[upstream]** |
 | D5 | The in-band resize report `CSI 48 ; rows ; cols ; ph ; pw t` (mode 2048, which ruse turns on when DECRQM confirms it, `caps/sequences.rs:38`) is dropped | — | **[read]** `parse.rs:206` sends a final `t` to `parse_csi_modifier_key_code`, which has no `t` arm (`:388`). nvim decodes it (`tui/input.c:721-741`) and ignores SIGWINCH while the mode is on (`tui.c:822-830`) |
@@ -138,7 +143,7 @@ D5-D9 are found by reading and only D7 is probed.
 | Id | Criterion |
 | --- | --- |
 | C1 | INV-WAKE: no read blocks once the bytes in hand are consumed; a wake, a resize, a timer and a key are each served at the next wait. |
-| C2 | A partial never costs a key or a stall. Under Vim and Native it resolves after `input.ttimeoutlen` (nvim: `'ttimeoutlen'` 50, `'ttimeout'` on); under Emacs it waits for the tail however late, as Emacs 31.1. The deadline is a session timer that the scheduler's wait sees (`Session::poll_ms`), not a clock inside the reader. |
+| C2 | A partial never costs a key or a stall. Under Vim and Native it resolves after `input.ttimeoutlen` (nvim: `'ttimeoutlen'` 50, `'ttimeout'` on); under Emacs it waits for the tail however late while the keymap reads a key sequence (Emacs 31.1's `read-key-sequence`), and takes the deadline wherever a bare Esc is read as a key (its `read-event`; scoped after review round 1). The deadline is a session timer that the scheduler's wait sees (`Session::poll_ms`), not a clock inside the reader. |
 | C3 | INV-TERM-RESTORE and F-010 acceptance 3 ("no parent-shell corruption"): nothing the reader changes is visible to the parent shell or to another fd, on any exit, SIGKILL and suspend included. |
 | C4 | Decodes what ruse asks for: kitty `CSI u` (as today), modifyOtherKeys `CSI 27` (#1118), bracketed paste (one `Paste`, no deadline inside), SGR mouse, focus, in-band resize (2048), modified F3; replies (DA1, DECRQM, kitty flags, later DCS/OSC) kept apart from keys. |
 | C5 | A hang-up (EOF, EIO, ENXIO) ends the session through the normal exit path; no spin. |
@@ -167,9 +172,13 @@ non-blocking fd its inner loop ends and it returns to its `poll`, whose timeout 
 - **(a2) Reopen the device privately.** `open(ttyname(0), O_RDWR | O_NOCTTY | O_NONBLOCK)`, then `dup2` onto
   fd 0. **[probed]** same input behaviour as (a1); the parent shell saw a blocking fd; fd 1 stayed blocking;
   fd 0 was non-blocking. termios is per device, so raw mode set through fd 0 or fd 1 is the same. This is
-  libuv's rule for every tty it reads (`src/unix/tty.c:166-207`: reopen only a slave, by `ttyname_r`, with
-  `O_NOCTTY`; on failure fall back to blocking), and nvim's TUI reads its tty through libuv
-  (`src/nvim/event/stream.c:46-58` calls `uv_tty_init`) **[read]**. Cost: about 40 lines in
+  libuv's `uv_tty_init` rule (`src/unix/tty.c:166-207`: reopen only a slave, by `ttyname_r`, with `O_NOCTTY`; on
+  failure fall back to blocking), as node's stdin uses it **[read]**. **nvim is (a1), not (a2):** on Unix its
+  input stream is `uv_pipe_open` on fd 0 (`src/nvim/event/stream.c:59-64`; the `uv_tty_init` branch at `:55-65`
+  is `#ifdef MSWIN`), which sets `O_NONBLOCK` on the shared description; nvim puts it back on stop and on suspend
+  (`tui.c:772`, `:1821`, `:1837`, "normalize stream (#2598)") and reopens only its output fd (`tui.c:615`)
+  **[read]**. The review probed nvim 0.13.0 under SIGKILL: the shell's description stayed non-blocking. So
+  (a2) is stricter than nvim: it has nothing to restore. Cost: about 40 lines in
   `terminal/tty.rs`, plus making the probe's read (`terminal/capabilities.rs:150`) read the fd directly and treat
   `EAGAIN` as "nothing yet". Meets C1, C3, C6-C9, C11. **Does not meet** C2 (D2 and D3 stay: the partial is
   still held inside crossterm with no deadline, and the next key is still lost), C4 (D4-D6), C5 (D7 probed the
@@ -239,20 +248,24 @@ it cannot be the fix.
 ## Recommendation
 
 **a2 now, then c2.** a2 is the smallest change that satisfies #2525's rule (C1) without breaking C3, it has a
-precedent in libuv and nvim, and c2's reader needs exactly that fd anyway, so it is not throwaway work. c2 then
+precedent in libuv (nvim does the weaker a1 with a restore), and c2's reader needs exactly that fd anyway, so it is not throwaway work. c2 then
 closes D2-D9 and #1118 with a decoder whose starting behaviour is the one ruse ships today. Send PR-sized
 fixes upstream (D1's #1225 review, D7) in parallel; they change nothing for ruse but shrink the gap if ruse ever
 returns to crossterm's reader.
 
 ## Fit with ruse's long-horizon commitments
 
-- **Profiles.** Vim and Native: the 50 ms deadline, as nvim. Emacs: no deadline, `ESC` stays the meta prefix
-  (`input/mod.rs:321`), and a split sequence joins however late, as Emacs 31.1 **[probed]**. Under Emacs the loop
-  still never blocks (C1): only the key waits, which is Emacs's own behaviour. The Emacs `echo-keystrokes` echo
+- **Profiles.** Vim and Native: the 50 ms deadline, as nvim. Emacs: Emacs 31.1 holds a lone ESC only in its
+  keymap readers (`read-key-sequence`, the minibuffer, `y-or-n-p`, `read-char-choice`) and gives it at once to
+  `read-event` and `read-key` (probed by the review). So under the Emacs profile the hold is scoped (R3): no
+  deadline while the engine reads a key sequence (`ESC` stays the meta prefix, `input/mod.rs:321`, and a split
+  sequence joins however late, **[probed]**), the deadline for every consumer that takes a bare Esc as cancel.
+  Under Emacs the loop still never blocks (C1): only the key waits. The Emacs `echo-keystrokes` echo
   (`ESC-` after 1 s) is not implemented in ruse; when it is, the decoder's `pending()` tells the echo area that
   a prefix waits without giving up the byte.
 - **Better than vanilla, cheaply.** (1) The deadline is a session timer, so a partial never delays a repaint, an
-  LSP reply or a resize, under either profile; nvim gets the same from libuv, Emacs blocks nothing either. (2) A
+  LSP reply or a resize, under either profile; and the private open leaves the shell's fd alone even on SIGKILL,
+  which nvim does not. (2) A
   reply in flight (DCS/OSC while a query is out) waits at least 1 s, as nvim 0.13.0 does (`tui/input.c:901-902`,
   "Like Vim 'osctimeoutlen'"), so a slow `ssh` link does not turn a reply's tail into keys. (3) A hang-up journals
   and exits even when no SIGHUP comes (D7).
@@ -268,7 +281,8 @@ returns to crossterm's reader.
   byte-level test seam that needs no PTY (fuzz, proptest, differential).
 - **Plugin API.** Plugins see commands and, later, #958's owned key vocabulary; never bytes. The decoder's output
   type is the one place that changes when #958 lands (C7).
-- **DRs.** TUX-002 (per-profile ambiguity timeout; `status: partial`, "no per-profile timeout") is met by R3.
+- **DRs.** TUX-002 ("ambiguity timeout configurable per profile"; `status: partial`) is met by R3: the profile
+  sets `input.escape_hold`'s default and the user can override it and `input.ttimeoutlen`.
   TUX-001 (capabilities negotiated once, never switched mid-session) holds: the key encoding is still decided at
   the probe. SCHED-002 (input and redraw never blocked by background work) is what D1 breaks today. TUX-003 (escape
   wrapping by nesting depth) is unchanged; the deadline is what makes nested `ssh`/`tmux` input reliable.
@@ -288,29 +302,36 @@ returns to crossterm's reader.
 - **From v0.2.18, Vim and Native profiles.** A lone Esc waits up to 50 ms (`input.ttimeoutlen`, `:set ttm`) for
   more bytes, as in nvim; a partial then resolves as keys (Alt-`[`, or Esc then `O`) and the key after it is no
   longer lost. Under the kitty protocol Esc arrives as `CSI 27 u` and never waits. `:set ttimeoutlen=0` or
-  `:set nottimeout` gives today's behaviour.
-- **Emacs profile.** `ESC` is the meta prefix and a split escape sequence is joined however late, as in Emacs.
+  `:set nottimeout` resolves a partial at once (nvim's meaning of `nottimeout`).
+- **Emacs profile.** While editing (the keymap reads a key sequence), `ESC` is the meta prefix and a split escape
+  sequence is joined however late, as in Emacs. In a prompt, a picker or the `--More--` pager, a lone Esc cancels
+  after `input.ttimeoutlen`, as Emacs's `read-event` takes it at once.
 - **xterm, and tmux with `extended-keys on`.** `C-i`, `C-m`, `C-[`, `C-S-a`, `M-x` and `C-Space` reach ruse as
   distinct keys, as under the kitty protocol; unmapped, `C-i` still acts as Tab, `C-m` as Enter, `C-[` as Esc.
 - **Resize** also comes in-band on terminals that confirm mode 2048. **A hang-up** journals and exits even without
   SIGHUP.
-- **If anything regresses:** `RUSE_INPUT=crossterm` restores crossterm's reader for the session (and with it the
-  old behaviour: no deadline, no modifyOtherKeys); `RUSE_NO_KITTY=1` still forces the legacy encoding.
+- **If anything regresses:** `RUSE_INPUT=crossterm` restores crossterm's reader for the event loop (and with it the
+  old behaviour: no deadline, no modifyOtherKeys); `RUSE_TTY_REOPEN=0` turns off slice 0's private open; `RUSE_NO_KITTY=1` still forces the legacy encoding.
 
 ## Reference-level explanation
 
 ### R0. A private, non-blocking open of the terminal (slice 0)
 
-`terminal::tty` (from #2527) gains `open_private()`, called once by the guard before raw mode:
+**Merge order:** slice 0 lands after the #2527 PR, which adds `terminal::tty` and INV-TERM-RESTORE's guard record;
+it extends that module and relies on that record being the only restore. `terminal::tty` gains `open_private()`,
+called once by the guard before raw mode:
 
-- Only when fd 0 is a terminal (`isatty`) whose `ttyname` resolves. As libuv, only a slave is reopened (`uv__tty_is_slave`);
-  a pty master or a failed `open` (a `TIOCEXCL` terminal, a removed node) leaves fd 0 as it is, logs
+- Only when fd 0 is a terminal (`isatty`) whose `ttyname` resolves, and not under `RUSE_TTY_REOPEN=0` (a run-time
+  off switch for slice 0, read once). As libuv, only a slave is reopened (`uv__tty_is_slave`); a pty master or a
+  failed `open` (a `TIOCEXCL` terminal, a removed node) leaves fd 0 as it is, logs
   `log::degrade("terminal", "tty_reopen", reason)`, and ruse runs blocking as today.
-- `open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)`, `dup2(new, 0)`, `close(new)`. The original description
+- `open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)`; then `fstat(new).st_rdev` must equal
+  `fstat(0).st_rdev` (the name still names fd 0's device), else close it and fall back as above; then
+  `dup2(new, 0)`, `close(new)`. The original description
   stays on fd 1 and 2 and in the parent; it is never modified. The reopened one dies with the process, so neither
   INV-TERM-RESTORE's record nor suspend has anything to undo.
-- `cli.rs:168-180` already refuses to start unless stdin and stdout are terminals, so there is no `/dev/tty`-only
-  case to reopen; `tty::fd()`'s `/dev/tty` fallback is opened with `O_NONBLOCK` directly (it is private already).
+- `cli.rs:168-180` already refuses to start unless stdin and stdout are terminals, so the editor never runs on
+  `tty::fd()`'s `/dev/tty` branch; slice 0 leaves that branch as it is.
 - The probe's `StdinSource` (`terminal/capabilities.rs:116-151`) reads `tty::fd()` with `libc::read` instead of
   `std::io::Stdin` (whose buffer bypasses `poll`), and returns `Ok(None)` on `EAGAIN`.
 - `events::input_waiting`'s `FIONREAD` already uses `tty::fd()`.
@@ -336,8 +357,12 @@ pub(crate) fn expire();                      // resolve a held partial (R3)
 `Decoder::expire(&mut self)`. No clock, no IO, total (never panics), bounded buffer.
 
 **Construction.** `decode/vendored.rs` is crossterm 0.29.0's `src/event/sys/unix/parse.rs` with its test module,
-under crossterm's MIT notice (kept in the file and in `THIRD_PARTY_LICENSES` or its equivalent), adapted only to
-build `crossterm::event` types from outside the crate (`InternalEvent` becomes a ruse enum). The patches, each a
+under crossterm's MIT notice, kept as a `LICENSE` file beside the vendored module (the DEP-DUPFIND precedent,
+`tools/dupfind/LICENSE`) and named in the file's header, adapted only to build `crossterm::event` types from
+outside the crate (`InternalEvent` becomes a ruse enum). A pristine copy (only that adaptation) stays in the test
+tree as the differential oracle (Tests). The decoder **assumes raw mode**: 0.29 asks crossterm's private
+`is_raw_mode_enabled()` for `\n` (`parse.rs:99`, and in `CSI u` text `:552`) and reads it as Enter outside raw mode; the reader runs only
+while the guard holds raw mode, so the vendored code always takes the raw branch (`\n` is Ctrl-J). The patches, each a
 separate commit with its tests:
 
 | Patch | Input | Result | Source of the rule |
@@ -347,6 +372,7 @@ separate commit with its tests:
 | P3 | `CSI 1 ; m R` with no cursor-position query outstanding | F3 with modifiers | crossterm reads every `CSI … R` as a report (`parse.rs:205`) |
 | P4 | an error | drops the bytes of the bad sequence only, never a following byte that starts a new one (TUX-2, `pty_input.rs:168`) | D2 |
 | P5 | `expire()` while `pending()` is `Escape` | a lone `ESC` → Esc; `ESC` + bytes → Alt + the first byte, the rest fed again as fresh input; a `CSI`/`SS3` prefix → Alt-`[` / Alt-`O` plus the rest | nvim's `termkey_getkey_force` (`tui/input.c:436-439`, timer `tinput_timer_cb` `:474-486`) |
+| P7 | `ESC ESC` | Esc, and the second `ESC` fed again as fresh input (it may start a sequence or be another Esc) | 0.29 emits one Esc and drops the second byte (`parse.rs:77`) |
 | P6 | replies (`CSI ? … u`, `CSI ? … c`, `CSI ? … $ y`, `CSI row ; col R` while a query is out; DCS/OSC/APC strings only while a query is out) | routed to the probe sink (R5), dropped otherwise | `caps/probe.rs` |
 
 N1 has one unverified shape, unchanged from the draft: whether a real xterm sends `C-S-a` as codepoint 97 or 65
@@ -355,25 +381,55 @@ N1 has one unverified shape, unchanged from the draft: whether a real xterm send
 Strings outside a query: `ESC P` is Alt-P at once, as crossterm reads it today. nvim's termkey always opens a
 string on `ESC P`, `ESC ]`, `ESC _` and forces Alt plus the rest when it is not terminated in time
 (`driver-csi.c:931-947` at 0.12.6, **[draft-probe]**). Gating strings on an outstanding query gives the same
-keys without the wait and cannot swallow input when no query is out.
+keys without the wait and cannot swallow input when no query is out. **Author's decision** (technical, not a
+question for the maintainer): gate on an outstanding query.
 
 ### R3. The escape deadline is a session timer
 
-- When `pending()` is `Escape` and the reader has no more bytes, the session records `escape_since: Instant`.
-  `Session::poll_ms` (`app/session/frame.rs:738-749`) gains one timer, `escape_wake_ms()`, the time left of
-  `input.ttimeoutlen` since then; the scheduler's `wait_hint` already takes the minimum of the timers. At the
+- After each read that leaves the decoder holding a partial (`pending()` is not `None`), the session records
+  `partial_since: Instant`, **restarting it on every such read**, as nvim stops and restarts its timer on each read
+  (`tui/input.c:897-904`): the deadline runs from the last byte, not from the partial's first byte.
+  `Session::poll_ms` (`app/session/frame.rs:738-749`) gains one timer, `escape_wake_ms()`, the time left since then; the scheduler's `wait_hint` already takes the minimum of the timers. At the
   timers step of the pass (D-079: timers → ingest → paint → one key), a timer due calls `events::expire()`, and
   the resolved keys are read like any other.
-- A reply in flight (`pending()` is `Reply`) uses at least 1000 ms, as nvim 0.13.0 (`tui/input.c:901-902`).
-  `Utf8` and `Paste` have no deadline (`a_utf8_char_split_across_reads_is_one_char`, `pty_input.rs:63-70`, pins that ruse waits for the rest of a character;
+- **How long.** `input.ttimeoutlen` (0 when `input.ttimeout` is off: nvim forces at once, `tui/input.c:901`),
+  raised to at least 1000 ms (nvim 0.13.0, `tui/input.c:902`, "Like Vim 'osctimeoutlen'") when the partial cannot
+  be a user's key:
+  - a reply in flight (`pending()` is `Reply`);
+  - any partial while the key encoding is kitty (a lone Esc is `CSI 27 u` and Alt-`[` is `CSI 91 ; 3 u` there, so
+    `ESC [ …` is always a sequence);
+  - a partial longer than `ESC [` that is a prefix of a marker of a mode ruse turned on: `CSI 200 ~` (2004),
+    `CSI <` (1006), `CSI M` (1000-1003), `CSI I`/`CSI O` (1004). Without this a paste opener split after its
+    `2` would resolve as Alt-`[` and the paste would run as typed keys.
+
+  The residue is declared: under a legacy encoding, a paste opener cut exactly after `ESC [` for longer than the
+  deadline still resolves as Alt-`[` (nvim and crossterm share it; crossterm #993). `Utf8` and `Paste` have no deadline (`a_utf8_char_split_across_reads_is_one_char`, `pty_input.rs:63-70`, pins that ruse waits for the rest of a character;
   a paste is one event).
-- Profile rule: the Vim and Native profiles use `input.ttimeoutlen` when `input.ttimeout` is on, else 0 (nvim
-  forces at once, `tui/input.c:901`). The Emacs profile never arms the timer.
+- **Hold policy, per profile** (`input.escape_hold`: `profile` (default) | `deadline` | `keymap`). `deadline`
+  (the Vim and Native profiles' default) arms the timer for every reader. `keymap` (the Emacs profile's default)
+  arms no timer while the next key goes to the engine's key-sequence reader, which is `feed_emacs`
+  (`input/feed_emacs.rs:28`, ESC as meta) and the Emacs minibuffer (the command line with `cl.mx`, `input/feed_cmdline.rs:358-360`), as Emacs's `read-key-sequence`; it arms the timer whenever another consumer reads the key. The session
+  knows which, because it routes the key; it tells the reader through `events::set_hold(Hold)` before each wait.
+  Every consumer that takes a bare Esc before or instead of the engine (grep `KeyCode::Esc` in `apps/tui/src`,
+  non-test, at `84ed977f`), so gets the deadline under both policies:
+  `ui/picker.rs:138`, `app/abandon.rs:307`, `ui/message.rs:242` (`--More--`), `ui/prompts.rs:96`,
+  `app/lsp_coordinator/completion.rs:488`, `ui/recovery.rs:77`, `:93`, `:601`, `app/session/ex_line.rs:231`,
+  `input/wildmode.rs:482`. The Vim-profile engine consumers (`input/vim.rs:227`, `:249`,
+  `input/feed_normal/selection.rs:28`, `input/feed_insert.rs:702`, `input/feed_cmdline.rs:151` (the command-line
+  window) and `:360` without `cl.mx`) use the
+  Vim policy. Synthesised Escs (`app/session/nested.rs:190`, `app/session/keys.rs:49`, the `C-[`/`C-c` aliases in
+  `feed_insert.rs`, `feed_cmdline.rs`, `feed_normal.rs:48`) never reach the reader. Without this scoping a picker or
+  prompt under the Emacs profile would sit on a lone Esc until the next key.
 - Under `RUSE_INPUT=crossterm` there is nothing to expire (the partial is inside crossterm); the keys are inert
   and `:checkhealth` says so.
 
-Two schema keys, proposed (R8): `input.ttimeoutlen` (int, default 50, min 0) and `input.ttimeout` (bool, default
-true), with `:set ttimeoutlen`/`ttm` and `:set [no]ttimeout`. These take `nvim.opt.ttimeout` and
+Three schema keys, proposed (R8): `input.ttimeoutlen` (int, default 50, min 0) and `input.ttimeout` (bool,
+default true), with `:set ttimeoutlen`/`ttm` and `:set [no]ttimeout` and nvim's meanings; and
+`input.escape_hold` (the profile's policy). The per-profile part of TUX-002 is `input.escape_hold`, not
+`input.ttimeout`: nvim's `nottimeout` means "resolve at once" (`tui/input.c:901`), the opposite of Emacs's hold, so
+an Emacs default of `ttimeout` off would change that option's meaning. **Declared deviation:** nvim's
+`ttimeoutlen=-1` means "use `timeoutlen`"; ruse has no `timeoutlen` until #629, so `min: 0` and `-1` is refused
+with the range error until then. These take `nvim.opt.ttimeout` and
 `nvim.opt.ttimeoutlen` out of #629's lot (v0.3.2); `timeout`/`timeoutlen` (mappings) stay there.
 
 ### R4. The reader
@@ -438,23 +494,24 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
 
 - **`spec/config-schema.yaml`** (slice 2a):
   ```yaml
-  input.ttimeoutlen: { type: int,  default: 50,   min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003], desc: "Milliseconds a partial terminal key sequence waits for its tail before it is read as keys (nvim 'ttimeoutlen'). Vim and Native profiles, Unix; the Emacs profile never times a sequence out (Emacs 31.1)." }
-  input.ttimeout:    { type: bool, default: true,         scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003], desc: "Whether a partial terminal key sequence times out after input.ttimeoutlen (nvim 'ttimeout'); off resolves it at once. Vim and Native profiles, Unix." }
+  input.ttimeoutlen:  { type: int,  default: 50,   min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-012, F-013], desc: "Milliseconds a partial terminal key sequence waits after its last byte before it is read as keys (nvim 'ttimeoutlen'; nvim's -1 = use 'timeoutlen' is not supported until #629). Unix; at least 1000 ms for a reply or a mode marker in flight." }
+  input.ttimeout:     { type: bool, default: true,         scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-012, F-013], desc: "Whether a partial terminal key sequence waits input.ttimeoutlen (nvim 'ttimeout'); off resolves it at once. Unix." }
+  input.escape_hold:  { type: enum, default: profile, enum: [profile, deadline, keymap], scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-012, F-013], desc: "When a partial key sequence may wait without a deadline: deadline = never (Vim, Native default); keymap = while the editing keymap reads a key sequence, as Emacs read-key-sequence (Emacs default); profile = the active profile's. Prompts and pickers always use the deadline (TUX-002)." }
   ```
 - **`spec/PRD.yaml` F-010** (slice 2a): acceptance `F-010.AC5`: "A partial escape sequence never blocks the event
-  loop; under the Vim and Native profiles it resolves as keys after `input.ttimeoutlen`, under Emacs it waits for
-  its tail, and the key after it is never lost." `trace.parity` gains `nvim.opt.ttimeout`, `nvim.opt.ttimeoutlen`.
+  loop; it resolves as keys `input.ttimeoutlen` after its last byte, except while the Emacs profile's keymap reads a
+  key sequence, where it waits for its tail; and the key after it is never lost." `trace.parity` gains `nvim.opt.ttimeout`, `nvim.opt.ttimeoutlen`.
   Slice 3: F-010's modifyOtherKeys note (`nvim.keyenc.xterm` is already traced) loses its "not requested" caveat.
   Slice 0: no PRD change (a fix of existing behaviour, INV-WAKE).
 - **`spec/capabilities.yaml`:** no change. No capability covers terminal input (CAP-TERMINAL is the `:terminal`
   PTY); the PRD component `C-TERMINAL` ("Terminal platform (input+capability)") is the owner.
-- **`spec/design-requirements.yaml`** (slice 2a): TUX-002 evidence gains `terminal/input/decode.rs` and the R3
-  timer; status `done` once the CTRL-\ CTRL-N half and the timeout both hold.
+- **`spec/design-requirements.yaml`** (slice 2a): TUX-002 evidence gains `terminal/input/decode.rs`, the R3
+  timer and `input.escape_hold` (the per-profile part); status `done` once the CTRL-\ CTRL-N half and the timeout both hold.
 - **`spec/dependencies.yaml`** (slice 1), proposed:
   - `DEP-CROSSTERM.purpose` gains: "On Unix the event reader is ruse's (`terminal::input`, D-071); crossterm keeps raw
     mode, output, size, Windows input and the `RUSE_INPUT=crossterm` fallback. ruse's decoder builds crossterm
     `Event` values, so a crossterm upgrade that changes `Event`/`KeyEvent` is a decoder change too."
-  - A new `DEP-TERM-INPUT-PARSER`: `{ purpose: "terminal input decoder: crossterm 0.29.0's src/event/sys/unix/parse.rs, vendored (MIT) into the terminal::input::decode module and patched (D-071, RFC-0030 R2); upstream fixes ported one by one", usage: own, tier: 3, criticality: high, public_api_exposure: none, allowed_layers: [], alternatives: [crossterm's reader (RUSE_INPUT=crossterm), termina's Parser, termwiz's InputParser], exit_strategy: "the decoder is private to terminal::input; RUSE_INPUT=crossterm switches back at run time" }`.
+  - A new `DEP-TERM-INPUT-PARSER`: `{ purpose: "terminal input decoder: crossterm 0.29.0's src/event/sys/unix/parse.rs, vendored (MIT) into the terminal::input::decode module and patched (D-071, RFC-0030 R2); upstream fixes ported one by one; MIT notice in a LICENSE file beside the module (as tools/dupfind/LICENSE); crossterm advisories and fixes watched by hand at each crossterm release", usage: own, tier: 3, criticality: high, public_api_exposure: none, allowed_layers: [], alternatives: [crossterm's reader (RUSE_INPUT=crossterm), termina's Parser, termwiz's InputParser], exit_strategy: "the decoder is private to terminal::input; RUSE_INPUT=crossterm switches back at run time", review: {security: required, compatibility: differential} }`. With c1 (Q2), the same entry without the vendoring and LICENSE clauses.
   - `DEP-TERM-PARSER.purpose` notes that it covers the output grammar only.
 - **`docs/invariants/reference-invariants.md`**: slice 0 rewrites INV-WAKE's "Not held" clause to "a partial holds
   its key, not the loop (#2525)"; slice 2a removes it and cites the PTY tests; slice 3 adds `CSI > 4 ; 0 m` to
@@ -466,9 +523,9 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
 
 | Slice | Milestone | Issue | Content | Depends on |
 | --- | --- | --- | --- | --- |
-| **0** | **v0.2.17** | #2525 (closes) | R0: private non-blocking tty open (libuv's rule); probe reads the fd directly; INV-WAKE and scheduler.md text. Behaviour: the loop never blocks on a partial; the partial still holds its key | #2527 (for `terminal/tty.rs`); not D-071 |
-| 1 | v0.2.18 | new | R2: vendored decoder + P1-P6, pure, no wiring; ported crossterm tests; the `typeahead.rs` tests; `tty_decode` fuzz target; split-invariance and never-panic proptests; the differential harness and corpus; `DEP-TERM-INPUT-PARSER` | D-071 accepted |
-| 2a | v0.2.18 | new (D2, D3, D5-D7, D9; TUX-002) | R1, R3, R4: the reader behind `RUSE_INPUT` (default ruse), the session timer, `input.ttimeoutlen`/`input.ttimeout`, hang-up, the signal and wake pipes, in-band resize, F3 | 1 |
+| **0** | **v0.2.17** | #2525 (closes) | R0: private non-blocking tty open (libuv's `uv_tty_init` rule), `RUSE_TTY_REOPEN=0` off switch; probe reads the fd directly; INV-WAKE and scheduler.md text. Behaviour: the loop never blocks on a partial; the partial still holds its key | merges after the #2527 PR (`terminal::tty`, INV-TERM-RESTORE's record); not D-071 |
+| 1 | v0.2.18 | new | R2: vendored decoder (and its pristine copy) + P1-P7, pure, no wiring; ported crossterm tests; the `typeahead.rs` tests; `tty_decode` fuzz target; split-invariance and never-panic proptests; the differential harness and corpus; `DEP-TERM-INPUT-PARSER` | D-071 accepted |
+| 2a | v0.2.18 | #2627 (D2), new for D3, D5-D7, D9; TUX-002 | R1, R3, R4: the reader behind `RUSE_INPUT` (default ruse), the session timer, `input.ttimeoutlen`/`input.ttimeout`, hang-up, the signal and wake pipes, in-band resize, F3 | 1 |
 | 2b | v0.2.18 | #1745-class (new) | R5: the probe through the decoder; `typeahead.rs` deleted | 2a |
 | 3 | v0.2.18 | #1118 (closes) | R6: request modifyOtherKeys; real-tmux test; `tmux` in the Linux test job | 2a |
 | 4 | v0.2.19 | new | remove `RUSE_INPUT=crossterm` after one release with no reader regression (or keep it, re-decided then) | 2a shipped one release |
@@ -485,16 +542,26 @@ acceptance (its V2 and V3 are done here).
 - **Slice 0.** PTY: after `i` and `ESC [`, a TIOCSWINSZ resize repaints within 1 s (fails on `84ed977f`: 0 bytes in
   2 s); the same for `ESC O`. PTY: ruse under `sh -c 'ruse …; check-fd-flags'` killed with SIGKILL leaves the
   shell's fd 0 blocking. Mutant: drop `O_NONBLOCK` from the reopen and the first test fails; `fcntl` on fd 0 instead
-  of the reopen and the second fails. Linux by `workflow_dispatch` before the PR (macOS probed here).
+  of the reopen and the second fails. A unit test of the `st_rdev` check and of `RUSE_TTY_REOPEN=0`. Linux by
+  `workflow_dispatch` before the PR (macOS probed here). (Needs a cargo build; not run for this RFC.)
 - **Slice 1.** Every crossterm 0.29 parser test, vendored. `typeahead.rs`'s tests, ported. A table test per patch.
-  Proptests: feeding any split of a byte string and then `expire()` gives the events of feeding it whole and then
-  `expire()`; never panics; the buffer stays bounded. `fuzz/fuzz_targets/tty_decode.rs` (the `keys_decode.rs`
-  pattern). **Differential:** a corpus of recorded bytes (the tmux table, the V1 terminals as they are recorded,
-  every `pty_input.rs` input, kitty, mouse, paste, focus, the DA1/DECRQM replies) runs through crossterm 0.29's
-  public reader on a PTY (written whole, crossterm's best case) and through the decoder; every difference must be
-  on a declared list in the test (P1-P6 and nothing else).
+  **The proptests are the PR gate:** feeding any split of a byte string and then `expire()` gives the events of
+  feeding it whole and then `expire()`; never panics; the buffer stays bounded. `fuzz/fuzz_targets/tty_decode.rs`
+  (the `keys_decode.rs` pattern) is added in-tree, but it runs only in the weekly fuzz workflow, and adding it to
+  `.github/workflows/fuzz.yml`'s matrix is a merge-gate path (#1922): that one-line edit goes to the maintainer.
+  **Differential, in process:** the pristine vendored copy (R2: crossterm 0.29.0 with only the type adaptation) is
+  the oracle. A corpus of recorded bytes (the tmux table, the V1 terminals as they are recorded, every
+  `pty_input.rs` input, kitty, mouse, paste, focus, the DA1/DECRQM replies) runs through pristine and patched, each
+  fed whole and at every split point; every difference must fall in a declared input class: `CSI 27 ; … ~` (P1),
+  `CSI 48 ; … t` (P2), `CSI 1 ; m R` with no query out (P3), a byte after an invalid sequence (P4), a partial
+  followed by `expire()` (P5), replies while a query is out (P6), `ESC ESC` (P7). Any other difference fails.
+  **Smoke, PTY:** a few corpus entries, each written whole to a PTY in its own child process (crossterm's event
+  source is a process singleton), read with crossterm's public `event::read`, equal pristine's output for the
+  entries whose events crossterm returns (it filters internal events), which shows that pristine is crossterm.
 - **Slice 2a.** PTY, Vim profile: `ESC`, 30 ms, `OA` gives Up; 200 ms gives Esc and `O`; `A`, `ESC [`, `x` keeps the
-  `x` (D2). Emacs profile: `ESC`, 300 ms, `[A` gives Up. `ttimeoutlen=0`: today's behaviour. Hang-up without SIGHUP
+  `x` (D2, #2627); `ESC [ 2`, 200 ms, `00~text` then `CSI 201 ~` is one paste (the marker wait); under kitty a
+  split `ESC [` waits 1 s. Emacs profile: `ESC`, 300 ms, `[A` gives Up while editing; a lone Esc in a picker and at
+  `--More--` cancels after the deadline. `ttimeoutlen=0` resolves at once. Hang-up without SIGHUP
   (the draft's setup: the PTY slave on fd 0-2 but not the controlling tty; macOS gives EOF **[draft-probe]**): exit
   status 1, reason `input_eof`, not a signal death. In-band resize where the test terminal confirms 2048. The whole
   PTY suite (suspend, resize, probe, CTRL-C, paste, INV-WAKE collide tests `pty_sched.rs:567`, `:615`) passes on
@@ -518,16 +585,19 @@ acceptance (its V2 and V3 are done here).
 | The reopen (slice 0) fails on an exclusive or unusual tty | libuv's fallback: keep fd 0 blocking, log `tty_reopen` once; behaviour is today's |
 | fd 0 is no longer the shell's description | Nothing reads it but the editor: children get null stdio (INV-CHILD); `:suspend` hands the device back and the shell's description was never changed |
 | Interaction with recently fixed paths (#2288 level-triggered wake, #2220 wake rule, #2527 restore) | The collide tests and the lifecycle tests run on both readers; the wake pipe removes the resize/wake ambiguity those fixes worked around |
-| Existing PTY tests encode "a split joins whatever the gap": `a_csi_key_split_across_reads_decodes_as_one_key` (`pty_input.rs:51`) writes `ESC [` and `B` as two chunks, paced by the harness (`wait_input_taken`, plus `LINUX_SPLIT_GAP` 40 ms on Linux, `tests/support/mod.rs:304`), which can straddle a 50 ms deadline; the debug input log (`RUSE_DEBUG_INPUT_LOG`, `events.rs`) assumes a lone ESC is read the moment its read ends, which under Emacs it never is | Slice 2a: those tests set `ttimeoutlen` high (they test joining, not timing), new timed tests cover the deadline, and the input log notes a held partial (a distinct byte) so `wait_esc_read` (`tests/support/mod.rs:478-493`) knows the editor took the ESC; run under both readers |
+| Existing PTY tests encode "a split joins whatever the gap": `a_csi_key_split_across_reads_decodes_as_one_key` (`pty_input.rs:51`) writes `ESC [` and `B` as two chunks, paced by the harness (`wait_input_taken`, plus `LINUX_SPLIT_GAP` 40 ms on Linux, `tests/support/mod.rs:304`), which can straddle a 50 ms deadline; the debug input log (`RUSE_DEBUG_INPUT_LOG`, `events.rs`) assumes a lone ESC is read the moment its read ends, which under Emacs, while editing, it never is | Slice 2a: those tests set `ttimeoutlen` high (they test joining, not timing), new timed tests cover the deadline, and the input log notes a held partial (a distinct byte) so `wait_esc_read` (`tests/support/mod.rs:478-493`) knows the editor took the ESC; run under both readers |
 
 ## Rollback
 
-- **Slice 0:** revert the commit; nothing persists, no format changes.
-- **Slices 1-3:** `RUSE_INPUT=crossterm` for a session, at run time (C8). It brings back crossterm's reader, the
-  SIGWINCH doorbell and `typeahead.rs`'s replacement (the probe then queues keys as it does on `84ed977f`), and
-  stops the modifyOtherKeys request. It is an env var, not a config key or Cargo feature (D-034; the D-079 precedent),
-  kept at least through v0.2.19 (slice 4 decides). A full revert of slices 2a-3 restores `84ed977f`'s behaviour; the
-  vendored decoder can stay unused.
+- **Slice 0:** `RUSE_TTY_REOPEN=0` at run time keeps fd 0 as the shell's description (blocking, today's
+  behaviour); a revert of the commit is also accepted. Nothing persists, no format changes.
+- **Slices 1-3:** `RUSE_INPUT=crossterm` for a session, at run time (C8). It brings back crossterm's reader for the
+  event loop and the SIGWINCH doorbell, and stops the modifyOtherKeys request. The startup probe is not switched:
+  from slice 2b it always reads through ruse's decoder (it runs before the event loop, on the fd directly), and the
+  keys typed during it are queued as events for whichever reader the loop then uses; `typeahead.rs` is not
+  restored. It is an env var, not a config key or Cargo feature (D-034; the D-079 precedent),
+  kept at least through v0.2.19 (slice 4 decides). A full revert of slices 2a-3 restores `84ed977f`'s behaviour
+  (2b's revert brings `typeahead.rs` back); the vendored decoder can stay unused.
 
 ## Reference Invariants
 
@@ -578,8 +648,9 @@ Measured above: (a1), (a2), (b), (c1), (c2), (d) termina / termwiz / vt-push-par
 
 - **Event vocabulary.** C1 (recommended): crossterm's `Event`, no consumer changes. C2: ruse's own `InputEvent` now;
   that is #958's move, with its own cost.
-- **Escape deadline.** D1 (recommended): per profile, as a session timer. D2: 50 ms for every profile (diverges from
-  Emacs, probed). D3: none (today; diverges from both).
+- **Escape deadline.** D1 (recommended): one deadline as a session timer, with a per-profile hold policy (R3). D2: 50 ms for
+  every reader under every profile (diverges from Emacs's key-sequence reader, probed). D2': no deadline under Emacs
+  at all (freezes ruse's prompts and pickers on a lone Esc; review round 1). D3: none (today; diverges from both).
 - **When to request modifyOtherKeys.** E1 (recommended): nvim's rule (R6). E2: only after XTQMODKEYS confirms (tmux
   3.8 does not answer). E3: by `$TERM` (architecture §6.1 says not to).
 
@@ -608,35 +679,70 @@ Measured above: (a1), (a2), (b), (c1), (c2), (d) termina / termwiz / vt-push-par
 - #958 lands: the decoder's output type moves with it.
 - A GUI frontend or Windows support becomes a goal: the Windows reader is then decided on its own.
 - A terminal family misbehaves under modifyOtherKeys: R6's exclusions, or E2.
+- Each crossterm release, and any crossterm advisory: a manual check of its parser fixes and advisories against
+  the vendored copy (there is no automatic advisory feed for vendored code).
 
 ## Open questions (the maintainer's to decide; each with a recommendation)
 
 1. **Ship slice 0 in v0.2.17 as a plain #2525 fix, before D-071 is decided?** It changes no dependency boundary
-   and is reversible by a revert. Recommendation: yes.
+   and is reversible at run time (`RUSE_TTY_REOPEN=0`) or by a revert. Recommendation: yes, after the #2527 PR.
 2. **D-034: a carve-out for the terminal input grammar, by vendoring crossterm's parser (c2), or a fresh decoder
    (c1)?** Recommendation: c2, vendored at 0.29.0, patched; the carve-out names a vendored, fuzzed,
-   differential-tested decoder, not hand-rolled parsing.
+   differential-tested decoder, not hand-rolled parsing. (With c1, the amendment below drops its vendoring clause.)
 3. **Rollout: default-on in slice 2a with `RUSE_INPUT=crossterm` as the fallback, or opt-in first (#1867's staged
    rollout)?** Recommendation: default-on within v0.2.18 once the whole PTY suite passes on both readers in CI and
-   the differential list is exactly P1-P6; an opt-in reader is one nobody exercises. Fallback kept through v0.2.19.
-4. **Per-profile deadline as one schema default that the Emacs profile ignores, or a separate Emacs key?**
-   Recommendation: one default plus the documented profile rule (R3).
-5. **E1 (nvim's blind request) or E2 (XTQMODKEYS-confirmed)?** Recommendation: E1.
-6. **Strings outside a query: Alt at once (R2), or open a string and force after the deadline (nvim)?**
-   Recommendation: gate on an outstanding query.
-7. **Mouse:** ruse turns on modes 1002, 1003 and 1006 (`caps/sequences.rs:35`) and drops every `Event::Mouse`
-   (`event_loop.rs:811`). Recommendation: keep decoding; routing is #1839 (v0.2.18).
+   the differential classes are exactly P1-P7; an opt-in reader is one nobody exercises. Fallback kept through v0.2.19.
+4. **How TUX-002's "configurable per profile" is met: `input.escape_hold` (the profile's default, `deadline` for
+   Vim and Native, `keymap` for Emacs, user-overridable), with `ttimeout`/`ttimeoutlen` keeping nvim's meanings;
+   or a per-profile default of `input.ttimeout`?** Recommendation: `input.escape_hold`, because nvim's
+   `nottimeout` means "resolve at once" and an Emacs default of it off would invert that (R3).
+5. **E1 (nvim's blind modifyOtherKeys request) or E2 (only after XTQMODKEYS confirms)?** Recommendation: E1;
+   tmux 3.8 does not answer XTQMODKEYS **[draft-probe]**, so E2 would never enable it under tmux.
+
+**Author's decisions** (technical; recorded, not asked):
+- Strings (`ESC P`, `ESC ]`, `ESC _`) are decoded only while a query is outstanding (R2); otherwise `ESC P` is Alt-P
+  at once, as crossterm reads it today.
+- Mouse: ruse turns on modes 1002, 1003 and 1006 (`caps/sequences.rs:35`) and drops every `Event::Mouse`
+  (`event_loop.rs:811`); the decoder keeps decoding mouse reports, and routing stays #1839 (v0.2.18).
+- The residual ambiguity of a paste opener cut exactly after `ESC [` under a legacy encoding is declared, not
+  solved (R3; crossterm #993).
 
 ## Proposed records
 
 - **D-071** (open) is in `spec/DECISIONS.md` with this RFC.
 - **D-034 amendment** (applied when D-071 is decided), appended to D-034:
   "**Amended by D-071:** 'never hand-roll escape-parsing' does not forbid owning the terminal's *input* grammar on
-  Unix, where no vetted crate both exposes its parser and meets ruse's input rules (INV-WAKE, the per-profile escape
-  deadline). ruse's input decoder is crossterm 0.29.0's parser, vendored under its licence and patched, kept total,
-  fuzzed and differential-tested against crossterm's reader on a recorded corpus with every difference declared.
-  The output grammar (vte, DEP-TERM-PARSER) and every other escape parser stay under the rule."
+  Unix, where no vetted crate exposes a parser that meets ruse's input rules (INV-WAKE, the per-profile escape
+  deadline) at an acceptable D-034 cost (termwiz does, with 34 required dependencies). ruse's input decoder is
+  crossterm 0.29.0's parser, vendored under its licence and patched, kept total, property-tested on every PR and
+  fuzzed weekly, and differential-tested against the pristine vendored copy on a recorded corpus with every
+  difference in a declared input class. The output grammar (vte, DEP-TERM-PARSER) and every other escape parser
+  stay under the rule."
+  With c1 (Q2), the same text with "a decoder written against crossterm 0.29.0's rules, differential-tested
+  against a pristine vendored copy kept in the test tree" in place of the vendoring sentence.
 - **`spec/dependencies.yaml`, PRD, config-schema, design requirements**: R8, applied by the slices.
+
+## Changes since review round 1 (2026-12-22, NOT READY; premise and direction held)
+
+1. nvim is (a1) with a restore, not (a2): Summary, (a2), Recommendation, Fit, D-071 and the Verification record now
+   credit a2 to libuv's `uv_tty_init` and record nvim's SIGKILL leak.
+2. Emacs's hold is scoped to the keymap reader (R3 hold policy, with every bare-Esc consumer listed); C2, the
+   Guide, D1/D2' and F-010.AC5 follow.
+3. TUX-002's per-profile setting is `input.escape_hold` (R3, R8); Q4 reworded. Deviation from the reviewer's
+   suggestion (a per-profile `input.ttimeout`), with the reason: it would invert nvim's `nottimeout`.
+4. A partial waits at least 1 s under kitty and as a prefix of a paste, mouse or focus marker; the `ESC [` residue
+   is declared (crossterm #993).
+5. The deadline restarts at each read that leaves a partial (`tui/input.c:897-904`).
+6. The decoder assumes raw mode (`parse.rs:99`, `:552`).
+7. The differential oracle is the pristine vendored copy in process, by input class, plus a PTY smoke test.
+8. P7 for `ESC ESC`.
+9. Proptests are the PR gate; the fuzz matrix edit goes to the maintainer (#1922).
+10. Rollback says the probe reads through ruse's decoder under either reader; `typeahead.rs` is not restored.
+11. The D-034 amendment says "at an acceptable D-034 cost" and has a c1 variant; `DEP-TERM-INPUT-PARSER` names
+    its LICENSE file, `review:` fields and the manual advisory watch (also in D-071 and Re-evaluation).
+12. `RUSE_TTY_REOPEN=0`; 13. the `st_rdev` check; 14. the unreachable `/dev/tty` line dropped; 15. #2627 cited;
+16. `ttimeoutlen=-1` deviation and `derives_from` F-012, F-013; 17. questions aligned with D-071, strings and mouse
+    made author's decisions; 18. slice 0 merges after the #2527 PR.
 
 ## Verification record
 
@@ -669,7 +775,9 @@ master `c3bf41d9`. Probes on macOS (Darwin 27.2) with a ruse debug binary built 
 `caps/sequences.rs:20-63`; `caps/mod.rs:37-40, 105`; `signals.rs:1-50, 118-125`; `sched.rs:162-172`;
 `frame.rs:738-749`; `event_loop.rs:762-850`; `nvim_options.rs` (ttimeout/ttm known, unimplemented). nvim:
 `tui/input.c:133-134, 436-439, 474-486, 880-904`; `tui.c:310-350, 822-830, 2585-2595`; `driver-csi.c:138-150`;
-`event/stream.c:46-58`. libuv `src/unix/tty.c:166-207`. termina, termwiz, vt-push-parser as cited in (d).
+`event/stream.c:46-66` (the `uv_tty_init` branch is `#ifdef MSWIN`; Unix takes `uv_pipe_open`), `tui.c:615`, `:772`,
+`:1821`, `:1837`. libuv `src/unix/tty.c:166-207`. crossterm 0.29.0 `parse.rs:77` (`ESC ESC`), `:99`, `:552`
+(`is_raw_mode_enabled`). ruse's bare-Esc consumers: the grep listed in R3. termina, termwiz, vt-push-parser as cited in (d).
 
 **[upstream]** crossterm releases and commits; issues #993, #1173, #1180, #1199, #1223; PRs #1067, #1182, #1201,
 #1225; crates.io metadata for each crate in (d).
@@ -679,6 +787,12 @@ after `CSI > 4 ; 2 m` in format `xterm`, `CSI 105;5u` in format `csi-u`; nothing
 0.12.6 sending `CSI > 4 ; 2 m` after a DA1 with no kitty reply, including on `TERM=dumb` and `vt100`; tmux 3.8 not
 answering XTQMODKEYS; termkey's `ESC P i a b` → `<M-P>`, `ab`; macOS giving EOF and no SIGHUP when the slave is not
 the controlling tty.
+
+**Probed by the independent review (round 1, scripts in the coordinator's scratchpad, not re-run by the
+author):** nvim 0.13.0 makes the shell's shared description `O_NONBLOCK` while running and leaves it so after
+SIGKILL; the a2 reopen leaves it blocking while running and after SIGKILL; Emacs 31.1's `read-event` and
+`read-key` return a lone ESC at once, while `read-key-sequence`, the minibuffer, `y-or-n-p` and `read-char-choice`
+hold it.
 
 **Unverified:** Linux behaviour of the reopen (POSIX semantics; libuv relies on it on Linux; slice 0 runs Linux CI
 by `workflow_dispatch` before its PR); a real xterm's codepoint for `C-S-a` (N1); the macOS CI runners having tmux;
