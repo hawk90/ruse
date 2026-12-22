@@ -259456,6 +259456,1068 @@
       }
     },
     {
+      "name": "i2517_d_search_e_empty_line",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "d/^$/e<CR>",
+      "expect": {
+        "text": [
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_empty_line_mid",
+      "lines": [
+        "xfoo",
+        "",
+        "bar"
+      ],
+      "keys": "ld/^$/e<CR>",
+      "expect": {
+        "text": [
+          "x",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_first_of_two_empty",
+      "lines": [
+        "foo",
+        "",
+        "",
+        "bar"
+      ],
+      "keys": "d/^$/e<CR>",
+      "expect": {
+        "text": [
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_y_search_e_empty_line",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "y/^$/e<CR>",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_search_e_empty_line",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "c/^$/e<CR>X<Esc>",
+      "expect": {
+        "text": [
+          "X",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_word",
+      "lines": [
+        "foo",
+        "  bar",
+        "baz"
+      ],
+      "keys": "d/bar/e<CR>",
+      "expect": {
+        "text": [
+          "baz"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n  bar\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_word_tail",
+      "lines": [
+        "foo",
+        "bar  ",
+        "baz"
+      ],
+      "keys": "d/bar/e<CR>",
+      "expect": {
+        "text": [
+          "baz"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\nbar  \n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_back_empty",
+      "lines": [
+        "",
+        "foo",
+        "bar"
+      ],
+      "keys": "Gd?^$?e<CR>",
+      "expect": {
+        "text": [
+          "ar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\nfoo\nb",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_back_e_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jd?o?e<CR>",
+      "expect": {
+        "text": [
+          "fo",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_y_search_back_e_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jy?o?e<CR>",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_move_search_e_empty_match",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "/^$/e<CR>",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_move_search_e_zs_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "/o\\zs/e<CR>",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_move_search_e_minus_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "/^$/e-1<CR>",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_search_e_empty_match",
+      "lines": [
+        "foo",
+        "",
+        "bar",
+        "",
+        "baz"
+      ],
+      "keys": "/^$/e<CR>n",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar",
+          "",
+          "baz"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_shift_search_e_empty_line",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": ">/^$/e<CR>",
+      "setup": "set shiftwidth=2",
+      "expect": {
+        "text": [
+          "  foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_shift_search_e_bar",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": ">/^b/e<CR>",
+      "setup": "set shiftwidth=2",
+      "expect": {
+        "text": [
+          "  foo",
+          "",
+          "  bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_plus_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "d/^$/e+1<CR>",
+      "expect": {
+        "text": [
+          "ar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\nb",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_search_e_empty_last",
+      "lines": [
+        "foo",
+        ""
+      ],
+      "keys": "d/^$/e<CR>",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dge_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jdge",
+      "expect": {
+        "text": [
+          "fo",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dgE_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jdgE",
+      "expect": {
+        "text": [
+          "fo",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_yge_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jyge",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dvb_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jdvb",
+      "expect": {
+        "text": [
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dvbrace_onto_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "dv}",
+      "expect": {
+        "text": [
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_onto_empty_mid",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "d2$",
+      "expect": {
+        "text": [
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dpercent_empty",
+      "lines": [
+        "(",
+        "",
+        ")"
+      ],
+      "keys": "d%",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "(\n\n)\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dn_e_offset",
+      "lines": [
+        "foo",
+        "",
+        "bar",
+        "",
+        "x"
+      ],
+      "keys": "/^$/e<CR>ggdn",
+      "expect": {
+        "text": [
+          "bar",
+          "",
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dvge_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jdvge",
+      "expect": {
+        "text": [
+          "fo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "o",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_backtick_empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jmagg0d`a",
+      "expect": {
+        "text": [
+          "",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ye_empty_last",
+      "lines": [
+        "foo",
+        ""
+      ],
+      "keys": "llye",
+      "expect": {
+        "text": [
+          "foo",
+          ""
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "o\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_de_empty_last_mid",
+      "lines": [
+        "xfoo",
+        ""
+      ],
+      "keys": "llde",
+      "expect": {
+        "text": [
+          "xf",
+          ""
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "oo",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dg__empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jdg_",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_yg__empty",
+      "lines": [
+        "foo",
+        "",
+        "bar"
+      ],
+      "keys": "jyg_",
+      "expect": {
+        "text": [
+          "foo",
+          "",
+          "bar"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2ge_from_empty",
+      "lines": [
+        "foo",
+        "",
+        "",
+        "bar"
+      ],
+      "keys": "2jd2ge",
+      "expect": {
+        "text": [
+          "fo",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "o\n\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dvbrace_mid",
+      "lines": [
+        "xfoo",
+        "",
+        "bar"
+      ],
+      "keys": "ldv}",
+      "expect": {
+        "text": [
+          "x",
+          "bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dspace_tail",
+      "lines": [
+        "ab",
+        "",
+        "cd"
+      ],
+      "keys": "ld3<Space>",
+      "expect": {
+        "text": [
+          "a",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i2518_C_dot2",
       "lines": [
         "abc"
@@ -263028,6 +264090,94 @@
         ],
         "reg_unnamed": {
           "text": "a.b c",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_macro_join_last_line_beeps",
+      "lines": [
+        ":j\rx",
+        "ab"
+      ],
+      "keys": "\"qy$G@q",
+      "expect": {
+        "text": [
+          ":j\rx",
+          "ab"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": ":j\rx",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_macro_join_mid_line_runs_on",
+      "lines": [
+        ":j\rx",
+        "ab",
+        "cd"
+      ],
+      "keys": "\"qy$j@q",
+      "expect": {
+        "text": [
+          ":j\rx",
+          "b cd"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_macro_join_pair_last_line_no_beep",
+      "lines": [
+        ":.,.j\rx",
+        "ab"
+      ],
+      "keys": "\"qy$G@q",
+      "expect": {
+        "text": [
+          ":.,.j\rx",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
           "type": "charwise"
         },
         "reg0": {
