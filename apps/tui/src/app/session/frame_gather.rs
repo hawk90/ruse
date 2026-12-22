@@ -160,9 +160,10 @@ impl Session {
             status_serial: self.ed.status.serial(),
             question: self.emacs_prompt.is_some() || self.changed_prompt.is_some(),
             cmdheight: self.ui_opts.cmdheight,
-            // A message given in place is `T`'s and never `t`'s (#2579).
+            // `t` cuts a file message at its start first; `T` cuts what is left of a message given in
+            // place in its middle (nvim's `msg_trunc`, #2579).
             shorten: crate::ui::message::Shorten {
-                start: self.ed.files.shortmess.has('t') && !self.ed.status.in_place(),
+                start: self.ed.files.shortmess.has('t'),
                 middle: self.ed.files.shortmess.has('T') && self.ed.status.in_place(),
             },
         };

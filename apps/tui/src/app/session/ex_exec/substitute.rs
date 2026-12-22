@@ -191,7 +191,11 @@ impl Session {
             ending: SubEnding::default(),
         });
         last.pattern = pattern;
+        // A Normal-mode key: its report is given in place, so `'shortmess'` `T` cuts it (nvim 0.13.0 at
+        // 14x5: `12 su...lines`, #2579). `&` is the typed `:&&<CR>` in nvim and keeps the hit-enter prompt.
+        let since = self.ed.status.serial();
         self.ex_repeat_substitute(kept_flags(SubRange::WholeFile));
+        self.ed.status.given_in_place_since(since);
     }
 
     /// `{count}&`: repeat the last `:s` on the cursor's line and the `count - 1` after it, KEEPING its

@@ -5,9 +5,13 @@
 //! and `Press ENTER or type command to continue` waits on the last row (`:help hit-enter`). A file message
 //! (`"name" 3L, 12B written`) is cut at its start with a `<` instead, as the default `'shortmess'` flag `t`
 //! does; when the bar's own prefix leaves it no room, it is cut to the whole row (#1235). A message given in
-//! place (a Normal-mode command's `10 fewer lines`, the message `:e` gives) is cut in its middle with `...`
-//! instead, as the default `'shortmess'` flag `T` does (nvim's `msg_strtrunc`, #2579): it keeps its rows and
-//! never asks for `<CR>`.
+//! place (a Normal-mode command's `10 fewer lines`, the message `:e` gives) is cut in its middle with `...`,
+//! as the default `'shortmess'` flag `T` does (nvim's `msg_strtrunc`, #2579): it keeps its rows and never
+//! asks for `<CR>`. A file message given in place is cut at its start by `t` first and by `T` only without
+//! `t` (nvim's `msg_trunc`).
+//!
+//! nvim counts `T`'s room to `sc_col - 1` on the last row: the screen width less one with `'noshowcmd'`,
+//! less 12 with `'showcmd'` on. ruse has no `'showcmd'`, so its room is the width less one.
 //!
 //! A message taller than the screen (`:messages`, long command output) is paged from its top as nvim's
 //! `-- More --` prompt does ([`Pager`], `:help more-prompt`), and its last page ends at the hit-enter prompt.
@@ -25,8 +29,8 @@ pub(crate) struct Shorten {
     /// `'shortmess'` `t`: a file message is cut at its start with `<` (nvim's `msg_may_trunc`).
     pub(crate) start: bool,
     /// `'shortmess'` `T` over a message given in place ([`crate::app::messages::Msg::in_place`]: a
-    /// Normal-mode command's, the edit message): it is cut in its middle with `...` (nvim's `msg_strtrunc`,
-    /// #2579).
+    /// Normal-mode command's, the read message): what `start` left too long is cut in its middle with `...`
+    /// (nvim's `msg_strtrunc`, #2579).
     pub(crate) middle: bool,
 }
 

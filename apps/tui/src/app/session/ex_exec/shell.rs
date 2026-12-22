@@ -37,7 +37,7 @@ impl Session {
                     let clean = persist::encoding::FileFormat::normalize(&raw);
                     let n = read_text(ws, recorded, addr, clean.to_vec(), false);
                     let size = files.shortmess.lines_bytes(n, raw.len());
-                    // nvim's `readfile` gives it in place: `'shortmess'` `T` cuts it (#2579).
+                    // nvim's `readfile` gives it in place: `t` cuts it first, `T` what is left (#2579).
                     status.give(
                         crate::app::messages::Msg::echo(format!("\"{path}\" {size}")).in_place(),
                     );

@@ -86,12 +86,15 @@ impl Msg {
     }
 
     /// This message given in place of the last one, as nvim gives it with `msg_scroll` off: a Normal-mode
-    /// command's message (its line-count report: typed, repeated, from a macro or `:normal`) and the
-    /// message for editing a file (`readfile`'s, which clears `msg_scroll`). `'shortmess'` `T` cuts such a
-    /// message in its middle with `...` rather than grow it over the windows, and `t` leaves it alone (nvim
-    /// 0.13.0 in a terminal: `10dd` at 14 columns shows `10 fe...lines`, `:e` of a long path
-    /// `"a_quite_long...e.txt" 2L, 4B`; under `shm-=T` both wait for `<CR>`, #2579). Never an error: nvim's
-    /// `emsg` sets `msg_scroll`; nor an Ex command line's message (`:1,10d`), CTRL-G, `g CTRL-G` or `ga`.
+    /// command's message (its line-count report: typed, repeated, from a macro or `:normal`; `g&`'s, see
+    /// [`Status::given_in_place_since`]) and the message for reading a file (`readfile`'s: `:e`, `:r`, `gf`,
+    /// the start file). `'shortmess'` `T` cuts such a message in its middle with `...` rather than grow it
+    /// over the windows; a file message is cut at its start by `t` first, and `T` cuts what is left (nvim's
+    /// `msg_trunc`). nvim 0.13.0 in a terminal: `10dd` at 14 columns shows `10 fe...lines`; `:r` of a long
+    /// path at 46 columns `<te_long_directory_name_here/file.txt" 2L, 4B`, and under `shm-=t`
+    /// `"a_quite_long_directo...here/file.txt" 2L, 4B`; without `t` and `T` both wait for `<CR>` (#2579).
+    /// Never an error: nvim's `emsg` sets `msg_scroll`; nor an Ex command line's message (`:1,10d`), the write
+    /// message, CTRL-G, `g CTRL-G` or `ga`.
     pub(crate) fn in_place(mut self) -> Msg {
         debug_assert!(!matches!(self.kind, Kind::Error | Kind::Warning));
         self.in_place = true;
@@ -441,6 +444,17 @@ impl Status {
     /// The message shown was given in place ([`Msg::in_place`]): `'shortmess'` `T` may cut it.
     pub(crate) fn in_place(&self) -> bool {
         self.normal
+    }
+
+    /// The message given since `serial` ([`Status::serial`]) was given in place: a Normal-mode key ran an
+    /// Ex command through nvim's `do_cmdline_cmd`, which leaves `msg_scroll` off (`g&` is `:%s//~/&`).
+    /// Its report is the Ex command's; this marks it as the key gives it. Nothing for no message, an error
+    /// or a warning, or one of several rows.
+    pub(crate) fn given_in_place_since(&mut self, serial: u64) {
+        let plain = matches!(self.kind, Some(Kind::Info | Kind::Echo)) && !self.text.contains('\n');
+        if self.serial != serial && plain && !self.text.is_empty() {
+            self.normal = true;
+        }
     }
     /// [`Status::give`] for a failure whose owner already logged it with a richer event that carries the
     /// message's code (`lsp.exited`, `lsp.request_failed`): shown and kept, with no `message` event, so the

@@ -55,8 +55,8 @@ pub(crate) fn edit_message(
         return Msg::echo("");
     }
     let ro = shm.readonly_tag(read_only);
-    // nvim's `readfile` gives it in place (`msg_scroll` off): `'shortmess'` `T` cuts it in its middle and
-    // `t` does not cut it (#2579).
+    // nvim's `readfile` gives it in place (`msg_scroll` off): `'shortmess'` `t` cuts it at its start first,
+    // then `T` cuts what is left in its middle (#2579).
     if new {
         return Msg::echo(format!("\"{name}\" [New]")).in_place();
     }
