@@ -62,3 +62,38 @@ fn the_shells_terminal_stays_blocking_after_the_editor_ends() {
         assert_eq!(ed.exit_status(), want, "{what}: the job's status");
     }
 }
+
+/// The off switch end to end (RFC-0030 § Rollback): under `RUSE_TTY_REOPEN=0` the editor leaves fd 0 as the
+/// shell's open and logs `degrade terminal tty_reopen off`; by default the reopen succeeds and logs nothing.
+/// The reopen runs before raw mode and the log sink writes synchronously, so once the first frame is drawn
+/// ([`Editor::start_env`] waits for it) the line is in the file or never will be: an event, not a wait for
+/// absence. That the switched-off editor then blocks on a partial is not checked here: it would need a
+/// wait for a repaint that must not come, which no event bounds; the fail-on-main run of
+/// [`a_partial_escape_sequence_does_not_block_a_resize`] is that behaviour.
+#[test]
+fn the_off_switch_keeps_the_shells_open_and_says_so() {
+    for off in [true, false] {
+        let dir = Scratch::new();
+        dir.file("f.txt", b"one\n");
+        let log = dir.path("ruse.log");
+        let log_env = format!("RUSE_LOG={}", log.display());
+        let mut env = vec![log_env.as_str()];
+        if off {
+            env.push("RUSE_TTY_REOPEN=0");
+        }
+        let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &env);
+        ed.wait_for("one");
+        let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
+        let line = text.lines().find(|l| l.contains("tty_reopen"));
+        if off {
+            let line =
+                line.unwrap_or_else(|| panic!("RUSE_TTY_REOPEN=0: no tty_reopen line in\n{text}"));
+            assert!(
+                line.contains("degrade") && line.contains("terminal") && line.contains("off"),
+                "RUSE_TTY_REOPEN=0: {line}"
+            );
+        } else {
+            assert_eq!(line, None, "default: the reopen succeeds and logs nothing");
+        }
+    }
+}
