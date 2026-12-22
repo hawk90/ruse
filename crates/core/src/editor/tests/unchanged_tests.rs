@@ -174,4 +174,23 @@ mod unchanged_change_tests {
         assert!(!st.doc.can_undo());
         assert_eq!(at(&st, st.view.last_change()), None);
     }
+
+    /// `u` of an unchanged step returns to the line it saved: `<<` at column 0 of line 2, then `u`, puts
+    /// the cursor and `'[` on line 2 (nvim's `u_undoredo` over the saved entry).
+    #[test]
+    fn undo_of_an_unchanged_step_returns_to_its_line() {
+        let st = run("a\nb\nc\n", 2, &[shift_left(1), Command::Undo]);
+        assert_eq!(at(&st, Some(BytePos(st.view.cursor))), Some((1, 0)));
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((1, 0)));
+    }
+
+    /// An inclusive motion on a line's end is no empty region: `D` on an empty line does nothing at all
+    /// (nvim's `op_delete` returns on the empty line), while `dl` there saves the line.
+    #[test]
+    fn an_inclusive_motion_on_a_line_end_is_not_an_empty_region() {
+        let st = run("a\n\n", 2, &[Command::Delete(1, Motion::LineEnd)]);
+        assert!(!st.doc.can_undo(), "`D` on an empty line makes no step");
+        let st = run("a\n\n", 2, &[Command::Delete(1, Motion::Right)]);
+        assert!(st.doc.can_undo(), "`dl` there saves the line");
+    }
 }

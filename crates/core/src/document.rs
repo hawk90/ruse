@@ -544,6 +544,11 @@ impl Document {
         // (INV-UNDO, #765); the revision still advances (INV-TXN).
         // A re-read's step is recorded even when it changes nothing (`UndoEntry::Whole`, #2187), and so is
         // an operator's that saved its lines and changed nothing (`UndoEntry::Unchanged`, #2515).
+        debug_assert!(
+            !matches!(txn.undo_entry, undo_cursor::UndoEntry::Unchanged { .. })
+                || txn.edits.is_empty(),
+            "an unchanged step carries no edits (#2515)"
+        );
         if txn.edits.is_empty() && !txn.undo_entry.steps_without_edits() {
             let base = self.revision();
             self.log.advance(&EditList::default());
