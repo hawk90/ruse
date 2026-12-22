@@ -258176,6 +258176,1219 @@
         },
         "undo": []
       }
+    },
+    {
+      "name": "i2623_cv_jc_typed_u",
+      "lines": [
+        "",
+        ""
+      ],
+      "keys": "<C-v>jcXY<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "",
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "blockwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_cv_jc_typed_u_redo",
+      "lines": [
+        "",
+        ""
+      ],
+      "keys": "<C-v>jcXY<Esc>u<C-r>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "XY",
+          "XY"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "blockwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_cv_c_typed_u",
+      "lines": [
+        ""
+      ],
+      "keys": "<C-v>cXY<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": "blockwise"
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_cv_c_typed_u_redo",
+      "lines": [
+        ""
+      ],
+      "keys": "<C-v>cXY<Esc>u<C-r>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "XY"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": "blockwise"
+          }
+        },
+        "undo": [
+          [
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_cv_jc_mixed_u",
+      "lines": [
+        "",
+        "ab",
+        ""
+      ],
+      "keys": "<C-v>jjcXY<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "",
+          "ab",
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\na\n",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "\na\n",
+            "type": "blockwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_cv_jc_mixed_u_redo",
+      "lines": [
+        "",
+        "ab",
+        ""
+      ],
+      "keys": "<C-v>jjcXY<Esc>u<C-r>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "XY",
+          "XYb",
+          "XY"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\na\n",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "\na\n",
+            "type": "blockwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "",
+            "ab",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_cv_jc_blank_mid_u",
+      "lines": [
+        "a",
+        "",
+        "",
+        "b"
+      ],
+      "keys": "j<C-v>jcXY<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          "",
+          "",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ],
+          "^": [
+            2,
+            2
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "blockwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_vc_typed_u",
+      "lines": [
+        "a",
+        ""
+      ],
+      "keys": "jvcX<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ],
+          "^": [
+            2,
+            1
+          ]
+        },
+        "vmode": "charwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_vc_typed_u_redo",
+      "lines": [
+        "a",
+        ""
+      ],
+      "keys": "jvcX<Esc>u<C-r>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          "X"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ],
+          "^": [
+            2,
+            1
+          ]
+        },
+        "vmode": "charwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "a",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_c0_typed_u",
+      "lines": [
+        "a",
+        ""
+      ],
+      "keys": "jc0X<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ],
+          "^": [
+            2,
+            1
+          ]
+        },
+        "vmode": "",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_c0_typed_u_redo",
+      "lines": [
+        "a",
+        ""
+      ],
+      "keys": "jc0X<Esc>u<C-r>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          "X"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ],
+          "^": [
+            2,
+            1
+          ]
+        },
+        "vmode": "",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "a",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_cv_jc_esc_u",
+      "lines": [
+        "",
+        ""
+      ],
+      "keys": "<C-v>jc<Esc>u",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "",
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            0
+          ]
+        },
+        "vmode": "blockwise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "blockwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
     }
   ]
 }
