@@ -517,16 +517,26 @@ fn split_list(s: &str) -> impl Iterator<Item = &str> {
     s.split(',').map(str::trim).filter(|x| !x.is_empty())
 }
 
-/// `~/` and `$NAME` / `${NAME}` expanded from the environment; an unset variable expands to nothing.
+/// A leading `~` or `~/` ([`crate::input::home_expanded`], #2539) and `$NAME` / `${NAME}` expanded from
+/// the environment; an unset variable expands to nothing.
 pub fn expand(s: &str) -> String {
+    expand_in(s, |name| std::env::var_os(name))
+}
+
+/// [`expand`] with the environment `var`.
+fn expand_in(s: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
     let mut out = String::new();
     let mut rest = s;
-    if let Some(r) = rest.strip_prefix("~/") {
-        if let Some(h) = std::env::var_os("HOME") {
-            out.push_str(&h.to_string_lossy());
-            out.push('/');
-            rest = r;
-        }
+    // `~/` as one piece, so a home of `/` gives `/x`, not `//x`.
+    let tilde = if rest.starts_with("~/") {
+        2
+    } else {
+        usize::from(rest == "~")
+    };
+    let home = var("HOME").map(|h| h.to_string_lossy().into_owned());
+    if let Some(home) = home.and_then(|h| crate::input::home_expanded_to(&rest[..tilde], &h)) {
+        out.push_str(&home);
+        rest = &rest[tilde..];
     }
     // One cursor, in bytes: every step slices `rest` by the byte length it measured (#2493: a char
     // iterator skipped a byte count, and a multi-byte name lost the text after it).
@@ -549,7 +559,7 @@ pub fn expand(s: &str) -> String {
             rest = tail;
             continue;
         }
-        if let Some(v) = std::env::var_os(name) {
+        if let Some(v) = var(name) {
             out.push_str(&v.to_string_lossy());
         }
         rest = &tail[used..];
@@ -772,6 +782,25 @@ mod tests {
             assert_eq!(expand("~/x"), format!("{home}/x"));
             assert_eq!(expand("${HOME}/x"), format!("{home}/x"));
         }
+    }
+
+    /// #2539: a leading `~` is the home directory by the one `~` rule (`input::home_expanded`): a home's
+    /// trailing `/` is not doubled, a home of `/` gives a root name, `~` alone is the home (Emacs 31.1
+    /// `expand-file-name "~"`), and `~x` or a `~` later in the name stays.
+    #[test]
+    fn expand_takes_the_home_by_the_one_rule() {
+        let env = |home: &'static str| {
+            move |n: &str| (n == "HOME").then(|| std::ffi::OsString::from(home))
+        };
+        for home in ["/tmp/ab", "/tmp/ab/"] {
+            assert_eq!(expand_in("~/x", env(home)), "/tmp/ab/x", "{home}");
+            assert_eq!(expand_in("~", env(home)), "/tmp/ab", "{home}");
+            assert_eq!(expand_in("~/$HOME", env(home)), format!("/tmp/ab/{home}"));
+        }
+        assert_eq!(expand_in("~/x", env("/")), "/x");
+        assert_eq!(expand_in("~x/y", env("/tmp/ab")), "~x/y");
+        assert_eq!(expand_in("a/~/x", env("/tmp/ab")), "a/~/x");
+        assert_eq!(expand_in("~/x", |_| None), "~/x");
     }
 
     /// #2493: the text after a `${name}` with a multi-byte name is kept whole (the skip was a byte count

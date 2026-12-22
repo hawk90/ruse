@@ -146,24 +146,15 @@ impl std::fmt::Display for CdError {
 }
 
 /// The directory `:cd {arg}` goes to (#610): the home directory without an argument, `prev` for `-`, and
-/// `~` at the start stands for the home directory.
+/// `~` at the start stands for the home directory ([`crate::input::home_expanded`], #2539).
 ///
 /// # Errors
 /// [`CdError::NoPrevious`] for `-` with no previous directory.
 pub(crate) fn cd_target(arg: Option<&str>, prev: Option<&Path>) -> Result<PathBuf, CdError> {
-    let home = || {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-    };
     Ok(match arg {
-        None => home(),
         Some("-") => prev.map(Path::to_path_buf).ok_or(CdError::NoPrevious)?,
-        Some("~") => home(),
-        Some(d) => match d.strip_prefix("~/") {
-            Some(rest) => home().join(rest),
-            None => PathBuf::from(d),
-        },
+        Some(d) => PathBuf::from(crate::input::home_expanded(d).unwrap_or_else(|| d.to_string())),
+        None => PathBuf::from(crate::input::home_expanded("~").unwrap_or_default()),
     })
 }
 

@@ -530,8 +530,9 @@ impl CompletionSource for FileNames {
         let dir = unescape(dir_typed);
         let path = if dir.is_empty() {
             PathBuf::from(".")
-        } else if let Some(rest) = dir.strip_prefix("~/") {
-            ctx.home()?.join(rest)
+        } else if dir.starts_with("~/") {
+            let home = ctx.home()?;
+            PathBuf::from(super::home_expanded_to(&dir, &home.to_string_lossy())?)
         } else {
             PathBuf::from(&dir)
         };

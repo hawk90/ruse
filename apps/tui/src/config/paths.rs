@@ -48,17 +48,46 @@ impl ConfigPaths {
 /// else with the home directory as `~`, else absolute.
 #[must_use]
 pub fn short_path(path: &Path) -> String {
-    if let Some(rel) = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-    {
+    let home = std::env::var("HOME").unwrap_or_default();
+    shown(path, std::env::current_dir().ok().as_deref(), &home)
+}
+
+/// [`short_path`] in the working directory `cwd` with the home directory `home`. The `~` is the one `~`
+/// abbreviation ([`crate::input::home_relative_to`], #2539): it needs a whole component, and a home of `/`
+/// abbreviates no other name.
+fn shown(path: &Path, cwd: Option<&Path>, home: &str) -> String {
+    if let Some(rel) = cwd.and_then(|cwd| path.strip_prefix(cwd).ok()) {
         return rel.display().to_string();
     }
-    if let Some(rel) = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf))
-    {
-        return format!("~/{}", rel.display());
+    let abs = path.display().to_string();
+    crate::input::home_relative_to(&abs, home).unwrap_or(abs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown;
+    use std::path::Path;
+
+    /// #2539: a config file outside the working directory is shown with the home directory as `~`, by the
+    /// rule `:~` and Emacs's `abbreviate-file-name` use (Emacs 31.1 with `HOME=/`: `/etc/x` stays).
+    #[test]
+    fn a_config_path_is_shown_by_the_one_tilde_rule() {
+        let f = Path::new("/h/u/.config/ruse/config.toml");
+        let cwd = Some(Path::new("/w"));
+        assert_eq!(shown(f, cwd, "/h/u"), "~/.config/ruse/config.toml");
+        assert_eq!(shown(f, cwd, "/h/u/"), "~/.config/ruse/config.toml");
+        assert_eq!(
+            shown(f, Some(Path::new("/h/u")), "/h/u"),
+            ".config/ruse/config.toml"
+        );
+        assert_eq!(
+            shown(Path::new("/etc/ruse/config.toml"), cwd, "/"),
+            "/etc/ruse/config.toml"
+        );
+        assert_eq!(
+            shown(Path::new("/h/uv/c.toml"), cwd, "/h/u"),
+            "/h/uv/c.toml"
+        );
+        assert_eq!(shown(f, None, ""), "/h/u/.config/ruse/config.toml");
     }
-    path.display().to_string()
 }
