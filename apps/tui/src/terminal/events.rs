@@ -97,11 +97,12 @@ fn debug_note_read(ev: &Event) {
         std::sync::OnceLock::new();
     let Some(log) = LOG.get_or_init(|| {
         let path = std::env::var_os("RUSE_DEBUG_INPUT_LOG")?;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .ok()?;
+        let mut open = std::fs::OpenOptions::new();
+        open.create(true).append(true);
+        // Readable by this user only, like the editor's other state files.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        let file = open.open(path).ok()?;
         Some(std::sync::Mutex::new(file))
     }) else {
         return;
