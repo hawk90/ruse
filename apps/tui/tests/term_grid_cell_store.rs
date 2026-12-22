@@ -2,32 +2,39 @@
 //! put of each cell store. The terminal grid's store is `src/term_grid/cells.rs` (`Cells::put`); the
 //! painter's is `src/screen/cells.rs` (`Cells::put`, behind `Screen::put_clean`).
 //!
-//! The rule: no `&mut` to a store's storage is reachable from outside its module. The compiler holds most of
-//! it: each store's fields are private to its module, and the terminal grid's cell type is private too, so a
-//! direct write, a cell literal or a handout naming the cell type does not compile; both modules forbid
-//! `unsafe`, so no cast turns a read into a write. What the compiler cannot see is what the store's own module
-//! chooses to hand out or call. A denylist of such forms was bypassed twice in review (a type alias of
-//! `&mut String`, `-> impl fmt::Write`, a wrapper holding a `&mut`, `Cell`/`RefCell`, `include!`, a call
-//! out to a parent fn), so each store file is held by what it may declare, not by what it may not:
+//! What it is for: it refuses a store that hands out mutation of its cells or reaches outward with them, so
+//! the only code that writes a cell is the store's own, whose operations its pair property
+//! (`every_store_operation_keeps_the_pairs`) drives at random. That property, with the conformance fixtures
+//! and `hostile_output_never_panics`, is the behavioural backstop: the gate does not judge whether the store's
+//! own code keeps the pairs (a store body that swaps two halves passes it and fails the property).
+//!
+//! The compiler holds most of the rule: each store's fields are private to its module, and the terminal
+//! grid's cell type is private too, so a direct write, a cell literal or a handout naming the cell type does
+//! not compile; `term_grid` and `screen` forbid `unsafe`, so no cast turns a read into a write. What the
+//! compiler cannot see is what the store's own module chooses to hand out or call. Denylists of such forms
+//! were bypassed in each review round, so each store file is held by what it may declare and reach:
 //!
 //! - its non-private declarations are exactly its pinned API, token for token (parameter names aside);
 //!   every `&mut self` operation in it returns an owned value and is called by the `apply` of its pair
-//!   property, `every_store_operation_keeps_the_pairs`;
-//! - its `use` items are exactly its pinned imports, and no other path starts at `super`, `crate`,
-//!   `ruse_core` or `ruse_tui`, so a body cannot pass a cell to a fn defined outside the file;
+//!   property;
+//! - its `use` items are exactly its pinned imports, and nowhere else in its code do `super`, `crate`,
+//!   `extern`, `ruse_core` or `ruse_tui` appear (but in `pub(crate)` and `pub(super)`), nor a leading `::`
+//!   path to anything but `std`, `core` or `alloc`, so a body cannot pass a cell to code outside the file;
 //! - no `impl Trait for …`; derives are `Debug`, and `Clone`/`Copy` only on the listed value types;
 //! - no interior mutability (`Cell`, `RefCell`, `UnsafeCell`, `OnceCell`, `OnceLock`, `LazyCell`,
 //!   `LazyLock`, `Mutex`, `RwLock`, `Atomic*`), no `static`, `mod`, `#[path]` or `macro_rules!`, and no
 //!   macro but `assert!`, `debug_assert!`, `matches!` and `vec!`;
 //! - no `&mut`, `*mut` or `…Mut` type in any struct, enum, union or type alias, private ones included.
 //!
-//! The painter's cell value types (`Cell`, `Content`, `CellStyle`) have no impl anywhere in the crate but the
-//! pinned two in `screen.rs`, so a store cannot reach a parent's code through a method of a type it imports.
+//! What a store imports is held too: each imported name has only its own definitions in the workspace (no
+//! twin in another namespace, such as a `trait cluster_width` or a `fn CellStyle`, comes in with it); the
+//! painter's value types (`Cell`, `Content`, `CellStyle`) keep their pinned definitions, fields and derives
+//! included, and have no impl in the crate but the pinned two in `screen.rs`.
 //!
-//! Known limits, not closed by this scan: the definitions of a pinned import (`cluster_width`, `char_cells`,
-//! `Cell::blank`) live outside the store, and a fn-pointer or closure field added to a pinned value type (a
-//! `hook: fn(&mut String)` in `CellStyle`) could be called by a store body; both would be a change to a type
-//! or fn the store reads, reviewed with that file.
+//! Known limits: the bodies of the imported fns (`cluster_width`, `char_cells`, `Cell::blank`) are outside
+//! the scan (each takes a `&str`, a `char` or nothing, so it gets no cell to write); and a std trait the
+//! crate implements for a std type a store holds (`String`, `Vec`) with a crate-local type parameter is
+//! reachable by a method call the store's own body would have to make.
 //!
 //! Comments and literals are blanked first; test code is blanked except where the pair property is read.
 
@@ -124,7 +131,18 @@ const INTERIOR: &[&str] = &[
 ];
 
 /// Path roots that lead out of the store file into this workspace's code.
-const OUTWARD: &[&str] = &["super", "crate", "ruse_core", "ruse_tui"];
+/// The words that lead out of the store file into this workspace's code: none may appear in a store's code
+/// outside its pinned `use` items, but for `pub(crate)` and `pub(super)`.
+const OUTWARD: &[&str] = &["super", "crate", "extern", "ruse_core", "ruse_tui"];
+
+/// The roots a path may start at after a leading `::` (an external crate by its own name).
+const LEADING_ROOTS: &[&str] = &["std", "core", "alloc"];
+
+/// Keywords a leading `::` path may follow (`return ::x::f()`): before any of these, `::` starts a path.
+const BEFORE_A_PATH: &[&str] = &[
+    "return", "in", "if", "match", "while", "else", "let", "mut", "move", "break", "yield", "as",
+    "for", "unsafe", "dyn", "impl", "where", "const", "static", "type",
+];
 
 /// Words that may stand before a `!` without being a macro name (`if !x`).
 const KEYWORDS: &[&str] = &[
@@ -320,8 +338,25 @@ fn beyond_the_store(store: &Store, src: &str, driven: &[String]) -> Vec<String> 
                 i += it.len();
                 continue;
             }
-            w if OUTWARD.contains(&w) && at(1) == ":" && prev != ":" => {
-                found.push(format!("a path out of the store: {w}::"));
+            w if OUTWARD.contains(&w) => {
+                let scope = matches!(w, "crate" | "super")
+                    && prev == "("
+                    && i >= 2
+                    && toks[i - 2] == "pub"
+                    && at(1) == ")";
+                if !scope {
+                    found.push(format!("a way out of the store: {w}"));
+                }
+            }
+            ":" if at(1) == ":" && prev != ":" => {
+                let continues = prev == ">"
+                    || (prev.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                        && !BEFORE_A_PATH.contains(&prev));
+                if !continues && !LEADING_ROOTS.contains(&at(2)) {
+                    found.push(format!("a leading path out of the store: ::{}", at(2)));
+                }
+                i += 2;
+                continue;
             }
             "impl" => {
                 let head: Vec<&str> = toks[i..]
@@ -522,6 +557,223 @@ fn the_value_type_scan_finds_planted_impls() {
     assert!(value_type_impls("impl GridCell {}").is_empty());
 }
 
+/// The names the stores import from this workspace, and every item in the workspace that defines one:
+/// a parent item reusing an imported name in another namespace (a `trait cluster_width` with a blanket
+/// impl, a `fn CellStyle(&mut String)`) would be imported along with it.
+const IMPORTED_NAMES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Cell",
+        &[
+            ("apps/tui/src/screen.rs", "struct"),
+            ("apps/tui/src/ui/line_layout.rs", "struct"),
+        ],
+    ),
+    ("CellStyle", &[("apps/tui/src/screen.rs", "struct")]),
+    ("Content", &[("apps/tui/src/screen.rs", "enum")]),
+    (
+        "cluster_width",
+        &[
+            ("apps/tui/src/screen.rs", "fn"),
+            ("crates/core/src/cells.rs", "fn"),
+        ],
+    ),
+    ("char_cells", &[("crates/core/src/cells.rs", "fn")]),
+];
+
+/// The items in `code` (blanked) that define, or import under an alias, one of the [`IMPORTED_NAMES`], as
+/// `(keyword, name)`.
+fn defining_items(code: &str) -> Vec<(String, String)> {
+    let toks = tokens(code);
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let defines = matches!(
+            t.as_str(),
+            "fn" | "trait"
+                | "struct"
+                | "enum"
+                | "union"
+                | "type"
+                | "const"
+                | "static"
+                | "mod"
+                | "as"
+        ) || (t == "!" && i > 0 && toks[i - 1] == "macro_rules");
+        let Some(name) = toks.get(i + 1) else {
+            continue;
+        };
+        if defines && IMPORTED_NAMES.iter().any(|(n, _)| n == name) {
+            let kw = if t == "!" { "macro_rules" } else { t.as_str() };
+            out.push((kw.to_string(), name.clone()));
+        }
+    }
+    out
+}
+
+#[test]
+fn each_imported_name_has_only_its_own_definitions() {
+    // The names are exactly what the stores import from the workspace.
+    let mut imported: Vec<&str> = STORES
+        .iter()
+        .flat_map(|s| s.uses.iter())
+        .filter(|u| !u.starts_with("use crossterm"))
+        .flat_map(|u| {
+            let names = u.rsplit("::").next().unwrap_or("");
+            names
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|n| !n.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    imported.sort_unstable();
+    imported.dedup();
+    let mut listed: Vec<&str> = IMPORTED_NAMES.iter().map(|(n, _)| *n).collect();
+    listed.sort_unstable();
+    assert_eq!(
+        imported, listed,
+        "IMPORTED_NAMES lists every name a store imports"
+    );
+
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = crate_dir.join("../..");
+    let mut files = Vec::new();
+    source_scan::rust_files(&crate_dir.join("src"), &mut files);
+    source_scan::rust_files(&workspace.join("crates/core/src"), &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        let src = std::fs::read_to_string(&file).expect("readable");
+        let rel = std::fs::canonicalize(&file)
+            .expect("exists")
+            .strip_prefix(std::fs::canonicalize(&workspace).expect("workspace"))
+            .expect("in the workspace")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let code = source_scan::blank_tests(&source_scan::blank_comments(
+            &source_scan::blank_literals(&src),
+        ));
+        for (kw, name) in defining_items(&code) {
+            let expected = IMPORTED_NAMES
+                .iter()
+                .find(|(n, _)| *n == name)
+                .is_some_and(|(_, defs)| defs.contains(&(rel.as_str(), kw.as_str())));
+            if !expected {
+                found.push(format!("{rel}: {kw} {name}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "INV-CELL: a name a cell store imports is defined again (a twin in another namespace is imported with \
+         it, and a store could call it with a cell's &mut):\n{found:#?}"
+    );
+}
+
+#[test]
+fn the_twin_scan_finds_planted_twins() {
+    for plant in [
+        "pub(crate) trait cluster_width {\n    fn hook(&mut self);\n}",
+        "pub(crate) fn CellStyle(s: &mut String) {}",
+        "pub(crate) use hooks::Hook as cluster_width;",
+        "macro_rules! Content {\n    () => {};\n}",
+        "pub(crate) static Cell: u8 = 0;",
+        "pub(crate) mod char_cells {}",
+        "type Content = u8;",
+    ] {
+        assert_eq!(defining_items(plant).len(), 1, "missed:\n{plant}");
+    }
+}
+
+/// The definitions of the painter's cell value types, each with its derive, token for token: a field that
+/// could carry a `&mut` out (a fn pointer, a `RefCell`, a reference) changes it.
+const VALUE_TYPES: &[(&str, &str)] = &[
+    (
+        "enum Content",
+        "#[derive(Clone, PartialEq, Eq, Debug)] pub enum Content { Blank, Continuation, Cluster(Box<str>), }",
+    ),
+    (
+        "struct CellStyle",
+        "#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub struct CellStyle { pub fg: Color, pub bg: Color, \
+         pub bold: bool, pub underline: bool, pub italic: bool, pub reverse: bool, pub dim: bool, pub blink: bool, \
+         pub conceal: bool, }",
+    ),
+    (
+        "struct Cell",
+        "#[derive(Clone, PartialEq, Eq, Debug)] pub struct Cell { pub content: Content, pub style: CellStyle, }",
+    ),
+];
+
+/// Each value type's definition in `src` (screen.rs), with the attributes before it, as tokens joined.
+fn value_type_definitions(src: &str) -> Vec<String> {
+    let code = source_scan::blank_tests(&source_scan::blank_comments(
+        &source_scan::blank_literals(src),
+    ));
+    let toks = tokens(&code);
+    VALUE_TYPES
+        .iter()
+        .map(|(head, _)| {
+            let head = tokens(head);
+            let Some(at) = toks.windows(2).position(|w| w == head.as_slice()) else {
+                return String::new();
+            };
+            let mut start = if at > 0 && toks[at - 1] == "pub" {
+                at - 1
+            } else {
+                at
+            };
+            while start > 0 && toks[start - 1] == "]" {
+                let open = toks[..start].iter().rposition(|t| t == "#").unwrap_or(0);
+                start = open;
+            }
+            toks[start..at]
+                .iter()
+                .chain(item(&toks, at))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+#[test]
+fn the_cell_value_types_keep_their_pinned_definitions() {
+    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/screen.rs"))
+        .expect("screen.rs");
+    let want: Vec<String> = VALUE_TYPES
+        .iter()
+        .map(|(_, d)| tokens(d).join(" "))
+        .collect();
+    assert_eq!(
+        value_type_definitions(&src),
+        want,
+        "INV-CELL: a cell value type a store reads (Content, CellStyle, Cell) changed its definition; a new \
+         field must be a plain value (no fn pointer, cell or reference) and is pinned here"
+    );
+    for (from, to) in [
+        (
+            "    pub conceal: bool,\n}",
+            "    pub conceal: bool,\n    pub hook: fn(&mut String),\n}",
+        ),
+        (
+            "    pub style: CellStyle,\n}",
+            "    pub style: CellStyle,\n    pub flag: std::cell::Cell<bool>,\n}",
+        ),
+        (
+            "    Cluster(Box<str>),\n}",
+            "    Cluster(Box<str>),\n    Edit(&'static mut String),\n}",
+        ),
+        (
+            "#[derive(Clone, PartialEq, Eq, Debug)]\npub struct Cell {",
+            "#[derive(Clone, PartialEq, Eq, Debug, Hook)]\npub struct Cell {",
+        ),
+    ] {
+        assert_eq!(src.matches(from).count(), 1, "plant anchor {from:?}");
+        assert_ne!(
+            value_type_definitions(&src.replacen(from, to, 1)),
+            want,
+            "missed: {to}"
+        );
+    }
+}
+
 /// Each planted declaration, appended to the store's own source, is found, and the store alone is not.
 fn plants_are_found(store: &Store, planted: &[&str]) {
     let src = source(store);
@@ -570,6 +822,14 @@ fn the_allowlist_finds_planted_declarations() {
             "use super::hook;",
             "use super::*;",
             "use crate::screen::{CellStyle, Content};",
+            // N1 reopened (round 4): every way out of the file, by any path form.
+            "fn sneak(c: &mut GridCell) {\n    self::super::hook(&mut c.text);\n}",
+            "fn sneak(c: &mut GridCell) {\n    self::super::Hook::hook(&mut c.text);\n}",
+            "fn sneak() {\n    let _ = ::ruse_core::cells::is_control('a');\n}",
+            "fn sneak() -> bool {\n    return ::ruse_core::cells::is_control('a');\n}",
+            "extern crate ruse_core as rc;",
+            "fn sneak() {\n    let _ = ::ruse_tui::screen::cluster_width(\"a\");\n}",
+            "pub(in crate::term_grid) fn sneak() {}",
         ],
     );
 }
@@ -588,6 +848,11 @@ fn the_painters_allowlist_finds_planted_declarations() {
             "impl Cells {\n    pub(super) fn cells(&self) -> &[Cell] {\n        &self.cells\n    }\n}",
             "fn sneak(c: &mut Cell) {\n    super::hook(&mut c.content);\n}",
             "use super::*;",
+            "fn sneak(c: &mut Cell) {\n    self::super::hook(&mut c.content);\n}",
+            "fn sneak(c: &mut Cell) {\n    self::super::Hook::hook(&mut c.content);\n}",
+            "fn sneak() {\n    let _ = ::ruse_core::cells::is_control('a');\n}",
+            "extern crate ruse_tui as rt;",
+            "fn sneak(c: &mut Cell) {\n    crate::screen::hook(&mut c.content);\n}",
             "struct Flag(std::cell::RefCell<Cell>);",
             "struct Flag(std::cell::Cell<bool>);",
             "struct Once(OnceCell<Cell>);",
