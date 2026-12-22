@@ -1055,6 +1055,35 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    folds step: `5GdL` now reports `6 fewer lines`, `y2jzp` `3 more lines` and `Vjjzy` `3 lines yanked`, as
    nvim does (`report_messages.rs`).
 
+### #2479: slice 5a, the key decisions as built (2026-12-22)
+
+1. **The decision.** `app/session/intercepts.rs` holds `Decision` (`Pass`, or `Own(Vec<Act>)`) and `Act`:
+   `Run(cmd, via)` through the command path, `Resolve(cmd)` for the palette's command (the session's own
+   answers, a search, then the path, as a typed key's command), and `Scroll(key)` for `i_<PageDown>`, whose
+   undo break runs before its scroll. `Session::intercept` offers the key to the owners in the order
+   `route_key` had (Emacs View mode, the popup, the prompts, the picker, the snippet `<Tab>`, a terminal
+   buffer, `zf`, `z`, `C-w`, the Normal chords, the Insert chords, `H`/`M`/`L`), and `route_key` runs an
+   `Own` in `finish_owned` or feeds a `Pass` to the engine. The popup, prompts, picker and terminal moved
+   from `keys.rs` to `intercepts/overlays.rs` and `intercepts/terminal.rs`, and `normal_keys.rs` (with
+   `normal_chord.rs` and `z_fold.rs`) to `intercepts/`. Emacs View mode moved from `route` into the chain,
+   after the macro layer, which takes no Emacs key.
+2. **The one wait check.** `InputEngine::waits_for_argument` is the one definition of "the engine waits for
+   this key": `Pending::Argument` (which holds the command line, an Emacs prefix key and `ESC` meta), an
+   Emacs `C-u` argument, or an Insert prefix that reads the next key (`CTRL-V`, `CTRL-K`, `CTRL-R`,
+   `CTRL-G`); the `CTRL-X` submode is not one, as its next key is the omni key. `key_ctx` reads it once
+   (`KeyCtx::waits`); the boundary owners do not get a key it waits for. It replaces
+   `InputEngine::emacs_idle`. Fixed by it: a completion menu that opens while the engine waits (a reply
+   landing after `CTRL-V` or `C-u`) took the key, so `CTRL-V CTRL-N` cycled the menu and left `CTRL-V`
+   pending, and `C-u C-n` cycled it and left the argument for the next command.
+3. **Steps inside an owner.** An owner may still call `Editing::step` (a mode change or placement, not a
+   command): the terminal escape before it fills the terminal's lines, `{count}zz`, Visual `zf`'s
+   `<Esc>`, `CTRL-Z` from Visual before `:stop`. A held completion accept is finished before any owner,
+   waiting engine or not (`finish_held_accept_on_key`).
+4. **Not moved.** The owners keep their family checks (`KeyCtx::chord`, `cancels_op`, `Pending::Bracket`
+   for `[z`, `Pending::Base` for a terminal's `i`), which say which keys a family takes at a boundary; the
+   wait check says only that no boundary owner takes an argument. The snippet module stays where it is,
+   with its `<Tab>` owner returning a bool the chain wraps.
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

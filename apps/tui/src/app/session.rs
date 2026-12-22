@@ -18,8 +18,8 @@ use ruse_core::{
 
 use crate::app::dispatch::{
     attach_file, dest_in_range, enter_message, is_ctrl, lines_outcome, match_count_message,
-    may_quit, note_ex, open_file_into_buffer, place_cursor, quit_window, record_register_writes,
-    regex_error_msg, run_ex, Files, Highlighters,
+    may_quit, note_ex, place_cursor, quit_window, record_register_writes, regex_error_msg, run_ex,
+    Files, Highlighters,
 };
 use crate::app::ex_range::ExRange;
 use crate::app::lsp_coordinator::LspCoordinator;
@@ -564,10 +564,10 @@ mod ex_line;
 mod frame;
 mod frame_gather;
 pub(crate) use frame_gather::PaintState;
+mod intercepts;
 mod keys;
 mod lifecycle;
 mod nested;
-mod normal_keys;
 mod replay;
 mod route;
 mod scroll;

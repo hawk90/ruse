@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::Command;
 
 use super::plain;
+use crate::app::session::intercepts::{Act, Decision};
 use crate::app::session::{FrameCtx, Session, Via};
 
 impl Session {
@@ -29,42 +30,45 @@ impl Session {
         }
     }
 
-    /// A key in View mode (`view-mode-map`): whether View mode bound it (and ran it); `false` when the
-    /// buffer is not in View mode or View mode does not bind `key`.
-    pub(crate) fn view_key(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
+    /// A key in View mode (`view-mode-map`), a boundary owner (INV-KEY-ROUTE): what View mode binds it to,
+    /// handed back to run as an Emacs command (the special registers, no report); [`Decision::Pass`] when
+    /// the buffer is not in View mode or View mode does not bind `key`.
+    pub(in crate::app::session) fn view_key(
+        &mut self,
+        key: KeyEvent,
+        frame: &FrameCtx,
+    ) -> Decision {
         let id = self.ed.ws.focused_buffer();
         let Some(&from_read_only) = self.view_mode.get(&id) else {
-            return false;
+            return Decision::Pass;
         };
         let rows = usize::from(frame.text_rows.max(3));
         let page = rows.saturating_sub(2).max(1);
         let half = (rows / 2).max(1);
         let shift_space = key.code == KeyCode::Char(' ') && key.modifiers == KeyModifiers::SHIFT;
-        let mv = |s: &mut Session, down: bool, n: usize| {
+        let mv = |down: bool, n: usize| {
             let cmd = if down {
                 Command::MoveDown
             } else {
                 Command::MoveUp
             };
-            for _ in 0..n {
-                s.dispatch_resolved(cmd.clone(), Via::Plain);
-            }
+            Decision::Own(vec![Act::Run(cmd, Via::Plain); n])
         };
         if shift_space || key.code == KeyCode::Backspace && key.modifiers.is_empty() {
-            mv(self, false, page);
+            return mv(false, page);
         } else if plain(key, ' ') {
-            mv(self, true, page);
+            return mv(true, page);
         } else if plain(key, 'd') {
-            mv(self, true, half);
+            return mv(true, half);
         } else if plain(key, 'u') {
-            mv(self, false, half);
+            return mv(false, half);
         } else if key.code == KeyCode::Enter && key.modifiers.is_empty() {
-            mv(self, true, 1);
+            return mv(true, 1);
         } else if plain(key, '<') || plain(key, '>') {
             let cmd = Command::EmacsBufferEdge {
                 start: plain(key, '<'),
             };
-            self.dispatch_resolved(cmd, Via::Plain);
+            return Decision::Own(vec![Act::Run(cmd, Via::Plain)]);
         } else if plain(key, 'q') || plain(key, 'e') || plain(key, 'E') {
             // `q` (`View-quit`) gives a buffer View mode made read-only its writability back; `e`
             // (`View-exit`) keeps it read-only; `E` (`View-exit-and-edit`) makes it writable.
@@ -74,8 +78,8 @@ impl Session {
             }
             self.ed.status.clear();
         } else {
-            return false;
+            return Decision::Pass;
         }
-        true
+        Decision::done()
     }
 }

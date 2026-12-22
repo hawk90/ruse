@@ -5,6 +5,7 @@
 use crossterm::event::{KeyEvent, KeyEventKind};
 use ruse_core::{BytePos, ExCmd, GroupKind, Mode};
 
+use super::intercepts::Decision;
 use super::{scrolloff_for, Flow, FrameCtx, Prefix, Session, Via};
 use crate::app::dispatch::note_ex;
 use crate::input::Feed;
@@ -249,14 +250,6 @@ impl Session {
     }
 
     pub(super) fn route(&mut self, raw_key: KeyEvent, from_replay: bool, frame: &FrameCtx) {
-        // Emacs View mode (`view-read-only`) takes its keys between commands (#619).
-        if self.emacs_profile
-            && !self.overlay_open()
-            && self.engine.emacs_idle()
-            && self.view_key(raw_key, frame)
-        {
-            return;
-        }
         #[cfg(unix)]
         let terminal_shot = self.engine.in_terminal_one_shot();
         self.route_key(raw_key, from_replay, frame);
@@ -295,39 +288,20 @@ impl Session {
         if raw_key.kind == KeyEventKind::Release {
             return;
         }
-        // The owners, in the order they claim a key; the first that takes it ends the routing.
+        // The macro layer first: it may take the key, or split an Alt key into `<Esc>` and the key.
         let Some(key) = self.macro_key(raw_key, from_replay) else {
             return;
         };
         // F-014: any key dismisses a shown hover panel (a fresh `K` re-populates it after its response).
         self.lsp.clear_hover();
-        if self.popup_owns(key, frame)
-            || self.prompt_owns(key)
-            || self.picker_owns(key, frame)
-            || self.snippet_owns(key)
-        {
-            return;
-        }
-        #[cfg(unix)]
-        if self.terminal_owns(key) {
-            return;
-        }
         // The focused pane's visible height (for the scroll / recenter commands).
         let focused_h = self.focused_height(frame);
-        if self.zf_owns(key)
-            || self.z_prefix_owns(key, frame, focused_h)
-            || self.window_prefix_owns(key, frame)
-        {
-            return;
+        // The one finishing point (INV-KEY-ROUTE): an owner's commands run here, and a key no owner
+        // took goes to the engine, whose output `feed_engine` finishes.
+        match self.intercept(key, frame, focused_h) {
+            Decision::Own(acts) => self.finish_owned(acts, frame, focused_h),
+            Decision::Pass => self.feed_engine(key, frame),
         }
-        let at = self.key_ctx();
-        if self.normal_chord_owns(key, at, frame, focused_h)
-            || self.insert_chord_owns(key, frame, focused_h)
-            || self.screen_line_owns(key, at, frame, focused_h)
-        {
-            return;
-        }
-        self.feed_engine(key, frame);
     }
 
     /// The focused pane's visible height in rows.
