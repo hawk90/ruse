@@ -39,15 +39,16 @@ impl Grid {
         if self.rep.text.is_empty() {
             return; // nothing printed yet
         }
-        // The glyph's columns as `print` counted them (a lone mark one column wide).
-        let w = super::glyph_cols(&self.rep.text);
         let text = std::mem::take(&mut self.rep.text);
+        // The glyph's columns as `print` counted them (a lone mark one column wide).
+        let glyph = super::Glyph::of_cluster(&text);
+        let w = glyph.cols();
         for _ in 0..n {
             let col = self.cx;
             if self.wrap_next || (w == 2 && col + 1 >= self.cols) {
                 break; // at the right margin: REP does not wrap
             }
-            self.write_glyph(&text, w);
+            self.cells.put(self.cy, col, &glyph, self.style);
             self.wrote(usize::from(w) * super::TEXT_CELL);
             self.advance_past(col, w);
             if self.cx == col {

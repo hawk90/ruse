@@ -19,6 +19,7 @@ use vte::{Params, Perform};
 
 use crate::screen::CellStyle;
 
+mod cells;
 mod charset;
 mod chunk;
 mod rep;
@@ -26,49 +27,17 @@ mod reply;
 mod scrollback;
 mod sgr;
 mod tabs;
+use cells::{Cells, Glyph, GridCell, ScrollRow, COMBINING_MAX};
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
 pub use chunk::{ChunkParser, SLICE_CELLS};
-use scrollback::ScrollRow;
 pub use scrollback::{SCROLLBACK_DEFAULT, SCROLLBACK_LIMIT};
 use tabs::default_tab_stop;
-
-/// Combining marks kept per cell; further marks are dropped (#780). xterm keeps 2 by default (up to 10 with
-/// `combiningChars`); 8 covers stacked diacritics and Hebrew points with cantillation and still bounds a cell.
-const COMBINING_MAX: usize = 8;
 
 /// What one cell given text of its own counts in [`Grid::written`], against 1 for a blank (#2205): its text
 /// is a `String` allocated per cell, and the erase that later clears it frees it. Bench `term_slice` at load
 /// ~200: DECALN 119-146 ns a cell, a whole-screen erase 5-17 ns.
 const TEXT_CELL: usize = 16;
-
-/// One grid cell: the (usually single-char) text, its style, and whether it is the right half of a wide glyph
-/// to the left (the painter skips continuations — the wide glyph already covered two columns). The default
-/// is a blank in the default style, which a scrollback row is padded with past its stored cells (#1853).
-#[derive(Clone, Debug, Default)]
-struct GridCell {
-    text: String,
-    style: CellStyle,
-    continuation: bool,
-}
-
-impl GridCell {
-    fn blank(style: CellStyle) -> GridCell {
-        GridCell {
-            text: String::new(),
-            style,
-            continuation: false,
-        }
-    }
-}
-
-/// One screen row of `cols` cells.
-type Row = Vec<GridCell>;
-
-/// The cell as the painter sees it: `None` for the right half of a wide glyph.
-fn visible(c: &GridCell) -> Option<(&str, &CellStyle)> {
-    (!c.continuation).then_some((c.text.as_str(), &c.style))
-}
 
 /// A read-only view of one grid row, for readers outside the grid (the scrollback, #1751). A scrollback
 /// row stores its cells up to the last one that is not a default-pen blank (#1853); the view pads it
@@ -89,15 +58,10 @@ impl<'a> RowView<'a> {
     /// or past the row's end, an empty string for a blank.
     pub fn cell(&self, col: u16) -> Option<(&'a str, &'a CellStyle)> {
         match self.cells.get(col as usize) {
-            Some(c) => visible(c),
-            None => (col < self.width).then_some(("", &scrollback::DEFAULT_PEN)),
+            Some(c) => c.visible(),
+            None => (col < self.width).then_some(("", &cells::DEFAULT_PEN)),
         }
     }
-}
-
-/// A blank screen: `rows` rows of `cols` default cells.
-fn blank_screen(rows: u16, cols: u16) -> Vec<Row> {
-    vec![vec![GridCell::default(); cols as usize]; rows as usize]
 }
 
 /// The key-encoding modes the child set (#1743), which `pty::encode_key` follows. One set for both
@@ -114,12 +78,12 @@ pub struct KeyModes {
     pub modify_other: u8,
 }
 
-/// The VT screen. `cells` holds one [`Row`] per screen row, so a scroll moves row handles, not cells
-/// (#1739); `cx`/`cy` are the cursor column/row; `style` is the active SGR.
+/// The VT screen. `cells` is the screen's cell store, whose one put keeps a wide glyph's halves a pair
+/// (INV-CELL, `cells.rs`); `cx`/`cy` are the cursor column/row; `style` is the active SGR.
 pub struct Grid {
     rows: u16,
     cols: u16,
-    cells: Vec<Row>,
+    cells: Cells,
     cx: u16,
     cy: u16,
     style: CellStyle,
@@ -147,9 +111,10 @@ pub struct Grid {
     /// What REP (`CSI n b`) repeats: the last graphic char printed, with its combining marks
     /// (`rep::RepGlyph`).
     rep: rep::RepGlyph,
-    /// The last printable written, as `(row, col, width)` (`col` is its left half for a wide glyph): a
-    /// combining mark joins it while the cursor is on it or just past it (#1822, #1830).
-    last_glyph: Option<(u16, u16, u16)>,
+    /// Where the last printable was written, as `(row, col)` (`col` is its left half for a wide glyph): a
+    /// combining mark joins it while the cursor is on it or just past it (#1822, #1830). Its width is read
+    /// from the cells, never kept here: the cell may have changed since (#2609).
+    last_glyph: Option<(u16, u16)>,
     cursor_visible: bool,
     /// The child turned bracketed paste on (`CSI ? 2004 h`): a paste forwarded to it is wrapped in
     /// `CSI 200 ~` / `CSI 201 ~` (#600).
@@ -197,7 +162,7 @@ struct SavedCursor {
 
 /// The saved main-screen state during alternate-screen mode.
 struct AltState {
-    cells: Vec<Row>,
+    cells: Cells,
     cx: u16,
     cy: u16,
     style: CellStyle,
@@ -211,7 +176,7 @@ impl Grid {
         Grid {
             rows,
             cols,
-            cells: blank_screen(rows, cols),
+            cells: Cells::blank(rows, cols),
             cx: 0,
             cy: 0,
             style: CellStyle::default(),
@@ -381,7 +346,7 @@ impl Grid {
     /// The cell at `(row, col)` as `(text, style)`, or `None` for a continuation cell or out of bounds — the
     /// painter skips those. Blank cells return an empty string (paint a space with the cell's background).
     pub fn cell(&self, row: u16, col: u16) -> Option<(&str, &CellStyle)> {
-        self.at(row, col).and_then(visible)
+        self.at(row, col).and_then(GridCell::visible)
     }
 
     /// Show `text` as the child's exit notice (#1834). It is not grid text: as nvim's `TermClose` handler
@@ -421,7 +386,7 @@ impl Grid {
     }
 
     fn at(&self, row: u16, col: u16) -> Option<&GridCell> {
-        (row < self.rows && col < self.cols).then(|| &self.cells[row as usize][col as usize])
+        self.cells.get(row, col)
     }
 
     /// A bulk operation wrote (cleared, dropped) `cells` cells ([`Grid::written`]).
@@ -440,10 +405,6 @@ impl Grid {
         usize::from(self.rows) * usize::from(self.cols)
     }
 
-    fn row_mut(&mut self, row: u16) -> &mut [GridCell] {
-        &mut self.cells[row as usize]
-    }
-
     // --- resize (window geometry / PTY winsize change) ---
 
     /// Reallocate to `rows × cols`, preserving the top-left overlap and clamping the cursor. Content that no
@@ -453,9 +414,9 @@ impl Grid {
         if rows == self.rows && cols == self.cols {
             return;
         }
-        self.cells = remap(&self.cells, rows, cols);
+        self.cells = self.cells.remap(rows, cols);
         if let Some(alt) = self.alt.as_mut() {
-            alt.cells = remap(&alt.cells, rows, cols);
+            alt.cells = alt.cells.remap(rows, cols);
         }
         // Tab stops on the kept columns survive; new columns get the default stops (libvterm, VTE).
         let old = self.tabs.len();
@@ -472,112 +433,63 @@ impl Grid {
 
     // --- write side (VT actions) ---
 
-    /// Before cell `(row, col)` is overwritten: if it is one half of a wide glyph, blank the other half, so the
-    /// glyph does not survive as a stray half (#782).
-    fn split_wide(&mut self, row: u16, col: u16) {
-        let (cols, i) = (self.cols as usize, col as usize);
-        let line = self.row_mut(row);
-        if line[i].continuation && i > 0 {
-            line[i - 1] = GridCell::blank(line[i - 1].style);
-        }
-        if i + 1 < cols && line[i + 1].continuation {
-            line[i + 1] = GridCell::blank(line[i + 1].style);
-        }
-    }
-
-    /// Before an erase or shift whose edge falls between columns `col - 1` and `col`: if that edge cuts a wide
-    /// glyph (`col` is its continuation), blank both halves with the current pen, as xterm's `ClearCells` /
-    /// `DamagedCells` do, so no lone half survives the operation (#1734).
-    fn cut_wide_at(&mut self, row: u16, col: u16) {
-        if col == 0 || col >= self.cols {
-            return;
-        }
-        let (style, i) = (self.style, col as usize);
-        let line = self.row_mut(row);
-        if line[i].continuation {
-            line[i - 1] = GridCell::blank(style);
-            line[i] = GridCell::blank(style);
-        }
-    }
-
-    /// Write one glyph `text` (a char, or a char with its marks for REP) `w` columns wide at the cursor.
-    fn write_glyph(&mut self, text: &str, w: u16) {
-        if self.cx >= self.cols {
-            return;
-        }
-        self.split_wide(self.cy, self.cx);
-        if w == 2 && self.cx + 1 < self.cols {
-            self.split_wide(self.cy, self.cx + 1);
-        }
-        let (style, wide, i) = (
-            self.style,
-            w == 2 && self.cx + 1 < self.cols,
-            self.cx as usize,
-        );
-        let line = self.row_mut(self.cy);
-        line[i] = GridCell {
-            text: text.to_string(),
-            style,
-            continuation: false,
-        };
-        if wide {
-            line[i + 1] = GridCell {
-                text: String::new(),
-                style,
-                continuation: true,
-            };
-        }
-    }
-
     /// Join a char to the last written glyph (#780) when it has no width of its own or continues the glyph's
     /// grapheme cluster ([`continues`]: a flag's second half, a char after a zero-width joiner, a variation
     /// selector), as nvim v0.13.0's vterm does (`vterm/state.c`, `utf_iscomposing`): only while the cursor is
-    /// on that glyph's row, between its first column and the column just past it. That covers a pending wrap (the cursor stays on the last column), a
-    /// right-margin overwrite with DECAWM reset, and a move back onto the glyph or its right half (#1822).
-    /// The mark goes on the glyph's left half (the painter skips continuations) and the cursor goes past
-    /// the glyph again, re-arming a wrap at the right margin. Returns `false` when the cursor has left the
-    /// glyph (a CR, a move elsewhere) or the glyph is gone; the caller then prints the mark as a lone glyph
-    /// at the cursor (#1830). At most [`COMBINING_MAX`] marks are kept per cell, so a flood of marks cannot
-    /// grow one cell without bound.
+    /// on that glyph's row, between its first column and the column just past it. That covers a pending
+    /// wrap (the cursor stays on the last column), a right-margin overwrite with DECAWM reset, and a move
+    /// back onto the glyph or its right half (#1822). The glyph's width is the cells' (a pair or not), not
+    /// one remembered from when it was written: leaving the alternate screen keeps the position of a glyph
+    /// written there, over a glyph of another width (#2609). The joined glyph is written again through the
+    /// one put (INV-CELL), which measures it, and the cursor goes past it again, re-arming a wrap at the
+    /// right margin. Returns `false` when the cursor has left the glyph (a CR, a move elsewhere) or the
+    /// glyph is gone; the caller then prints the mark as a lone glyph at the cursor (#1830). At most
+    /// [`COMBINING_MAX`] marks are kept per cell, so a flood of marks cannot grow one cell without bound.
     ///
-    /// The cluster is measured again by the core's width model ([`glyph_cols`], INV-WIDTH), as vterm measures
-    /// it (`utf_ClusterInfo_len`): `❤` and a VS16 together are two columns. A glyph that grows is written
+    /// The cluster is measured again by the core's width model (INV-WIDTH), as vterm measures it
+    /// (`utf_ClusterInfo_len`): `❤` and a VS16 together are two columns. A glyph that grows is written
     /// again two columns wide at its column, or, with no room left on the row, moved to the next row as a wide
     /// glyph that does not fit is (nvim v0.13.0 in a 4-column terminal: `abc❤` and a VS16 leave `abc` and
     /// `❤️`).
     fn combine(&mut self, c: char) -> bool {
-        let Some((row, col, w)) = self.last_glyph else {
+        let Some((row, col)) = self.last_glyph else {
             return false;
         };
+        let Some(cell) = self.at(row, col) else {
+            return false;
+        };
+        let w = self.cells.cols_at(row, col);
         let on_glyph = row == self.cy
             && (col..=col + w).contains(&self.cx)
-            && self
-                .at(row, col)
-                .is_some_and(|cell| !cell.continuation && !cell.text.is_empty());
-        if !on_glyph || !joins(&self.cells[row as usize][col as usize].text, c) {
+            && !cell.is_continuation()
+            && !cell.text().is_empty();
+        if !on_glyph || !joins(cell.text(), c) {
             return false;
         }
+        let mut joined = String::with_capacity(cell.text().len() + c.len_utf8());
+        joined.push_str(cell.text());
+        if joined.chars().count() <= COMBINING_MAX {
+            joined.push(c);
+        }
+        let kept = *cell.style();
         self.rep.push_mark(c);
         self.wrap_next = false;
-        let text = &mut self.cells[row as usize][col as usize].text;
-        if text.chars().count() <= COMBINING_MAX {
-            text.push(c);
-        }
-        if w == 1 && self.cols > 1 && glyph_cols(text) == 2 {
-            let joined = std::mem::take(text);
+        let glyph = Glyph::of_cluster(&joined);
+        if w == 1 && self.cols > 1 && glyph.cols() == 2 {
+            // The glyph grew: written anew in the current pen, as a wide glyph is.
             if col + 1 >= self.cols {
-                let cell = &mut self.cells[row as usize][col as usize];
-                *cell = GridCell::blank(cell.style);
+                self.cells.erase(row, col, col + 1, kept);
                 self.carriage_return();
                 self.line_feed();
             } else {
                 self.cx = col;
             }
-            self.write_glyph(&joined, 2);
-            self.last_glyph = Some((self.cy, self.cx, 2));
-            self.advance_past(self.cx, 2);
+            let placed = self.cells.put(self.cy, self.cx, &glyph, self.style);
+            self.last_glyph = Some((self.cy, self.cx));
+            self.advance_past(self.cx, placed);
             return true;
         }
+        self.cells.put(row, col, &glyph, kept);
         self.advance_past(col, w);
         true
     }
@@ -609,30 +521,17 @@ impl Grid {
         }
     }
 
-    /// Set all cells of row `r` to a blank carrying the current style.
-    fn blank_row(&mut self, r: u16) {
-        let style = self.style;
-        self.wrote(usize::from(self.cols));
-        self.row_mut(r).fill(GridCell::blank(style));
-    }
-
-    /// Move rows `top..=bottom` up by `n` (at most the span); the `n` rows freed at the bottom are blanked.
-    /// Rotating the slice of row handles moves `rows` pointers and clones no cell (#1739).
+    /// Move rows `top..=bottom` up by `n` (at most the span); the `n` rows freed at the bottom are blanked
+    /// in the current pen. Rotating the slice of row handles moves `rows` pointers and clones no cell (#1739).
     fn shift_rows_up(&mut self, top: u16, bottom: u16, n: u16) {
-        let n = n.min(bottom - top + 1);
-        self.cells[top as usize..=bottom as usize].rotate_left(n as usize);
-        for r in bottom + 1 - n..=bottom {
-            self.blank_row(r);
-        }
+        let blanked = self.cells.scroll_up(top, bottom, n, self.style);
+        self.wrote(usize::from(blanked) * usize::from(self.cols));
     }
 
     /// Move rows `top..=bottom` down by `n` (at most the span); the `n` rows freed at the top are blanked.
     fn shift_rows_down(&mut self, top: u16, bottom: u16, n: u16) {
-        let n = n.min(bottom - top + 1);
-        self.cells[top as usize..=bottom as usize].rotate_right(n as usize);
-        for r in top..top + n {
-            self.blank_row(r);
-        }
+        let blanked = self.cells.scroll_down(top, bottom, n, self.style);
+        self.wrote(usize::from(blanked) * usize::from(self.cols));
     }
 
     /// Scroll the scroll region up by `n` rows: rows move toward the top margin, blank rows fill the bottom.
@@ -645,7 +544,7 @@ impl Grid {
         let n = n.min(bottom - top + 1);
         if top == 0 && self.alt.is_none() {
             for r in top..top + n {
-                let departing = ScrollRow::take_written(&mut self.cells[r as usize], self.cols);
+                let departing = self.cells.take_departing(r);
                 self.scrollback.push_back(departing);
                 while self.scrollback.len() > self.scrollback_max {
                     self.scrollback.pop_front();
@@ -674,15 +573,8 @@ impl Grid {
     /// Erase the cells `[from, to)` on row `row` to a blank carrying the current style. A wide glyph cut by
     /// either edge is erased whole.
     fn erase_span(&mut self, row: u16, from: u16, to: u16) {
-        let to = to.min(self.cols);
-        if from >= to {
-            return;
-        }
-        self.cut_wide_at(row, from);
-        self.cut_wide_at(row, to);
-        let style = self.style;
-        self.wrote(usize::from(to - from));
-        self.row_mut(row)[from as usize..to as usize].fill(GridCell::blank(style));
+        let erased = self.cells.erase(row, from, to, self.style);
+        self.wrote(erased);
     }
 
     fn erase_in_line(&mut self, mode: u16) {
@@ -739,30 +631,15 @@ impl Grid {
     /// `ICH` — insert `n` blank cells at the cursor, shifting the rest of the line right (cells past the right
     /// edge are lost). A wide glyph split at the cursor or pushed half off the edge is blanked whole.
     fn insert_chars(&mut self, n: u16) {
-        let n = n.min(self.cols - self.cx);
-        let row = self.cy;
-        self.cut_wide_at(row, self.cx);
-        self.cut_wide_at(row, self.cols - n);
         self.wrote(usize::from(self.cols - self.cx));
-        let (style, cx, n) = (self.style, self.cx as usize, n as usize);
-        let line = &mut self.row_mut(row)[cx..];
-        line.rotate_right(n); // the cells pushed past the right edge come round to the cursor, then blank
-        line[..n].fill(GridCell::blank(style));
+        self.cells.insert_blanks(self.cy, self.cx, n, self.style);
     }
 
     /// `DCH` — delete `n` cells at the cursor, shifting the rest of the line left; blanks fill the right edge.
     /// A wide glyph only partly deleted is blanked whole.
     fn delete_chars(&mut self, n: u16) {
-        let n = n.min(self.cols - self.cx);
-        let row = self.cy;
-        self.cut_wide_at(row, self.cx);
-        self.cut_wide_at(row, self.cx + n);
         self.wrote(usize::from(self.cols - self.cx));
-        let (style, cx, n) = (self.style, self.cx as usize, n as usize);
-        let line = &mut self.row_mut(row)[cx..];
-        line.rotate_left(n); // the deleted cells come round to the right edge, then blank
-        let len = line.len();
-        line[len - n..].fill(GridCell::blank(style));
+        self.cells.delete_cells(self.cy, self.cx, n, self.style);
     }
 
     fn enter_alt_screen(&mut self) {
@@ -770,7 +647,7 @@ impl Grid {
             return;
         }
         self.wrote(self.screen_cells());
-        let cells = std::mem::replace(&mut self.cells, blank_screen(self.rows, self.cols));
+        let cells = std::mem::replace(&mut self.cells, Cells::blank(self.rows, self.cols));
         self.alt = Some(Box::new(AltState {
             cells,
             cx: self.cx,
@@ -800,14 +677,13 @@ impl Grid {
     /// home the cursor, as the VT100/VT510 manuals and xterm do (#1792). libvterm fills the screen but keeps
     /// the cursor, the pending wrap and the margins; the DEC behaviour is the reference here.
     fn screen_alignment(&mut self) {
-        let e = GridCell {
-            text: "E".to_string(),
-            style: CellStyle::default(),
-            continuation: false,
-        };
         self.wrote(self.screen_cells() * TEXT_CELL);
-        for row in &mut self.cells {
-            row.fill(e.clone());
+        let mut buf = [0; 4];
+        let e = Glyph::of_char('E', &mut buf);
+        for row in 0..self.rows {
+            for col in 0..self.cols {
+                self.cells.put(row, col, &e, CellStyle::default());
+            }
         }
         self.scroll_top = 0;
         self.scroll_bottom = self.rows - 1;
@@ -861,29 +737,7 @@ impl Grid {
         self.charsets = charset::Charsets::default();
         self.tabs = (0..self.cols as usize).map(default_tab_stop).collect();
         self.wrote(self.screen_cells());
-        self.cells = blank_screen(self.rows, self.cols);
-    }
-}
-
-/// The columns a glyph (a char with the marks and chars that joined it) takes: its cluster's cells in the
-/// core's one width model ([`ruse_core::cells::cluster_width`], INV-WIDTH), as nvim v0.13.0's vterm measures
-/// a cluster (`utf_ClusterInfo_len().cells`): `🏳`, a lone `🇰`, `🇰🇷` and `❤️` two, `1️⃣` and `é` one, a
-/// lone mark one. The screen paints it with the same model, so the two agree on every glyph.
-fn glyph_cols(text: &str) -> u16 {
-    if ruse_core::cells::cluster_width(text) >= 2 {
-        2
-    } else {
-        1
-    }
-}
-
-/// The columns a lone char takes as a glyph: [`glyph_cols`] of the one-char cluster, which for one char is its
-/// [`ruse_core::cells::char_cells`] (a mark alone is one column, as libvterm counts it).
-fn char_cols(c: char) -> u16 {
-    if ruse_core::cells::char_cells(c) >= 2 {
-        2
-    } else {
-        1
+        self.cells = Cells::blank(self.rows, self.cols);
     }
 }
 
@@ -953,29 +807,6 @@ fn continues(text: &str, c: char) -> bool {
     cursor.is_boundary(joined, 0) == Ok(false)
 }
 
-/// Copy the top-left overlap of `old` into a fresh `rows × cols` screen (blanks fill the rest). No reflow — good enough for slice 2.
-/// A wide glyph left without its right half becomes a blank with the glyph's pen, as xterm and VTE do, so no
-/// lone left half survives (#1785): one whose right half falls past the new right edge, and one a 1-column
-/// screen held alone (all `write_glyph` can do there) once the screen widens. A 1-column screen keeps it.
-fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
-    let mut out = blank_screen(rows, cols);
-    for (dst, src) in out.iter_mut().zip(old) {
-        for (d, s) in dst.iter_mut().zip(src) {
-            d.clone_from(s);
-        }
-        if cols == 1 {
-            continue;
-        }
-        for c in 0..dst.len() {
-            let wide = !dst[c].continuation && glyph_cols(&dst[c].text) == 2;
-            if wide && !dst.get(c + 1).is_some_and(|n| n.continuation) {
-                dst[c] = GridCell::blank(dst[c].style);
-            }
-        }
-    }
-    out
-}
-
 impl Perform for Grid {
     fn print(&mut self, c: char) {
         let c = self.charsets.map(c);
@@ -983,7 +814,9 @@ impl Perform for Grid {
             return;
         }
         // A mark with no glyph to join prints as a lone glyph one column wide, as libvterm counts it.
-        let w = char_cols(c);
+        let mut buf = [0; 4];
+        let glyph = Glyph::of_char(c, &mut buf);
+        let w = glyph.cols();
         // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
         // with DECAWM reset (libvterm).
         if self.wrap_next {
@@ -994,18 +827,14 @@ impl Perform for Grid {
             self.carriage_return();
             self.line_feed();
         }
-        // A wide glyph on a 1-column screen is written one column wide (`write_glyph`).
-        let written = if w == 2 && self.cx + 1 < self.cols {
-            2
-        } else {
-            1
-        };
+        // A wide glyph on a 1-column screen is written one column wide (`Cells::put`).
         if self.insert {
-            self.insert_chars(written); // IRM: make room first, as libvterm and xterm do
+            let room = if w == 2 && self.cols > 1 { 2 } else { 1 };
+            self.insert_chars(room); // IRM: make room first, as libvterm and xterm do
         }
-        self.write_glyph(c.encode_utf8(&mut [0; 4]), w);
+        self.cells.put(self.cy, self.cx, &glyph, self.style);
         self.rep.set(c);
-        self.last_glyph = Some((self.cy, self.cx, written));
+        self.last_glyph = Some((self.cy, self.cx));
         self.advance_past(self.cx, w);
     }
 
@@ -1687,6 +1516,21 @@ mod tests {
         }
     }
 
+    /// #2609: leaving the alternate screen keeps the position of the last glyph written there (`中`, a
+    /// pair), now over the main screen's one-column `❤`. A VS16 joins `❤`, and the joined `❤️`, two columns
+    /// in the core's model, is written as a pair: the width comes from the cells and the text, not from
+    /// the glyph the alternate screen held.
+    #[test]
+    fn a_join_after_leaving_the_alternate_screen_writes_a_pair() {
+        let (mut g, mut parser) = (Grid::new(1, 1), ChunkParser::new());
+        parser.advance(&mut g, "\u{2764}\x1b[?1049h".as_bytes());
+        g.resize(0, 2);
+        parser.advance(&mut g, "\u{4e2d}\x1b[?1049l\u{fe0f}".as_bytes());
+        assert_eq!(g.cells.lone_half(), None);
+        assert_eq!(g.cell(0, 0).map(|(t, _)| t), Some("\u{2764}\u{fe0f}"));
+        assert_eq!(g.cell(0, 1), None, "its continuation");
+    }
+
     /// #780: a combining mark joins the glyph it follows: the last cell while a wrap is pending, the left
     /// half of a wide glyph (never its skipped continuation), and at most `COMBINING_MAX` marks per cell.
     #[test]
@@ -1849,16 +1693,10 @@ mod tests {
                 let (rows, cols) = g.size();
                 let (cy, cx) = g.cursor();
                 proptest::prop_assert!(cy < rows && cx < cols, "cursor ({cy},{cx}) outside {rows}x{cols}");
-                // No lone half of a wide glyph, after a resize too (#1785).
-                for (r, row) in g.cells.iter().enumerate() {
-                    for (c, cell) in row.iter().enumerate() {
-                        let wide = super::glyph_cols(&cell.text) == 2;
-                        let next_cont = row.get(c + 1).is_some_and(|n| n.continuation);
-                        proptest::prop_assert!(!cell.continuation || (c > 0 && !row[c - 1].continuation),
-                            "orphan continuation at ({r},{c})");
-                        proptest::prop_assert!(!wide || next_cont || c + 1 == row.len() && row.len() == 1,
-                            "lone left half at ({r},{c})");
-                    }
+                // No lone half of a wide glyph, after a resize too (#1785), on either screen (#2609).
+                proptest::prop_assert_eq!(g.cells.lone_half(), None);
+                if let Some(alt) = &g.alt {
+                    proptest::prop_assert_eq!(alt.cells.lone_half(), None, "the stashed main screen");
                 }
                 for r in 0..rows {
                     for c in 0..cols {
