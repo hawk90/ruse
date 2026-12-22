@@ -157,4 +157,21 @@ mod unchanged_change_tests {
         assert!(st.doc.can_undo());
         assert_eq!(st.view.cursor, 2);
     }
+
+    /// `dd` on a buffer's one empty line leaves the same line (#2623): no undo step, no `'.`, the line in
+    /// the register, `'[` `']` on it; `:d` the same.
+    #[test]
+    fn deleting_the_lone_empty_line_is_no_change() {
+        let st = run("\n", 0, &[Command::Delete(1, Motion::Line)]);
+        assert_eq!(text(&st), "\n");
+        assert!(!st.doc.can_undo());
+        assert_eq!(at(&st, st.view.last_change()), None);
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((0, 0)));
+        assert_eq!(st.view.registers.get(None).text(), b"\n");
+        let mut st = run("\n", 0, &[]);
+        assert_eq!(st.delete_lines(SubRange::CurrentLine), 1);
+        assert_eq!(text(&st), "\n");
+        assert!(!st.doc.can_undo());
+        assert_eq!(at(&st, st.view.last_change()), None);
+    }
 }

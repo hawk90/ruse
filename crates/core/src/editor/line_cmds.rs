@@ -94,6 +94,17 @@ impl EditorState {
         if end == start {
             return 0;
         }
+        if hay == b"\n" {
+            // The one empty line of a buffer: nvim deletes it and leaves the same one empty line, no
+            // change (no undo step, no `'.`, #2623); the line goes to the registers, `'[` `']` on it.
+            self.view
+                .registers
+                .delete(reg, Register::linewise(b"\n".to_vec()));
+            self.view.change_start = Some(Mark::at(0));
+            self.view.change_end = Some(Mark::at(0));
+            self.view.cursor = 0;
+            return 1;
+        }
         // The deleted lines fill the unnamed register (and shift the numbered ring) linewise, as `dd` does
         // (`:help :d`); each line with its newline, so a last line that is empty still counts (`:%d` over
         // two empty lines holds two, #2515), and `Register::linewise` terminates an unterminated one.

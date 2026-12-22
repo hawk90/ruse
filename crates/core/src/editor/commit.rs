@@ -155,7 +155,13 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
     let yank = matches!(plan.set_register, Some(RegWrite::Yank(..)));
     // Deleting a lone empty line (`dd`, `dgg` on `[""]`) leaves the one empty line nvim had: no line
     // changed, so no `'.` (#2514).
-    let same_lines = entry_lone_empty && st.doc.bytes().is_empty() && !is_text_entry(plan.mode);
+    let deletes = matches!(
+        plan.set_register,
+        Some(RegWrite::Edit(_) | RegWrite::EditRingOne(_))
+    );
+    let same_lines = entry_lone_empty
+        && !is_text_entry(plan.mode)
+        && (st.doc.bytes().is_empty() || (deletes && !plan.is_edit && st.doc.bytes() == b"\n"));
     if (plan.is_edit || (op_marks.is_some() && !yank)) && !same_lines {
         let new_step = (!plan.is_edit && !is_text_entry(entry.mode))
             || st.doc.history().current_group() != entry_group;

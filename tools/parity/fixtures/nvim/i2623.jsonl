@@ -1,0 +1,8 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2623, one JSON object per line.
+# Deleting a buffer's one empty line leaves the same line: no undo step, no '.
+{"name": "i2623_dd_lone_undo", "lines": [""], "keys": "dd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_dgg_lone_undo", "lines": [""], "keys": "dgg", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_exd_lone", "lines": [""], "keys": ":d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_exd_lone_noundo", "lines": [""], "keys": ":d<CR>", "observe": ["marks", "regs"]}
+{"name": "i2623_pct_d_lone", "lines": [""], "keys": ":%d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_dd_lone_x", "lines": [""], "keys": "ddix<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
