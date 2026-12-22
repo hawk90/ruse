@@ -56,6 +56,10 @@ impl TermGuard {
     pub(crate) fn enter() -> io::Result<TermGuard> {
         // Before raw mode: from here every crash signal hands the terminal back (#2527).
         crate::signals::install_crash_restore();
+        // Before raw mode and the probe: from here fd 0 is the editor's own non-blocking open of the
+        // terminal, so no read of it blocks the loop (#2525), and the shell's open is never changed.
+        #[cfg(unix)]
+        crate::terminal::tty::open_private();
         let paste_early = !caps::override_set(&std::env::var("RUSE_NO_PASTE").unwrap_or_default());
         let ledger = enter_with(&mut LiveTerminal, paste_early)?;
         Ok(TermGuard { ledger })
