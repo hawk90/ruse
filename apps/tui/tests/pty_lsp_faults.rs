@@ -116,7 +116,7 @@ fn a_server_that_hangs_mid_session_leaves_editing_saving_and_quit_responsive() {
     let text = format!("fn main() {{}}\n{filler}");
     let (dir, mut ed) = start(
         text.as_bytes(),
-        "#!/bin/sh\necho $$ > server.pid\nexec python3 '{server}' --full-sync --hang-after-hover\n",
+        "#!/bin/sh\necho $$ > server.pid\nexec python3 '{server}' --full-sync --hang-after-hover --orphan-log orphaned\n",
     );
     let server = pid(&dir, "server.pid");
     // The server is live: it answers the first hover, then hangs.
@@ -140,14 +140,14 @@ fn a_server_that_hangs_mid_session_leaves_editing_saving_and_quit_responsive() {
         Some(0),
         ":qa! exits (no hang behind the server)"
     );
-    // The editor kills and reaps its server before it exits, while a hung server needs up to 0.2 s to see
-    // its parent gone: probed at once, it is already gone only if the editor ended it.
-    // SAFETY: signal 0 sends nothing; it only asks whether the pid exists.
-    assert!(
-        unsafe { libc::kill(server, 0) } != 0,
-        "the editor ended the server before it exited"
-    );
+    // The editor kills and reaps its server before it exits. A hung server left to itself ends when it
+    // sees its parent gone (`watch_test`) and says so in `orphaned`: its absence, once the server is gone,
+    // is the editor's doing, whatever the timing.
     assert!(gone(server), "the hung server is gone with the editor");
+    assert!(
+        !dir.path("orphaned").exists(),
+        "the server ended on its own, not by the editor"
+    );
 }
 
 /// A server that exits mid-request: the first start dies at a hover without answering it. The crash is
@@ -182,7 +182,7 @@ fn a_server_that_exits_mid_request_leaves_editing_and_saving_working() {
 fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive() {
     let (dir, mut ed) = start(
         b"fn main() {}\n",
-        "#!/bin/sh\necho $$ > server.pid\nexec python3 '{server}' --hang-at-initialize\n",
+        "#!/bin/sh\necho $$ > server.pid\nexec python3 '{server}' --hang-at-initialize --orphan-log orphaned\n",
     );
     let server = pid(&dir, "server.pid");
     ed.send(b"K");
@@ -193,14 +193,14 @@ fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive()
         format!("fn main() {{}}\n{added}")
     );
     assert_eq!(quit(&mut ed), Some(0));
-    // The editor kills and reaps its server before it exits, while a hung server needs up to 0.2 s to see
-    // its parent gone: probed at once, it is already gone only if the editor ended it.
-    // SAFETY: signal 0 sends nothing; it only asks whether the pid exists.
-    assert!(
-        unsafe { libc::kill(server, 0) } != 0,
-        "the editor ended the server before it exited"
-    );
+    // The editor kills and reaps its server before it exits. A hung server left to itself ends when it
+    // sees its parent gone (`watch_test`) and says so in `orphaned`: its absence, once the server is gone,
+    // is the editor's doing, whatever the timing.
     assert!(gone(server), "the server is gone with the editor");
+    assert!(
+        !dir.path("orphaned").exists(),
+        "the server ended on its own, not by the editor"
+    );
 }
 
 /// The methods the scripted server logged to `methods` (`--method-log`), in the order it received them.

@@ -421,7 +421,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_pass_reads_and_frees_completion_replies_on_the_pool() {
-        use crate::app::lsp_coordinator::{tests::fake_server, LspKind, HANG_GUARD};
+        use crate::app::lsp_coordinator::tests::{fake_server, until_ready, INIT_REPLY};
+        use crate::app::lsp_coordinator::{LspKind, HANG_GUARD};
         use std::time::{Duration, Instant};
         let (ws, mut c) = asked("let wi", 0);
         let doc = ws.focused_buffer();
@@ -434,13 +435,15 @@ mod tests {
         let r3 =
             r#"{"jsonrpc":"2.0","id":3,"result":{"items":[{"label":"width"},{"label":"fold"}]}}"#;
         let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(INIT_REPLY)
             .after_text(r#"{"id":3,"jsonrpc":"2.0","method":"textDocument/completion""#)
             .reply(r2)
             .reply(r3)
             .idle();
         fake_server(&mut c, &mut sched, &script, doc, rev);
-        // It answers no `initialize`: taken as past it, so the requests are written at once (#2366).
-        c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
+        // Past `initialize` (its reply read), so the requests are written at once (#2366).
+        until_ready(c.lsp.get_mut("rust-analyzer").unwrap());
         let complete = |c: &mut LspCoordinator| {
             let params = json!({}).into();
             let kind = LspKind::Completion;

@@ -3794,14 +3794,16 @@ mod tests {
         let dir = crate::TestDir::new("lsp-tasks");
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"TASKHOVER"}}"#;
         let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(INIT_REPLY)
             .after("textDocument/hover")
             .reply(reply)
             .idle();
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", &script]);
         let mut client = LspClient::spawn(fake, "file:///").expect("sh starts");
-        // It answers no `initialize`: taken as past it, so the hover is written at once (#2366).
-        client.assume_ready();
+        // Past `initialize` (its reply read), so the hover is written at once (#2366).
+        until_ready(&mut client);
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             doc,
@@ -3857,6 +3859,23 @@ mod tests {
     /// Start `script` under `sh` as server `rust-analyzer` for `doc`, its lanes registered with `sched`
     /// the way `sync_focused` registers a spawned server's.
     #[cfg(unix)]
+    /// The fake servers' answer to `initialize` (request 1).
+    pub(super) const INIT_REPLY: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+
+    /// Poll `client` until it read its server's answer to `initialize` (within the hang guard): from then
+    /// on a request is written at once, not held (#2366), so a test's single pass sees its reply.
+    pub(super) fn until_ready(client: &mut LspClient) {
+        let until = Instant::now() + HANG_GUARD;
+        while !client.ready() {
+            assert!(
+                Instant::now() < until,
+                "the server never answered `initialize`"
+            );
+            client.poll(Instant::now());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     pub(super) fn fake_server(
         c: &mut LspCoordinator,
         sched: &mut crate::sched::Scheduler,
@@ -4070,6 +4089,8 @@ mod tests {
         // behind a process that writes the reply a moment later.
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"LASTWORDS"}}"#;
         let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(INIT_REPLY)
             .after("textDocument/hover")
             .after_file(go.display())
             .reply_after_exit(reply);
@@ -4081,8 +4102,8 @@ mod tests {
             ws.focused().doc.revision(),
         );
         let key = "rust-analyzer";
-        // It answers no `initialize`: taken as past it, so the hover is written at once (#2366).
-        c.lsp.get_mut(key).unwrap().assume_ready();
+        // Past `initialize` (its reply read), so the hover is written at once (#2366).
+        until_ready(c.lsp.get_mut(key).unwrap());
         let hover = c.send(
             key,
             "textDocument/hover",

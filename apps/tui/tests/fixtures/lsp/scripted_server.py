@@ -85,6 +85,8 @@ For the repaint test (apps/tui/tests/pty_repaint.rs, INV-REPAINT, #2469):
 Standard library only. Exits when stdin closes or on `exit`, and whatever it waits on, once its parent (the
 editor) or the test process (`RUSE_TEST_PID`, set by the PTY harness) is gone (`watch_test`, #2599): a
 killed test run leaves no server behind, also one that ignores `SIGTERM`, hangs, or waits for a file.
+With `--orphan-log NAME` it appends `orphaned <pid>` to the file NAME in the working directory as it ends
+so, which a test that checks the editor ended its server asserts never happened (an event, not a time).
 """
 
 import json
@@ -292,6 +294,10 @@ def watch_test():
     test = int(test) if test.isdigit() else None
     while os.getppid() == parent and (test is None or not gone(test)):
         time.sleep(0.05)
+    log = option("--orphan-log")
+    if log:
+        with open(log, "a") as f:
+            f.write("orphaned %d\n" % os.getpid())
     os._exit(0)
 
 
