@@ -415,11 +415,14 @@ impl Session {
             alternate: alt_name.as_deref(),
             buffers: &numbered,
         };
-        let expand = |arg: &str| crate::input::expand_filename(arg, &names);
+        let special = |arg: &str| crate::input::expand_filename(arg, &names);
+        // A file argument: `%`/`#`, then a leading `~` is the home directory (nvim expands it in a file
+        // name, not in a shell command; the one `~` rule, #2539).
+        let expand = |arg: &str| special(arg).map(|a| crate::input::home_expanded(&a).unwrap_or(a));
         let expand_opt = |arg: Option<String>| arg.map(|a| expand(&a)).transpose();
         // A shell command: `%`/`#` first, then `!` → the previous command; remembered for the next `!`.
         let mut shell_cmd = |cmd: &str| -> Result<String, crate::input::ExpandError> {
-            let cmd = crate::input::expand_bang(&expand(cmd)?, last_shell.as_deref())?;
+            let cmd = crate::input::expand_bang(&special(cmd)?, last_shell.as_deref())?;
             *last_shell = Some(cmd.clone());
             Ok(cmd)
         };
@@ -466,7 +469,7 @@ impl Session {
             Ex::Filter { range, cmd } => shell_cmd(&cmd).map(|cmd| Ex::Filter { range, cmd }),
             Ex::Shell(cmd) => shell_cmd(&cmd).map(Ex::Shell),
             // `%` / `#` as in a file argument; `!` is no previous command here (nvim).
-            Ex::Terminal(Some(cmd)) => expand(&cmd).map(|c| Ex::Terminal(Some(c))),
+            Ex::Terminal(Some(cmd)) => special(&cmd).map(|c| Ex::Terminal(Some(c))),
             // `:cd -` is the previous directory, not a file name.
             Ex::Cd(Some(dir)) if dir != "-" => expand(&dir).map(|dir| Ex::Cd(Some(dir))),
             Ex::File(crate::input::FileCmd::Rename(name)) => {

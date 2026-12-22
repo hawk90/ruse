@@ -303,6 +303,29 @@ fn cd_out_of_a_removed_working_directory() {
     assert_eq!(ed.exit_status(), 0);
 }
 
+/// #2539: a file argument's leading `~` is the home directory, by the one `~` rule: a home with a trailing
+/// `/` is not doubled. nvim 0.13.0 (`HOME={dir}`): `:e ~/x.txt`, `:w`, `:w ~/y.txt` write `{dir}/x.txt` and
+/// `{dir}/y.txt`; `:cd ~/sub` enters `{dir}/sub`.
+#[test]
+fn a_file_argument_takes_the_home_directory() {
+    let dir = Scratch::new();
+    fs::create_dir(dir.path("h")).unwrap();
+    fs::create_dir(dir.path("h/sub")).unwrap();
+    let home = format!(
+        "HOME={}/",
+        fs::canonicalize(dir.path("h")).unwrap().display()
+    );
+    let mut ed = Editor::start_env(&dir, &[], &[&home]);
+    ed.keys(&format!(":e ~/x.txt\rix{ESC}:w\r:w ~/y.txt\r"));
+    assert_eq!(read_written(&dir, "h/x.txt", "x\n"), "x\n");
+    assert_eq!(read_written(&dir, "h/y.txt", "x\n"), "x\n");
+    ed.keys(":cd ~/sub\r:e z.txt\riz\u{1b}:w\r");
+    assert_eq!(read_written(&dir, "h/sub/z.txt", "z\n"), "z\n");
+    assert!(!dir.path("~").exists(), "no directory named `~`");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
 /// `:keepalt` leaves the alternate file as it was (#609).
 #[test]
 fn keepalt_keeps_the_alternate_file() {
