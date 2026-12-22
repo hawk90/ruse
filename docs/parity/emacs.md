@@ -260,8 +260,8 @@ Source: `Continuation Lines`, `Line Truncation`, `Mode Line`, `Displaying the Cu
 
 ruse draws a window's text in every profile. The chrome around the text is decided per profile in one owner,
 `apps/tui/src/ui/chrome_policy.rs`, which `WinView::resolve` folds into the window's display. The painter
-knows no profile. The policy is the profile's default: a value the user set (by `:set` or in a config file)
-wins in every profile.
+knows no profile. The policy is the profile's default: a value the user set (`'fillchars'` and `'listchars'` by
+`:set` or in a config file, `'display'` by `:set`) wins in every profile.
 
 | Chrome | nvim (Vim, Native) | Emacs 31.1 | ruse, Emacs profile |
 | --- | --- | --- | --- |

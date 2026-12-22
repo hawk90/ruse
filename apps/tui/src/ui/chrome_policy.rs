@@ -14,8 +14,8 @@
 //! - the end-of-buffer filler: the rows past the last line show `~` (`'fillchars'` `eob`) in nvim; Emacs
 //!   leaves them empty.
 //!
-//! The policy is each profile's default: a value the user set wins in every profile, by `:set` or in a
-//! config file. A `'fillchars'` with `eob:` draws its filler; a `'display'` that was set draws its last-line
+//! The policy is each profile's default: a value the user set wins in every profile (`'fillchars'` and
+//! `'listchars'` by `:set` or in a config file, `'display'` by `:set`, which has no config key). A `'fillchars'` with `eob:` draws its filler; a `'display'` that was set draws its last-line
 //! marker; a `'listchars'` `precedes` (with `'list'`) marks the skipped row, since nvim's default has none.
 //!
 //! Chrome the user turns on (`'number'`, `'list'`, `'showbreak'`, `'breakindent'`, `'cursorline'`,
