@@ -260,13 +260,14 @@ Source: `Continuation Lines`, `Line Truncation`, `Mode Line`, `Displaying the Cu
 
 ruse draws a window's text in every profile. The chrome around the text is decided per profile in one owner,
 `apps/tui/src/ui/chrome_policy.rs`, which `WinView::resolve` folds into the window's display. The painter
-knows no profile.
+knows no profile. The policy is the profile's default: a value the user set (by `:set` or in a config file)
+wins in every profile.
 
 | Chrome | nvim (Vim, Native) | Emacs 31.1 | ruse, Emacs profile |
 | --- | --- | --- | --- |
-| A window that starts inside its top line (`C-e` onto a line taller than the window) | `<<<` (or `'listchars'` `precedes`) on its first row | no marker; whole screen rows (pixel scrolling is off) | no marker |
-| A last line that does not fit | `@@@` (`'display'` `lastline`/`truncate`), `@` rows (`""`) | as many of its rows as fit, unmarked | its rows that fit, unmarked, whatever `'display'` says |
-| The rows past the last line | `~` (`'fillchars'` `eob`) | empty | empty, whatever `'fillchars'` says |
+| A window that starts inside its top line (`C-e` onto a line taller than the window) | `<<<` (or `'listchars'` `precedes`) on its first row | no marker; whole screen rows (pixel scrolling is off) | no marker; a `'listchars'` `precedes` the user set marks it |
+| A last line that does not fit | `@@@` (`'display'` `lastline`/`truncate`), `@` rows (`""`) | as many of its rows as fit, unmarked | its rows that fit, unmarked, unless `'display'` was set |
+| The rows past the last line | `~` (`'fillchars'` `eob`) | empty | empty, unless `'fillchars'` sets `eob:` |
 | `'number'`, `'list'`, `'showbreak'`, `'breakindent'`, `'cursorline'`, `'colorcolumn'`, `'foldcolumn'` | off by default; drawn when set | `display-line-numbers-mode`, `whitespace-mode` and the like, off by default | drawn when set, as in the Vim profile |
 | The sign column (diagnostics) | `'signcolumn'` `auto` | Flymake marks its margin | drawn, as in the Vim profile |
 | A continued line | the next row, no glyph; a wide char that does not fit leaves `>` | `\` in each continued row's last column; a wide char that does not fit leaves `\` | **deviation**: nvim's look (#2657) |

@@ -658,9 +658,9 @@ features:
     # hit-enter shows such output with no prompt (on the prompt row too) and clears it after n ms.
     # #2571: the window chrome follows the profile in one owner (ui/chrome_policy.rs, folded into WinView):
     # the Emacs profile draws none of the markers and fillers nvim draws by default and Emacs 31.1 does not
-    # (the <<< skip marker, the 'display' @@@ / @ last-line marker, the 'fillchars' eob ~ rows), whatever the
-    # options say; Vim and Native draw them. Opt-in chrome ('number', 'list', 'showbreak', ...), the sign
-    # column, folds and the dividers are drawn in every profile; Emacs's own tty glyphs (\ and $, a mode line
+    # (the <<< skip marker, the 'display' @@@ / @ last-line marker, the 'fillchars' eob ~ rows) unless the
+    # user set them ('display', 'fillchars' eob:, 'listchars' precedes win); Vim and Native draw them. Opt-in
+    # chrome ('number', 'list', 'showbreak', ...), the sign column, folds and the dividers are drawn in every profile; Emacs's own tty glyphs (\ and $, a mode line
     # per window) are deviations (docs/parity/emacs.md EMACS-DISPLAY).
     # Repoint (D-043): TERM-SYNC-1 -> census nvim.termmode.synchronizedoutput (from #91); the render-
     # architecture / heuristic / post-MVP-graphics ids (TERM-COLOR-1 truecolor, TERM-WIDTH-1 width,

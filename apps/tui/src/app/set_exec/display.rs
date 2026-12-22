@@ -95,6 +95,7 @@ impl OptionHost<'_> {
             (Opt::BreakAt, _) => self.ui.display.breakat = text,
             (Opt::Display, _) => {
                 self.ui.display.display = text;
+                self.ui.display.display_set = true;
                 // The core counts a control char as the `<xx>` the screen shows under `uhex` (#1640).
                 self.ws.set_uhex(self.ui.display.uhex());
             }

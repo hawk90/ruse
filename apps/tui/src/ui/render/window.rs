@@ -263,8 +263,7 @@ pub(crate) fn paint_window(
 /// any `'showbreak'` (the `lcs_prec_todo` case of `win_line`); else, with no `'showbreak'`, `<<<` goes over the row's first three
 /// cells, after the line number's digits under `'number'` + `'relativenumber'` (`123<<<xt`).
 fn paint_skip_marker(cur: &mut screen::Screen, rect: Rect, g: &WinGeom<'_>, win: &WinView) {
-    // The profile's chrome may leave it out (the Emacs profile, #2571).
-    if win.skip == 0 || !win.wrap || !win.skip_marker {
+    if win.skip == 0 || !win.wrap {
         return;
     }
     if let Some(ch) = win.list.as_ref().and_then(|lc| lc.precedes) {
@@ -285,7 +284,8 @@ fn paint_skip_marker(cur: &mut screen::Screen, rect: Rect, g: &WinGeom<'_>, win:
         }
         return;
     }
-    if !win.showbreak.is_empty() {
+    // The profile's chrome may leave `<<<` out (the Emacs profile, #2571); a `precedes` set is drawn above.
+    if !win.showbreak.is_empty() || !win.skip_marker {
         return;
     }
     let digit = |cur: &screen::Screen, x: u16| {
@@ -1010,6 +1010,9 @@ pub(super) fn paint_windows(
         let win = match f.wins.get(i) {
             Some(w) => w,
             None => {
+                // Unreachable from a session (`scroll_windows` lays out one `WinView` per rect); plain,
+                // with no display option and nvim's chrome.
+                debug_assert!(f.wins.is_empty(), "window {i} has no WinView");
                 fallback = WinView::resolve(
                     p.view,
                     &crate::ui::window_view::DisplayGlobals::default(),

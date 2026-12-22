@@ -40,6 +40,9 @@ pub(crate) struct DisplayGlobals {
     pub scrolljump: i64,
     /// The chrome the session's profile draws (#2571): set once, at startup, from the profile.
     pub chrome: crate::ui::chrome_policy::Chrome,
+    /// `'display'` was set by the user (`:set`, a config file): its last-line marker then wins over the
+    /// profile's chrome (#2571).
+    pub display_set: bool,
 }
 
 impl Default for DisplayGlobals {
@@ -54,6 +57,7 @@ impl Default for DisplayGlobals {
             sidescrolloff: 0,
             scrolljump: 1,
             chrome: crate::ui::chrome_policy::Chrome::VIM,
+            display_set: false,
         }
     }
 }
@@ -74,7 +78,7 @@ pub(crate) enum LastLine {
     Lastline,
     /// As much as fits, the last row `@@@` (`truncate`).
     Truncate,
-    /// As much as fits, unmarked: the Emacs profile, whatever `'display'` says (#2571).
+    /// As much as fits, unmarked: the Emacs profile while `'display'` is not set (#2571).
     Plain,
 }
 
@@ -123,8 +127,8 @@ pub(crate) struct WinView {
     pub fold_w: usize,
     /// `'smoothscroll'`.
     pub smoothscroll: bool,
-    /// A window that starts inside its top line (`skip`) marks its first row (`<<<`, `'listchars'`
-    /// `precedes`): the profile's chrome says (#2571).
+    /// A window that starts inside its top line (`skip`) marks its first row `<<<`: the profile's chrome
+    /// says (#2571). A `'listchars'` `precedes` the user set marks it in every profile.
     pub skip_marker: bool,
 }
 
@@ -201,10 +205,11 @@ impl WinView {
         };
         let display = &g.display;
         let has = |f: &str| display.split(',').any(|x| x == f);
-        // The profile's chrome (#2571) decides the markers and the filler nvim draws by default.
+        // The profile's chrome (#2571) decides the markers and the filler nvim draws by default; a value
+        // the user set ('fillchars' `eob:`, 'display') wins over it.
         let chrome = g.chrome;
         let mut fill = parse_fillchars(fcs).unwrap_or_default();
-        if !chrome.eob_filler {
+        if !chrome.eob_filler && !fcs.split(',').any(|f| f.starts_with("eob:")) {
             fill.eob = ' ';
         }
 
@@ -223,7 +228,7 @@ impl WinView {
             }),
             uhex: has("uhex"),
             tabstop: view.tabs(),
-            lastline: if !chrome.lastline_marker {
+            lastline: if !chrome.lastline_marker && !g.display_set {
                 LastLine::Plain
             } else if has("truncate") {
                 LastLine::Truncate
