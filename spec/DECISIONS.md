@@ -1245,12 +1245,13 @@ related:
     scheduler's wait, restarted at each read that leaves a partial; at least 1 s for a reply in flight, any partial
     under kitty, and a prefix of a paste or mouse marker. Its length is profile-scoped config, as #619 shapes every
     profile setting: Vim and Native read `input.ttimeoutlen` 50 / `input.ttimeout` on (nvim 0.13.0's options);
-    Emacs reads `emacs.read_key_delay` (10 ms, mirroring Emacs's `read-key-delay`) in the `M-x` minibuffer,
-    prompts, pickers and `:terminal` mode, a deliberate deviation from Emacs (which holds a lone ESC in
+    Emacs reads `emacs.read_key_delay` (10 ms, mirroring Emacs's `read-key-delay`) for a lone ESC, and a floor of
+    50 ms for a partial of two or more bytes, in the `M-x` minibuffer, prompts, pickers and `:terminal` mode, a deliberate deviation from Emacs (which holds a lone ESC in
     `y-or-n-p`, `read-char-choice` and the minibuffer): Esc cancels where ruse binds it; and
     `emacs.escape_sequence_timeout` (ruse's own key, no Emacs counterpart; nil by default, so a partial waits for
     its tail as Emacs 31.1's `read-key-sequence`) while the editing keymap (`feed_emacs`, outside the minibuffer)
-    reads a key sequence. These four keys are a recorded feature-freeze exception: they follow from the fix. Hang-up (EOF, EIO,
+    reads a key sequence. These four keys (slice 2a) and the modifyOtherKeys request (slice 3, #1118) are `feat` PRs admitted to
+    v0.2.17 by a recorded feature-freeze exception: they follow from the fix. Hang-up (EOF, EIO,
     ENXIO) exits through the normal path. A signal pipe and a wake pipe replace the self-sent SIGWINCH. The probe
     reads through the decoder (`caps/typeahead.rs` goes). Then `KeyEncoding::Xterm` is requested as nvim does
     (`CSI > 4 ; 2 m`, blindly, reset in INV-TERM-RESTORE's record), except on `TERM=dumb`.
@@ -1266,6 +1267,9 @@ related:
   rollback switch only; profile-scoped deadline keys, no global `input.escape_hold`; nvim's blind
   modifyOtherKeys request (E1), not XTQMODKEYS-confirmed. Strings only while a query is outstanding, and mouse
   routing left to #1839, are the author's technical calls. Open: only the RFC's acceptance.
+- **Acceptance actions:** a line in the v0.2.17 milestone description recording the freeze exception; #1118 and
+  #2627 moved to v0.2.17; #1867 closed; the v0.2.18 description no longer says the tty-reader decision is made
+  there; the D-034 amendment applied.
 - **Re-evaluate:** if crossterm releases a reader that reads once per readiness, takes a caller's deadline,
   decodes `CSI 27` and reports EOF, or a public parser; when #958 moves the key vocabulary; when a GUI or Windows
   input becomes a goal; when a terminal family misbehaves under modifyOtherKeys; at each crossterm release, and

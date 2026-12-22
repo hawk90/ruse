@@ -76,8 +76,9 @@ Two steps, one direction.
    - **Emacs:** while the editing keymap (`feed_emacs`, outside the minibuffer) reads a key sequence, a partial
      waits for its tail with no deadline, as Emacs 31.1's `read-key-sequence` (no Emacs variable bounds that wait;
      `emacs.escape_sequence_timeout`, ruse's own key, is nil by default). Every other reader, the `M-x` minibuffer,
-     prompts and pickers included, resolves it after `emacs.read_key_delay` (10 ms), Emacs's `read-key-delay`, the
-     one Emacs variable that resolves an ESC ambiguity (`read-key`, `subr.el:3601`). Ruse takes a bare Esc there as
+     prompts and pickers included, resolves a lone `ESC` after `emacs.read_key_delay` (10 ms), Emacs's
+     `read-key-delay`, the one Emacs variable that resolves an ESC ambiguity (`read-key`, `subr.el:3601`), and a
+     longer partial (`ESC [`, `ESC O`, …) after at least 50 ms, so a split arrow key does not cancel a picker. Ruse takes a bare Esc there as
      a cancel, as `read-key`'s callers take it at once; Emacs's own minibuffer, `y-or-n-p` and `read-char-choice`
      would hold it: a deliberate deviation.
 
@@ -460,6 +461,12 @@ question for the maintainer): gate on an outstanding query.
     `:342`) cancels it; holding Esc there would break `M-x` cancel. Ruse's deliberate deviation from Emacs,
     which holds a lone ESC in `y-or-n-p`, `read-char-choice` and the minibuffer too: Esc cancels where ruse binds
     it. `input.ttimeout`/`input.ttimeoutlen` are not read under the Emacs profile.
+    **Declared floor (review round 4):** `emacs.read_key_delay` applies as is only to a lone `ESC`, so Esc-cancel
+    stays fast. A partial of two or more bytes (`ESC [`, `ESC O`, any longer CSI or SS3 prefix) waits at least
+    50 ms (nvim's `ttimeoutlen`, a fixed floor here, since `input.ttimeoutlen` is not read under Emacs). Emacs
+    uses 0.01 s only inside `read-key`; its pickers and prompts hold a lone ESC, so without the floor an arrow
+    `ESC [ B` split past 10 ms by ssh, Wi-Fi or a mobile link would read as Esc, cancel the picker, and then
+    self-insert `[B` into the buffer. The 1 s floors above still apply on top.
 
   The session knows which reader takes the next key, because it routes the key; it tells the reader through
   `events::set_reader(Reader, Option<Duration>)` (the reader, for P7, and its deadline, `None` for nil) before
@@ -557,13 +564,13 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
   ```yaml
   input.ttimeoutlen:  { type: int,  default: 50,   min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-013], desc: "Vim ttimeoutlen/ttm, Vim and Native profiles (the Emacs profile uses emacs.read_key_delay and emacs.escape_sequence_timeout): milliseconds a partial terminal key sequence waits after its last byte before it is read as keys. 50 as nvim; nvim's -1 (use 'timeoutlen') is not supported until #629. Unix; at least 1000 ms for a reply in flight, any partial under the kitty encoding, and a prefix of a paste or mouse marker (RFC-0030 R3). Runtime-set via :set ttm." }
   input.ttimeout:     { type: bool, default: true,         scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-013], desc: "Vim ttimeout, Vim and Native profiles (the Emacs profile uses emacs.*): whether a partial terminal key sequence waits input.ttimeoutlen; off resolves it at once (nvim's meaning). ON as nvim. Unix. Runtime-set via :set ttimeout." }
-  emacs.read_key_delay: { type: int, default: 10, min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], desc: "Emacs read-key-delay, Emacs profile only: milliseconds a partial terminal key sequence waits after its last byte before it is read as keys, in every reader but the editing keymap (the M-x minibuffer, prompts, pickers, --More--, :terminal), which take a bare Esc as a cancel as read-key's callers do. 10 as Emacs (0.01 s; milliseconds because the schema has no float). Unix; at least 1000 ms for a reply in flight, any partial under the kitty encoding, and a prefix of a paste or mouse marker (RFC-0030 R3)." }
-  emacs.escape_sequence_timeout: { type: int, default: -1, min: -1, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], desc: "No Emacs counterpart (ruse's own key; Emacs's read-key-sequence has no such wait), Emacs profile only: milliseconds a partial terminal key sequence waits after its last byte while the editing keymap reads a key sequence outside the minibuffer; -1 is nil, the default: no timeout, the partial waits for its tail as in Emacs (ESC stays the meta prefix). Unix (RFC-0030 R3)." }
+  emacs.read_key_delay: { type: int, default: 10, min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], max: 10000, desc: "Emacs read-key-delay, Emacs profile only: milliseconds a lone ESC waits after it before it is read as Esc, in every reader but the editing keymap (the M-x minibuffer, prompts, pickers, --More--, :terminal), which take a bare Esc as a cancel as read-key's callers do. 10 as Emacs (0.01 s; milliseconds because the schema has no float). A partial of two or more bytes (ESC [, ESC O, a longer CSI or SS3 prefix) waits at least 50 ms there, so a split arrow key never cancels a picker. Unix; at least 1000 ms for a reply in flight, any partial under the kitty encoding, and a prefix of a paste or mouse marker (RFC-0030 R3)." }
+  emacs.escape_sequence_timeout: { type: int, default: -1, min: -1, max: 10000, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], desc: "No Emacs counterpart (ruse's own key; Emacs's read-key-sequence has no such wait), Emacs profile only: milliseconds a partial terminal key sequence waits after its last byte while the editing keymap reads a key sequence outside the minibuffer; -1 is nil, the default: no timeout, the partial waits for its tail as in Emacs (ESC stays the meta prefix). Unix (RFC-0030 R3)." }
   ```
 - **`spec/PRD.yaml` F-010** (slice 2a): acceptance `F-010.AC5`: "A partial escape sequence never blocks the event
   loop; it resolves as keys after the active profile's deadline from its last byte: `input.ttimeoutlen` under the
-  Vim and Native profiles; under the Emacs profile `emacs.read_key_delay` in every reader but the editing keymap,
-  and `emacs.escape_sequence_timeout` (nil by default: it waits for its tail) while the editing keymap reads a key
+  Vim and Native profiles; under the Emacs profile, in every reader but the editing keymap,
+  `emacs.read_key_delay` for a lone ESC and at least 50 ms for a partial of two or more bytes, and `emacs.escape_sequence_timeout` (nil by default: it waits for its tail) while the editing keymap reads a key
   sequence outside the minibuffer; at least 1 s for a reply in flight, under the kitty encoding, and for a prefix
   of a paste or mouse marker; and the key after it is never lost." `trace.parity` gains `nvim.opt.ttimeout`,
   `nvim.opt.ttimeoutlen`; F-012's Emacs-variable list (if it keeps one) gains `read-key-delay`.
@@ -608,8 +615,19 @@ dependency boundary); slices 1-3 need D-071 accepted and land in order 1, 2a, th
 exception:** v0.2.17 is under the feature freeze (no `feat` work until it ships). Slice 2a's four config keys and
 slice 3's modifyOtherKeys request are user-visible, but each follows from the defect fix (a deadline must have a
 length and TUX-002 makes it the profile's; #1118 is a key ruse drops today), so they are recorded as a freeze
-exception, decided by the maintainer on 2026-12-22, with `fix` PR types and the spec entries of R8 in the same PRs.
+exception, decided by the maintainer on 2026-12-22. Slices 2a and 3 are `feat` PRs (the four keys; the
+modifyOtherKeys request, #1118 is a `feat` issue) admitted to v0.2.17 by that recorded exception, with the spec
+entries of R8 in the same PRs; they are not relabelled `fix`. Slices 0, 1 and 2b are `fix`/`refactor`.
 Slice 4 stays in v0.2.19, one milestone after the reader ships default-on.
+
+**Acceptance actions** (the coordinator's, when this RFC is accepted; also listed in D-071):
+1. Add one line to the v0.2.17 milestone description recording the feature-freeze exception: "Freeze exception
+   (RFC-0030/D-071, maintainer 2026-12-22): slices 2a (escape-deadline keys) and 3 (modifyOtherKeys, #1118) are
+   `feat` PRs admitted to this milestone."
+2. Move #1118 and #2627 to v0.2.17.
+3. Close #1867 (its V2 and V3 are done here; the decision is D-071).
+4. Edit the v0.2.18 milestone description, which still says the tty-reader decision is made there.
+5. Move this RFC to `accepted/`, mark D-071 decided and apply the D-034 amendment (Proposed records).
 
 ### Tests
 
@@ -640,7 +658,8 @@ Slice 4 stays in v0.2.19, one milestone after the reader ships default-on.
   into Esc + Up. A picker opened on a timer while an Emacs-editing `ESC` is held resolves it `emacs.read_key_delay` after the
   picker opens. Emacs profile: `ESC`, 300 ms, `[A` gives Up while editing; with `emacs.escape_sequence_timeout` 100,
   `ESC`, 300 ms, `[A` gives `M-[` then `A`; a lone Esc in a picker and at `--More--` cancels after
-  `emacs.read_key_delay`; `input.ttimeoutlen` set to 0 changes nothing under Emacs, and `emacs.read_key_delay`
+  `emacs.read_key_delay`; in a picker, `ESC [`, 30 ms, `B` moves the selection (the 50 ms floor for a partial of
+  two or more bytes), not a cancel plus `[B`; `input.ttimeoutlen` set to 0 changes nothing under Emacs, and `emacs.read_key_delay`
   changes nothing under Vim (the keys are profile-scoped). Vim: `ttimeoutlen=0` resolves at once. Hang-up without SIGHUP
   (the draft's setup: the PTY slave on fd 0-2 but not the controlling tty; macOS gives EOF **[draft-probe]**): exit
   status 1, reason `input_eof`, not a signal death. In-band resize where the test terminal confirms 2048. The whole
@@ -660,7 +679,7 @@ Slice 4 stays in v0.2.19, one milestone after the reader ships default-on.
 | ruse maintains an input decoder that crossterm maintained (permanent upkeep) | Vendored, not rewritten: it starts equal to today's decoding and changes by reviewed patches; upstream fixes are ported (a re-check per crossterm release, in the D-071 re-evaluate list) |
 | A decoder bug drops or misreads keys for everyone on Unix | `RUSE_INPUT=crossterm` at run time; the differential corpus with a declared difference list; fuzz and proptests; the full PTY suite on both readers in CI |
 | Esc under the Vim profile gains up to 50 ms on legacy and xterm terminals | nvim's default; `:set ttm=0` or `nottimeout`; none under kitty (`CSI 27 u`) |
-| Under the Emacs profile a prompt, picker or the `M-x` minibuffer resolves a partial after 10 ms (Emacs's `read-key-delay`), so an arrow key split by a slow link more than 10 ms apart reads there as Esc (cancel) and `[A` | Emacs's own `read-key` does the same; `emacs.read_key_delay` raises it; the 1 s floor covers kitty, markers and replies; the editing keymap is unaffected (nil) |
+| Under the Emacs profile a prompt, picker or the `M-x` minibuffer resolves a lone `ESC` after 10 ms (Emacs's `read-key-delay`); an arrow key split by a slow link would read as Esc (cancel) and `[A` | Only a lone `ESC` takes 10 ms: a partial of two or more bytes waits at least 50 ms (R3, round 4); `emacs.read_key_delay` raises the lone-ESC wait; the 1 s floor covers kitty, markers and replies; the editing keymap is unaffected (nil). Residue: a split right after the lone `ESC` byte, past 10 ms, still cancels |
 | Four config keys land under the v0.2.17 feature freeze | Recorded as a freeze exception (Slices): each follows from the defect fix and TUX-002; no other feature is added |
 | Unix and Windows take different input paths | Windows is crossterm's whole path, as today; documented in `:checkhealth` and `docs/parity/terminal.md`; no Windows CI exists to regress |
 | Coupling to crossterm's `Event` shape | Recorded in DEP-CROSSTERM; a crossterm upgrade runs the differential test; #958 later moves the vocabulary |
@@ -887,6 +906,17 @@ No question is left open for the maintainer.
    Tests, Side effects, Compatibility, Alternatives (D1'), Rejected approaches, D-071.
 5. Q5: E1 marked chosen (Alternatives, Rejected: E2).
 6. "Open questions" became "Decisions (user, 2026-12-22)"; D-071 stays open until this RFC is accepted.
+
+## Changes since review round 4 (2026-12-22; Q4 shape, Emacs sources, TUX-002, D-071 and slices verified)
+
+1. `emacs.read_key_delay` (10 ms) applies only to a lone `ESC`; a partial of two or more bytes waits at least 50 ms
+   in the non-editing readers under Emacs, so a split arrow key never cancels a picker and self-inserts `[B`
+   (the reviewer's decision). R3, Summary, the key's desc, F-010.AC5, Side effects, and a slice 2a picker test.
+2. Slices 2a and 3 are `feat` PRs admitted by the recorded freeze exception (the freeze is "no `feat` work until
+   v0.2.17 ships", `docs/reviews/2026-12-21-v0.2.16.md:227`), not relabelled `fix`.
+3. Acceptance actions listed (Slices, D-071): the v0.2.17 exception line, #1118 and #2627 to v0.2.17, #1867 closed,
+   the v0.2.18 description edited.
+4. `max: 10000` on both `emacs.*` keys.
 
 ## Verification record
 
