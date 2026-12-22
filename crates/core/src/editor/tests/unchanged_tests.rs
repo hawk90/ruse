@@ -1,0 +1,124 @@
+//! #2513 #2514 #2515 #2516: an operator that changes no text, or fails, leaves one thing behind, as nvim's
+//! `op_*` does after its `u_save`: an undo step that restores nothing, the marks it names, no `'modified'`,
+//! and the line `U` keeps. The owner is [`crate::editor::action::Unchanged`], applied by `commit`.
+
+#[cfg(test)]
+mod unchanged_change_tests {
+    use crate::editor::*;
+
+    fn run(initial: &str, cursor: usize, cmds: &[Command]) -> EditorState {
+        let mut st = EditorState::new(initial.as_bytes().to_vec());
+        st.view.indent.style = IndentStyle::Space;
+        st.set_cursor(BytePos(cursor));
+        for c in cmds {
+            apply_command(&mut st, c);
+        }
+        st
+    }
+
+    fn text(st: &EditorState) -> String {
+        String::from_utf8(st.bytes().to_vec()).expect("utf8")
+    }
+
+    /// `(line, byte col)` of a mark, 0-based.
+    fn at(st: &EditorState, p: Option<BytePos>) -> Option<(usize, usize)> {
+        let b = st.bytes();
+        p.map(|p| {
+            let p = p.0;
+            (
+                crate::pos::raw::line_of(b, p),
+                p - crate::motion::line_start(b, p),
+            )
+        })
+    }
+
+    fn shift_left(count: u32) -> Command {
+        Command::ShiftLeft(count)
+    }
+
+    /// `<<` at column 0 changes nothing, and is still one undo step: `u` undoes it, not the edit before
+    /// it, and the buffer is not modified by it (nvim's `u_save` without a change).
+    #[test]
+    fn a_change_of_nothing_is_one_undo_step_that_modifies_nothing() {
+        let mut st = run("a\nb\n", 0, &[]);
+        st.doc.mark_saved();
+        apply_command(&mut st, &shift_left(1));
+        assert_eq!(text(&st), "a\nb\n");
+        assert!(!st.doc.is_modified(), "an unchanged step modifies nothing");
+        assert!(st.doc.can_undo(), "the step is on the undo tree");
+        apply_command(&mut st, &Command::Undo);
+        assert_eq!(text(&st), "a\nb\n");
+        assert!(!st.doc.is_modified(), "nor does its undo");
+        assert!(!st.doc.can_undo(), "the step was the only one");
+        // After a real edit, the empty step is undone first and the edit second.
+        let mut st = run(
+            "a\nb\n",
+            0,
+            &[Command::DeleteUnder(1), Command::BreakUndo, shift_left(1)],
+        );
+        assert_eq!(text(&st), "\nb\n");
+        apply_command(&mut st, &Command::Undo);
+        assert_eq!(text(&st), "\nb\n", "u undoes the empty step");
+        apply_command(&mut st, &Command::Undo);
+        assert_eq!(text(&st), "a\nb\n", "then the delete");
+    }
+
+    /// The marks an unchanged operator names: `<<` at column 0 marks its line and its `'.` (nvim's
+    /// `op_shift` calls `changed_lines`), `guu` on lower case marks the line and sets no `'.`.
+    #[test]
+    fn an_unchanged_operator_leaves_its_marks() {
+        let st = run("ab\ncd\n", 3, &[shift_left(1)]);
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((1, 0)));
+        assert_eq!(at(&st, st.view.change_mark_end()), Some((1, 1)));
+        assert_eq!(at(&st, st.view.last_change()), Some((1, 0)));
+        let st = run(
+            "abc\n",
+            1,
+            &[Command::CaseMotion {
+                count: 1,
+                motion: Motion::Line,
+                case: WordCase::Downcase,
+                wise: None,
+            }],
+        );
+        assert_eq!(text(&st), "abc\n");
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((0, 0)));
+        assert_eq!(at(&st, st.view.change_mark_end()), Some((0, 2)));
+        assert_eq!(
+            at(&st, st.view.last_change()),
+            None,
+            "no `'.`: nothing changed"
+        );
+    }
+
+    /// An empty yank (`yh` at column 0) writes an empty charwise register; an empty delete (`dh`) writes
+    /// none and is an undo step.
+    #[test]
+    fn an_empty_yank_writes_an_empty_register_and_an_empty_delete_none() {
+        let st = run("ab\n", 0, &[Command::Yank(1, Motion::Left)]);
+        let reg = st.view.registers.get(None);
+        assert!(reg.is_set() && reg.is_empty() && reg.kind() == crate::RegKind::Charwise);
+        let st = run("ab\n", 0, &[Command::Delete(1, Motion::Left)]);
+        assert!(!st.view.registers.get(None).is_set());
+        assert!(st.doc.can_undo(), "`dh` at column 0 saved the line");
+    }
+
+    /// `U` after `guu` puts the line back (#2516): the recase stays on its line.
+    #[test]
+    fn line_undo_restores_after_a_linewise_recase() {
+        let st = run(
+            "AbC\n",
+            0,
+            &[
+                Command::CaseMotion {
+                    count: 1,
+                    motion: Motion::Line,
+                    case: WordCase::Downcase,
+                    wise: None,
+                },
+                Command::LineUndo,
+            ],
+        );
+        assert_eq!(text(&st), "AbC\n");
+    }
+}

@@ -9,7 +9,7 @@ use super::op_marks::{
 use super::{
     block_insert_point, block_op, block_recase, captured, edit, edit_yank, nop, one, plan_comment,
     plan_format_lines, plan_join, plan_linewise_change, plan_paste_selection, plan_reindent,
-    plan_shift_times, recase_bytes, replace_selection_with,
+    plan_shift_times, recase_bytes, replace_selection_with, unchanged_over,
 };
 use crate::editor::{
     at_vcol, block_at, block_geom, cluster_cells, range, selection_range, vcols_at, want_col,
@@ -421,7 +421,7 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
             ))
         }
         VisualOp::Join { spaces } => plan_join(st, lo, lines.max(2), Mode::Normal, hint, !spaces),
-        VisualOp::Reindent => normal(plan_reindent(st, first, last, hint)),
+        VisualOp::Reindent => normal(plan_reindent(st, first, last, (lo, hi), hint)),
         VisualOp::Comment => normal(plan_comment(st, first, last, lo, hint)),
         VisualOp::Format => {
             let (s, e) = (line_start(b, lo), line_end(b, hi));
@@ -683,13 +683,13 @@ fn plan_block_shift(
         .sum();
     let new_len = (top.le - top.ls).saturating_add_signed(delta);
     let cursor = top.ls + col.min(new_len.saturating_sub(1));
-    let op_marks = Some(block_shift_marks(b, block, col));
+    let marks = block_shift_marks(b, block, col);
     if edits.is_empty() {
-        return Plan {
-            op_marks,
-            ..nop(cursor, st.mode())
-        };
+        // `op_shift` saved the block's lines and called `changed_lines` all the same (#2515).
+        let lines = (marks.start.line, marks.end.line);
+        return unchanged_over(cursor, st.mode(), hint, lines, marks, true);
     }
+    let op_marks = Some(marks);
     let edits = EditList::new(edits).expect("one edit per block row, top to bottom: disjoint");
     Plan {
         op_marks,

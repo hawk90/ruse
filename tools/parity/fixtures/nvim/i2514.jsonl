@@ -1,0 +1,22 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2514, one JSON object per line.
+{"name": "i2514_dd_lone", "lines": [""], "keys": "dd", "observe": ["marks", "regs"]}
+{"name": "i2514_dgg_lone", "lines": [""], "keys": "dgg", "observe": ["marks", "regs"]}
+{"name": "i2514_gUU_blank", "lines": ["", ""], "keys": "gUU", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_guu_same", "lines": ["abc"], "keys": "guu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_g~~_same", "lines": ["1"], "keys": "g~~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_lt_same", "lines": ["a"], "keys": "<<", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_o_ai", "lines": ["    a"], "keys": "o1<Esc>", "observe": ["marks", "regs"], "setup": "set autoindent expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2514_O_ai", "lines": ["    a"], "keys": "O1<Esc>", "observe": ["marks", "regs"], "setup": "set autoindent expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2514_2o_ai", "lines": ["    ab"], "keys": "2o1<Esc>", "observe": ["marks", "regs"], "setup": "set autoindent expandtab shiftwidth=4"}
+{"name": "i2514_cc_ai", "lines": ["    ab"], "keys": "cc1<Esc>", "observe": ["marks", "regs"], "setup": "set autoindent expandtab shiftwidth=4"}
+{"name": "i2514_eq_j", "lines": ["a", "b"], "keys": "=j", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_eq_k", "lines": ["a", "  bcd"], "keys": "jll=k", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_eqeq_nb", "lines": ["  a"], "keys": "$==", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_2eqeq", "lines": ["  a", "  b"], "keys": "2==", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2514_eq_G", "lines": ["{", "x", "}"], "keys": "=G", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2514_5gtgt_end", "lines": ["a", "b", "c"], "keys": "j5>>", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2514_3gtgt_mid", "lines": ["a", "b", "c", "d"], "keys": "j3>>", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2514_r_self", "lines": ["one", "two"], "keys": ":r %<CR>", "observe": ["marks", "regs"], "disk": "f.txt"}
+{"name": "i2514_0r_self", "lines": ["one", "two"], "keys": ":0r %<CR>", "observe": ["marks", "regs"], "disk": "f.txt"}
+{"name": "i2514_r_last", "lines": ["one", "two"], "keys": "G:r %<CR>", "observe": ["marks", "regs"], "disk": "f.txt"}
+{"name": "i2514_gqq_same", "lines": ["a b"], "keys": "gqq", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

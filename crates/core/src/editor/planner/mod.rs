@@ -1,5 +1,8 @@
 // `cindent` and `lisp` are imported for `lines.rs`, which names them as `super::cindent` / `super::lisp`.
-use super::{cindent, lisp, selection_range, want_col, Action, OpSpan, RegWrite};
+use super::{
+    cindent, lisp, selection_range, want_col, Action, MarkAt, MarkCol, OpMarks, OpSpan, RegWrite,
+    Unchanged,
+};
 use crate::motion::{self, line_end, line_start, next_grapheme, prev_grapheme};
 use crate::undo_cursor::UndoEntry;
 use crate::{
@@ -74,12 +77,28 @@ fn plan_linewise_change(
         content_end
     };
     let reg = captured(b, ls, reg_end, true);
-    if indent_end >= content_end {
+    if b.is_empty() {
+        // The emptied buffer (nvim's `ML_EMPTY`): `op_delete` returns before it yanks or saves anything, so
+        // the registers stay as they were (#2515).
+        nop(0, Mode::Insert)
+    } else if indent_end >= content_end {
         // Nothing after the indent to delete (empty/blank line): keep the buffer, but still capture the
-        // register linewise and drop into Insert at the indent end.
+        // register linewise and drop into Insert at the indent end. nvim's `op_change` saved the line and
+        // called `changed_lines` on it all the same (#2515).
+        let line = crate::pos::raw::line_of(b, ls);
         Plan {
             set_register: Some(RegWrite::Edit(reg)),
-            ..nop(indent_end, Mode::Insert)
+            ..unchanged(
+                indent_end,
+                Mode::Insert,
+                hint,
+                Unchanged {
+                    top: line,
+                    size: 1,
+                    marks: None,
+                    dot: Some(MarkAt::new(line, MarkCol::Byte(0))),
+                },
+            )
         }
     } else {
         // nvim's `op_change` deletes the lines after the first whole, then empties the first: the marks
@@ -131,9 +150,14 @@ fn apply_op(
         linewise,
         adjusted,
         failed,
+        inclusive,
     } = sp;
     let mode = st.view.mode;
     let rest = if linewise { cur.min(landing) } else { s };
+    // An empty charwise region still runs the operator (nvim calls `op_*` with `oap->empty`, #2515).
+    if !linewise && !failed && s >= e {
+        return empty_region(st, b, cur, op, s, inclusive, hint);
+    }
     // An empty buffer is nvim's "--No lines in buffer--" (a new or empty file, or every line deleted):
     // `yy` there yanks one empty line (nvim v0.12.6 sets `""` and `"0` to a linewise "\n"), while `dd` has
     // no line to delete and fails, leaving the registers alone (#906).
@@ -240,11 +264,138 @@ fn apply_op(
                 rest
             };
             if recased == b[s..e] {
-                nop(rest, mode)
+                // nvim's `op_tilde` saved the lines and marked them, though no letter changed (#2514).
+                let (top, _) = op_marks::line_col(&st.doc, s);
+                let (last, _) = op_marks::line_col(&st.doc, prev_grapheme(b, e));
+                let (start, end) = if linewise {
+                    (
+                        MarkAt::new(top, MarkCol::Byte(0)),
+                        MarkAt::new(last, MarkCol::LastByte),
+                    )
+                } else {
+                    (
+                        op_marks::mark_at(&st.doc, s),
+                        op_marks::mark_at(&st.doc, prev_grapheme(b, e)),
+                    )
+                };
+                return unchanged(
+                    rest,
+                    mode,
+                    hint,
+                    Unchanged {
+                        top,
+                        size: last - top + 1,
+                        marks: Some((start, end)),
+                        dot: None,
+                    },
+                );
+            }
+            // A linewise span's final newline recases to itself: the edit stops before it, so the change
+            // stays on its lines and `U` keeps the line (nvim's `op_tilde` saves it with `u_save`, #2516).
+            let keep = usize::from(linewise && b[e - 1] == b'\n' && recased.last() == Some(&b'\n'));
+            let mut recased = recased;
+            recased.truncate(recased.len() - keep);
+            edit(
+                one(Edit::replace(BytePos(s), e - keep - s, recased)),
+                at,
+                mode,
+                hint,
+            )
+        }
+        MarkOp::Shift { .. } | MarkOp::Reindent | MarkOp::Format { .. } | MarkOp::Comment => {
+            unreachable!("the line operators take plan_op_over_span")
+        }
+    }
+}
+
+/// An operator over an empty charwise region at `s` (#2515): nvim's `oap->empty`, an exclusive motion that
+/// did not move (`x` and `dw` on an empty line, `d0`, `gU0`, `>h` at column 0), or, when `inclusive`, an
+/// inclusive motion on a line's end (`D`, `y$` on an empty line), which nvim does not count as empty. Each
+/// operator still runs, as nvim's `do_pending_operator` calls it:
+/// - a delete saves the line for undo and deletes nothing (`op_delete`: `u_save_cursor`); on a line's end it
+///   does nothing at all (the empty-line check);
+/// - a change saves the line and opens Insert; on a line's end `op_delete` also yanks the nothing it takes;
+/// - a yank writes an empty charwise register, `'[` on the region and `']` one char before it (`decl`);
+/// - a case operator (`op_tilde`) takes one char back from its exclusive end (`dec`), so at column 0 of the
+///   first line it recases that char, at column 0 of a later line the whole line (its end is then the line
+///   above), and elsewhere nothing.
+///
+/// The line operators (`>` `<` `=` `gq` `gw` `gc`) take the cursor's line; their planners route there.
+fn empty_region(
+    st: &EditorState,
+    b: &[u8],
+    cur: usize,
+    op: MarkOp,
+    s: usize,
+    inclusive: bool,
+    hint: GroupHint,
+) -> Plan {
+    let mode = st.view.mode;
+    let s = s.min(b.len());
+    let on_end = s >= b.len() || b[s] == b'\n';
+    let nul = inclusive && on_end;
+    let (line, col) = op_marks::line_col(&st.doc, s);
+    let start = op_marks::mark_at(&st.doc, s);
+    match op {
+        MarkOp::Delete if nul => nop(cur, mode),
+        MarkOp::Delete => unchanged_line(st, s, cur, mode, hint, None),
+        MarkOp::Change => Plan {
+            set_register: nul.then(|| RegWrite::Edit(Register::charwise(Vec::new()))),
+            ..unchanged_line(st, s, s, Mode::Insert, hint, None)
+        },
+        MarkOp::Yank => {
+            // `decl`: one char back, past the newline onto the line above's last char.
+            let end = if nul || (line == 0 && col == 0) {
+                start
+            } else if col == 0 {
+                MarkAt::new(line - 1, MarkCol::LastChar)
             } else {
-                edit(
-                    one(Edit::replace(BytePos(s), e - s, recased)),
-                    at,
+                op_marks::mark_at(&st.doc, prev_grapheme(b, s))
+            };
+            Plan {
+                set_register: Some(RegWrite::Yank(Register::charwise(Vec::new()), (s, s))),
+                op_marks: Some(OpMarks {
+                    start,
+                    end,
+                    dot: start,
+                }),
+                ..nop(s, mode)
+            }
+        }
+        MarkOp::Case(case) => {
+            // `dec` of the exclusive end: past the newline onto the line above's end, or one char back.
+            let (span_end, end) = if nul {
+                (s, start)
+            } else if col == 0 && line == 0 {
+                (if on_end { s } else { next_grapheme(b, s) }, start)
+            } else if col == 0 {
+                (line_end(b, s), MarkAt::new(line - 1, MarkCol::LineEnd))
+            } else {
+                (s, op_marks::mark_at(&st.doc, prev_grapheme(b, s)))
+            };
+            let recased = recase_bytes(&b[s..span_end], case);
+            if recased == b[s..span_end] {
+                return unchanged(
+                    s,
+                    mode,
+                    hint,
+                    Unchanged {
+                        top: line,
+                        size: 1,
+                        marks: Some((start, end)),
+                        dot: None,
+                    },
+                );
+            }
+            Plan {
+                op_marks: Some(OpMarks {
+                    start,
+                    end,
+                    dot: start,
+                }),
+                ..edit(
+                    one(Edit::replace(BytePos(s), span_end - s, recased)),
+                    s,
                     mode,
                     hint,
                 )
@@ -314,7 +465,9 @@ fn plan_op_over_span(
                 crate::pos::raw::line_of(b, hi),
             )
         } else if lo >= hi {
-            return nop(cur, st.view.mode);
+            // An empty span still runs the line operator on the cursor's line (#2515).
+            let line = crate::pos::raw::line_of(b, cur);
+            (line, line)
         } else {
             (
                 crate::pos::raw::line_of(b, lo),
@@ -327,7 +480,9 @@ fn plan_op_over_span(
                 let p = plan_shift(st, line_start(b, lo), lines, !left, hint);
                 op_marks::start_col_at(p, b, cur.min(landing))
             }
-            MarkOp::Reindent => plan_reindent(st, first, last, hint),
+            MarkOp::Reindent => {
+                plan_reindent(st, first, last, (cur.min(landing), cur.max(landing)), hint)
+            }
             MarkOp::Format { keep } => {
                 let start = crate::pos::raw::nth_line_start(b, first);
                 let end = line_end(b, crate::pos::raw::nth_line_start(b, last));
@@ -346,6 +501,7 @@ fn plan_op_over_span(
             linewise: true,
             adjusted: end_adjusted,
             failed: false,
+            inclusive: false,
         }
     } else {
         OpSpan {
@@ -354,6 +510,7 @@ fn plan_op_over_span(
             linewise: false,
             adjusted: end_adjusted,
             failed: false,
+            inclusive: false,
         }
     };
     apply_op(st, b, cur, op, sp, landing, hint)
@@ -451,7 +608,75 @@ fn nop(cursor: usize, mode: Mode) -> Plan {
         set_mark: None,
         op_marks: None,
         undo_entry: UndoEntry::PerEdit,
+        unchanged: None,
+        saves_no_line: false,
     }
+}
+
+/// The plan of an operator that ran and changed no text: the only constructor of [`Unchanged`], the one
+/// owner of what an empty or failed change leaves (#2515). An empty transaction of shape
+/// [`UndoEntry::Unchanged`] makes the undo step over the lines the operator saved; `commit` sets the marks
+/// and `'.` the record names.
+fn unchanged(cursor: usize, mode: Mode, hint: GroupHint, u: Unchanged) -> Plan {
+    debug_assert!(u.size > 0, "an operator saves at least one line");
+    Plan {
+        action: Action::Txn {
+            edits: EditList::default(),
+            hint,
+        },
+        undo_entry: UndoEntry::Unchanged {
+            top: u.top,
+            size: u.size,
+        },
+        unchanged: Some(u),
+        ..nop(cursor, mode)
+    }
+}
+
+/// [`unchanged`] over the one line holding `at` (nvim's `u_save_cursor`), with the given marks and no `'.`.
+fn unchanged_line(
+    st: &EditorState,
+    at: usize,
+    cursor: usize,
+    mode: Mode,
+    hint: GroupHint,
+    marks: Option<(MarkAt, MarkAt)>,
+) -> Plan {
+    let top = st.doc.line_of(BytePos(at.min(st.bytes().len())));
+    unchanged(
+        cursor,
+        mode,
+        hint,
+        Unchanged {
+            top,
+            size: 1,
+            marks,
+            dot: None,
+        },
+    )
+}
+
+/// [`unchanged`] over the 0-based lines `first..=last`, with `m`'s `'[` `']`, and its `'.` when nvim's
+/// operator still calls `changed_lines` with nothing changed (`dot`: `op_shift`, a block `op_delete`).
+fn unchanged_over(
+    cursor: usize,
+    mode: Mode,
+    hint: GroupHint,
+    (first, last): (usize, usize),
+    m: OpMarks,
+    dot: bool,
+) -> Plan {
+    unchanged(
+        cursor,
+        mode,
+        hint,
+        Unchanged {
+            top: first,
+            size: last.saturating_sub(first) + 1,
+            marks: Some((m.start, m.end)),
+            dot: dot.then_some(m.dot),
+        },
+    )
 }
 
 fn edit(edits: EditList, cursor: usize, mode: Mode, hint: GroupHint) -> Plan {
@@ -466,6 +691,8 @@ fn edit(edits: EditList, cursor: usize, mode: Mode, hint: GroupHint) -> Plan {
         set_mark: None,
         op_marks: None,
         undo_entry: UndoEntry::PerEdit,
+        unchanged: None,
+        saves_no_line: false,
     }
 }
 
@@ -482,6 +709,8 @@ fn edit_yank(edits: EditList, cursor: usize, mode: Mode, hint: GroupHint, reg: R
         set_mark: None,
         op_marks: None,
         undo_entry: UndoEntry::PerEdit,
+        unchanged: None,
+        saves_no_line: false,
     }
 }
 

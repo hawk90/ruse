@@ -63,6 +63,23 @@ pub(super) fn drop_opened_line_undo(
     }
 }
 
+/// An Insert session that `o` or `O` opened starts at its line's column 0, before the indent the open put
+/// there: nvim's `'[` after `o1<Esc>` on an indented line is column 0 (#2514).
+pub(super) fn opened_line_start(st: &mut EditorState, cmd: &Command, entry_mode: Mode) {
+    let opens = matches!(
+        cmd,
+        Command::OpenBelow
+            | Command::OpenAbove
+            | Command::OpenLineIndent {
+                kind: OpenKind::Below | OpenKind::Above,
+                ..
+            }
+    );
+    if opens && !is_text_entry(entry_mode) && is_text_entry(st.view.mode) {
+        st.view.insert_start = Some(line_start(st.doc.bytes(), st.view.cursor));
+    }
+}
+
 /// The Insert-session state a command leaves: the pending autoindent, smartindent, the indent `^ CTRL-D`
 /// took, the comment end to close and whether a space was just typed.
 pub(super) fn set_insert_state(

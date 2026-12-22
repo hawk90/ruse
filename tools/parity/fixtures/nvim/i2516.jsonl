@@ -1,0 +1,13 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2516, one JSON object per line.
+{"name": "i2516_guuU", "lines": ["AbC"], "keys": "guuU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_gUUU", "lines": ["abc"], "keys": "gUUU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_g~~U", "lines": ["aBc"], "keys": "g~~U", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_g?g?U", "lines": ["abc"], "keys": "g?g?U", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_gUiwU", "lines": ["ab cd"], "keys": "gUiwU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_gUU_lines_U", "lines": ["ab", "cd"], "keys": "gUjU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_eqeqU", "lines": ["  a"], "keys": "==U", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_x_eqeq_U", "lines": ["  ab"], "keys": "$x==U", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_gtgtU", "lines": ["a"], "keys": ">>U", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_guu_same_U", "lines": ["abc"], "keys": "xguuU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_gu0U", "lines": ["ABC"], "keys": "$gu0U", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2516_xU_then_case", "lines": ["abc"], "keys": "xgUUU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}

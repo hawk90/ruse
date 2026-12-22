@@ -2,7 +2,7 @@
 //!
 //! Split out of `planner/mod.rs` (#1392); the items are as they were there.
 
-use super::{edit, edit_yank, nop, recase, recase_span};
+use super::{edit, edit_yank, nop, recase, recase_span, unchanged_over};
 use crate::editor::{
     cluster_cells, Action, Block, BlockInsert, BlockRow, MarkAt, MarkCol, OpMarks, RegWrite, MAXCOL,
 };
@@ -39,7 +39,16 @@ pub(super) fn block_recase(b: &[u8], block: &Block, case: WordCase, hint: GroupH
                 ..edit(list, at, Mode::Normal, hint)
             }
         }
-        _ => nop(at, Mode::Normal),
+        // Nothing to recase: `op_tilde` saved the block's lines and marked its corners all the same (#2515).
+        _ => {
+            let (start, end) = block_corners(b, block);
+            let m = OpMarks {
+                start,
+                end,
+                dot: start,
+            };
+            unchanged_over(at, Mode::Normal, hint, (start.line, end.line), m, false)
+        }
     }
 }
 
@@ -150,11 +159,10 @@ pub(super) fn block_op(b: &[u8], block: &Block, op: OpKind, hint: GroupHint) -> 
             let op_marks = Some(block_delete_marks(b, block));
             let edits = deletes();
             if edits.is_empty() {
-                // The block sits entirely past every line's end — nothing to remove.
-                return Plan {
-                    op_marks,
-                    ..nop(Mode::Normal)
-                };
+                // The block sits entirely past every line's end — nothing to remove (#2515).
+                let m = block_delete_marks(b, block);
+                let lines = (m.start.line, m.end.line);
+                return unchanged_over(top_left, Mode::Normal, hint, lines, m, true);
             }
             let list = EditList::new(edits).expect("block-row deletes are disjoint (one per line)");
             Plan {

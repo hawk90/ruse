@@ -95,8 +95,9 @@ impl EditorState {
             return 0;
         }
         // The deleted lines fill the unnamed register (and shift the numbered ring) linewise, as `dd` does
-        // (`:help :d`); `Register::linewise` terminates an unterminated last line.
-        let lines_text = bytes[fs..le].to_vec();
+        // (`:help :d`); each line with its newline, so a last line that is empty still counts (`:%d` over
+        // two empty lines holds two, #2515), and `Register::linewise` terminates an unterminated one.
+        let lines_text = bytes[fs..(le + 1).min(hay.len())].to_vec();
         self.view
             .registers
             .delete(reg, Register::linewise(lines_text));

@@ -536,6 +536,8 @@ fn replacement_plan(b: &[u8], b3: &[u8], cursor: usize, set_register: Option<Reg
         set_mark: None,
         op_marks: None,
         undo_entry: UndoEntry::PerEdit,
+        unchanged: None,
+        saves_no_line: false,
     }
 }
 

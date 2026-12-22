@@ -180,6 +180,7 @@ fn plan_search_char(
         linewise: false,
         adjusted,
         failed: false,
+        inclusive: false,
     };
     match op {
         SearchOp::Delete => apply_op(
