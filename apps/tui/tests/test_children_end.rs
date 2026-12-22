@@ -9,10 +9,13 @@
 //! - a script on pipes that waits with `UNTIL_ORPHANED` (it watches its parent);
 //! - a script behind a lingering intermediate (a shell that `wait`s for it): it watches the test named by
 //!   `RUSE_TEST_PID` as well as its parent;
-//! - fake language servers built by `FakeServer`, one that reads to its EOF and one that holds;
+//! - fake language servers built by `FakeServer`: one that reads to its EOF, one that holds, and one
+//!   that polls for a file that never comes behind a lingering intermediate (only `ALIVE`'s test pid ends
+//!   it);
 //! - the Python scripted server (`watch_test`), if `python3` runs;
-//! - a copy of the test binary started `tethered` (a Rust process watches no parent of its own);
-//! - an editor on a PTY with a fake `rust-analyzer` that holds (#2599's orphan).
+//! - a copy of the test binary started `spawn_tethered` (a Rust process watches no parent of its own);
+//! - an editor on a PTY with a fake `rust-analyzer` that holds (#2599's orphan), which must be given the
+//!   test's pid (`RUSE_TEST_PID`).
 //!
 //! Also here: the pieces' own checks (the sweep's rules, the builder under `dash`).
 
@@ -27,7 +30,7 @@ mod support;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use support::fake_lsp::FakeServer;
 use support::hygiene::{self, TestDir, TEST_PID_ENV, UNTIL_ORPHANED};
@@ -59,9 +62,9 @@ fn read_pid(path: &Path) -> libc::pid_t {
     pid.unwrap()
 }
 
-/// A copy of this binary running the one test `name`, with `env`.
+/// A copy of this binary running the one test `name`, with `env`; spawn it with `hygiene::spawn_tethered`.
 fn copy(name: &str, env: (&str, &Path)) -> Command {
-    let mut cmd = hygiene::tethered(std::env::current_exe().expect("the test binary"));
+    let mut cmd = Command::new(std::env::current_exe().expect("the test binary"));
     cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
         .env(env.0, env.1)
         .stdin(Stdio::null())
@@ -111,6 +114,24 @@ fn probe_children() {
     lines.push(format!("outer {}", outer.id()));
     lines.push(format!("inner {}", read_pid(&inner)));
 
+    // A fake server that polls for a file that never comes, behind a lingering intermediate: only the
+    // test pid in `ALIVE` ends it.
+    let poll_pid = dir.path("poll.pid");
+    let poll_outer = Command::new("sh")
+        .args(["-c", "sh -c \"$1\" inner & wait", "outer"])
+        .arg(
+            FakeServer::new()
+                .run(&format!("echo $$ > '{}'", poll_pid.display()))
+                .after_file(dir.path("never").display())
+                .hold(),
+        )
+        .env(TEST_PID_ENV, &me)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("sh");
+    lines.push(format!("poll-outer {}", poll_outer.id()));
+    lines.push(format!("fake-poll {}", read_pid(&poll_pid)));
+
     // Fake language servers: one reads to its EOF (the copy holds its stdin), one holds past it.
     let reads = Command::new("sh")
         .args([
@@ -146,8 +167,7 @@ fn probe_children() {
 
     // A tethered copy of this binary that parks: only the tether ends it.
     let inner_copy = dir.path("copy.pid");
-    let copy = copy("probe_inner", (INNER_ENV, &inner_copy))
-        .spawn()
+    let copy = hygiene::spawn_tethered(&mut copy("probe_inner", (INNER_ENV, &inner_copy)))
         .expect("the inner copy");
     lines.push(format!("copy {}", copy.id()));
     read_pid(&inner_copy);
@@ -159,7 +179,7 @@ fn probe_children() {
         "bin/rust-analyzer",
         support::fake_lsp::file(
             &FakeServer::logging("server.log")
-                .run("echo $$ > server.pid")
+                .run("echo $$ > server.pid; echo \"$RUSE_TEST_PID\" > server.test_pid")
                 .after("initialize")
                 .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
                 .hold(),
@@ -173,12 +193,17 @@ fn probe_children() {
     let ed = Editor::start_env(&dir, &[Path::new("main.rs")], &[&path, &trusted]);
     lines.push(format!("editor {}", ed.pid()));
     lines.push(format!("server {}", read_pid(&dir.path("server.pid"))));
+    // The harness names this process to the editor's children (#2599): the editor's death alone (its
+    // hangup) would end the server here, so the name is checked, not inferred.
+    let named = std::fs::read_to_string(dir.path("server.test_pid")).expect("server.test_pid");
+    lines.push(format!("named {}", named.trim()));
+    lines.push(format!("probe {me}"));
 
     let tmp = out.with_extension("tmp");
     std::fs::write(&tmp, lines.join("\n") + "\n").expect("write the pids");
     std::fs::rename(&tmp, &out).expect("publish the pids");
     // Nothing of this process is dropped: the outer test kills it here.
-    std::mem::forget((dir, direct, outer, reads, holds, copy, ed));
+    std::mem::forget((dir, direct, outer, poll_outer, reads, holds, copy, ed));
     park();
 }
 
@@ -198,9 +223,14 @@ fn probe_inner() {
 fn every_child_ends_when_its_test_is_killed() {
     let dir = TestDir::new("children-end");
     let out = dir.join("pids");
-    let mut probe = copy("probe_children", (PROBE_ENV, &out))
-        .spawn()
-        .expect("the probe copy");
+    // The probe's TestDirs go under this test's own dir, so no other test process's sweep (each run's
+    // first `TestDir::new` sweeps the shared base) takes the dead probe's dir before this test looks.
+    let base = dir.join("base");
+    std::fs::create_dir(&base).expect("the probe's base");
+    let mut probe = hygiene::spawn_tethered(
+        copy("probe_children", (PROBE_ENV, &out)).env(hygiene::BASE_ENV, &base),
+    )
+    .expect("the probe copy");
     let up = wait_until(HANG_GUARD, || out.exists());
     probe.kill().expect("SIGKILL the probe");
     probe.wait().expect("reap the probe");
@@ -209,10 +239,13 @@ fn every_child_ends_when_its_test_is_killed() {
     let text = std::fs::read_to_string(&out).expect("the pids");
     let mut scratch = None;
     let mut kids = Vec::new();
+    let mut names = Vec::new();
     for line in text.lines() {
         let (kind, value) = line.split_once(' ').expect("kind value");
         if kind == "dir" {
             scratch = Some(PathBuf::from(value));
+        } else if kind == "named" || kind == "probe" {
+            names.push(value.to_owned());
         } else {
             kids.push((
                 kind.to_owned(),
@@ -225,6 +258,8 @@ fn every_child_ends_when_its_test_is_killed() {
         "direct",
         "outer",
         "inner",
+        "poll-outer",
+        "fake-poll",
         "fake-idle",
         "fake-hold",
         "copy",
@@ -245,13 +280,22 @@ fn every_child_ends_when_its_test_is_killed() {
         unsafe { libc::kill(*pid, libc::SIGKILL) };
     }
     assert!(left.is_empty(), "children outlived their test: {left:?}");
+    assert!(
+        names.len() == 2 && names[0] == names[1],
+        "the editor's server was not given the test's pid: {names:?}"
+    );
 
     let scratch = scratch.expect("the probe's dir");
     assert!(
         scratch.exists(),
         "the killed probe's dir stays until a sweep"
     );
-    let removed = hygiene::sweep_stale(scratch.parent().expect("a base"));
+    assert_eq!(
+        scratch.parent(),
+        Some(base.as_path()),
+        "the probe's private base"
+    );
+    let removed = hygiene::sweep_stale(&base);
     assert!(
         removed.contains(&scratch) && !scratch.exists(),
         "the dead run's dir was not swept: {removed:?}"
@@ -337,60 +381,109 @@ fn frame(body: &str) -> Vec<u8> {
     format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
 }
 
-/// #2547, #2529: a builder server answers `initialize` once it read it, under `sh` and under `dash` (Linux's
-/// `sh`: a background reader there has `/dev/null` as stdin unless the builder dups it first, and the
-/// script's last command is exec'd), and ends at its stdin's EOF. The reply is the whole output: no frame
-/// before it, after a message that is no `initialize`. That it waits for the request is the builder's own
-/// rule ([`a_reply_before_its_request_is_read_is_refused`]), not a time measured here.
+/// The shells to run a builder server under: `sh`, and `dash` where it is installed (Linux's `sh`).
+fn shells() -> Vec<&'static str> {
+    ["sh", "/bin/dash", "/usr/bin/dash"]
+        .into_iter()
+        .filter(|s| !s.starts_with('/') || Path::new(s).exists())
+        .collect()
+}
+
+/// Run `script` under `sh`, write it `input` (frames), make the file `cue` if given once they are written,
+/// and wait (within the hang guard) until its output is `want`; then close its stdin and return its exit
+/// status, with its whole output checked to be `want` (no frame before or after).
+fn talk(sh: &str, script: &str, input: &[&str], cue: Option<&Path>, want: &[u8]) -> ExitStatus {
+    let mut server = Command::new(sh)
+        .args(["-c", script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the shell");
+    let mut stdout = server.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut got = Vec::new();
+        let mut buf = [0; 256];
+        while let Ok(n @ 1..) = stdout.read(&mut buf) {
+            got.extend_from_slice(&buf[..n]);
+            let _ = tx.send(got.clone());
+        }
+        got
+    });
+    let mut stdin = server.stdin.take().unwrap();
+    for body in input {
+        stdin.write_all(&frame(body)).unwrap();
+    }
+    if let Some(cue) = cue {
+        std::fs::write(cue, b"").unwrap();
+    }
+    let mut got = Vec::new();
+    let full = wait_until(HANG_GUARD, || {
+        while let Ok(g) = rx.try_recv() {
+            got = g;
+        }
+        got == want
+    });
+    assert!(full, "{sh}: {:?}", String::from_utf8_lossy(&got));
+    drop(stdin);
+    let status = server.wait().expect("reap");
+    let all = reader.join().expect("the reader");
+    assert_eq!(all, want, "{sh}: nothing more after the answer");
+    status
+}
+
+/// #2547, #2529: builder servers of every step answer once they read the request and end as built, under
+/// `sh` and under `dash` (Linux's `sh`: the script's last command is exec'd there). A message that is no
+/// `initialize` gets no answer. That a reply waits for its request is the builder's own rule
+/// ([`a_reply_before_its_request_is_read_is_refused`]), not a time measured here.
 #[test]
 fn a_fake_server_answers_after_it_reads_under_every_sh() {
     let reply = r#"{"id":1,"jsonrpc":"2.0","result":{"capabilities":{}}}"#;
+    let note = r#"{"jsonrpc":"2.0","method":"note"}"#;
     let request = r#"{"id":1,"jsonrpc":"2.0","method":"initialize","params":{}}"#;
-    let shells: Vec<&str> = ["sh", "/bin/dash", "/usr/bin/dash"]
-        .into_iter()
-        .filter(|s| !s.starts_with('/') || Path::new(s).exists())
-        .collect();
-    for sh in shells {
+    for sh in shells() {
         let dir = TestDir::new("fake-sh");
-        let script = FakeServer::logging(dir.join("in.log").display())
+        let log = dir.join("in.log");
+
+        // after, reply, idle: answers, then ends at its EOF.
+        let script = FakeServer::logging(log.display())
             .after("initialize")
             .reply(reply)
             .idle();
-        let mut server = Command::new(sh)
-            .args(["-c", &script])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the shell");
-        let mut stdout = server.stdout.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut got = Vec::new();
-            let mut buf = [0; 256];
-            while let Ok(n @ 1..) = stdout.read(&mut buf) {
-                got.extend_from_slice(&buf[..n]);
-                let _ = tx.send(got.clone());
-            }
-        });
-        let mut stdin = server.stdin.take().unwrap();
-        // Nothing yet: a notification is no `initialize`, and the server answers no other message.
-        stdin
-            .write_all(&frame(r#"{"jsonrpc":"2.0","method":"note"}"#))
-            .unwrap();
-        stdin.write_all(&frame(request)).unwrap();
-        let mut got = Vec::new();
-        let full = wait_until(HANG_GUARD, || {
-            while let Ok(g) = rx.try_recv() {
-                got = g;
-            }
-            got == frame(reply)
-        });
-        assert!(full, "{sh}: {:?}", String::from_utf8_lossy(&got));
-        let log = std::fs::read_to_string(dir.join("in.log")).unwrap();
-        assert!(log.contains("\"initialize\""), "{sh}: {log}");
-        drop(stdin);
-        let status = server.wait().expect("reap");
+        let status = talk(sh, &script, &[note, request], None, &frame(reply));
         assert!(status.success(), "{sh}: ends at its EOF: {status}");
+        let read = std::fs::read_to_string(&log).unwrap();
+        assert!(read.contains("\"initialize\""), "{sh}: {read}");
+
+        // when (not taken), stop_reading, after_file, notify, exit: one notification on cue, then the
+        // exit status as built.
+        let flag = dir.join("flag");
+        let go = dir.join("go");
+        let built = |dir: &Path| {
+            FakeServer::logging(dir.join("in2.log").display())
+                .when(&format!("[ -e '{}' ]", flag.display()), |s| {
+                    s.after("initialize").reply(reply).run("wait; exit 0")
+                })
+                .after("initialize")
+                .stop_reading()
+                .after_file(go.display())
+                .notify(note)
+                .exit(3)
+        };
+        let status = talk(sh, &built(&dir), &[request], Some(&go), &frame(note));
+        assert_eq!(status.code(), Some(3), "{sh}: exit as built");
+        // The same server with its branch taken: the reply, then its EOF ends it.
+        std::fs::remove_file(&go).unwrap();
+        std::fs::write(&flag, b"").unwrap();
+        let status = talk(sh, &built(&dir), &[request], None, &frame(reply));
+        assert!(status.success(), "{sh}: the branch's end: {status}");
+
+        // reply_after_exit: the server exits, its reply follows.
+        let script = FakeServer::logging(dir.join("in3.log").display())
+            .after("initialize")
+            .reply_after_exit(reply);
+        let status = talk(sh, &script, &[request], None, &frame(reply));
+        assert!(status.success(), "{sh}: {status}");
     }
 }
 

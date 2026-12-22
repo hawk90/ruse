@@ -8,12 +8,14 @@
 //!    thread, and since #2432 counts arrivals, an edit written before its command could be ruled
 //!    unsolicited. [`FakeServer::reply`] panics with no wait before it; a message no request caused goes
 //!    by [`FakeServer::notify`], which refuses a response.
-//! 2. **The same under any POSIX `sh`** (#2547): macOS's `sh` is bash, Linux's is dash, and dash differs
-//!    twice. A background command gets `/dev/null` as its stdin (`cat &` reads nothing), so the reader takes
-//!    stdin by an explicit redirection (`exec 4<&0; cat <&4 &`). The last command of `sh -c` is exec'd, so a
-//!    script ending in `cat >log` closes the server's stdout at once; a script here ends in `wait`, `exit`
-//!    or a wait loop, never in a redirected command. `lib.rs`'s tests run every step under `dash` too where
-//!    it is installed, so a macOS run catches a dash break.
+//! 2. **The same under any POSIX `sh`** (#2547): macOS's `sh` is bash (in POSIX mode), Linux's is dash.
+//!    A non-interactive shell gives a background command `/dev/null` as its stdin (both do: `cat &` reads
+//!    nothing), so the reader takes stdin by an explicit redirection (`exec 4<&0; cat <&4 &`). dash execs
+//!    the last command of `sh -c`, so a script ending in `cat >log` closes the server's stdout at once; a
+//!    script here ends in `wait`, `exit` or a wait loop, never in a redirected command.
+//!    `tests/test_children_end.rs` runs servers built of every step (`after`, `after_file`, `reply`,
+//!    `reply_after_exit`, `notify`, `when`, `stop_reading`, `idle`, `exit`) under `sh` and under `dash`
+//!    where it is installed, so a macOS run catches a dash break.
 //! 3. **No wait outlives the test** (#2552): every poll loop checks [`ALIVE`] each round, and a server that
 //!    never ends by itself ([`FakeServer::hold`]) waits with [`UNTIL_ORPHANED`]. The reader ends at its
 //!    stdin's EOF, which the death of the client's process gives.
