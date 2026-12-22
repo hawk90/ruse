@@ -43,7 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0030](proposed/RFC-0030-own-tty-input-reader.md) | ruse owns the Unix tty input reader (#2525 loop block, escape deadline, modifyOtherKeys, in-band resize, hang-up) | D-071 | D-071 is open: independent review, then the maintainer's decision; slice 0 (#2525) may ship first | [scheduler](../design/scheduler.md), [input-engine](../design/input-engine.md), [parity/terminal](../parity/terminal.md) |
+| [RFC-0030](proposed/RFC-0030-own-tty-input-reader.md) | ruse owns the Unix tty input reader (#2525 loop block, escape deadline, modifyOtherKeys, in-band resize, hang-up) | D-071 | D-071 is open until acceptance; the maintainer decided its questions (2026-12-22): slices 0-3 in v0.2.17, c2, default-on, profile-scoped keys, E1 | [scheduler](../design/scheduler.md), [input-engine](../design/input-engine.md), [parity/terminal](../parity/terminal.md) |
 
 RFC-0031 and D-072 are reserved by an unmerged draft (colour depth and dumb terminals, #1011), on the local branch
 `rfc/1011-colour-depth-and-dumb-terminals` (not pushed); it is not listed until it merges.

@@ -1237,30 +1237,35 @@ related:
     open file description (shared with fd 1-2 and the parent) is never modified, so nothing needs restoring on
     any exit (INV-TERM-RESTORE), SIGKILL included; `fcntl(0, O_NONBLOCK)` was probed to leak to the parent and
     to stdout and is rejected.
-  - **Slices 1-3 (v0.2.18):** on Unix ruse reads that fd once per readiness and decodes it with crossterm
+  - **Slices 1-3 (also v0.2.17, the root-cause milestone; #2627 and #1118 close there):** on Unix ruse reads that fd once per readiness and decodes it with crossterm
     0.29.0's `parse.rs`, vendored (MIT) and patched: `CSI 27` (as crossterm #1182), `CSI 48 … t`, modified F3, an
-    error drops only its own bytes, `ESC` + an escaped key is Alt + that key (termkey's rule) except under the Emacs editing hold, where the
+    error drops only its own bytes, `ESC` + an escaped key is Alt + that key (termkey's rule) except in the Emacs editing keymap, where the
     first `ESC` is a plain Esc so the meta prefix builds `M-ESC`, `expire()` resolves a held partial as keys (as nvim's forced getkey), replies
     routed to the probe sink. The decoder holds no clock: the escape deadline is a session timer seen by the
-    scheduler's wait (`input.ttimeoutlen` 50 / `input.ttimeout` on, as nvim 0.13.0, restarted at each read that leaves a
-    partial; at least 1 s for a reply in flight, any partial under kitty, and a prefix of a paste or mouse marker).
-    The profile sets `input.escape_hold`: under Emacs a partial waits without a deadline only while the editing
-    keymap (`feed_emacs`, outside the minibuffer) reads a key sequence, as Emacs 31.1's `read-key-sequence`; the
-    `M-x` minibuffer, prompts, pickers and `:terminal` mode get the deadline, a deliberate deviation from Emacs
-    (which holds a lone ESC in `y-or-n-p`, `read-char-choice` and the minibuffer): Esc cancels where ruse binds it. Hang-up (EOF, EIO,
+    scheduler's wait, restarted at each read that leaves a partial; at least 1 s for a reply in flight, any partial
+    under kitty, and a prefix of a paste or mouse marker. Its length is profile-scoped config, as #619 shapes every
+    profile setting: Vim and Native read `input.ttimeoutlen` 50 / `input.ttimeout` on (nvim 0.13.0's options);
+    Emacs reads `emacs.read_key_delay` (10 ms, mirroring Emacs's `read-key-delay`) in the `M-x` minibuffer,
+    prompts, pickers and `:terminal` mode, a deliberate deviation from Emacs (which holds a lone ESC in
+    `y-or-n-p`, `read-char-choice` and the minibuffer): Esc cancels where ruse binds it; and
+    `emacs.escape_sequence_timeout` (ruse's own key, no Emacs counterpart; nil by default, so a partial waits for
+    its tail as Emacs 31.1's `read-key-sequence`) while the editing keymap (`feed_emacs`, outside the minibuffer)
+    reads a key sequence. These four keys are a recorded feature-freeze exception: they follow from the fix. Hang-up (EOF, EIO,
     ENXIO) exits through the normal path. A signal pipe and a wake pipe replace the self-sent SIGWINCH. The probe
     reads through the decoder (`caps/typeahead.rs` goes). Then `KeyEncoding::Xterm` is requested as nvim does
-    (`CSI > 4 ; 2 m`, reset in INV-TERM-RESTORE's record), except on `TERM=dumb`.
+    (`CSI > 4 ; 2 m`, blindly, reset in INV-TERM-RESTORE's record), except on `TERM=dumb`.
   - The decoder emits `crossterm::event::Event`; crossterm keeps raw mode, output, size, Windows input, and the
-    whole Unix input path behind `RUSE_INPUT=crossterm` (a run-time switch, kept at least through v0.2.19).
+    whole Unix input path behind `RUSE_INPUT=crossterm`, a run-time rollback switch, never the default, removed
+    in v0.2.19 (slice 4).
   - **Amends D-034:** "never hand-roll escape-parsing" does not forbid owning the terminal's input grammar on
-    Unix, where no vetted crate exposes a parser that meets these rules at an acceptable D-034 cost, by a
-    vendored (or, under c1, rewritten), property-tested, fuzzed, differential-tested decoder; the output grammar
-    (vte) and other parsers stay under the rule.
-- **Open (the RFC's questions 1-5):** slice 0 ahead of this decision; vendor (c2) vs rewrite (c1);
-  default-on with the fallback vs opt-in first; TUX-002's per-profile setting as `input.escape_hold` vs a
-  per-profile `input.ttimeout` default; nvim's blind modifyOtherKeys request vs XTQMODKEYS-confirmed. Strings
-  only while a query is outstanding, and mouse routing left to #1839, are the author's technical calls.
+    Unix, where no vetted crate exposes a parser that meets these rules at an acceptable D-034 cost, by
+    crossterm 0.29.0's parser vendored and patched, property-tested, fuzzed and differential-tested against its
+    pristine copy; the output grammar (vte) and other parsers stay under the rule.
+- **Decided by the maintainer (2026-12-22; recorded here when the RFC is accepted):** slices 0-3 in v0.2.17,
+  slice 4 in v0.2.19, slice 0 after the #2527 PR; vendor (c2), not a rewrite (c1); default-on, the fallback a
+  rollback switch only; profile-scoped deadline keys, no global `input.escape_hold`; nvim's blind
+  modifyOtherKeys request (E1), not XTQMODKEYS-confirmed. Strings only while a query is outstanding, and mouse
+  routing left to #1839, are the author's technical calls. Open: only the RFC's acceptance.
 - **Re-evaluate:** if crossterm releases a reader that reads once per readiness, takes a caller's deadline,
   decodes `CSI 27` and reports EOF, or a public parser; when #958 moves the key vocabulary; when a GUI or Windows
   input becomes a goal; when a terminal family misbehaves under modifyOtherKeys; at each crossterm release, and
