@@ -127,7 +127,7 @@ pub use effect::Effect;
 pub use expr::{eval as eval_expr, eval_or_empty as eval_expr_or_empty, ExprError};
 pub use info::{ascii_info, cursor_pos_info, file_info, utf8_info};
 pub use keyword::{keyword_echo, keyword_line_numbers, keyword_list, line_text, KeywordEcho};
-pub use motion::{cword_under_cursor, keyword_run_start, Motion};
+pub use motion::{cword_span, keyword_run_start, Motion};
 pub use pattern::{Magic, Match, Options as RegexOptions, Regex, RegexError};
 pub use pos::{BytePos, CellCol, CharPos, GraphemePos, Revision};
 pub use register::{RegKind, Register, RegisterStore, MAX_REGISTER_BYTES};

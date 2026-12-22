@@ -856,13 +856,13 @@ fn snippet_line(snapshot: &[u8], start: usize, cursor: usize) -> (String, usize,
 }
 
 /// nvim's `<cword>` at byte `col` of `line` (`vim.snippet` reads `expand('<cword>')`), by core's one
-/// `<cword>` rule and Vim's character classes ([`ruse_core::cword_under_cursor`], #2494): the keyword
+/// `<cword>` rule and Vim's character classes ([`ruse_core::cword_span`], #2494): the keyword
 /// under or after the cursor, else the non-blank run there, else empty. The line ends in its NUL (a `\n`
 /// here), so a cursor past the end has no word, as for nvim.
 fn cword(line: &str, col: usize) -> String {
     let text = format!("{line}\n");
-    ruse_core::cword_under_cursor(text.as_bytes(), col, false)
-        .map_or_else(String::new, |(s, e)| text[s..e].to_string())
+    ruse_core::cword_span(text.as_bytes(), BytePos(col), false)
+        .map_or_else(String::new, |r| text[r.start.0..r.end.0].to_string())
 }
 
 #[cfg(test)]

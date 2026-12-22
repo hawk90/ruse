@@ -26,8 +26,8 @@ pub(crate) use boundary::{
 #[cfg(test)]
 pub(crate) use boundary::is_boundary;
 pub(crate) use completion::{keyword_completions, line_completions};
-pub use cursor_word::{cword_under_cursor, keyword_run_start};
-pub(crate) use cursor_word::{keyword_before_cursor, word_under_cursor};
+pub use cursor_word::{cword_span, keyword_run_start};
+pub(crate) use cursor_word::{cword_under_cursor, keyword_before_cursor, word_under_cursor};
 pub use line::off_phantom;
 pub(crate) use line::{
     content_end, first_non_blank, first_non_blank_fix, line_jump_line, off_phantom_at, vmove,

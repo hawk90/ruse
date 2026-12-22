@@ -50,11 +50,9 @@ pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> 
 /// `<cWORD>`: from the first non-blank at or after the cursor, the run of non-blank characters (Vim's
 /// class 0 is blank, so U+00A0 and U+3000 end it).
 ///
-/// `b` is the text and `cur` a byte offset in it; the span is byte offsets on the cursor's line. Returns
-/// `None` when the rest of the line (from the cursor) is blank. Verified against nvim v0.13.0
+/// Returns `None` when the rest of the line (from the cursor) is blank. Verified against nvim v0.13.0
 /// (`tools/parity/fixtures/nvim/i2494.jsonl`).
-#[must_use]
-pub fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usize, usize)> {
+pub(crate) fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usize, usize)> {
     if b.is_empty() {
         return None;
     }
@@ -88,6 +86,17 @@ pub fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usize, usi
         end = next_boundary(b, end);
     }
     Some((start, end))
+}
+
+/// [`cword_under_cursor`] for a frontend that cuts its own text (snippet `TM_CURRENT_WORD`, #2494): the
+/// `<cword>` (`big == false`) or `<cWORD>` span of `b` at `cur`, as byte positions.
+#[must_use]
+pub fn cword_span(
+    b: &[u8],
+    cur: crate::BytePos,
+    big: bool,
+) -> Option<std::ops::Range<crate::BytePos>> {
+    cword_under_cursor(b, cur.0, big).map(|(s, e)| crate::BytePos(s)..crate::BytePos(e))
 }
 
 /// The keyword (Word-class run) ending exactly AT the caret — the "base" Vim's insert-mode keyword
