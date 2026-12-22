@@ -655,6 +655,23 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
     Ok(Some(InternalEvent::Event(input_event)))
 }
 
+// RUSE P1: the first parameter of xterm's modifyOtherKeys form; a fixed marker, not a key code.
+const MODIFY_OTHER_KEYS: u8 = 27;
+
+// RUSE P1 (N1): an uppercase letter's lowercase, when that is one character; any other codepoint as it is.
+fn fold_shifted(codepoint: u32) -> u32 {
+    match char::from_u32(codepoint) {
+        Some(c) if c.is_uppercase() => {
+            let mut lower = c.to_lowercase();
+            match (lower.next(), lower.next()) {
+                (Some(l), None) => u32::from(l),
+                _ => codepoint,
+            }
+        }
+        _ => codepoint,
+    }
+}
+
 pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     assert!(buffer.starts_with(b"\x1B[")); // ESC [
     assert!(buffer.ends_with(b"~"));
@@ -665,6 +682,25 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
 
     // This CSI sequence can be a list of semicolon-separated numbers.
     let first = next_parsed::<u8>(&mut split)?;
+
+    // RUSE P1: xterm's modifyOtherKeys form `CSI 27 ; modifiers ; codepoint ~` carries the key of
+    // `CSI codepoint ; modifiers u`, so it is parsed as that form (rule N1; crossterm #1182, master
+    // `parse.rs:609-640`; nvim termkey `driver-csi.c:143-150`). xterm sends a shifted letter shifted
+    // (`C-S-a` is `CSI 27 ; 6 ; 65 ~`, probed on XTerm(407)), tmux unshifted (97): with Shift held the letter
+    // is folded to lowercase, the shape of the kitty path (`CSI 97 ; 6 u`).
+    if first == MODIFY_OTHER_KEYS {
+        let modifier_mask = next_parsed::<u8>(&mut split)?;
+        let mut codepoint = next_parsed::<u32>(&mut split)?;
+        if split.next().is_some() {
+            return Err(could_not_parse_event_error());
+        }
+        if parse_modifiers(modifier_mask).contains(KeyModifiers::SHIFT) {
+            codepoint = fold_shifted(codepoint);
+        }
+        return parse_csi_u_encoded_key_code(
+            format!("\x1B[{codepoint};{modifier_mask}u").as_bytes(),
+        );
+    }
 
     let (modifiers, kind, state) =
         if let Ok((modifier_mask, kind_code)) = modifier_and_kind_parsed(&mut split) {
