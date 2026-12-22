@@ -128,15 +128,23 @@ impl Session {
             return false;
         };
         persist::disk::saw(&path, &raw);
-        let fmt = self.ed.files.write.read_format(&raw);
-        self.ed.ws.reload_undoable(id, fmt.to_buffer(&raw));
-        if let Some(bf) = self.ed.files.get_mut(&id) {
-            bf.fmt = fmt;
-            bf.reloads = bf.reloads.saturating_add(1);
-            bf.load = crate::app::dispatch::next_load();
-        }
+        self.reread_from(id, &raw);
+        // The buffer was unmodified and now holds the file: nothing is left to recover.
         persist::journal::clear(Some(&path));
         true
+    }
+
+    /// The re-read shared by `'autoread'` and Emacs's `revert-buffer` (#2406): buffer `id` takes the file's
+    /// `raw` bytes in the format they are read with, as ONE undoable change, and its file records the
+    /// re-read ([`crate::app::dispatch::BufferFile::reread`]). What differs stays with each caller: the
+    /// backup visit (a revert's only) before, and after it the journal (cleared after `'autoread'`, of an
+    /// unmodified buffer; discarded after a revert, whose edits were let go).
+    pub(super) fn reread_from(&mut self, id: DocumentId, raw: &[u8]) {
+        let fmt = self.ed.files.write.read_format(raw);
+        self.ed.ws.reload_undoable(id, fmt.to_buffer(raw));
+        if let Some(bf) = self.ed.files.get_mut(&id) {
+            bf.reread(fmt);
+        }
     }
 
     /// The idle trigger of [`Session::check_disk`]: once [`persist::journal::IDLE`] passed since the last
@@ -230,21 +238,7 @@ impl Session {
 /// debug build reads `RUSE_DEBUG_DISK_IDLE_MS` instead when it is set, so an end-to-end test can move the
 /// check out of the way and tell a wake's paint from the idle check's (#2289). Not in a release build.
 fn disk_idle() -> std::time::Duration {
-    #[cfg(debug_assertions)]
-    {
-        static IDLE: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
-        let set = IDLE.get_or_init(|| {
-            let ms = std::env::var("RUSE_DEBUG_DISK_IDLE_MS")
-                .ok()?
-                .parse()
-                .ok()?;
-            Some(std::time::Duration::from_millis(ms))
-        });
-        if let Some(idle) = *set {
-            return idle;
-        }
-    }
-    persist::journal::IDLE
+    crate::debug_env::duration("RUSE_DEBUG_DISK_IDLE_MS", persist::journal::IDLE)
 }
 
 /// The journal part of `:checkhealth` (RFC-0023 §8): the journal directory and each file buffer's journal,

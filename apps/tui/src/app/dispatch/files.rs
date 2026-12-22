@@ -29,6 +29,16 @@ pub(crate) struct BufferFile {
     pub(crate) load: u64,
 }
 
+impl BufferFile {
+    /// Record a re-read of the file into the buffer (`:e`, `'autoread'`, `revert-buffer`, #2406): the
+    /// format it was read with, one more reload (a trace cannot replay it), and a fresh load stamp.
+    pub(crate) fn reread(&mut self, fmt: persist::encoding::FileFormat) {
+        self.fmt = fmt;
+        self.reloads = self.reloads.saturating_add(1);
+        self.load = next_load();
+    }
+}
+
 /// The session's count of files read into buffers (RFC-0046 R6c's load hook).
 static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -237,5 +247,34 @@ impl std::ops::Deref for Files {
 impl std::ops::DerefMut for Files {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.map
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2406: a re-read takes the new format, counts one more reload (saturating) and a later load stamp.
+    #[test]
+    fn a_reread_records_the_format_the_count_and_a_new_stamp() {
+        let mut bf = BufferFile {
+            path: PathBuf::from("/nonexistent-ruse-reread/a.txt"),
+            fmt: persist::encoding::FileFormat::detect(b"a\n"),
+            read_only: false,
+            reloads: 0,
+            large: false,
+            swapfile: true,
+            load: next_load(),
+        };
+        let crlf = persist::encoding::FileFormat::detect(b"a\r\nb\r\n");
+        assert_ne!(bf.fmt, crlf);
+        let before = bf.load;
+        bf.reread(crlf);
+        assert_eq!(bf.fmt, crlf);
+        assert_eq!(bf.reloads, 1);
+        assert!(bf.load > before, "a later stamp");
+        bf.reloads = u32::MAX;
+        bf.reread(crlf);
+        assert_eq!(bf.reloads, u32::MAX, "the count saturates");
     }
 }

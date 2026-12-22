@@ -36,14 +36,8 @@ pub(crate) struct LineUndo {
 /// `[start, end)` of the line holding byte `pos` (`end` is its newline, or the buffer end).
 fn bounds_at(text: &[u8], pos: usize) -> (usize, usize) {
     let pos = pos.min(text.len());
-    let start = text[..pos]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
-    let end = text[pos..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(text.len(), |i| pos + i);
+    let start = crate::pos::raw::line_start(text, pos);
+    let end = crate::pos::raw::line_end(text, pos);
     (start, end)
 }
 

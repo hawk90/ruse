@@ -293,6 +293,29 @@ mod tests {
         assert_eq!(byte_to_grapheme(s, b), GraphemePos(2));
     }
 
+    /// The line bounds every caller shares (#2404): a line ends at its `\n` (a `\r` before it is the
+    /// line's text), the last line without one ends at the buffer end, a byte ON a `\n` is in the line the
+    /// `\n` ends, a position past the end clamps to it, and the empty buffer is one empty line.
+    #[test]
+    fn line_bounds_hold_at_the_edges() {
+        let bounds =
+            |b: &[u8], at: usize| (line_start(b, BytePos(at)).0, line_end(b, BytePos(at)).0);
+        assert_eq!(bounds(b"", 0), (0, 0));
+        assert_eq!(bounds(b"", 5), (0, 0));
+        let t = b"ab\r\ncd\n\nef";
+        assert_eq!(bounds(t, 0), (0, 3));
+        assert_eq!(bounds(t, 2), (0, 3)); // on the `\r`
+        assert_eq!(bounds(t, 3), (0, 3)); // on the `\n`: the line it ends
+        assert_eq!(bounds(t, 4), (4, 6));
+        assert_eq!(bounds(t, 7), (7, 7)); // the empty line
+        assert_eq!(bounds(t, 8), (8, 10)); // the last line, no `\n`
+        assert_eq!(bounds(t, 10), (8, 10)); // the buffer end
+        assert_eq!(bounds(t, 99), (8, 10)); // past it, clamped
+        assert_eq!(bounds(b"x\n", 2), (2, 2)); // after a final `\n`: the empty slot
+        assert_eq!(raw::line_start(t, 6), 4);
+        assert_eq!(raw::line_end(t, 6), 6);
+    }
+
     #[test]
     fn ascii_coords_are_unchanged() {
         let s = "hello";

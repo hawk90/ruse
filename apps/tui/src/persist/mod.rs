@@ -20,6 +20,7 @@ use ruse_core::{BytePos, ExCmd, TransactionOrigin};
 pub mod atomic;
 pub mod backup;
 pub mod codec;
+pub(crate) mod crc32;
 pub mod diff;
 pub mod disk;
 pub mod encoding;

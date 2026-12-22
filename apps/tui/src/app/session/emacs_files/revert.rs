@@ -55,14 +55,10 @@ impl Session {
         match persist::read_file(&path) {
             Ok(raw) => {
                 persist::disk::saw(&path, &raw);
+                // A revert is a visit: the next save backs the file up again (Emacs).
                 persist::backup::visited(&path);
-                let fmt = self.ed.files.write.read_format(&raw);
-                self.ed.ws.reload_undoable(id, fmt.to_buffer(&raw));
-                if let Some(bf) = self.ed.files.get_mut(&id) {
-                    bf.fmt = fmt;
-                    bf.reloads = bf.reloads.saturating_add(1);
-                    bf.load = crate::app::dispatch::next_load();
-                }
+                self.reread_from(id, &raw);
+                // The edits were thrown away on purpose: their journal must not be offered.
                 persist::journal::discard(Some(&path));
                 self.disk_changed.remove(&id);
                 self.disk_warned.remove(&id);

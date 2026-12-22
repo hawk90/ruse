@@ -835,7 +835,7 @@ pub(super) fn paste(
 
 /// The offset of the start of `text`'s last line (just after its last newline; 0 without one).
 fn last_line_start(text: &[u8]) -> usize {
-    text.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)
+    crate::pos::raw::line_start(text, text.len())
 }
 
 /// Re-indent a linewise register's bytes for `]p`/`[p`: the first line takes `target_cols` of indent and
@@ -848,7 +848,7 @@ fn reindent_register(
     style: IndentStyle,
 ) -> Vec<u8> {
     let tw = tab_width;
-    let first_end = text.iter().position(|&c| c == b'\n').unwrap_or(text.len());
+    let first_end = crate::pos::raw::line_end(text, 0);
     let (first_cols, _) = indent_cols(&text[..first_end], tw);
     let delta = target_cols as isize - first_cols as isize;
     let build = |cols: usize| -> Vec<u8> {

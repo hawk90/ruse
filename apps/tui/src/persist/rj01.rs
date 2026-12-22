@@ -40,6 +40,7 @@ use ruse_core::transaction::{GroupHint, TransactionOrigin};
 use ruse_core::BytePos;
 
 use super::codec::FileEncoding;
+use super::crc32;
 use super::encoding::{Eol, FileFormat};
 
 pub const MAGIC: [u8; 4] = *b"RJ01";
@@ -146,30 +147,11 @@ pub struct EditRecord {
     pub inverse: EditList,
 }
 
-/// CRC32C (Castagnoli), table computed once. Not cryptography: it detects torn and corrupt records.
+/// CRC32C (Castagnoli), its table built at compile time ([`crc32`]). Not cryptography: it detects torn
+/// and corrupt records.
 pub fn crc32c(bytes: &[u8]) -> u32 {
-    use std::sync::OnceLock;
-    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
-    let table = TABLE.get_or_init(|| {
-        let mut t = [0u32; 256];
-        for (n, slot) in t.iter_mut().enumerate() {
-            let mut c = n as u32;
-            for _ in 0..8 {
-                c = if c & 1 != 0 {
-                    0x82F6_3B78 ^ (c >> 1)
-                } else {
-                    c >> 1
-                };
-            }
-            *slot = c;
-        }
-        t
-    });
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in bytes {
-        crc = table[((crc ^ u32::from(b)) & 0xFF) as usize] ^ (crc >> 8);
-    }
-    crc ^ 0xFFFF_FFFF
+    static TABLE: [u32; 256] = crc32::table(crc32::CASTAGNOLI);
+    crc32::finish(crc32::update(&TABLE, crc32::INIT, bytes))
 }
 
 /// The one-byte encoding of a [`FileFormat`]: bit 0 CRLF, bit 1 BOM, bit 2 final newline.

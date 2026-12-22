@@ -145,14 +145,7 @@ const RESOLVE_WAIT: Duration = Duration::from_millis(500);
 /// end-to-end test holds the accept on its server's reply free of how loaded the machine is. Not in a
 /// release build.
 fn resolve_wait() -> Duration {
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("RUSE_DEBUG_RESOLVE_WAIT_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-    {
-        return Duration::from_millis(ms);
-    }
-    RESOLVE_WAIT
+    crate::debug_env::duration("RUSE_DEBUG_RESOLVE_WAIT_MS", RESOLVE_WAIT)
 }
 
 /// Completion's trigger-character and accept-wait state (#1018).
@@ -852,14 +845,8 @@ pub(super) fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
 /// The cursor line a snippet's variables read once the typed prefix `start..cursor` is replaced: the line's
 /// text without the prefix, its zero-based index, and the word at the cursor ([`cword`]).
 fn snippet_line(snapshot: &[u8], start: usize, cursor: usize) -> (String, usize, String) {
-    let line_start = snapshot[..start]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
-    let line_end = snapshot[cursor..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(snapshot.len(), |i| cursor + i);
+    let line_start = ruse_core::pos::line_start(snapshot, ruse_core::BytePos(start)).0;
+    let line_end = ruse_core::pos::line_end(snapshot, ruse_core::BytePos(cursor)).0;
     let mut line = snapshot[line_start..start].to_vec();
     line.extend_from_slice(&snapshot[cursor..line_end]);
     let index = snapshot[..start].iter().filter(|&&b| b == b'\n').count();

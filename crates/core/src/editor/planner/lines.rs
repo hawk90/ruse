@@ -315,7 +315,7 @@ pub(super) fn plan_format_lines(
         (top + fb.lines.len(), last - (start + new_len) - 1)
     } else {
         let head = &new[..last - start];
-        let line_start = head.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+        let line_start = crate::pos::raw::line_start(head, head.len());
         let lines = head.iter().filter(|&&c| c == b'\n').count();
         (top + lines, head.len() - line_start)
     };

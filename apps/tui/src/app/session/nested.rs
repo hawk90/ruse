@@ -2,9 +2,8 @@
 //! without scrolling. Split from `session.rs` (#1423).
 
 use super::{
-    line_index, note_ex, place_cursor, report, window_rects, ExCmd, FrameCtx, GroupKind, KeyCode,
-    KeyEvent, KeyModifiers, Mode, PaneText, Prefix, Rect, Session, Silence, Step,
-    TransactionOrigin, WinView,
+    note_ex, place_cursor, report, window_rects, ExCmd, FrameCtx, GroupKind, KeyCode, KeyEvent,
+    KeyModifiers, Mode, PaneText, Prefix, Rect, Session, Silence, Step, TransactionOrigin, WinView,
 };
 #[cfg(test)]
 use super::{persist, PathBuf, SessionInit, TermInfo, Workspace};
@@ -19,18 +18,15 @@ impl Session {
             .take(self.ed.ws.window_count())
             .map(|(i, rect)| {
                 let p = self.ed.ws.pane(i);
-                let ix;
-                let idx = if p.view.doc() == self.ed.ws.focused_buffer() {
-                    &self.line_idx
-                } else if let Some(idx) = self.pane_idx.get(p.view.doc(), p.doc.revision()) {
-                    idx
-                } else {
-                    ix = line_index::LineIndex::of(p.doc);
-                    &ix
-                };
+                let idx = self.pane_idx.or_build(
+                    (self.ed.ws.focused_buffer(), &self.line_idx),
+                    p.view.doc(),
+                    p.doc.revision(),
+                    p.doc,
+                );
                 let text = PaneText {
                     bytes: p.doc.bytes(),
-                    idx,
+                    idx: &idx,
                 };
                 let folds = crate::folds::for_view(&self.folds, self.ed.ws.window_view(i));
                 WinView::resolve(
@@ -106,13 +102,7 @@ impl Session {
             return true;
         }
         while !self.ed.quit {
-            if let Some(line) = self.macros.next_line_run() {
-                let b = self.ed.ws.focused().doc.bytes();
-                let lines =
-                    ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-                let at = ruse_core::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0;
-                place_cursor(&mut self.ed.ws, &mut self.ed.recorded, at);
-            }
+            self.place_line_run();
             if ruse_core::interrupt::breakcheck() {
                 self.macros.flush_replay();
                 return true;

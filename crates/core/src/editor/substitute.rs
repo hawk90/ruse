@@ -653,10 +653,7 @@ impl EditorState {
             // line), at its first non-blank (`beginline(BL_WHITE | BL_FIX)`).
             let nb = self.doc.bytes();
             let end = end.min(nb.len());
-            let line_start = nb[..end]
-                .iter()
-                .rposition(|&c| c == b'\n')
-                .map_or(0, |i| i + 1);
+            let line_start = crate::pos::raw::line_start(nb, end);
             self.view.cursor = motion::first_non_blank(nb, line_start);
         }
         self.settle_offsets();

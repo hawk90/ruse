@@ -141,6 +141,37 @@ fn reload_continues_the_revision_and_clamps_other_views() {
     }
 }
 
+/// #2406: every reload path re-snaps the buffer's other views the same way: a cursor past the new end
+/// clamps to it, and one inside a multi-byte char moves to the char's first byte.
+#[test]
+fn every_reload_path_snaps_the_other_views_alike() {
+    type Reload = fn(&mut Workspace, DocumentId, Vec<u8>);
+    let paths: [(&str, Reload); 3] = [
+        ("reload_focused", |w, _, t| w.reload_focused(t)),
+        ("reload_focused_undoable", |w, _, t| {
+            w.reload_focused_undoable(t);
+        }),
+        ("reload_undoable", |w, id, t| {
+            w.reload_undoable(id, t);
+        }),
+    ];
+    // The other view's cursor is on `f` (byte 5); in "a한글" byte 5 is inside `글` (bytes 4..7).
+    for (text, want) in [("a한글", 4), ("ab", 2), ("", 0)] {
+        for (name, reload) in paths {
+            let mut w = Workspace::new(b"abcdef\n".to_vec());
+            let id = w.focused_buffer();
+            w.split(SplitDir::Horizontal);
+            w.place_focused_cursor(BytePos(5));
+            let other = w.focus();
+            w.focus_next();
+            assert_ne!(w.focus(), other);
+            reload(&mut w, id, text.as_bytes().to_vec());
+            assert_eq!(w.pane(other).view.cursor().0, want, "{name} on {text:?}");
+            w.assert_invariants();
+        }
+    }
+}
+
 /// #1007: a snapshot replaces the text without an undo step, keeps `'modifiable'`, and keeps each view's
 /// line and column; with `follow_end` a cursor on the last line moves to the new last line.
 #[test]

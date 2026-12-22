@@ -227,16 +227,10 @@ impl Session {
                 } else {
                     (pdoc.revision(), pdoc.bytes())
                 };
-                let own_idx;
-                let idx = if id == focused_id {
-                    &self.line_idx
-                } else if let Some(ix) = self.pane_idx.get(id, rev) {
-                    ix
-                } else {
-                    own_idx = line_index::LineIndex::of(pdoc);
-                    &own_idx
-                };
-                let ranges = visible_ranges(ws, &frame.rects, idx, &frame.panes, id);
+                let idx = self
+                    .pane_idx
+                    .or_build((focused_id, &self.line_idx), id, rev, pdoc);
+                let ranges = visible_ranges(ws, &frame.rects, &idx, &frame.panes, id);
                 let visible = match (ranges.first(), ranges.last()) {
                     (Some(first), Some(last)) => first.start..last.end,
                     _ => return Vec::new(),
@@ -282,16 +276,10 @@ impl Session {
             } else {
                 (pdoc.revision(), pdoc.text_arc())
             };
-            let own_idx;
-            let idx = if id == focused_id {
-                &self.line_idx
-            } else if let Some(ix) = self.pane_idx.get(id, rev) {
-                ix
-            } else {
-                own_idx = line_index::LineIndex::of(pdoc);
-                &own_idx
-            };
-            let ranges = visible_ranges(ws, rects, idx, &frame.panes, id);
+            let idx = self
+                .pane_idx
+                .or_build((focused_id, &self.line_idx), id, rev, pdoc);
+            let ranges = visible_ranges(ws, rects, &idx, &frame.panes, id);
             if let Some(h) = self.highlighters.get_mut(&id) {
                 // F-031 3b-2b: reserve taller image blocks on a graphics-capable terminal.
                 h.set_image_rows(image_rows);
@@ -668,18 +656,12 @@ impl Session {
             } else {
                 (p.doc.revision(), p.doc.text_arc())
             };
-            let own_idx;
-            let idx = if id == focused {
-                &self.line_idx
-            } else if let Some(ix) = self.pane_idx.get(id, rev) {
-                ix
-            } else {
-                own_idx = line_index::LineIndex::of(p.doc);
-                &own_idx
-            };
+            let idx = self
+                .pane_idx
+                .or_build((focused, &self.line_idx), id, rev, p.doc);
             let mut ranges = Vec::new();
-            push_visible_ranges(&mut ranges, ws, rects, idx, panes, id, None);
-            push_visible_ranges(&mut ranges, ws, rects, idx, panes, id, Some(before));
+            push_visible_ranges(&mut ranges, ws, rects, &idx, panes, id, None);
+            push_visible_ranges(&mut ranges, ws, rects, &idx, panes, id, Some(before));
             let ranges = merge_ranges(ranges);
             h.set_image_rows(self.image_rows);
             h.refresh(rev, &text, &ranges);

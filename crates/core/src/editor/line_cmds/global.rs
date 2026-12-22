@@ -190,10 +190,7 @@ impl EditorState {
         let nb = self.doc.bytes();
         let line_start = crate::pos::raw::nth_line_start(nb, last).min(nb.len());
         let line_start = if line_start == nb.len() && nb.ends_with(b"\n") {
-            nb[..nb.len() - 1]
-                .iter()
-                .rposition(|&c| c == b'\n')
-                .map_or(0, |i| i + 1)
+            crate::pos::raw::line_start(nb, nb.len() - 1)
         } else {
             line_start
         };
