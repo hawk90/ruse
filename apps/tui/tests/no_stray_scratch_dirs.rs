@@ -21,6 +21,12 @@
 //!    `printf` and `Content-Length` (a frame an `sh` script writes) is in `tests/support/fake_lsp.rs`
 //!    only, which writes a reply only after its request is read and runs the same under dash, unless
 //!    [`FRAME_WRITERS`] names the file with how many and why.
+//! 4. **No test moves its process's working directory** (#2551 merge gate): the working directory is the
+//!    process's, and every other test of the binary shares it, so one that spawns a shell or reads a
+//!    relative path meanwhile runs in the wrong (or a removed) directory. `set_current_dir` and `chdir(`
+//!    appear only where [`CWD_CHANGERS`] names the file with how many and why (the product's `:cd`, a
+//!    forked child before its `execve`). A headless session's `:cd` panics before it moves anything
+//!    (`Session::cwd_pinned`); `:cd` is tested on the PTY `Editor`, a process of its own.
 //!
 //! Every `.rs` file under the repository root is scanned, except `target/` and hidden directories (a
 //! worktree under `.claude/`), so a new crate is covered without a list; the trees this gate was written
@@ -207,6 +213,25 @@ const HUNG_UP: &[(&str, usize, &str)] = &[
 
 /// The shortest `sleep` that counts as long: a killed run's child would outlive it by that much.
 const LONG_SLEEP: f64 = 10.0;
+
+/// The files that may change a process's working directory (rule 4), with how many sites and why.
+const CWD_CHANGERS: &[(&str, usize, &str)] = &[
+    (
+        "apps/tui/src/app/ex_more.rs",
+        1,
+        "product: `:cd` (`change_dir`); a headless session panics before it (`Session::cwd_pinned`)",
+    ),
+    (
+        "apps/tui/tests/support/mod.rs",
+        2,
+        "in the forked child before its `execve`: the PTY `Editor`'s own process",
+    ),
+    (
+        "apps/tui/benches/sched_latency.rs",
+        1,
+        "in the forked child before its `execve`",
+    ),
+];
 
 /// The fake-server builder: the one file that writes frames from `sh`.
 const FRAME_BUILDER: &str = "apps/tui/tests/support/fake_lsp.rs";
@@ -710,6 +735,64 @@ fn no_test_child_outlives_a_killed_run() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The lines of `src` (comments blanked) that change the process's working directory, one entry a site.
+fn cwd_changers(src: &str) -> Vec<usize> {
+    let (code, _) = lex(src);
+    code.lines()
+        .enumerate()
+        .flat_map(|(i, line)| {
+            let n = occurrences(line, "set_current_dir") + line.matches("chdir(").count();
+            std::iter::repeat_n(i + 1, n)
+        })
+        .collect()
+}
+
+#[test]
+fn no_test_moves_its_process_working_directory() {
+    let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (rel, text) in sources() {
+        let sites = cwd_changers(&text);
+        if sites.is_empty() {
+            continue;
+        }
+        seen.insert(rel.clone());
+        match CWD_CHANGERS.iter().find(|(p, ..)| *p == rel) {
+            Some((_, n, _)) if *n == sites.len() => {}
+            _ => problems.push(format!(
+                "{rel}:{sites:?}: moves the process's working directory, which every test of the binary \
+                 shares: test `:cd` on the PTY `Editor` (tests/support), or name the file in CWD_CHANGERS \
+                 with why (#2551)"
+            )),
+        }
+    }
+    for (p, n, _) in CWD_CHANGERS {
+        if !seen.contains(*p) {
+            problems.push(format!(
+                "{p}: CWD_CHANGERS says {n}, it has none: drop the entry"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Rule 4 finds a planted change of the working directory, and not one in a comment.
+#[test]
+fn the_cwd_scan_finds_planted_changes() {
+    for (src, want) in [
+        ("std::env::set_current_dir(&d).unwrap();", vec![1]),
+        (
+            "use std::env::set_current_dir;\nset_current_dir(d);",
+            vec![1, 2],
+        ),
+        ("unsafe { libc::chdir(p) };", vec![1]),
+        ("// std::env::set_current_dir(d)", vec![]),
+        ("let s = my_set_current_dir_name();", vec![]),
+    ] {
+        assert_eq!(cwd_changers(src), want, "{src}");
+    }
 }
 
 /// The string literals in `src` that write a frame from `sh` (`printf` and `Content-Length` both).
