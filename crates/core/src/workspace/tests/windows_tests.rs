@@ -212,3 +212,47 @@ fn focus_next_wraps() {
     w.focus_next();
     assert_eq!(w.focus(), 1);
 }
+
+/// #2567: the layout serial changes with the window list's shape (a split, each close, `:only`), so a
+/// frontend that keeps the windows' sizes re-tiles them; showing another buffer and moving the focus keep it.
+#[test]
+fn the_layout_serial_follows_the_window_list_shape() {
+    let mut w = ws();
+    let a = w.focused().view.doc();
+    let mut last = w.layout_serial();
+    let mut changed = |w: &Workspace| {
+        let s = w.layout_serial();
+        let c = s != last;
+        last = s;
+        c
+    };
+    w.split(SplitDir::Vertical);
+    assert!(changed(&w), "a split");
+    let b = w.add_buffer(b"b\n".to_vec(), Some("b".into()));
+    w.focus_buffer(b);
+    w.focus_next();
+    assert!(!changed(&w), "another buffer in a window, the focus moved");
+    w.split(SplitDir::Vertical);
+    assert!(changed(&w), "a second split");
+    assert!(w.close_focused());
+    assert!(changed(&w), "a close");
+    assert!(w.close_focused());
+    assert!(changed(&w), "another close");
+    assert_eq!(w.window_count(), 1);
+    assert!(!w.close_focused(), "the last window stays");
+    assert!(!changed(&w), "no window closed");
+    w.split(SplitDir::Horizontal);
+    w.split(SplitDir::Horizontal);
+    changed(&w);
+    assert_eq!(w.only(), 2);
+    assert!(changed(&w), ":only");
+    assert_eq!(w.only(), 0);
+    assert!(!changed(&w), ":only with one window");
+    w.split(SplitDir::Horizontal);
+    changed(&w);
+    assert_eq!(w.close_windows_showing(b), 0);
+    assert!(!changed(&w), "no window shows the buffer");
+    w.focus_buffer(b);
+    assert_eq!(w.close_windows_showing(a), 1);
+    assert!(changed(&w), "a wiped buffer's window closed");
+}

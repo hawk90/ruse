@@ -68,6 +68,8 @@ impl Session {
             frame.text_rows,
             self.ed.ws.window_count(),
             self.ed.ws.split_dir(),
+            self.ed.ws.layout_serial(),
+            &mut self.tiling,
         );
         let wins = self.win_views(&rects);
         FrameCtx {

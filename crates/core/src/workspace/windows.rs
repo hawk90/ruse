@@ -25,6 +25,15 @@ impl Workspace {
         self.split
     }
 
+    /// A number that changes whenever the window list changes shape: a window split off ([`Workspace::split`]),
+    /// closed ([`Workspace::close_focused`], [`Workspace::close_windows_showing`], [`Workspace::only`]), or the
+    /// split direction changed. Showing another buffer in a window does not change it. A frontend that keeps
+    /// the windows' sizes (#2567) re-tiles them when it changes, as nvim's `'equalalways'` does.
+    #[must_use]
+    pub fn layout_serial(&self) -> u64 {
+        self.layout_serial
+    }
+
     /// The focused Window's index (into the tile order).
     #[must_use]
     pub fn focus(&self) -> usize {
@@ -105,6 +114,7 @@ impl Workspace {
     /// Workspace owns the one store both panes share (#944).
     pub fn split(&mut self, dir: SplitDir) -> ViewId {
         self.split = dir;
+        self.layout_serial += 1;
         let src = self.windows[self.focus].view;
         let clone = self.views.get(src).expect("focused view live").clone();
         let new_vid = self.insert_view(clone);
@@ -123,6 +133,7 @@ impl Workspace {
             return false; // never leave zero windows — `:q` is the quit path
         }
         let win = self.windows.remove(self.focus);
+        self.layout_serial += 1;
         // Retire only the View. The Document stays loaded even when no window shows it any more: it becomes
         // hidden, still `:ls`-listed and reopenable with `:b`, as with `:only`. Freeing it would drop unsaved
         // edits (#736).
@@ -145,6 +156,7 @@ impl Workspace {
             let vid = self.windows[i].view;
             if self.views.get(vid).map(View::doc) == Some(doc) {
                 self.windows.remove(i);
+                self.layout_serial += 1;
                 self.retire_view(vid);
                 if self.focus > i {
                     self.focus -= 1;
@@ -181,6 +193,7 @@ impl Workspace {
             self.retire_view(v); // retire the pane's View; its Document stays loaded
         }
         self.windows = vec![kept];
+        self.layout_serial += 1;
         self.focus = 0;
         closed
     }

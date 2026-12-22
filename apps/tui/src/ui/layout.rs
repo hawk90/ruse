@@ -12,51 +12,100 @@ pub(crate) struct Rect {
     pub(crate) h: u16,
 }
 
-/// Tile `count` windows into the text area (`cols` × `text_rows`) as equal bands/columns separated by
-/// a one-cell divider (F-007 MVP flat layout — no recursive tree). `Horizontal` stacks panes top to
-/// bottom, `Vertical` places them side by side. The `count-1` dividers are subtracted first, then the
-/// remaining cells split evenly with any remainder handed to the earliest panes (so the area is fully
-/// used). Always returns `count.max(1)` rects.
+/// The windows' sizes along the split, kept from frame to frame (#2567): rows for `Horizontal`, columns for
+/// `Vertical`, in tile order, and the window list's shape they are of. Frontend state (layout is never in
+/// the Document): the session keeps one and [`window_rects`] is the only reader and writer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tiling {
+    /// `(Workspace::layout_serial, count, split)` of the list the sizes were tiled for.
+    shape: Option<(u64, usize, SplitDir)>,
+    sizes: Vec<u16>,
+}
+
+impl Tiling {
+    /// Tile `n` windows evenly over `avail` cells: the remainder to the earliest windows, each at least 1.
+    fn even(&mut self, avail: u16, n: u16) {
+        let avail = avail.max(n);
+        let (base, extra) = (avail / n, avail % n);
+        self.sizes = (0..n).map(|i| base + u16::from(i < extra)).collect();
+    }
+
+    /// Give the windows `avail` cells as nvim's `frame_new_width` / `frame_new_height` do when the screen
+    /// changes size (`shell_new_columns` / `shell_new_rows`): the earlier windows keep their sizes and the
+    /// last one takes the change; a shrink it cannot take above `'winminwidth'` / `'winminheight'` (1 in
+    /// ruse) is taken from the one before it, and so on back to the first. Past every window's minimum the
+    /// sizes stay at it and the layout runs past the area (#2118).
+    fn fit(&mut self, avail: u16) {
+        let sum: u16 = self.sizes.iter().fold(0, |a, &s| a.saturating_add(s));
+        if avail > sum {
+            if let Some(last) = self.sizes.last_mut() {
+                *last += avail - sum;
+            }
+            return;
+        }
+        let mut need = sum - avail;
+        for s in self.sizes.iter_mut().rev() {
+            let take = need.min(s.saturating_sub(1));
+            *s -= take;
+            need -= take;
+        }
+    }
+}
+
+/// Tile `count` windows into the text area (`cols` × `text_rows`) as bands/columns separated by a one-cell
+/// divider (F-007 MVP flat layout — no recursive tree). `Horizontal` stacks panes top to bottom, `Vertical`
+/// places them side by side. Always returns `count.max(1)` rects.
+///
+/// The sizes along the split are `tiling`'s (#2567). When the window list changed shape since they were
+/// tiled (`serial` is [`ruse_core::Workspace::layout_serial`]: a split, a close, `:only`) the `count - 1`
+/// dividers are subtracted and the rest split evenly with any remainder handed to the earliest panes, as
+/// nvim's `'equalalways'` re-tiles after a split or a close. Otherwise the windows keep their sizes and a
+/// change of the area (a terminal resize, `'cmdheight'`) goes to the last window ([`Tiling::fit`]).
 ///
 /// A window is never less than one row tall and one column wide (nvim's 'winminheight' and
 /// 'winminwidth' at 1, #2118): when the area is too small for that (a terminal that shrank under the
 /// splits), every window gets one row (column) and the layout runs past the area. The paint clips it to
 /// the text area ([`clip_to`]), as the terminal clips nvim's screen.
-pub(crate) fn window_rects(cols: u16, text_rows: u16, count: usize, split: SplitDir) -> Vec<Rect> {
+pub(crate) fn window_rects(
+    cols: u16,
+    text_rows: u16,
+    count: usize,
+    split: SplitDir,
+    serial: u64,
+    tiling: &mut Tiling,
+) -> Vec<Rect> {
     let n = count.max(1) as u16;
     let seps = n.saturating_sub(1);
-    let mut rects = Vec::with_capacity(n as usize);
-    match split {
-        SplitDir::Horizontal => {
-            let avail = text_rows.saturating_sub(seps).max(n);
-            let (base, extra) = (avail / n, avail % n);
-            let mut y = 0u16;
-            for i in 0..n {
-                let h = base + u16::from(i < extra);
-                rects.push(Rect {
-                    x: 0,
-                    y,
-                    w: cols,
-                    h,
-                });
-                y = y.saturating_add(h + 1); // + the divider row
-            }
-        }
-        SplitDir::Vertical => {
-            let avail = cols.saturating_sub(seps).max(n);
-            let (base, extra) = (avail / n, avail % n);
-            let mut x = 0u16;
-            for i in 0..n {
-                let w = base + u16::from(i < extra);
-                rects.push(Rect {
-                    x,
-                    y: 0,
-                    w,
-                    h: text_rows,
-                });
-                x = x.saturating_add(w + 1); // + the divider column
-            }
-        }
+    let len = match split {
+        SplitDir::Horizontal => text_rows,
+        SplitDir::Vertical => cols,
+    };
+    let avail = len.saturating_sub(seps);
+    let shape = Some((serial, usize::from(n), split));
+    if tiling.shape != shape || tiling.sizes.len() != usize::from(n) {
+        tiling.shape = shape;
+        tiling.even(avail, n);
+    } else {
+        tiling.fit(avail);
+    }
+    let mut rects = Vec::with_capacity(usize::from(n));
+    let mut at = 0u16;
+    for &size in &tiling.sizes {
+        rects.push(match split {
+            SplitDir::Horizontal => Rect {
+                x: 0,
+                y: at,
+                w: cols,
+                h: size,
+            },
+            SplitDir::Vertical => Rect {
+                x: at,
+                y: 0,
+                w: size,
+                h: text_rows,
+            },
+        });
+        at = at.saturating_add(size + 1); // + the divider
     }
     rects
 }
@@ -134,6 +183,120 @@ impl BottomLayout {
 #[cfg(test)]
 mod tests {
     use super::BottomLayout;
+
+    /// The sizes along the split of `count` windows tiled at `first`, then at each of `then` in turn, the
+    /// window list unchanged (a terminal resize): the sizes after each step.
+    fn resized(
+        split: ruse_core::SplitDir,
+        count: usize,
+        first: u16,
+        then: &[u16],
+    ) -> Vec<Vec<u16>> {
+        use ruse_core::SplitDir::Horizontal;
+        let mut t = super::Tiling::default();
+        let sizes = |len: u16, t: &mut super::Tiling| {
+            let (cols, rows) = if split == Horizontal {
+                (80, len)
+            } else {
+                (len, 20)
+            };
+            super::window_rects(cols, rows, count, split, 7, t)
+                .iter()
+                .map(|r| if split == Horizontal { r.h } else { r.w })
+                .collect::<Vec<u16>>()
+        };
+        let mut out = vec![sizes(first, &mut t)];
+        for &len in then {
+            out.push(sizes(len, &mut t));
+        }
+        out
+    }
+
+    /// #2567, nvim v0.13.0 (`'laststatus'` 3, `'winwidth'` 1 so the focused window takes no columns; sizes
+    /// from `nvim_win_get_width`/`_height` after setting `'columns'`/`'lines'`): a terminal resize keeps the
+    /// earlier windows' sizes and the last window takes the change, down to 1, then the one before it.
+    #[test]
+    fn a_resize_goes_to_the_last_window_then_the_ones_before_it() {
+        use ruse_core::SplitDir::{Horizontal, Vertical};
+        // 30|30 at 61 columns, 41 → 30|10, back to 61 → 30|30, 81 → 30|50.
+        assert_eq!(
+            resized(Vertical, 2, 61, &[41, 61, 81]),
+            vec![vec![30, 30], vec![30, 10], vec![30, 30], vec![30, 50]]
+        );
+        // 20|20 at 41, 61 → 20|40.
+        assert_eq!(
+            resized(Vertical, 2, 41, &[61]),
+            vec![vec![20, 20], vec![20, 40]]
+        );
+        // Four columns of 7 at 31; 14 → 7,2,1,1; 12 → 6,1,1,1; 31 → 6,1,1,20.
+        assert_eq!(
+            resized(Vertical, 4, 31, &[14, 12, 31]),
+            vec![
+                vec![7; 4],
+                vec![7, 2, 1, 1],
+                vec![6, 1, 1, 1],
+                vec![6, 1, 1, 20]
+            ]
+        );
+        // Six columns at 12 (each at its minimum but the first) and back to 31: the last one grows.
+        assert_eq!(resized(Vertical, 6, 12, &[31])[1], vec![2, 1, 1, 1, 1, 20]);
+        // Three rows of 3 at 13 lines (11 rows here), 9 lines (7) → 3,1,1; 13 → 3,1,5.
+        assert_eq!(
+            resized(Horizontal, 3, 11, &[7, 11]),
+            vec![vec![3, 3, 3], vec![3, 1, 1], vec![3, 1, 5]]
+        );
+        // Four rows of 3 at 17 lines (15), 10 lines (8) → 2,1,1,1; 17 → 2,1,1,8.
+        assert_eq!(
+            resized(Horizontal, 4, 15, &[8, 15]),
+            vec![vec![3; 4], vec![2, 1, 1, 1], vec![2, 1, 1, 8]]
+        );
+    }
+
+    /// #2567: past every window's minimum the sizes stay at 1 and the layout runs past the area (#2118);
+    /// the next growth goes to the last window.
+    #[test]
+    fn a_shrink_past_every_minimum_keeps_one_cell_each() {
+        use ruse_core::SplitDir::Vertical;
+        assert_eq!(
+            resized(Vertical, 3, 30, &[3, 20]),
+            vec![vec![10, 9, 9], vec![1, 1, 1], vec![1, 1, 16]]
+        );
+    }
+
+    /// #2567: nvim's `'equalalways'` (on, ruse's only value) re-tiles evenly after a split or a close, also
+    /// after a resize left the sizes uneven (nvim: 30|10 at 41, `:vsplit` → 13,13,13; `:close` → 20|20);
+    /// showing another buffer keeps them (`:enew` → 30|10). A new serial is a changed window list.
+    #[test]
+    fn a_split_or_a_close_re_tiles_evenly() {
+        use ruse_core::SplitDir::Vertical;
+        let mut t = super::Tiling::default();
+        let widths = |r: Vec<super::Rect>| r.iter().map(|r| r.w).collect::<Vec<u16>>();
+        assert_eq!(
+            widths(super::window_rects(61, 8, 2, Vertical, 1, &mut t)),
+            [30, 30]
+        );
+        assert_eq!(
+            widths(super::window_rects(41, 8, 2, Vertical, 1, &mut t)),
+            [30, 10]
+        );
+        assert_eq!(
+            widths(super::window_rects(41, 8, 3, Vertical, 2, &mut t)),
+            [13, 13, 13]
+        );
+        assert_eq!(
+            widths(super::window_rects(41, 8, 2, Vertical, 3, &mut t)),
+            [20, 20]
+        );
+        // A close and a split in one input: the count is back, the serial is not.
+        assert_eq!(
+            widths(super::window_rects(61, 8, 2, Vertical, 3, &mut t)),
+            [20, 40]
+        );
+        assert_eq!(
+            widths(super::window_rects(61, 8, 2, Vertical, 5, &mut t)),
+            [30, 30]
+        );
+    }
 
     /// #837: nvim 0.12.7 in a PTY makes 2 windows at 6 lines (4 text rows here) and 3 at 8 (6), and 6
     /// vertical ones at 12 columns and 10 at 20; every window keeps a row and a column.

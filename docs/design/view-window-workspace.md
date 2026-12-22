@@ -324,6 +324,15 @@ keep their size while siblings absorb the delta (Vim `winfix*`); (c) when the te
 collapse to zero and are marked hidden, never rendered at an impossible size (INV-CAP-DEGRADE spirit).
 Every solve bumps `LayoutTree.epoch`.
 
+**Shipped today (the flat MVP, #2567).** Until the tree lands (#634), the windows are one flat list in one
+direction, and `apps/tui/src/ui/layout.rs` `window_rects` is the one owner of their rectangles. Each window's
+size along the split is frontend state kept from frame to frame (`Tiling`). When the list changes shape (a
+split, a close, `:only`: core `Workspace::layout_serial`) the sizes are re-tiled evenly, as nvim's
+`'equalalways'` does. Otherwise a change of the area (a terminal resize, `'cmdheight'`) goes to the last
+window, down to one cell, then to the one before it, back to the first: nvim's `frame_new_width` /
+`frame_new_height` from `shell_new_columns` / `shell_new_rows`. `'winwidth'`, `'equalalways'` off, the
+new window's side and nested splits stay with #634.
+
 ### 3. Layout lifecycle ≠ view lifecycle ≠ document lifecycle (VW-LIFE) — leak prevention
 
 This is the load-bearing decoupling ([RFC-0002](../rfc/accepted/RFC-0002-workspace-architecture.md),

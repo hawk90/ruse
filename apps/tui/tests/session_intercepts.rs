@@ -1499,3 +1499,51 @@ fn a_terminal_that_shrinks_under_splits_keeps_a_row_per_window() {
     h.keys("9<C-w>w");
     h.assert_invariants();
 }
+
+/// #2567: the windows keep their sizes across frames. nvim v0.13.0 (`nvim_win_get_width`/`_height`):
+/// `:vsplit` at 61 columns is 30|30 and a resize to 41 gives 30|10, the last window taking the change;
+/// showing another buffer keeps that (`:enew`); a split or a close re-tiles evenly (`'equalalways'`:
+/// `:vsplit` 13,13,13, `:close` 20|20); a `'cmdheight'` that takes rows takes them from the last window
+/// (3,3,3 under two `:split` at 13 lines, `:set ch=3` → 3,3,1).
+#[test]
+fn a_resize_keeps_the_sizes_and_a_split_re_tiles_them() {
+    let row = |h: &mut Headless, r: usize| row_and_caret(&h.screen(), r).0;
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, "abc\n", 61, 8);
+    h.keys("<C-w>v");
+    assert_eq!(row(&mut h, 0), format!("abc{}│abc", " ".repeat(27)));
+    h.resize(41, 8);
+    assert_eq!(row(&mut h, 0), format!("abc{}│abc", " ".repeat(27)));
+    h.keys(":enew<CR>");
+    assert_eq!(row(&mut h, 0), format!("abc{}│", " ".repeat(27)), "30|10");
+    h.keys(":b1<CR><C-w>v");
+    assert_eq!(
+        row(&mut h, 0),
+        format!("abc{0}│abc{0}│abc", " ".repeat(10)),
+        "13,13,13"
+    );
+    h.keys(":close<CR>");
+    assert_eq!(
+        row(&mut h, 0),
+        format!("abc{}│abc", " ".repeat(17)),
+        "20|20"
+    );
+    let text: String = (1..=9).map(|i| format!("{i}\n")).collect();
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, &text, 24, 13);
+    h.keys("<C-w>s<C-w>s");
+    let dividers = |h: &mut Headless| -> Vec<usize> {
+        let screen = h.screen();
+        (0..11)
+            .filter(|&r| row_and_caret(&screen, r).0.starts_with('─'))
+            .collect()
+    };
+    assert_eq!(dividers(&mut h), [3, 7], "3,3,3");
+    h.keys(":set ch=3<CR>");
+    assert_eq!(
+        dividers(&mut h),
+        [3, 7],
+        "3,3,1: the top windows keep theirs"
+    );
+    assert_eq!(row(&mut h, 8), "1");
+    assert_ne!(row(&mut h, 9), "2", "the last window has one row");
+    h.assert_invariants();
+}

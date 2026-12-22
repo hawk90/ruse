@@ -276,6 +276,7 @@ text there, `M-x` has no option command, and `'display'` has no config key. If a
 | A cut line (`truncate-lines`, a narrow window) | `'listchars'` `extends`/`precedes` when `'list'` is on | `$` at the edge | **deviation**: nvim's look (#2657) |
 | Split windows | `│`/`─` dividers, one global bar (`'laststatus'` 3) | a `\|` divider and a mode line per window | **deviation**: ruse's dividers and one bar (#2657) |
 | Point moved onto a line taller than the window | `'scrolloff'` placement | recentered | **deviation**: `'scrolloff'` placement (#2657) |
+| A terminal resize under split windows | the earlier windows keep their sizes, the last one takes the change (#2567) | every window resized in proportion (`C-x 3` at 61 columns, 31\|30; at 41, 21\|20; at 81, 40\|41; probed 2026-12-23) | one window: the profile has no split command yet; a split layout follows nvim's rule (#2657) |
 
 ## EMACS-ECO — Capability-kind targets (NOT parity targets)
 These illustrate the *category* the substrate must enable — build the same *kind* of thing, don't clone:

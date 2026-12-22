@@ -314,11 +314,19 @@ impl Session {
             lsp,
             ui_opts,
             scroll_valid,
+            tiling,
             ..
         } = self;
         let text_rows =
             crate::ui::layout::BottomLayout::new(term_rows, ui_opts.cmdheight).text_rows;
-        let rects = window_rects(cols, text_rows, ws.window_count(), ws.split_dir());
+        let rects = window_rects(
+            cols,
+            text_rows,
+            ws.window_count(),
+            ws.split_dir(),
+            ws.layout_serial(),
+            tiling,
+        );
         let focus_buf = ws.focused_buffer();
         let mut wins = Vec::with_capacity(rects.len());
         for (i, rect) in rects.iter().enumerate() {
