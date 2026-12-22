@@ -116,8 +116,10 @@ impl Session {
         true
     }
 
-    /// A session chord typed under an armed operator cancels it (Vim's `checkclearop`) and drops its count;
-    /// after `z` or `C-w` the key they would have taken next is swallowed.
+    /// A session chord typed under an armed operator cancels it (Vim's `checkclearop`) and drops its count.
+    /// Only `z` takes the key after it first (nvim's `NV_NCH_ALW`), so that key is swallowed; `C-w` reads
+    /// its window key only with no operator pending (`NV_NCH_NOP`, `normal_need_additional_char`), so under
+    /// one the next key runs as a command of its own: `y<C-w>x` deletes a char (#2520).
     fn cancel_op_owns(&mut self, key: KeyEvent, at: KeyCtx, keys: ChordKeys) -> bool {
         let session_chord = keys.plain_z
             || keys.page.is_some()
@@ -129,7 +131,7 @@ impl Session {
             return false;
         }
         self.engine.take_count();
-        if keys.plain_z || is_ctrl(key, 'w') {
+        if keys.plain_z {
             self.prefix = Prefix::Swallow;
         }
         true

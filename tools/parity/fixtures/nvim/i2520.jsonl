@@ -1,0 +1,15 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2520, one JSON object per line.
+# A key that is no motion or object cancels the operator and consumes only itself: CTRL-W reads its
+# window key only with no operator pending (NV_NCH_NOP), so the key after it runs; `z` always reads one.
+{"name": "i2520_y_ctrl_w_x", "lines": ["ab"], "keys": "y<C-w>x"}
+{"name": "i2520_d_ctrl_w_x", "lines": ["ab"], "keys": "d<C-w>x"}
+{"name": "i2520_d2_ctrl_w_x", "lines": ["abc"], "keys": "d2<C-w>x"}
+{"name": "i2520_gU_ctrl_w_x", "lines": ["ab"], "keys": "gU<C-w>x"}
+{"name": "i2520_d_ctrl_w_j", "lines": ["a", "b"], "keys": "d<C-w>j"}
+{"name": "i2520_d_ctrl_w_colon", "lines": ["ab"], "keys": "d<C-w>:s/a/X/<CR>"}
+{"name": "i2520_d_ctrl_e_x", "lines": ["ab"], "keys": "d<C-e>x"}
+{"name": "i2520_d_amp_x", "lines": ["ab"], "keys": "d&x"}
+{"name": "i2520_dz_x", "lines": ["ab"], "keys": "dzx"}
+{"name": "i2520_dZ_x", "lines": ["ab"], "keys": "dZx"}
+{"name": "i2520_dm_x", "lines": ["ab"], "keys": "dmx"}
+{"name": "i2520_dquote_x", "lines": ["ab"], "keys": "d\"x"}
