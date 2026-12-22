@@ -73,7 +73,8 @@ pub fn expand_filename(arg: &str, names: &FileNames<'_>) -> Result<String, Expan
 
 /// Expand one file-name argument (`:e :w :r :sav :sp :find :drop :file :cd`) as nvim's `expand_filename`
 /// does on Unix (round 2 G2): `%`/`#` as [`expand_filename`] (a name taken whole, its own backslashes
-/// kept), every other backslash halved (`backslash_halve`: `\X` is `X` for any `X`, so `a\b` is `ab`,
+/// kept: a recorded deviation, nvim 0.13.0 halves them too, `docs/parity/neovim.md`), every other backslash
+/// halved (`backslash_halve`: `\X` is `X` for any `X`, so `a\b` is `ab`,
 /// `\ ` a space, `\\` one backslash, `\~` a literal `~`), and a leading unescaped `~` or `~/` the home
 /// directory ([`home_expanded`]). `$VAR` is not expanded (#2652).
 ///
