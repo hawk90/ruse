@@ -66,10 +66,13 @@ fn p1_modify_other_keys_is_the_csi_u_key() {
             key(KeyCode::Char('A'), ctrl),
         ),
     ];
+    // crossterm's `KeyEvent` equality folds case under Shift (`normalize_case`), so `Char('A')` with Shift
+    // equals `Char('a')` with Shift: compare the fields as they are (N1 is about the code itself).
+    let exact = |events: Vec<Event>| format!("{events:?}");
     for (input, csi_u, want) in cases {
-        assert_eq!(decode(input), vec![want.clone()], "{input:?}");
+        assert_eq!(exact(decode(input)), exact(vec![want.clone()]), "{input:?}");
         if *input != b"\x1b[27;6;65~" {
-            assert_eq!(decode(csi_u), vec![want.clone()], "{csi_u:?}");
+            assert_eq!(exact(decode(csi_u)), exact(vec![want.clone()]), "{csi_u:?}");
         }
         assert_eq!(pristine_events(input), vec![], "pristine drops {input:?}");
     }
