@@ -311,7 +311,7 @@ impl Session {
                         // `confirm-nonexistent-file-or-buffer` t: a new file's name needs a second
                         // `RET` (`[Confirm]`); `after-completion` asks only after a completion, which
                         // this minibuffer does not offer.
-                        let name = crate::persist::backup::expand(typed.trim());
+                        let name = crate::persist::backup::substitute_in_file_name(typed.trim());
                         let fresh = !name.is_empty()
                             && !std::path::Path::new(&name).exists()
                             && expand_wildcards(&name).is_empty();
@@ -331,7 +331,7 @@ impl Session {
                         }
                     }
                     ReadFor::WriteFile => {
-                        let name = crate::persist::backup::expand(typed.trim());
+                        let name = crate::persist::backup::substitute_in_file_name(typed.trim());
                         if name.is_empty() {
                             return;
                         }
@@ -350,7 +350,7 @@ impl Session {
                         }
                     }
                     ReadFor::SaveAs { buf, rest } => {
-                        let name = crate::persist::backup::expand(typed.trim());
+                        let name = crate::persist::backup::substitute_in_file_name(typed.trim());
                         // A failed write ends save-some-buffers with its error kept, and its `then`
                         // (the exit under `C-x C-c`) does not run: Emacs signals the error out of
                         // `save-some-buffers`.

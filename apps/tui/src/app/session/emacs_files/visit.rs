@@ -15,7 +15,7 @@ impl Session {
     /// and `find-file-visit-truename` shape the name, and past `large-file-warning-threshold` ask first
     /// (`abort-if-file-too-large`).
     pub(super) fn find_file(&mut self, name: &str) {
-        let name = crate::persist::backup::expand(name.trim());
+        let name = crate::persist::backup::substitute_in_file_name(name.trim());
         if name.is_empty() {
             return;
         }
