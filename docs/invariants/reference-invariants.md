@@ -374,6 +374,23 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   Inventory).)* An unsupported capability degrades (lower quality / fewer features), it does not disappear;
   capability is a confidence ledger with user override, never a bare bool, and never inferred from `TERM`
   alone. *Guards:* TERMOUT-11/15/17, TERMIN-1.
+- **INV-TERM-RESTORE** — *(PARTLY ENFORCED — rung T for the restore: the terminal guard
+  (`apps/tui/src/terminal/guard.rs`) arms one precomputed record (the pushed modes popped, the alternate
+  screen left, the cursor shown, and the cooked termios it read before raw mode), and every exit path takes it
+  by one atomic swap, so it runs exactly once: the guard's drop, a suspend, a failed enter, the panic hook
+  (`recover.rs`), the signal watchdog (`signals.rs`) and the crash-signal handler (`signals::on_crash`:
+  SIGABRT, which `abort()` raises, the faults and the other signals whose default action ends the process,
+  #2527). Rung C for raw mode: `clippy.toml` bans `crossterm::terminal::{enable_raw_mode, disable_raw_mode}`
+  outside the guard, with a canary each (`guard.rs`). Rung E for the alternate screen and the pushed modes:
+  only the guard writes them, which nothing checks (clippy's `disallowed-types` does not see a unit struct
+  used as a value). Rung X: `assert_restored` (`apps/tui/tests/pty_lifecycle.rs`) checks the alternate screen
+  left, every set mode reset and the termios out of raw mode after SIGTERM, SIGHUP, SIGINT, SIGABRT, SIGSEGV,
+  SIGQUIT, SIGUSR1 and a real `abort()`. Not held: SIGKILL (and the kernel's out-of-memory kill) runs nothing
+  in the process; only a process outside it could restore the terminal.)* Every way the process ends hands
+  the terminal back as it was found: raw mode off, the alternate screen left, the cursor shown, and every mode
+  the editor pushed (keyboard protocol, bracketed paste, mouse, focus and resize reports) popped. One owner
+  arms and runs the restore; no other code enters or leaves those modes. *Guards:* TERMIN-2/3/4, TERMIN-9/10,
+  stability §6.
 - **INV-REMOTE-FIRST** — *(DEFERRED by [D-039] / RFC-0012 — downgraded from an active invariant to a deferred
   design commitment; ruse is a terminal modal editor first, and "remote-first from day one" is xi-editor's
   failed shape. Re-boundary trigger: ≥2 months of local dogfooding. Retained here for when it is re-earned as

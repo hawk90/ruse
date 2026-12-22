@@ -5,3 +5,4 @@
 pub(crate) mod capabilities;
 pub(crate) mod events;
 pub(crate) mod guard;
+pub(crate) mod tty;

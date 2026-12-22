@@ -605,6 +605,21 @@ impl Editor {
         }
     }
 
+    /// The termios the editor left on its terminal, read through the master: unlike [`Editor::slave_termios`]
+    /// it opens no slave, which macOS resets to the default (cooked) mode on its first open after the
+    /// editor's last close, so it still shows the mode after the editor exited. Linux and macOS both answer
+    /// `tcgetattr` on the master with the slave's termios.
+    pub fn left_termios(&self) -> libc::termios {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: a valid master fd; `t` is a valid out-pointer.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            let got = libc::tcgetattr(self.master.as_raw_fd(), &mut t);
+            assert_eq!(got, 0, "tcgetattr on the master");
+            t
+        }
+    }
+
     fn spawn(
         scratch: &Scratch,
         args: &[&Path],

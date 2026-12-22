@@ -69,6 +69,11 @@ disallowed-methods = [
     # crossterm's level-triggered source with a zero timeout (that source then looks at nothing).
     { path = "crossterm::event::poll", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
     { path = "crossterm::event::read", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
+    # INV-TERM-RESTORE (#2527): the terminal guard (`apps/tui/src/terminal/guard.rs`) is the one owner of raw mode
+    # and the alternate screen, so the restore it arms covers every mode it set, on every exit path. One canary
+    # per path in `guard.rs`.
+    { path = "crossterm::terminal::enable_raw_mode", reason = "INV-TERM-RESTORE: enter and leave raw mode only through terminal::guard, the one owner of the restore (#2527)" },
+    { path = "crossterm::terminal::disable_raw_mode", reason = "INV-TERM-RESTORE: enter and leave raw mode only through terminal::guard, the one owner of the restore (#2527)" },
     # INV-TXN (RFC-0049 R3, slice 0c #2475): the `Document` methods that change the text, and the two
     # constructors that start one (a Document, a Transaction). Edits go through
     # `EditorState::apply_txn` and its siblings, undo moves through `UndoStep::take`, and whole-text re-reads

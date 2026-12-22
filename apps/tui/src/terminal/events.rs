@@ -154,19 +154,11 @@ pub(crate) fn input_waiting() -> bool {
 /// failed check counts as input.
 #[cfg(unix)]
 fn tty_has_input() -> bool {
-    use std::os::unix::io::AsRawFd;
-    static DEV_TTY: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
-    // SAFETY: `isatty` takes any fd number.
-    let fd = if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
-        libc::STDIN_FILENO
-    } else {
-        match DEV_TTY.get_or_init(|| std::fs::File::open("/dev/tty").ok()) {
-            Some(tty) => tty.as_raw_fd(),
-            None => return true,
-        }
+    let Some(fd) = crate::terminal::tty::fd() else {
+        return true;
     };
     let mut n: libc::c_int = 0;
-    // SAFETY: `fd` is open for the process's life (stdin, or the `File` above); `n` is a valid out-pointer.
+    // SAFETY: `fd` is open for the process's life (`tty::fd`); `n` is a valid out-pointer.
     let got = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut n) };
     got != 0 || n > 0
 }
