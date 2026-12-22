@@ -352,7 +352,7 @@ fn a_display_column_option_forgets_the_wanted_column() {
     let row_col = |set: &str| {
         let mut h = Headless::vim("\tab\nx\nabcdefghij\n");
         h.keys(":set ts=8<CR>");
-        h.keys(&format!("jl:{set}<CR>kjj"));
+        h.keys(&["jl:", set, "<CR>kjj"].concat());
         h.cursor_row_col()
     };
     for set in [

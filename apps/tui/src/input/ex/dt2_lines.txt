@@ -12,6 +12,7 @@ $
 $-5,$d
 $;-2d
 $iput ='a\|b'
+$j
 $pu ='a\|b'
 $pu ='a\|b'|1d
 $pu! ='x'|1d
@@ -170,6 +171,8 @@ $r ins.txt
 0r ins.txt
 0r {}
 0r!echo hi
+1,1j
+1,1j!
 1,2!sort
 1,2!true
 1,2&&
@@ -222,6 +225,7 @@ $r ins.txt
 1,5j
 1,5s/a/x/c
 1,5s/a/x/gc
+1,9j
 1,2d
 1, 2d
 1,　2d
@@ -232,6 +236,11 @@ $r ins.txt
 1d | split
 1d|1d
 1d|undo
+1j
+1j0
+1j1
+1j2
+1j5
 1k>
 1lsp restart
 1lsp stop
@@ -264,11 +273,13 @@ $r ins.txt
 2+3-2d
 2,$d
 2,/a/d
+2,1d
 2,1d<C-v>
 2,1d|2d
 2,1d|3d
 2,1d|3d<C-v>
 2,20fold
+2,2j
 2,3!echo x
 2,3!printf 'q\nr\ns\n'
 2,3!sort
@@ -352,6 +363,7 @@ $r ins.txt
 2d|　sil d
 2foldo
 2foo
+2j
 2j 3
 2j!
 2k<
@@ -411,9 +423,11 @@ $r ins.txt
 3"x
 3,$s/^/X/
 3,12fold
+3,1d
 3,2
 3,2d
 3,2s/a/X/
+3,2s/x/z/
 3,3normal Ax
 3,4fold
 3,4foldopen
@@ -433,6 +447,7 @@ $r ins.txt
 3foldc
 3g/./s/L/X/
 3j
+3j2
 3k <
 3k a " c
 3k a " why
@@ -481,9 +496,15 @@ $r ins.txt
 3y
 3z-
 3z-2
+4,2>
 4,2d
 4,2d|1d
 4,2j
+4,2m0
+4,2norm Ay
+4,2s/x/y/
+4,2t0
+4,2y
 4,5!true
 4,5d
 4,5fold
@@ -550,6 +571,7 @@ $r ins.txt
 > 2
 > 5
 > x
+>-
 >2
 ><
 >>
@@ -1386,6 +1408,7 @@ set bkc={bad}
 set bkc?
 set bogus
 set bomb?
+set bri
 set bsk?
 set cc=1,+2,-3
 set cc=1,,2
@@ -1409,6 +1432,7 @@ set dir=/x
 set dir?
 set display+=uhex
 set display-=uhex
+set dy=uhex
 set eof?
 set eol
 set eol?
@@ -1421,6 +1445,7 @@ set et=1
 set et?
 set fcs?
 set fdc=10
+set fdc=2
 set fdc?
 set fdl=1
 set fdl=3
@@ -1501,6 +1526,7 @@ set invet
 set invic
 set js
 set js tw=40
+set lbr
 set lin<C-x><Home>s/^/<End>/
 set lin<C-z><C-z><Home>s/^/<End>/
 set lin<C-z><Home>s/^/<End>/
@@ -1527,6 +1553,7 @@ set lisp sw=4 noet ts=4
 set lisp sw=4 ts=8 et
 set lisp ts=8 sw=4 et
 set lisp ts=8 sw=4 et lispwords=
+set list
 set ma
 set ma?
 set mod
@@ -1592,8 +1619,10 @@ set report=-1
 set report=0
 set report={report}
 set report?
+set rnu
 set ro
 set ro?
+set sbr=>
 set sbr=>>
 set scbk+=5
 set scbk=-2
@@ -1601,6 +1630,7 @@ set scbk=0
 set scbk=1000001
 set scbk=5
 set scbk?
+set scl=yes
 set scr=-1
 set scr=0
 set scr=3
@@ -1665,6 +1695,7 @@ set stmp
 set stmp srr=2>%s
 set stmp srr=>
 set stmp srr=x%sy
+set sts=2
 set sts=4
 set sw+=4 sw-=2 sw^=2
 set sw-=1
@@ -1882,6 +1913,7 @@ set vfile=log.txt
 set vfile?
 set vts=
 set vts=0
+set vts=2
 set vts=2,6
 set wa?
 set wb?
@@ -1938,6 +1970,7 @@ setglobal so=6
 setglobal so=7
 setglobal so?
 setglobal sw=2
+setglobal ts=2
 setglobal ts=6
 setglobal ts?
 setl fenc=latin1
