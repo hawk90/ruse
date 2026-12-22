@@ -57,6 +57,8 @@ pub(crate) fn open() {
 pub(crate) fn read() -> io::Result<Event> {
     let ev = event::read()?;
     MAYBE_HELD.store(true, Ordering::Relaxed);
+    #[cfg(debug_assertions)]
+    debug_note_read(&ev);
     Ok(ev)
 }
 
@@ -76,7 +78,43 @@ pub(crate) fn next(timeout: Option<Duration>) -> io::Result<Option<Event>> {
     }
     let ev = event::read()?;
     MAYBE_HELD.store(true, Ordering::Relaxed);
+    #[cfg(debug_assertions)]
+    debug_note_read(&ev);
     Ok(Some(ev))
+}
+
+/// A debug build's record of the events the loop read, for an end-to-end test that must know the editor
+/// has read what it wrote before it writes more (#2510): when `RUSE_DEBUG_INPUT_LOG` names a file, each
+/// event read appends one byte to it, ESC for the Esc key, `.` for any other event. A lone ESC decodes as
+/// the Esc key only when the read that took it held nothing after it, so a harness that writes an ESC and
+/// then waits for the next ESC byte here knows the editor read the ESC alone; Linux's PTY can hand a
+/// master write to the slave after `write` returned (its flip buffer), so the slave's queue alone cannot
+/// show that. Not compiled into a release build.
+#[cfg(debug_assertions)]
+fn debug_note_read(ev: &Event) {
+    use std::io::Write as _;
+    static LOG: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> =
+        std::sync::OnceLock::new();
+    let Some(log) = LOG.get_or_init(|| {
+        let path = std::env::var_os("RUSE_DEBUG_INPUT_LOG")?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()?;
+        Some(std::sync::Mutex::new(file))
+    }) else {
+        return;
+    };
+    let esc = matches!(
+        ev,
+        Event::Key(k) if k.code == event::KeyCode::Esc && k.kind == event::KeyEventKind::Press
+    );
+    let mut file = log
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A failed note only leaves the test waiting for it, under its hang guard.
+    let _ = file.write_all(if esc { b"\x1b" } else { b"." });
 }
 
 /// Whether an event may be held decoded inside crossterm: set when a read returned one (the rest of that

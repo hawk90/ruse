@@ -293,8 +293,10 @@ pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
 }
 
 /// Whether [`Editor::raw_chunks`] and [`Editor::keys`] prove each split (the editor read one part before
-/// the next was written): on macOS, where a master write is in the slave's queue when it returns. On Linux
-/// the flip buffer can hold it outside `FIONREAD`, so a split there is likely, not proven (#2297).
+/// the next was written) by the slave's queue alone: on macOS, where a master write is in the slave's
+/// queue when it returns. On Linux the flip buffer can hold it outside `FIONREAD`, so a split there is
+/// likely, not proven (#2297); an editor started by [`Editor::start_proving_splits`] proves a split after
+/// an ESC on both, by the editor's own read ([`Editor::splits_proven`], #2510).
 pub const SPLIT_IS_PROVEN: bool = !cfg!(target_os = "linux");
 
 /// On Linux, the pause after the slave's queue reads empty, for the flip buffer's workqueue to deliver
@@ -316,6 +318,9 @@ pub struct Editor {
     /// every master handle.
     reader_stop: Arc<std::sync::atomic::AtomicBool>,
     reader: Option<std::thread::JoinHandle<()>>,
+    /// The file a debug build's editor notes each event it reads in ([`Editor::start_proving_splits`]):
+    /// one byte each, ESC for the Esc key.
+    input_log: Option<PathBuf>,
 }
 
 fn cstring(bytes: &[u8]) -> CString {
@@ -415,6 +420,76 @@ impl Editor {
     /// them, and wait until its first frame has been drawn.
     pub fn start_env(scratch: &Scratch, args: &[&Path], env: &[&str]) -> Self {
         Self::spawn(scratch, args, env, b"", None)
+    }
+
+    /// [`Editor::start_env`], with the editor noting each event it reads (`RUSE_DEBUG_INPUT_LOG`, a debug
+    /// build's hook, #2510), so that a chunk ending in ESC is followed only once the editor read that ESC
+    /// as the Esc key: alone, whatever the platform holds back. A release build has no such hook and the
+    /// harness falls back to the slave's queue ([`Editor::splits_proven`] says which).
+    pub fn start_proving_splits(scratch: &Scratch, args: &[&Path], env: &[&str]) -> Self {
+        let log = scratch.path("input.log");
+        let hook = format!("RUSE_DEBUG_INPUT_LOG={}", log.display());
+        let env: Vec<&str> = env.iter().copied().chain([hook.as_str()]).collect();
+        let mut editor = Self::spawn(scratch, args, &env, b"", None);
+        editor.input_log = Some(log);
+        editor
+    }
+
+    /// Whether a split after an ESC ([`Editor::raw_chunks`], [`Editor::keys`]) is proven, not just likely:
+    /// the editor notes its reads (a debug build started by [`Editor::start_proving_splits`]), or the
+    /// slave's queue shows them ([`SPLIT_IS_PROVEN`]).
+    pub fn splits_proven(&self) -> bool {
+        self.reads_noted() || SPLIT_IS_PROVEN
+    }
+
+    /// Whether the editor notes the events it reads: started by [`Editor::start_proving_splits`] and built
+    /// with debug assertions (the hook is not in a release build; the harness is built as the binary is).
+    fn reads_noted(&self) -> bool {
+        self.input_log.is_some() && cfg!(debug_assertions)
+    }
+
+    /// How many Esc keys the editor has read so far, by its note ([`Editor::start_proving_splits`]).
+    fn escs_read(&self) -> usize {
+        self.input_log
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .map_or(0, |b| b.iter().filter(|&&c| c == 0x1b).count())
+    }
+
+    /// Wait (bounded by [`HANG_GUARD`]) until the editor has read more Esc keys than `before`: the ESC
+    /// just written was read alone (#2510). Returns at once when the child is gone.
+    fn wait_esc_read(&mut self, before: usize) {
+        let start = Instant::now();
+        while self.escs_read() <= before {
+            if !self.is_running() {
+                return;
+            }
+            if start.elapsed() >= HANG_GUARD {
+                panic!("{}", self.report("ruse never read the ESC alone", start));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Write `chunk` as [`Editor::keys`] and [`Editor::raw_chunks`] do: when it ends in ESC and the
+    /// editor notes its reads, wait until it read that ESC as the Esc key, so whatever comes next reaches
+    /// it in a read of its own (#2510); `then` says whether more follows, for the slave-queue wait
+    /// otherwise.
+    fn write_chunk(&mut self, chunk: &[u8], then: bool, bounded: bool) {
+        let esc = self.reads_noted() && chunk.last() == Some(&0x1b);
+        let before = if esc { self.escs_read() } else { 0 };
+        if bounded {
+            self.write_bounded(chunk);
+        } else {
+            // A write error means the child already exited; `exit_status` reports that outcome.
+            let _ = self.master.write_all(chunk);
+            let _ = self.master.flush();
+        }
+        if esc {
+            self.wait_esc_read(before);
+        } else if then {
+            self.wait_input_taken();
+        }
     }
 
     /// Start `ruse <args>` with `early` already typed: written to the terminal right after the fork, so
@@ -660,6 +735,7 @@ impl Editor {
             cpu: None,
             reader_stop,
             reader: Some(reader),
+            input_log: None,
         };
         // The terminal echoes keys typed before raw mode, so with `early` input the first output is that
         // echo: wait for the editor's own screen instead.
@@ -878,17 +954,14 @@ impl Editor {
 
     /// Type `keys`, then settle. A lone ESC followed at once by another byte would decode as Alt, so the
     /// input is split after each ESC the way a person's typing is: the next chunk is written only once the
-    /// editor has read the ESC ([`Editor::wait_input_taken`]), never after a quiet period alone (#2297).
+    /// editor has read the ESC ([`Editor::wait_input_taken`]; an editor started by
+    /// [`Editor::start_proving_splits`] says so itself, #2510), never after a quiet period alone (#2297).
     /// The settle after the last chunk proves nothing: a caller that reads state waits for it.
     pub fn keys(&mut self, keys: &str) {
         let mut chunks = keys.split_inclusive('\u{1b}').peekable();
         while let Some(chunk) = chunks.next() {
-            // A write error means the child already exited; `exit_status` reports that outcome.
-            let _ = self.master.write_all(chunk.as_bytes());
-            let _ = self.master.flush();
-            if chunks.peek().is_some() {
-                self.wait_input_taken();
-            }
+            let then = chunks.peek().is_some();
+            self.write_chunk(chunk.as_bytes(), then, false);
             self.settle();
         }
     }
@@ -985,15 +1058,13 @@ impl Editor {
     }
 
     /// Write each chunk as its own read for the child, then settle: the next chunk is written only once
-    /// the editor has read the one before ([`Editor::wait_input_taken`]), so a sequence split across
+    /// the editor has read the one before ([`Editor::wait_input_taken`]; after an ESC, with
+    /// [`Editor::start_proving_splits`], the editor's own read of it, #2510), so a sequence split across
     /// chunks reaches the decoder split whatever the load (#2297; a 40 ms gap used to stand in for it).
     /// Unlike [`Editor::keys`], nothing is split at ESC: the bytes arrive exactly as chunked here.
     pub fn raw_chunks(&mut self, chunks: &[&[u8]]) {
         for (i, chunk) in chunks.iter().enumerate() {
-            if i > 0 {
-                self.wait_input_taken();
-            }
-            self.write_bounded(chunk);
+            self.write_chunk(chunk, i + 1 < chunks.len(), true);
         }
         self.settle();
     }

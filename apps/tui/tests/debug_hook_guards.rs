@@ -89,6 +89,13 @@ const ALLOWED: &[(&str, &str, &str)] = &[
          and the restart with no key typed holds either way",
     ),
     (
+        "apps/tui/tests/pty_input.rs",
+        "paste_start_cut_after_its_esc_is_not_a_paste_yet",
+        "`RUSE_DEBUG_INPUT_LOG` proves the split after the ESC in debug, so one outcome is asserted on \
+         every platform (#2510); in release the harness falls back to the slave's queue, and on Linux both \
+         outcomes are accepted, as before",
+    ),
+    (
         "crates/core/src/document.rs",
         "line_starts_carry_through_several_changes",
         "only the meter's count is under `if cfg!(debug_assertions)`; the line starts it checks hold in \
