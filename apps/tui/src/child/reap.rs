@@ -959,13 +959,18 @@ mod tests {
         script.replace("{UNTIL_ORPHANED}", crate::UNTIL_ORPHANED)
     }
 
-    /// Spawn a wait ([`crate::UNTIL_ORPHANED`]) in process group `group` (0: a new group it leads). It waits
-    /// past [`HANG_GUARD`], so it cannot end by itself while a test still counts on it running (#2297), and
-    /// not past this test process (#2552); each test kills it.
+    /// Spawn a wait in process group `group` (0: a new group it leads). It reads its stdin, a pipe the
+    /// returned [`Child`] holds, so it cannot end by itself while a test still counts on it running (#2297),
+    /// and it ends with this test process, whose death closes the pipe (#2552); each test kills it.
+    ///
+    /// The wait is a loop of shell builtins: it never forks or execs, so a stop signal stops it at once. A
+    /// wait that forked its naps ([`crate::UNTIL_ORPHANED`]) could miss the stop: dash runs each `sleep`
+    /// through `vfork`, and a group stop that caught the vfork child before its exec left the shell in `D`
+    /// (waiting for that child) until the SIGCONT, never `T` (Linux CI, 2026-12-22).
     fn spawn_sleep(group: libc::pid_t) -> (Child, libc::pid_t) {
         let child = Command::new("sh")
-            .args(["-c", crate::UNTIL_ORPHANED])
-            .stdin(Stdio::null())
+            .args(["-c", "while read -r _; do :; done"])
+            .stdin(Stdio::piped())
             .process_group(group)
             .spawn()
             .expect("sleep spawns");

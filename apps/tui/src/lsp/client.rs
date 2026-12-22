@@ -1902,25 +1902,44 @@ mod tests {
     /// A fake server that starts a helper holding its stdout open, records the helper's pid in `dir`, and
     /// then reads its stdin until EOF. Returns the client and the helper's pid.
     ///
-    /// Neither process execs once the pid file is written: the server reads with the shell's `read`, and the
-    /// helper is a subshell that waits with [`crate::UNTIL_ORPHANED`] (its naps are its children; it never
-    /// execs). macOS undoes a stop signal that reaches a process inside `execve` once the exec completes,
-    /// so a server that wrote the file and then ran `exec cat` (or a helper that exec'd `sleep`) could miss
-    /// the caller's SIGTSTP and keep running. The helper's wait ends with this test process: it was a
-    /// subshell blocked opening a FIFO nobody writes, which a killed run left blocked for good (#2552).
+    /// Neither process forks or execs once the pid file is written: both wait in a loop of shell builtins
+    /// (`read`, `:`). macOS undoes a stop signal that reaches a process inside `execve` once the exec
+    /// completes, so a server that wrote the file and then ran `exec cat` (or a helper that exec'd `sleep`)
+    /// could miss the caller's SIGTSTP and keep running. A helper that forked its naps
+    /// ([`crate::UNTIL_ORPHANED`]) could not be stopped either: dash runs each `sleep` through `vfork`, and
+    /// a group stop that caught the vfork child before its exec left the helper in `D` (waiting for that
+    /// child) until the SIGCONT, never `T` (Linux CI, 2026-12-22).
+    ///
+    /// The helper reads a FIFO that the returned [`File`](std::fs::File) holds open for reading and writing:
+    /// its open never blocks (#2552: a subshell blocked opening a FIFO nobody writes stayed blocked after a
+    /// killed run), and its `read` sees EOF when this test process ends, so it ends with the test. Dropping
+    /// the client does not end it (the client's pipes are not its tether), which the drop test relies on.
     #[cfg(unix)]
-    fn server_with_helper(dir: &std::path::Path) -> (LspClient, libc::pid_t) {
+    fn server_with_helper(dir: &std::path::Path) -> (LspClient, libc::pid_t, std::fs::File) {
+        use std::os::unix::ffi::OsStrExt;
         let pid_file = dir.join("helper.pid");
+        let tether = dir.join("helper.tether");
+        let c_tether = std::ffi::CString::new(tether.as_os_str().as_bytes()).expect("no NUL");
+        // SAFETY: a valid NUL-terminated path.
+        assert_eq!(
+            unsafe { libc::mkfifo(c_tether.as_ptr(), 0o600) },
+            0,
+            "mkfifo"
+        );
+        // Read and write: the open does not wait for a peer, and while it is held the helper's read blocks.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&tether)
+            .expect("the tether opens");
         let mut cmd = Command::new("sh");
         cmd.args([
             "-c",
-            &format!(
-                "( {} ) & echo $! >\"$1\"; while read -r _; do :; done",
-                crate::UNTIL_ORPHANED
-            ),
+            "( while read -r _; do :; done <\"$2\" ) & echo $! >\"$1\"; while read -r _; do :; done",
             "sh",
         ])
-        .arg(&pid_file);
+        .arg(&pid_file)
+        .arg(&tether);
         let c = LspClient::spawn(cmd, "file:///").expect("sh starts");
         let until = Instant::now() + HANG_GUARD;
         let helper = loop {
@@ -1935,7 +1954,7 @@ mod tests {
             // that execs after writing it fails here every few runs instead of once in a while on a busy CI.
             std::thread::yield_now();
         };
-        (c, helper)
+        (c, helper, held)
     }
 
     /// Whether `pid` no longer exists, waiting up to [`HANG_GUARD`] (an orphaned helper is reaped by init,
@@ -2413,7 +2432,7 @@ mod tests {
     #[test]
     fn drop_is_prompt_and_ends_a_helper_holding_stdout() {
         let dir = crate::TestDir::new("lsp-group-drop");
-        let (c, helper) = server_with_helper(&dir);
+        let (c, helper, _tether) = server_with_helper(&dir);
         let start = Instant::now();
         drop(c);
         assert!(
@@ -2433,7 +2452,7 @@ mod tests {
     fn suspend_and_resume_reach_the_server_group() {
         use crate::child::groups::{is_live, signal_members as signal_each};
         let dir = crate::TestDir::new("lsp-group-stop");
-        let (c, helper) = server_with_helper(&dir);
+        let (c, helper, _tether) = server_with_helper(&dir);
         let server = server_pid(&c.child);
         assert!(is_live(server), "the server group is registered");
         let stopped = |pid| state(pid).starts_with('T');
