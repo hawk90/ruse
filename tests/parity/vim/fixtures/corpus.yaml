@@ -255734,6 +255734,735 @@
         },
         "undo": []
       }
+    },
+    {
+      "name": "i2623_Vd_lone",
+      "lines": [
+        ""
+      ],
+      "keys": "Vd",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            -1
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ]
+        },
+        "vmode": "linewise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "linewise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_vd_lone",
+      "lines": [
+        ""
+      ],
+      "keys": "vd",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            0
+          ]
+        },
+        "vmode": "charwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_Vd_lone_noundo",
+      "lines": [
+        ""
+      ],
+      "keys": "Vd",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            -1
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ]
+        },
+        "vmode": "linewise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "linewise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        }
+      }
+    },
+    {
+      "name": "i2623_vd_lone_noundo",
+      "lines": [
+        ""
+      ],
+      "keys": "vd",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            0
+          ]
+        },
+        "vmode": "charwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        }
+      }
+    },
+    {
+      "name": "i2623_vd_blank_line2",
+      "lines": [
+        "a",
+        ""
+      ],
+      "keys": "jvd",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ]
+        },
+        "vmode": "charwise",
+        "regs": {
+          "1": {
+            "text": "",
+            "type": ""
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "a",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_Vx_lone",
+      "lines": [
+        ""
+      ],
+      "keys": "Vx",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            -1
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ]
+        },
+        "vmode": "linewise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "linewise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": []
+      }
+    },
+    {
+      "name": "i2623_vd_blank_mid",
+      "lines": [
+        "a",
+        "",
+        "b"
+      ],
+      "keys": "jvd",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": "charwise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "charwise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "a",
+            "",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2623_Vd_blank_mid",
+      "lines": [
+        "a",
+        "",
+        "b"
+      ],
+      "keys": "jVd",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            -1
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": "linewise",
+        "regs": {
+          "1": {
+            "text": "\n",
+            "type": "linewise"
+          },
+          "2": {
+            "text": "",
+            "type": ""
+          },
+          "3": {
+            "text": "",
+            "type": ""
+          },
+          "4": {
+            "text": "",
+            "type": ""
+          },
+          "5": {
+            "text": "",
+            "type": ""
+          },
+          "6": {
+            "text": "",
+            "type": ""
+          },
+          "7": {
+            "text": "",
+            "type": ""
+          },
+          "8": {
+            "text": "",
+            "type": ""
+          },
+          "9": {
+            "text": "",
+            "type": ""
+          },
+          "-": {
+            "text": "",
+            "type": ""
+          }
+        },
+        "undo": [
+          [
+            "a",
+            "",
+            "b"
+          ]
+        ]
+      }
     }
   ]
 }
