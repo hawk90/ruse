@@ -142,3 +142,70 @@ fn p3_modified_f3_unless_a_cursor_query_is_out() {
     d.feed(b"\x1b[1;5R");
     assert_eq!(drain(&mut d), vec![f3(KeyModifiers::CONTROL)]);
 }
+
+/// P4: an error drops the bad sequence's bytes only, never a following byte that starts a new one.
+#[test]
+fn p4_a_bad_sequence_drops_only_itself() {
+    let none = KeyModifiers::NONE;
+    // (input, decoder, pristine)
+    let cases: &[(&[u8], Vec<Event>, Vec<Event>)] = &[
+        // A CSI cut by a new one: crossterm swallows the second (`ESC [ 1 ESC [` is one bad sequence).
+        (b"\x1b[1\x1b[A", vec![plain(KeyCode::Up)], vec![ch('A')]),
+        // Cut by a key: the Enter is kept.
+        (b"\x1b[1\r", vec![plain(KeyCode::Enter)], vec![]),
+        (
+            b"\x1b[1;5\x7fx",
+            vec![plain(KeyCode::Backspace), ch('x')],
+            vec![],
+        ),
+        (
+            b"\x1bO\x1b[B",
+            vec![plain(KeyCode::Down)],
+            vec![ch('['), ch('B')],
+        ),
+        (b"\x1b[1\xed\x95\x9c", vec![ch('한')], vec![]),
+        // Half a UTF-8 character, then a key.
+        (b"\xc3x", vec![ch('x')], vec![]),
+        (b"\x1b\xc3x", vec![ch('x')], vec![]),
+        (
+            b"\xed\x95\x1b[A",
+            vec![plain(KeyCode::Up)],
+            vec![ch('['), ch('A')],
+        ),
+        // A CSI crossterm gives up on early is dropped through its final byte: no reply tail as keys.
+        (b"\x1b[>0;276;0cx", vec![ch('x')], {
+            let mut v: Vec<Event> = "0;276;0".chars().map(ch).collect();
+            v.extend([ch('c'), ch('x')]);
+            v
+        }),
+        (
+            b"\x1b[=1\r",
+            vec![plain(KeyCode::Enter)],
+            vec![ch('1'), plain(KeyCode::Enter)],
+        ),
+        // A complete unknown sequence: its final byte is part of it, on both.
+        (b"\x1b[xy", vec![ch('y')], vec![ch('y')]),
+        (b"\x1bOxy", vec![ch('y')], vec![ch('y')]),
+        // X10 mouse reports carry raw bytes: never cut.
+        (
+            b"\x1b[M\x20\xff\x21",
+            vec![Event::Mouse(crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: 222,
+                row: 0,
+                modifiers: none,
+            })],
+            vec![],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (input, want, before) in cases {
+        if &decode(input) != want {
+            wrong.push(format!("{input:?}: decoder {:?}", decode(input)));
+        }
+        if *input != b"\x1b[M\x20\xff\x21" && &pristine_events(input) != before {
+            wrong.push(format!("{input:?}: pristine {:?}", pristine_events(input)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

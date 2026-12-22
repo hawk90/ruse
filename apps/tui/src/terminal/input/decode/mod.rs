@@ -84,6 +84,8 @@ pub(crate) struct Decoder {
     events: VecDeque<Event>,
     reader: Reader,
     queries: Queries,
+    /// P4: the CSI sequence in progress is already invalid; its bytes are dropped through its final byte.
+    skip_csi: bool,
     /// A paste past [`MAX_PASTE`]: the text bytes dropped since, and the last bytes seen (for the end code).
     overflow: Option<Overflow>,
     max_held: usize,
@@ -117,6 +119,7 @@ impl Decoder {
             events: VecDeque::new(),
             reader: Reader::default(),
             queries: Queries::default(),
+            skip_csi: false,
             overflow: None,
             max_held,
             max_paste,
@@ -148,7 +151,9 @@ impl Decoder {
 
     /// What the decoder holds.
     pub(crate) fn pending(&self) -> Pending {
-        if self.overflow.is_some() || self.held.starts_with(PASTE_START) {
+        if self.skip_csi {
+            Pending::Escape
+        } else if self.overflow.is_some() || self.held.starts_with(PASTE_START) {
             Pending::Paste
         } else if self.held.is_empty() {
             Pending::None
@@ -168,6 +173,7 @@ impl Decoder {
                 .push_back(Event::Key(crossterm::event::KeyCode::Esc.into()));
         }
         self.held.clear();
+        self.skip_csi = false;
         self.overflow = None;
     }
 
@@ -177,8 +183,22 @@ impl Decoder {
     }
 
     fn byte(&mut self, b: u8) {
+        if self.skip_csi {
+            // P4: an invalid CSI ends at its final byte, or at a byte no CSI holds, which starts what follows.
+            self.skip_csi = false;
+            if !(0x20..=0x7e).contains(&b) {
+                self.byte(b);
+            } else if !(0x40..=0x7e).contains(&b) {
+                self.skip_csi = true;
+            }
+            return;
+        }
         if self.overflowing(b) {
             return;
+        }
+        // P4: a byte that cannot continue the held sequence starts a new one: the held bytes alone are dropped.
+        if interrupts(&self.held, b) {
+            self.held.clear();
         }
         self.held.push(b);
         match vendored::parse_event(&self.held, true) {
@@ -187,7 +207,12 @@ impl Decoder {
                 self.held.clear();
             }
             Ok(None) => self.bound(),
-            Err(_) => self.held.clear(),
+            Err(_) => {
+                // P4: crossterm gives up on some CSI sequences before their final byte (`CSI >`, `CSI ;`);
+                // their remaining bytes are dropped with them, never read as keys.
+                self.skip_csi = is_csi(&self.held) && !(0x40..=0x7e).contains(&b);
+                self.held.clear();
+            }
         }
     }
 
@@ -223,6 +248,7 @@ impl Decoder {
                 });
             }
         } else if self.held.len() > self.max_held {
+            self.skip_csi = is_csi(&self.held);
             self.held.clear();
         }
     }
@@ -260,4 +286,33 @@ fn is_modified_f3(seq: &[u8]) -> bool {
         return false;
     };
     !body.is_empty() && body.iter().all(|b| b.is_ascii_digit() || *b == b':')
+}
+
+/// The held sequence with the `ESC`s that only add Alt to it (P7) taken off: what decides its grammar.
+fn seq_start(held: &[u8]) -> &[u8] {
+    let escs = held.iter().take_while(|&&b| b == ESC).count();
+    &held[escs.saturating_sub(1)..]
+}
+
+/// `held` is a CSI sequence in progress (not a paste, not an X10 mouse report's raw bytes).
+fn is_csi(held: &[u8]) -> bool {
+    let s = seq_start(held);
+    s.starts_with(b"\x1b[") && !s.starts_with(PASTE_START) && s.get(2) != Some(&b'M')
+}
+
+/// P4: `b` cannot continue the sequence `held`, so it starts a new one (and `held` is bad). A CSI or SS3
+/// sequence takes only bytes 0x20-0x7E (ECMA-48: parameters, intermediates, a final byte), so an `ESC`, a C0
+/// control (a key: `\r`, Ctrl-letters) or a UTF-8 byte ends it; a UTF-8 character takes only continuation bytes.
+/// crossterm instead waits on (`ESC [ 1` then `ESC [ A` loses the Up) or clears the byte with the bad
+/// sequence (`\xc3 x` loses the `x`, D2).
+fn interrupts(held: &[u8], b: u8) -> bool {
+    let continues_escape = (0x20..=0x7e).contains(&b);
+    let s = seq_start(held);
+    match s {
+        [] | [ESC] => false,
+        [ESC, b'[', ..] => is_csi(s) && !continues_escape,
+        [ESC, b'O', ..] => !continues_escape,
+        // Part of a UTF-8 character, alone or after an `ESC` (Alt).
+        _ => b & 0xc0 != 0x80,
+    }
 }
