@@ -145,12 +145,26 @@ pub(crate) fn thread_cpu() -> std::time::Duration {
 #[cfg(test)]
 #[allow(
     dead_code,
-    reason = "the shared test hygiene module: unit tests use its TestDir and UNTIL_ORPHANED, not TestFile"
+    reason = "the shared test hygiene module: unit tests use some of it (not TestFile)"
 )]
 #[path = "../tests/support/hygiene.rs"]
 mod hygiene;
+#[cfg(all(test, unix))]
+pub(crate) use hygiene::tethered;
 #[cfg(test)]
-pub(crate) use hygiene::{TestDir, UNTIL_ORPHANED};
+pub(crate) use hygiene::{TestDir, ALIVE, UNTIL_ORPHANED};
+
+/// The one builder of `sh`-scripted fake language servers (#2547, #2529): read before reply, the same under
+/// dash and bash, no wait past the test (`tests/support/fake_lsp.rs`).
+#[cfg(all(test, unix))]
+#[allow(
+    dead_code,
+    reason = "the shared fake-server module: `file` is for the PTY tests' server files"
+)]
+#[path = "../tests/support/fake_lsp.rs"]
+mod fake_lsp;
+#[cfg(all(test, unix))]
+pub(crate) use fake_lsp::FakeServer;
 
 /// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject
 /// budget scaled alike so a filtering test does not abort a long run.

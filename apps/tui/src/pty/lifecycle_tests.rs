@@ -15,7 +15,6 @@
 //! tests running beside them.
 
 use std::io::Write as _;
-use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -39,7 +38,8 @@ fn run_isolated(probe: &str) {
 pub(crate) fn run_probe(module: &str, env: &str, probe: &str) {
     let name = format!("{module}::{probe}");
     let exe = std::env::current_exe().expect("test binary path");
-    let out = Command::new(exe)
+    // Tethered: a killed run does not leave the copy (and so its children) running (#2552).
+    let out = crate::tethered(exe)
         .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
         .env(env, probe)
         .output()
@@ -516,7 +516,7 @@ fn masters_held_by_a_later_child(masters: &[(&str, i32)]) -> String {
         .collect::<Vec<_>>()
         .join(";");
     let probe = "pty::lifecycle_tests::a_later_child_inherits_no_master_probe";
-    let out = Command::new(std::env::current_exe().expect("test binary path"))
+    let out = crate::tethered(std::env::current_exe().expect("test binary path"))
         .args([probe, "--exact", "--test-threads=1", "--nocapture"])
         .env(PROBE_ENV, "a_later_child_inherits_no_master_probe")
         .env(MASTERS_ENV, &masters)

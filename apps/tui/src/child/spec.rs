@@ -703,7 +703,7 @@ mod tests {
         if std::env::var_os(STDIO_PROBE).is_some() {
             return stdio_by_class();
         }
-        let mut run = Command::new(std::env::current_exe().expect("test binary path"));
+        let mut run = crate::tethered(std::env::current_exe().expect("test binary path"));
         run.args([name, "--exact", "--test-threads=1", "--nocapture"])
             .env(STDIO_PROBE, "1")
             .stdin(Stdio::piped())

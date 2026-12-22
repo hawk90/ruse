@@ -506,7 +506,10 @@ mod tests {
     #[test]
     fn dropping_the_client_ends_the_agent_with_sigterm_then_sigkill_and_reaps_it() {
         use crate::child::reap::trace::Event;
-        let (c, pid, _) = agent("trap '' TERM; echo ready; exec sleep 300");
+        let (c, pid, _) = agent(&format!(
+            "trap '' TERM; echo ready; {}",
+            crate::UNTIL_ORPHANED
+        ));
         let since = Instant::now();
         drop(c);
         let events = trace(pid, since);

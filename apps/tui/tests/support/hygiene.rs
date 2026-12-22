@@ -1,25 +1,67 @@
-//! What a test leaves behind: nothing (#2023, #2311). The one owner of two rules, shared by the lib's unit
-//! tests (`crate::TestDir`), the integration tests (`support::TestDir`, or this file alone by `#[path]`) and
-//! the benches:
+//! What a test leaves behind: nothing (#2023, #2311, #2552, #2553). The one owner of three rules, shared by
+//! the lib's unit tests (`crate::TestDir`), the integration tests (`support::TestDir`, or this file alone by
+//! `#[path]`) and the benches:
 //!
-//! - **Every test scratch directory is a [`TestDir`].** Its path is fresh, short and removed on drop. The
-//!   guard `apps/tui/tests/no_stray_scratch_dirs.rs` fails a test file that builds one by hand.
-//! - **No test child outlives a killed test run.** A script that ignores SIGHUP (`trap '' HUP`) is not ended
-//!   by the hangup a dead test's PTY gives it, and one on pipes gets no hangup at all, so a script that
-//!   ignores SIGHUP or would loop forever waits with [`UNTIL_ORPHANED`] instead. The same guard fails one
-//!   that does not.
+//! - **Every test scratch directory is a [`TestDir`].** Its path is fresh, short and removed on drop; a dir
+//!   a killed run left (drop never ran) is swept by the next run's first [`TestDir::new`] once its process
+//!   is gone ([`sweep_stale`]). The guard `apps/tui/tests/no_stray_scratch_dirs.rs` fails a test file that
+//!   builds one by hand.
+//! - **Every test child ends when its test process ends**, however it ends (SIGKILL, a fail-fast abort, a
+//!   step timeout). A child on a PTY dies with the hangup the test's death gives it; a child on pipes gets
+//!   no hangup, and one that waits on anything but its stdin's EOF (a long `sleep`, a poll for a file that
+//!   may never come, a script that ignores SIGHUP) waits with [`UNTIL_ORPHANED`] or checks [`ALIVE`] in its
+//!   poll. A copy of the test binary a test re-runs is started [`tethered`]. The same guard fails a script
+//!   that waits without one.
+//! - **A grandchild watches the test too**: the PTY harness gives the editor [`TEST_PID_ENV`], which the
+//!   editor's children (language servers, `:!` shells) inherit, so [`ALIVE`] ends them with the test even
+//!   if the editor between them lingered.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// A shell loop that runs while the process that started the shell lives, and ends at once (within one
-/// 50 ms nap) when it dies, however it died: SIGKILL, a fail-fast abort, a step timeout (#2311). `$PPID` is
-/// fixed when the shell starts, also in a `( … ) &` subshell, so it names the test process. `kill -0` is a
-/// builtin, but `sleep` is `/bin/sleep`: each 50 ms round forks once, and only while the test runs.
+/// The variable that names the test process to a grandchild (set by the PTY harness on the editor, which
+/// passes it on to its own children). [`ALIVE`] watches it as well as the parent.
+pub const TEST_PID_ENV: &str = "RUSE_TEST_PID";
+
+/// A shell condition that holds while the process that started the shell lives and, where
+/// [`TEST_PID_ENV`] is set, while the test process lives: the lifeline a test script's poll loop checks on
+/// each round (`until [ -e go ]; do ALIVE || exit 0; sleep 0.01; done`). `$PPID` is fixed when the shell
+/// starts, also in a `( … ) &` subshell, so it names the process that ran the script: the test for a unit
+/// test's child, the editor for a language server in a PTY test. `kill -0` is a builtin.
+pub const ALIVE: &str = "{ kill -0 $PPID && kill -0 ${RUSE_TEST_PID:-$PPID}; } 2>/dev/null";
+
+/// A shell loop that runs while [`ALIVE`] holds, and ends at once (within one 50 ms nap) when the process
+/// that started the shell, or the test it serves, dies however it died (#2311, #2552). `sleep` is
+/// `/bin/sleep`: each 50 ms round forks once, and only while the test runs.
 ///
-/// For a script that ignores SIGHUP: the hangup of a dead test's PTY would end any other script, and a long
-/// `sleep` it is waiting in would outlive the run. Put it where the script waits: `{UNTIL_ORPHANED}`.
-pub const UNTIL_ORPHANED: &str = "while kill -0 $PPID 2>/dev/null; do sleep 0.05; done";
+/// The wait of a test child that would otherwise wait longer than its test: in place of a long `sleep`, or
+/// where a script that ignores SIGHUP waits (the hangup of a dead test's PTY would end any other script).
+pub const UNTIL_ORPHANED: &str =
+    "while { kill -0 $PPID && kill -0 ${RUSE_TEST_PID:-$PPID}; } 2>/dev/null; do sleep 0.05; done";
+
+/// The `sh -c` script of [`tethered`]: a watcher waits while the test (its `$PPID`, the shell's parent)
+/// and the copy (`$$`, which `exec` keeps) live, and SIGKILLs the copy when the test is gone; then the shell
+/// execs the copy, which keeps the pid, the signal dispositions and the stdio. The watcher is started from a
+/// subshell that exits at once, so it is no child of the copy (a probe that counts its children sees none)
+/// and holds none of its pipes (its stdio is closed).
+const TETHER: &str =
+    "( ( while { kill -0 $PPID && kill -0 $$; } 2>/dev/null; do sleep 0.05; done; \
+                      kill -KILL $$ 2>/dev/null ) </dev/null >/dev/null 2>&1 & ); exec \"$@\"";
+
+/// A command that runs `program` (add its arguments, environment and stdio as usual) and is SIGKILLed when
+/// the test process that spawned it dies, for a copy of the test binary a test re-runs (`run_probe`): a
+/// Rust process cannot watch its parent without its own code, so a shell watcher does (#2552). The copy's
+/// own children follow the same rule, so they end with it.
+#[cfg(unix)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: a test's own copy of the test binary, started under a watcher of the test"
+)]
+pub fn tethered(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", TETHER, "sh"]).arg(program);
+    cmd
+}
 
 /// The longest tag [`TestDir::new`] takes: under `/tmp` the path is then at most 61 bytes (`/tmp/ruse-`, the
 /// tag, a 7-digit pid, a 10-digit counter).
@@ -61,6 +103,12 @@ impl TestDir {
             "a TestDir tag is a short name: {tag:?}"
         );
         let mut failed = Vec::new();
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        SWEPT.call_once(|| {
+            for base in Self::bases() {
+                sweep_stale(&base);
+            }
+        });
         for base in Self::bases() {
             match Self::fresh_in(&base, tag) {
                 Ok(dir) => {
@@ -178,6 +226,78 @@ impl TestDir {
 
     #[cfg(not(unix))]
     fn make_writable(_: &Path) {}
+}
+
+/// The pid in a [`TestDir`]'s name `ruse-{tag}-{pid}-{n}`, if `name` is one (`tag` non-empty; `pid` and
+/// `n` decimal). The product's `'shelltemp'` dir, `ruse-shell-{pid}-{seq}-{hex}` (`shell.rs`), can read as
+/// one when its hex has no letter; its shape (`shell-` and digits before two more fields) is no
+/// `TestDir`'s, so it is never taken for one: a live editor's dir in a shared `/tmp` is not swept.
+pub fn test_dir_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("ruse-")?;
+    let (rest, n) = rest.rsplit_once('-')?;
+    let (tag, pid) = rest.rsplit_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let shelltemp = tag.strip_prefix("shell-").is_some_and(digits);
+    if tag.is_empty() || shelltemp || !digits(n) || !digits(pid) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// Remove the [`TestDir`]s in `base` that a killed run left (#2553): `TestDir`'s drop never runs on
+/// SIGKILL, and a later run never reuses such a name, so the dir would stay on disk. A dir is removed only
+/// when all hold: its name is a `TestDir`'s ([`test_dir_pid`]); it is a directory, not a link (its own
+/// entry is not followed, and `remove_dir_all` follows no link inside it); this user owns it; its pid is
+/// not this process's; and no process has that pid (`kill(pid, 0)` fails with `ESRCH`: `EPERM` is another
+/// user's live process). A pid reused since is a live process, and its dir stays until a later sweep.
+/// The dirs removed, for the test that checks this.
+#[cfg(unix)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: `kill(pid, 0)` only asks whether a dead run's pid is gone"
+)]
+pub fn sweep_stale(base: &Path) -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut removed = Vec::new();
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return removed;
+    };
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name.to_str().and_then(test_dir_pid) else {
+            continue;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(e.path()) else {
+            continue;
+        };
+        if !meta.file_type().is_dir() || meta.uid() != me || pid == std::process::id() {
+            continue;
+        }
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            continue;
+        };
+        // SAFETY: signal 0 only probes whether `pid` exists.
+        let dead = unsafe { libc::kill(pid, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if dead {
+            let dir = TestDir(e.path());
+            dir.remove();
+            if !dir.0.exists() {
+                removed.push(dir.0.clone());
+            }
+            // Removed (or tried): its drop must not try again.
+            std::mem::forget(dir);
+        }
+    }
+    removed
+}
+
+/// No sweep where a dir's owner and pid cannot be checked.
+#[cfg(not(unix))]
+pub fn sweep_stale(_: &Path) -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// A file of one test, alone in its own [`TestDir`]: it derefs to the file's path, and the directory goes

@@ -474,6 +474,16 @@ fn settle(child: ChildHandle, timeout: Duration) -> bool {
 mod tests {
     use super::*;
 
+    /// `sh -c script` as a [`Tool`], `{UNTIL_ORPHANED}` in `script` replaced by that wait: a tool that
+    /// never ends by itself waits only while this test runs (#2552). A `Tool` holds `'static` args; leaking
+    /// a test string is fine.
+    #[cfg(unix)]
+    fn sh(script: &str) -> Tool {
+        let script = script.replace("{UNTIL_ORPHANED}", crate::UNTIL_ORPHANED);
+        let script: &'static str = Box::leak(script.into_boxed_str());
+        ("sh", Box::leak(vec!["-c", script].into_boxed_slice()))
+    }
+
     /// #1819: a clipboard tool no longer inherits a signal ignored when ruse started (SIGUSR2 stands in).
     #[cfg(unix)]
     #[test]
@@ -595,7 +605,7 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use std::sync::mpsc;
         let mut spec = Spec::new("sh");
-        spec.args(["-c", "echo $$; exec sleep 300"])
+        spec.args(["-c", &format!("echo $$; {}", crate::UNTIL_ORPHANED)])
             .stdin(Io::Null)
             .stdout(Io::Piped);
         let mut child = spec.spawn(ChildClass::Helper).expect("sh starts");
@@ -676,7 +686,7 @@ mod tests {
         // Writes, then keeps the pipe open: the drain never reaches EOF, so only the deadline ends the read.
         let timeout = Duration::from_millis(100);
         let start = Instant::now();
-        let got = read_bounded(("sh", &["-c", "printf x; sleep 300"]), timeout, MAX_READ);
+        let got = read_bounded(sh("printf x; {UNTIL_ORPHANED}"), timeout, MAX_READ);
         assert_eq!(got, None);
         ended_at_the_timeout(start.elapsed(), timeout);
     }
@@ -726,11 +736,7 @@ mod tests {
     fn a_writer_that_never_exits_is_bounded() {
         let timeout = Duration::from_millis(200);
         let start = Instant::now();
-        let ok = write_bounded(
-            ("sh", &["-c", "cat >/dev/null; sleep 300"]),
-            b"hello",
-            timeout,
-        );
+        let ok = write_bounded(sh("cat >/dev/null; {UNTIL_ORPHANED}"), b"hello", timeout);
         assert!(!ok);
         ended_at_the_timeout(start.elapsed(), timeout);
     }
@@ -759,7 +765,7 @@ mod tests {
         // end the read before it: a broken cap waits out the guard (buffering just those bytes) and fails
         // here, while load cannot stretch a cap-ended read that far (#2297).
         let start = Instant::now();
-        let tool: Tool = ("sh", &["-c", "printf '%2000s' ''; sleep 300"]);
+        let tool: Tool = sh("printf '%2000s' ''; {UNTIL_ORPHANED}");
         assert_eq!(read_bounded(tool, HANG_GUARD, 1000), None);
         assert!(
             start.elapsed() < HANG_GUARD,
@@ -776,8 +782,12 @@ mod tests {
     fn a_grandchild_holding_stdout_is_ended_with_the_group() {
         let dir = crate::TestDir::new("clip-1735");
         let pidfile = dir.join("pid");
-        // The grandchild sleeps past the hang guard, so only the group's end can make it go in time.
-        let script = format!("sleep 300 & echo $! > '{}'; printf x", pidfile.display());
+        // The grandchild waits while this test runs, so only the group's end can make it go in time.
+        let script = format!(
+            "({}) & echo $! > '{}'; printf x",
+            crate::UNTIL_ORPHANED,
+            pidfile.display()
+        );
         // A `Tool` holds `'static` args; leaking one test string is fine.
         let script: &'static str = Box::leak(script.into_boxed_str());
         let args: &'static [&'static str] = Box::leak(vec!["-c", script].into_boxed_slice());

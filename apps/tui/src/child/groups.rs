@@ -237,7 +237,7 @@ mod tests {
             return;
         }
         crate::signals::reset_child_reaping();
-        let mut server = member("echo READY; exec sleep 300");
+        let mut server = member(&format!("echo READY; {}", crate::UNTIL_ORPHANED));
         let pid = pid(&server);
         let since = Instant::now();
         let held = hold();
