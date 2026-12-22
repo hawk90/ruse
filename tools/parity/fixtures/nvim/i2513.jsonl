@@ -1,0 +1,22 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2513, one JSON object per line.
+{"name": "i2513_p", "lines": ["abc", "def"], "keys": "jlp", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_P", "lines": ["abc", "def"], "keys": "jlP", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_2p", "lines": ["abc", "def"], "keys": "jl2p", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_gp", "lines": ["abc", "def"], "keys": "jlgp", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_gP", "lines": ["abc", "def"], "keys": "jlgP", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_\"ap", "lines": ["abc", "def"], "keys": "jl\"ap", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_zp", "lines": ["abc", "def"], "keys": "jlzp", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_]p", "lines": ["abc", "def"], "keys": "jl]p", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_vp", "lines": ["abc", "def"], "keys": "lvp", "observe": ["marks", "regs"]}
+{"name": "i2513_vP", "lines": ["abc", "def"], "keys": "lvP", "observe": ["marks", "regs"]}
+{"name": "i2513_Vp", "lines": ["abc", "def"], "keys": "lVp", "observe": ["marks", "regs"]}
+{"name": "i2513_VP", "lines": ["abc", "def"], "keys": "lVP", "observe": ["marks", "regs"]}
+{"name": "i2513_<C-v>p", "lines": ["abc", "def"], "keys": "l<C-v>p", "observe": ["marks", "regs"]}
+{"name": "i2513_<C-v>P", "lines": ["abc", "def"], "keys": "l<C-v>P", "observe": ["marks", "regs"]}
+{"name": "i2513_v\"ap", "lines": ["abc", "def"], "keys": "lv\"ap", "observe": ["marks", "regs"]}
+{"name": "i2513_vlp", "lines": ["abc", "def"], "keys": "lvlp", "observe": ["marks", "regs"]}
+{"name": "i2513_qaq_p", "lines": ["ab", "cd"], "keys": "qaqj\"ap", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_bh_p", "lines": ["ab", "cd"], "keys": "j\"_p", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_vp_blank", "lines": [""], "keys": "vp", "observe": ["marks", "regs"]}
+{"name": "i2513_Vjp", "lines": ["abc", "def", "g"], "keys": "Vjp", "observe": ["marks", "regs"]}
+{"name": "i2513_p_u", "lines": ["ab", "cd"], "keys": "jlpxu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

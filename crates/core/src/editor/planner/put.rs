@@ -3,7 +3,7 @@
 //!
 //! Split out of [`super::plan_cmd`] (#1349); the arms are as they were there.
 
-use super::{captured, eval_expr_reporting, indent_cols, nop, one, MAX_PUT_BYTES};
+use super::{captured, eval_expr_reporting, indent_cols, nop, one, unchanged_line, MAX_PUT_BYTES};
 use crate::editor::{
     at_vcol, block_geom, cluster_cells, line_cells, selection_range, text_cells, vcols_at, Action,
     MarkAt, MarkCol, OpMarks, RegWrite, MAXCOL,
@@ -16,6 +16,27 @@ use crate::{
 };
 
 pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Plan {
+    let puts = matches!(
+        cmd,
+        Command::Paste { .. } | Command::PasteBlockInner { .. } | Command::PasteIndent { .. }
+    );
+    if puts && st.view.registers.get(st.view.pending_register).is_empty() {
+        // A put of nothing (an unset register: E353, which the frontend reports; `qaq` then `"ap`; `"_p`):
+        // nvim's `do_put` marks the cursor and saves its line for undo before it finds the register empty
+        // (#2513, #2515).
+        let at = MarkAt::new(
+            st.doc.line_of(BytePos(cur)),
+            MarkCol::Byte(cur - line_start(b, cur)),
+        );
+        return unchanged_line(
+            st,
+            cur,
+            cur,
+            st.view.mode,
+            GroupHint::BreakBefore,
+            Some((at, at)),
+        );
+    }
     match cmd {
         // Paste reads the pending register (`"xp`) or the unnamed slot; `commit` clears the pending slot.
         Command::Paste {
@@ -179,7 +200,47 @@ pub(super) fn plan_paste_selection(
     }
     // 4. One edit from the old text to the new. The replaced text goes to the unnamed register, not the one
     //    being put (nvim deletes with no register named, #707); a delete of nothing writes no register.
+    let deleted_any = del.deleted.is_some();
     let set_register = del.deleted.filter(|_| swap).map(RegWrite::Replaced);
+    if reg.is_empty() {
+        // A put of nothing after the delete (E353, which the frontend reports, #2513): `do_put` marks the
+        // cursor, on its line; `'.` is the delete's, where it took the text, and none when it took nothing.
+        let at = |p: usize| {
+            let p = p.min(b2.len());
+            MarkAt::new(
+                crate::pos::raw::line_of(&b2, p),
+                MarkCol::Byte(p - line_start(&b2, p)),
+            )
+        };
+        // On the line's last char, not past it (`lvlp` on `abc` leaves `a`, its marks on the `a`).
+        let on = c2.min(b2.len());
+        let on = if motion::at_nul(&b2, on) && !motion::at_bol(&b2, on) {
+            motion::prev_grapheme(&b2, on)
+        } else {
+            on
+        };
+        let mark = at(on);
+        if !deleted_any {
+            let u = super::Unchanged {
+                top: mark.line,
+                size: 1,
+                marks: Some((mark, mark)),
+                dot: None,
+            };
+            return Plan {
+                set_register,
+                ..super::unchanged(cursor, Mode::Normal, GroupHint::BreakBefore, u)
+            };
+        }
+        return Plan {
+            op_marks: Some(OpMarks {
+                start: mark,
+                end: mark,
+                dot: at(del.cursor),
+            }),
+            ..replacement_plan(b, &b3, cursor, set_register)
+        };
+    }
     // The change marks are the put's, not the replacing edit's ends (#1614): nvim's `do_put` sets them, and
     // `commit` copies them into `'<` `'>`.
     Plan {

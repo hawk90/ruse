@@ -65,6 +65,8 @@ pub(super) fn keeps_curswant_on_failure(st: &EditorState, cmd: &Command, beeped:
         | Command::JoinLines(_)
         | Command::JoinLinesNoSpace(_)
         | Command::ReplaceChar(..) => true,
+        // A put of nothing (E353, an empty `"x`): `do_put` returns before it sets the column (#2513).
+        Command::Paste { .. } | Command::PasteIndent { .. } | Command::PasteBlockInner { .. } => true,
         // `i_CTRL-O` with no block session to end moves nothing (#2009).
         Command::InsertOneShot => true,
         Command::ToggleCase(_) => {

@@ -200,19 +200,27 @@ pub(crate) fn run_cmd(
     status: &mut Status,
     quit: &mut bool,
 ) {
+    let mut empty_put = None;
     if let Some(err) = put_error(&cmd, ws) {
         // nvim checks 'modifiable' before the register (#619).
-        let err = if ws.focused().doc.is_modifiable() {
-            err
+        let modifiable = ws.focused().doc.is_modifiable();
+        if modifiable && err.starts_with("E353") {
+            // A put from an unset register still runs: nvim's `do_put` saves the line for undo and marks
+            // the cursor before it reports E353, and a Visual put deletes the area all the same (#2513).
+            empty_put = Some(err);
         } else {
-            ruse_core::E21.to_string()
-        };
-        // Nothing runs; a `"x` the command would have read is spent, as in Vim. Recorded, so a replay does
-        // not hand that register to the next command.
-        status.error(err);
-        recorded.push(Command::SetRegister(None));
-        ws.apply(&Command::SetRegister(None));
-        return;
+            let err = if modifiable {
+                err
+            } else {
+                ruse_core::E21.to_string()
+            };
+            // Nothing runs; a `"x` the command would have read is spent, as in Vim. Recorded, so a replay does
+            // not hand that register to the next command.
+            status.error(err);
+            recorded.push(Command::SetRegister(None));
+            ws.apply(&Command::SetRegister(None));
+            return;
+        }
     }
     if let Some(err) = mark_error(&cmd, ws) {
         // The core fails the jump itself (a beep, nothing moved or recorded on the jumplist); it runs so the
@@ -228,6 +236,9 @@ pub(crate) fn run_cmd(
     note_clipboard_read(ws, recorded, at);
     for eff in effects {
         apply_effect(eff, ws, files, status, quit);
+    }
+    if let Some(err) = empty_put {
+        status.error(err);
     }
 }
 
@@ -457,17 +468,28 @@ fn mark_error(cmd: &Command, ws: &Workspace) -> Option<String> {
     .then(|| "E20: Mark not set".to_string())
 }
 
-/// The error a Normal-mode put from an EMPTY register fails with (`:help E353`), or `None` when the put
-/// can run. The read-only registers report what is missing instead (nvim v0.12.6). The black hole, the
+/// The error a put from an EMPTY register reports (`:help E353`), or `None` when the put runs clean. An
+/// E353 put still runs (it saves a line for undo, and a Visual one deletes the area); every other error
+/// stops it. The read-only registers report what is missing instead (nvim v0.12.6). The black hole, the
 /// clipboard and the expression register never fail here.
 fn put_error(cmd: &Command, ws: &mut Workspace) -> Option<String> {
+    let name = ws.focused().view.pending_register();
+    if matches!(cmd, Command::PasteSelection { .. })
+        && !matches!(
+            name,
+            Some(':' | '/' | '.' | '%' | '#' | '_' | '+' | '*' | '=')
+        )
+        && !ws.registers().get(name).is_set()
+    {
+        // A Visual put from an unset register deletes the area and reports E353 (#2513).
+        return Some(nothing_in(name));
+    }
     if !matches!(
         cmd,
         Command::Paste { .. } | Command::PasteIndent { .. } | Command::PasteBlockInner { .. }
     ) {
         return None;
     }
-    let name = ws.focused().view.pending_register();
     // A register written with nothing (`qaq`) puts nothing without an error (#1091); the read-only
     // registers are synced from frontend state, so only their text says whether they hold anything.
     let reg = ws.registers().get(name);
@@ -500,9 +522,13 @@ fn put_error(cmd: &Command, ws: &mut Workspace) -> Option<String> {
         Some('.') => "E29: No inserted text yet".into(),
         Some('%') => "E32: No file name".into(),
         Some('#') => "E23: No alternate file".into(),
-        Some(c) => format!("E353: Nothing in register {c}"),
-        None => "E353: Nothing in register \"".into(),
+        _ => nothing_in(name),
     })
+}
+
+/// E353 for register `name` (`None` = unnamed). A put that reports it still runs ([`run_cmd`], #2513).
+fn nothing_in(name: Option<char>) -> String {
+    format!("E353: Nothing in register {}", name.unwrap_or('"'))
 }
 
 /// Resolve a `:normal` [`SubRange`] to an INCLUSIVE 1-based `(line1, line2)`. `%` = the whole file, `.`/none
