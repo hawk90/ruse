@@ -69,6 +69,17 @@ fn cword_and_cbig_word_under_cursor() {
         ),
         // Empty buffer.
         (b"", 0, None, None),
+        // #2494: a keyword is a run of ONE Vim class, as for `*` (nvim v0.13.0, `expand()`): "API를" is the
+        // keywords "API" and "를"; `<cWORD>` is the non-blank run, ended by a class-0 blank (U+3000, U+00A0).
+        ("API를 x\n".as_bytes(), 0, Some("API"), Some("API를")),
+        ("API를 x\n".as_bytes(), 3, Some("를"), Some("API를")),
+        ("를API x\n".as_bytes(), 0, Some("를"), Some("를API")),
+        ("漢字abc x\n".as_bytes(), 0, Some("漢字"), Some("漢字abc")),
+        ("+ 를API x\n".as_bytes(), 0, Some("를"), Some("+")),
+        ("ab\u{3000}cd x\n".as_bytes(), 0, Some("ab"), Some("ab")),
+        ("ab\u{a0}cd x\n".as_bytes(), 0, Some("ab"), Some("ab")),
+        (b"foo ...;\n", 4, Some("...;"), Some("...;")),
+        (b"x .+\n", 2, Some(".+"), Some(".+")),
     ];
     for (line, cur, cword, cbig) in cases {
         let mut w = Workspace::new(line.to_vec());

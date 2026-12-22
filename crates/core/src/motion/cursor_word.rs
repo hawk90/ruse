@@ -1,44 +1,7 @@
-//! The word or keyword under or before the cursor: `*` / `#`, `<cword>`, the `iw` span.
-
-use crate::pos::raw::line_end;
+//! The word or keyword under or before the cursor: `*` / `#`, `<cword>` / `<cWORD>`, the completion base.
 
 use super::boundary::{at_bol, at_nul, next_boundary, prev_boundary, snap, Steps};
-use super::word::{char_cls, class, cluster_class, Class};
-
-/// The word-object class of a byte: for `iW`/`aW` (`big`) only whitespace-vs-not matters, so punctuation
-/// joins the word; for `iw`/`aw` the three small-word classes stay distinct. Class changes only fall on char
-/// boundaries (non-ASCII bytes are all `Word`), so a span built from runs of equal `obj_class` is boundary-safe.
-fn obj_class(c: u8, big: bool) -> u8 {
-    match class(c) {
-        Class::Space => 0,
-        Class::Word => 1,
-        Class::Punct => {
-            if big {
-                1
-            } else {
-                2
-            }
-        }
-    }
-}
-
-/// The run of same-object-class bytes containing the cursor — Vim `iw` (small) / `iW` (big).
-fn inner_word_span(b: &[u8], cur: usize, big: bool) -> (usize, usize) {
-    if b.is_empty() {
-        return (0, 0);
-    }
-    let c = cur.min(b.len() - 1);
-    let cls = obj_class(b[c], big);
-    let mut s = c;
-    while s > 0 && obj_class(b[s - 1], big) == cls {
-        s -= 1;
-    }
-    let mut e = c;
-    while e < b.len() && obj_class(b[e], big) == cls {
-        e += 1;
-    }
-    (s, e)
-}
+use super::word::cluster_class;
 
 /// The keyword span under (or, failing that, forward on the current line from) the cursor — Vim `*`/`#`/
 /// `gd` (nvim's `find_ident_at_pos`). A keyword is a run of characters of one Vim class of 2 or more
@@ -73,50 +36,58 @@ pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> 
 }
 
 /// The `<cword>` (`big == false`) or `<cWORD>` (`big == true`) span under the cursor — the buffer text
-/// Vim's command-line `c_CTRL-R_CTRL-W` / `c_CTRL-R_CTRL-A` splice at the cmdline caret
-/// (`:help c_CTRL-R_CTRL-W`, `:help expand()` `<cword>`/`<cWORD>`). Distinct from [`word_under_cursor`]
-/// (Vim `*`): that returns `None` when the line has no keyword, whereas `<cword>` falls back to the
-/// non-blank (punctuation) run — so `C-r C-w` on `foo ...` at the first `.` yields `...`, where `*` bells.
+/// Vim's command-line `c_CTRL-R_CTRL-W` / `c_CTRL-R_CTRL-A` splice at the cmdline caret, and `:rename`'s
+/// default (`:help c_CTRL-R_CTRL-W`, `:help expand()` `<cword>`/`<cWORD>`): nvim's `find_ident_at_pos`
+/// with `FIND_IDENT|FIND_STRING` and with `FIND_STRING`. A character's class is Vim's
+/// ([`crate::charclass::vim_class`], a byte that is not UTF-8 its Latin-1 char's), the one rule `*` reads
+/// (#2494): "API를" holds the keywords "API" and "를".
 ///
-/// `<cword>`: the keyword (alnum/`_`/non-ASCII run) under the cursor; if the cursor is not on a keyword,
-/// the search scans FORWARD on the line for the next keyword char (crossing blanks and punctuation). When
-/// the rest of the line has no keyword, it falls back to the non-blank run under/forward of the cursor.
+/// `<cword>`: the keyword under or forward on the line from the cursor ([`word_under_cursor`], Vim `*`);
+/// when the rest of the line has none, the non-blank run from the first non-blank at or after the cursor,
+/// back to where the class changes and on to a blank — so `C-r C-w` on `foo ...` at the first `.` yields
+/// `...`, where `*` bells.
 ///
-/// `<cWORD>`: the whitespace-delimited WORD (maximal non-blank run) containing the cursor; if the cursor
-/// is on whitespace, the next such run forward on the line.
+/// `<cWORD>`: from the first non-blank at or after the cursor, the run of non-blank characters (Vim's
+/// class 0 is blank, so U+00A0 and U+3000 end it).
 ///
-/// Returns `None` when the rest of the line (from the cursor) is blank. Char-boundary safe (spans are
-/// built from equal-class runs). Verified against nvim v0.12.4.
-pub(crate) fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usize, usize)> {
+/// `b` is the text and `cur` a byte offset in it; the span is byte offsets on the cursor's line. Returns
+/// `None` when the rest of the line (from the cursor) is blank. Verified against nvim v0.13.0
+/// (`tools/parity/fixtures/nvim/i2494.jsonl`).
+#[must_use]
+pub fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usize, usize)> {
     if b.is_empty() {
         return None;
     }
-    let i = cur.min(b.len() - 1);
-    let le = line_end(b, i);
-    // The next non-blank position at or forward of the cursor, within the current line (`None` if the
-    // rest of the line is blank). Both variants fall back to this run when there is no keyword.
-    let first_nonblank = |from: usize| {
-        let mut k = from;
-        while k < le && class(b[k]) == Class::Space {
-            k += 1;
+    if !big {
+        if let Some(span) = word_under_cursor(b, cur) {
+            return Some(span);
         }
-        (k < le && class(b[k]) != Class::Space).then_some(k)
-    };
-    if big {
-        // `<cWORD>`: skip leading blanks, then the maximal non-blank run (word+punct merge under `big`).
-        return first_nonblank(i).map(|k| inner_word_span(b, k, true));
     }
-    // `<cword>`: prefer the next keyword char forward on the line (crossing blanks and punctuation).
-    // A char's class is its Vim class, a byte that is not UTF-8 the one of its Latin-1 char (#1243, #1252).
-    let mut j = i;
-    while j < le && char_cls(b, j, false) < crate::charclass::WORD {
-        j = next_boundary(b, j);
+    let class = |p: usize| cluster_class(b, p);
+    // 1. The first char at or after the cursor that is not a space or a tab (nvim's `ascii_iswhite`).
+    let mut at = snap(b, cur.min(b.len() - 1));
+    while !at_nul(b, at) && matches!(b[at], b' ' | b'\t') {
+        at = next_boundary(b, at);
     }
-    if j < le {
-        return Some(inner_word_span(b, j, false));
+    let this = class(at);
+    if this == 0 {
+        return None;
     }
-    // No keyword on the rest of the line: fall back to the non-blank (punctuation) run.
-    first_nonblank(i).map(|k| inner_word_span(b, k, false))
+    // 2. Back to a blank; with `FIND_IDENT` (`<cword>`) also to a change of class.
+    let mut start = at;
+    while !at_bol(b, start) {
+        let c = class(prev_boundary(b, start));
+        if c == 0 || (!big && c != this) {
+            break;
+        }
+        start = prev_boundary(b, start);
+    }
+    // 3. On to a blank.
+    let mut end = at;
+    while class(end) != 0 {
+        end = next_boundary(b, end);
+    }
+    Some((start, end))
 }
 
 /// The keyword (Word-class run) ending exactly AT the caret — the "base" Vim's insert-mode keyword

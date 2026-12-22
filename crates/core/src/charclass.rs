@@ -44,6 +44,13 @@ pub(crate) fn vim_class(c: char) -> u32 {
     }
 }
 
+/// Vim's class of `c` ([`vim_class`]), for a frontend that cuts its own text by Vim's words (the command
+/// line's `c_CTRL-W`, #2494): equal classes are one word.
+#[must_use]
+pub fn char_class(c: char) -> u32 {
+    vim_class(c)
+}
+
 /// Whether `c` is a keyword char, Vim's `\k` with the default 'iskeyword': its class is 2 or more.
 #[must_use]
 pub fn is_keyword_char(c: char) -> bool {

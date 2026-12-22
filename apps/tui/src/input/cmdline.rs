@@ -421,18 +421,18 @@ impl CmdLine {
         self.edited();
     }
 
-    /// `c_CTRL-W`: delete the word before the caret — trailing blanks, then one run of keyword or of
-    /// non-keyword chars (`ex_getln.c`): `:ab cd<C-w>` leaves `ab `, `:a.b<C-w>` leaves `a.`.
+    /// `c_CTRL-W`: delete the word before the caret — trailing blanks, then one run of chars of one Vim
+    /// class (`ex_getln.c`, `mb_get_class`; core's [`ruse_core::char_class`], #2494): `:ab cd<C-w>` leaves
+    /// `ab `, `:a.b<C-w>` leaves `a.`, `:API를<C-w>` leaves `:API` (nvim 0.13.0).
     pub(crate) fn kill_word_before(&mut self) {
         let end = self.byte(self.cursor);
         let head = &self.buffer[..end];
-        let word = |c: char| c.is_alphanumeric() || c == '_';
         let kept = head.trim_end_matches([' ', '\t']).len();
-        let class = head[..kept].chars().next_back().map(word);
+        let class = head[..kept].chars().next_back().map(ruse_core::char_class);
         let start = head[..kept]
             .char_indices()
             .rev()
-            .take_while(|&(_, c)| c != ' ' && c != '\t' && Some(word(c)) == class)
+            .take_while(|&(_, c)| c != ' ' && c != '\t' && Some(ruse_core::char_class(c)) == class)
             .last()
             .map_or(kept, |(i, _)| i);
         let removed = self.buffer[start..end].chars().count();
@@ -642,6 +642,28 @@ mod tests {
         assert_eq!(cl.cursor, 2);
         cl.word_right();
         assert_eq!(cl.cursor, 5);
+    }
+
+    /// #2494: `c_CTRL-W` deletes one run of one Vim class (nvim 0.13.0, `getcmdline()` after the keys):
+    /// `s/API를` leaves `s/API`, `s/漢字abc` `s/漢字`, `a😀b` `a😀` and `a😀` `a`; `a..` `a`; `foo  ` nothing.
+    #[test]
+    fn ctrl_w_deletes_one_vim_class() {
+        for (text, want) in [
+            ("s/API를", "s/API"),
+            ("s/API", "s/"),
+            ("s/漢字abc", "s/漢字"),
+            ("s/漢字", "s/"),
+            ("a😀b", "a😀"),
+            ("a😀", "a"),
+            ("a..", "a"),
+            ("x 를..", "x 를"),
+            ("é.", "é"),
+            ("foo  ", ""),
+        ] {
+            let mut cl = line(text, text.chars().count());
+            cl.kill_word_before();
+            assert_eq!(cl.buffer, want, "{text:?}");
+        }
     }
 
     #[test]

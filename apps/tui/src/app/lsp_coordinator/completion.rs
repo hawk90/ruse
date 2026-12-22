@@ -855,29 +855,14 @@ fn snippet_line(snapshot: &[u8], start: usize, cursor: usize) -> (String, usize,
     (line, index, word)
 }
 
-/// nvim's `<cword>` at byte `col` of `line`: the word (Unicode alphanumerics and `_`) under the cursor, else
-/// the next word on the line, else the non-blank run under or after the cursor, else empty.
+/// nvim's `<cword>` at byte `col` of `line` (`vim.snippet` reads `expand('<cword>')`), by core's one
+/// `<cword>` rule and Vim's character classes ([`ruse_core::cword_under_cursor`], #2494): the keyword
+/// under or after the cursor, else the non-blank run there, else empty. The line ends in its NUL (a `\n`
+/// here), so a cursor past the end has no word, as for nvim.
 fn cword(line: &str, col: usize) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    let at = line
-        .char_indices()
-        .position(|(i, _)| i >= col)
-        .unwrap_or(chars.len());
-    let run = |is: fn(char) -> bool| -> Option<String> {
-        let first = (at..chars.len()).find(|&k| is(chars[k]))?;
-        let start = (0..first)
-            .rev()
-            .take_while(|&k| is(chars[k]))
-            .last()
-            .unwrap_or(first);
-        let end = (first..chars.len())
-            .find(|&k| !is(chars[k]))
-            .unwrap_or(chars.len());
-        Some(chars[start..end].iter().collect())
-    };
-    run(|c| c.is_alphanumeric() || c == '_')
-        .or_else(|| run(|c| !c.is_whitespace()))
-        .unwrap_or_default()
+    let text = format!("{line}\n");
+    ruse_core::cword_under_cursor(text.as_bytes(), col, false)
+        .map_or_else(String::new, |(s, e)| text[s..e].to_string())
 }
 
 #[cfg(test)]
@@ -1494,7 +1479,7 @@ mod tests {
 
     /// `TM_CURRENT_WORD` is nvim's `<cword>`. Ground truth, nvim 0.13 (`nvim --clean --headless`, `setline`,
     /// `cursor(1, col)`, `expand('<cword>')`): `let x = ;`@9 gives `;`, `a = ;b`@5 `b`, `x ;; y`@3 `y`,
-    /// `foo bar`@4 `bar`, `héllo wörld`@1 `héllo`, `  `@1 empty, `ab.cd`@3 `cd`.
+    /// `foo bar`@4 `bar`, `héllo wörld`@1 `héllo`, `  `@1 empty, `ab.cd`@3 `cd`, `API를 x`@1 `API`.
     #[test]
     fn cword_matches_nvim() {
         for (line, col, want) in [
@@ -1507,6 +1492,11 @@ mod tests {
             ("ab.cd", 2, "cd"),
             ("foo_bar", 4, "foo_bar"),
             ("wörld", 3, "wörld"),
+            // #2494, nvim 0.13 `expand('<cword>')`: Vim's classes cut "API를" into "API" and "를".
+            ("API를 x", 0, "API"),
+            ("API를 x", 3, "를"),
+            ("漢字abc x", 0, "漢字"),
+            ("foo.", 4, ""),
         ] {
             assert_eq!(cword(line, col), want, "{line:?} @{col}");
         }

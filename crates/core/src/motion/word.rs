@@ -3,29 +3,6 @@
 use super::boundary::{at_bol, at_nul, Steps};
 use super::line::content_end;
 
-fn is_ws(c: u8) -> bool {
-    c == b' ' || c == b'\t' || c == b'\n'
-}
-
-/// The Vim character class of a byte for word motions. Non-ASCII bytes (`>= 0x80`) count as `Word` so a
-/// multibyte identifier (e.g. Hangul) is one word; class changes only ever fall on char boundaries.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Class {
-    Space,
-    Word,
-    Punct,
-}
-
-pub(super) fn class(c: u8) -> Class {
-    if is_ws(c) {
-        Class::Space
-    } else if c == b'_' || c.is_ascii_alphanumeric() || c >= 0x80 {
-        Class::Word
-    } else {
-        Class::Punct
-    }
-}
-
 // Vim's word motions walk a line model in which every line ends in a NUL slot, which is the `\n` byte here
 // (or the buffer end of an unterminated last line); the phantom slot after a final `\n` is no line. The
 // helpers below mirror `inc()`/`dec()`/`cls()` of Vim's search.c over that model, so an empty line is a
