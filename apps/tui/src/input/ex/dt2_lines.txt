@@ -1255,6 +1255,7 @@ s//y/
 s/<C-r><C-a>/Z/
 s/<C-r><C-l>/Z/
 s/<C-r><C-w>/Z/
+s/API를<C-w>/Z/
 s/[/]/x/
 s/[/x/
 s/[|]/x/
@@ -1329,6 +1330,7 @@ s/aaa/X/
 s/aaa/X/g
 s/a{x/y/
 s/a|b/X/
+s/a😀b<C-w>/Z/
 s/b.c/X/
 s/b/B/c
 s/b/X/
@@ -1354,6 +1356,7 @@ s/zzz/x/
 s/zzz/y/
 s/zzz/y/e
 s/ß/\u&/
+s/漢字abc<C-w>/Z/
 s/나/X/
 sav! n.txt
 saveas
