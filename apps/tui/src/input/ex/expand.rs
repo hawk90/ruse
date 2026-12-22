@@ -68,14 +68,42 @@ pub struct FileNames<'a> {
 /// [`ExpandError::EmptyFileName`] when `%` names no file, [`ExpandError::NoAlternateFile`] when there is no
 /// alternate file for `#` or no buffer `n` with a file for `#{n}`.
 pub fn expand_filename(arg: &str, names: &FileNames<'_>) -> Result<String, ExpandError> {
+    expand_specials(arg, names, false)
+}
+
+/// Expand one file-name argument (`:e :w :r :sav :sp :find :drop :file :cd`) as nvim's `expand_filename`
+/// does on Unix (round 2 G2): `%`/`#` as [`expand_filename`] (a name taken whole, its own backslashes
+/// kept), every other backslash halved (`backslash_halve`: `\X` is `X` for any `X`, so `a\b` is `ab`,
+/// `\ ` a space, `\\` one backslash, `\~` a literal `~`), and a leading unescaped `~` or `~/` the home
+/// directory ([`home_expanded`]). `$VAR` is not expanded (#2652).
+///
+/// # Errors
+/// As [`expand_filename`].
+pub fn expand_file_arg(arg: &str, names: &FileNames<'_>) -> Result<String, ExpandError> {
+    let tilde = if arg.starts_with("~/") {
+        2
+    } else {
+        usize::from(arg == "~")
+    };
+    let body = expand_specials(&arg[tilde..], names, true)?;
+    if tilde == 0 {
+        return Ok(body);
+    }
+    let name = format!("{}{body}", &arg[..tilde]);
+    Ok(home_expanded(&name).unwrap_or(name))
+}
+
+/// [`expand_filename`], and with `halve` every other `\X` also `X` ([`expand_file_arg`]).
+fn expand_specials(arg: &str, names: &FileNames<'_>, halve: bool) -> Result<String, ExpandError> {
     let mut out = String::with_capacity(arg.len());
     let mut rest = arg;
     while let Some(c) = rest.chars().next() {
         rest = &rest[c.len_utf8()..];
         let name = match c {
-            '\\' if rest.starts_with(['%', '#']) => {
-                out.push_str(&rest[..1]);
-                rest = &rest[1..];
+            '\\' if rest.starts_with(['%', '#']) || (halve && !rest.is_empty()) => {
+                let next = rest.chars().next().map_or(0, char::len_utf8);
+                out.push_str(&rest[..next]);
+                rest = &rest[next..];
                 continue;
             }
             '%' => names.current.ok_or(ExpandError::EmptyFileName)?.to_string(),

@@ -29,9 +29,10 @@ fn write_forms_parse() {
     );
     assert_eq!(write("2,3w b.txt").range, Some(SubRange::Lines(2, 3)));
     assert_eq!(write("%w").range, Some(SubRange::WholeFile));
+    // The escape is kept for the one halving of a file argument (`expand_file_arg`, #2539 round 2 G2).
     assert_eq!(
         write(r"w my\ file").target,
-        WriteTarget::File(Some("my file".into()))
+        WriteTarget::File(Some(r"my\ file".into()))
     );
     assert_eq!(write("w ++ff=dos d.txt").opts.ff, Some(FileFormatOpt::Dos));
     let up = write("up");

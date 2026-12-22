@@ -125,8 +125,9 @@ fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
     Ok((opts, rest))
 }
 
-/// Read one file-name argument: `\ ` is a space in the name, and an unescaped blank before more text is
-/// `E172`, as in Vim. Other backslashes stay for the `%`/`#` expansion (`\%`). `None` for no argument.
+/// Read one file-name argument: an unescaped blank before more text is `E172`, as in Vim (`skiptowhite_esc`:
+/// a `\` takes the char after it). Every backslash stays for the one halving in
+/// [`crate::input::expand_file_arg`] (`\ `, `\%`, `\~`, round 2 G2). `None` for no argument.
 fn file_arg(rest: &str) -> Result<Option<String>, Ex> {
     let rest = rest.trim_blanks();
     if rest.is_empty() {
@@ -136,7 +137,7 @@ fn file_arg(rest: &str) -> Result<Option<String>, Ex> {
     let mut chars = rest.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '\\' if chars.peek().is_some_and(|c| is_blank(*c)) => name.extend(chars.next()),
+            '\\' => name.extend(std::iter::once(c).chain(chars.next())),
             c if is_blank(c) => return Err(Ex::Fail("E172: Only one file name allowed".into())),
             c => name.push(c),
         }

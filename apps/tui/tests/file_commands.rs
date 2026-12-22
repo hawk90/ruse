@@ -333,6 +333,28 @@ fn a_file_argument_takes_the_home_directory() {
     assert_eq!(ed.exit_status(), 0);
 }
 
+/// #2539 round 2 G2: a file argument's backslashes are halved, one rule for every escape (nvim 0.13.0
+/// `backslash_halve` on Unix): `:e a\b` edits `ab`, `:w a\~b` writes `a~b`, `:e \\~/q.txt` edits
+/// `\~/q.txt`, `:e a\ b` edits `a b`, `:e \%` edits `%`.
+#[test]
+fn a_file_argument_halves_its_backslashes() {
+    let dir = Scratch::new();
+    fs::create_dir(dir.path("\\~")).unwrap();
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys(&format!(":e a\\b\ri1{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "ab", "1\n"), "1\n");
+    ed.keys(":w a\\~b\r");
+    assert_eq!(read_written(&dir, "a~b", "1\n"), "1\n");
+    ed.keys(&format!(":e \\\\~/q.txt\ri2{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "\\~/q.txt", "2\n"), "2\n");
+    ed.keys(&format!(":e a\\ b\ri3{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "a b", "3\n"), "3\n");
+    ed.keys(&format!(":e \\%\ri4{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "%", "4\n"), "4\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
 /// `:keepalt` leaves the alternate file as it was (#609).
 #[test]
 fn keepalt_keeps_the_alternate_file() {

@@ -416,13 +416,9 @@ impl Session {
             buffers: &numbered,
         };
         let special = |arg: &str| crate::input::expand_filename(arg, &names);
-        // A file argument: `%`/`#`, then a leading `~` is the home directory (nvim expands it in a file
-        // name, not in a shell command; the one `~` rule, #2539). A leading `\~` is a literal `~`, as
-        // nvim's `:e \~/x` edits `~/x`.
-        let expand = |arg: &str| match arg.strip_prefix("\\~") {
-            Some(rest) => special(rest).map(|r| format!("~{r}")),
-            None => special(arg).map(|a| crate::input::home_expanded(&a).unwrap_or(a)),
-        };
+        // A file argument: `%`/`#`, backslashes halved, a leading `~` the home directory (nvim's
+        // `expand_filename`; not in a shell command, which keeps `~` and `\` for the shell; #2539).
+        let expand = |arg: &str| crate::input::expand_file_arg(arg, &names);
         let expand_opt = |arg: Option<String>| arg.map(|a| expand(&a)).transpose();
         // A shell command: `%`/`#` first, then `!` → the previous command; remembered for the next `!`.
         let mut shell_cmd = |cmd: &str| -> Result<String, crate::input::ExpandError> {

@@ -153,7 +153,8 @@ impl std::fmt::Display for CdError {
 pub(crate) fn cd_target(arg: Option<&str>, prev: Option<&Path>) -> Result<PathBuf, CdError> {
     Ok(match arg {
         Some("-") => prev.map(Path::to_path_buf).ok_or(CdError::NoPrevious)?,
-        Some(d) => PathBuf::from(crate::input::home_expanded(d).unwrap_or_else(|| d.to_string())),
+        // `d` is expanded already (`expand_file_arg`: `~`, `\~`), so it is taken as it is.
+        Some(d) => PathBuf::from(d),
         None => PathBuf::from(crate::input::home_expanded("~").unwrap_or_default()),
     })
 }
