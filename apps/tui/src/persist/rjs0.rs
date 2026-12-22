@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::crc32;
+
 const MAGIC: [u8; 4] = *b"RJS0";
 const HEADER: usize = 12;
 
@@ -39,7 +41,11 @@ pub fn last_snapshot(raw: &[u8]) -> Option<&[u8]> {
             Some(e) if e <= raw.len() => e,
             _ => break,
         };
-        if crc32_finish(crc32_update(crc32_update(CRC_INIT, &len), &raw[start..end])) != want {
+        if crc32::finish(crc32_update(
+            crc32_update(crc32::INIT, &len),
+            &raw[start..end],
+        )) != want
+        {
             break;
         }
         last = Some(&raw[start..end]);
@@ -48,35 +54,10 @@ pub fn last_snapshot(raw: &[u8]) -> Option<&[u8]> {
     last
 }
 
-const CRC_INIT: u32 = 0xFFFF_FFFF;
-
-fn crc32_finish(crc: u32) -> u32 {
-    crc ^ 0xFFFF_FFFF
-}
-
-/// CRC-32/IEEE 802.3, the checksum RJS0 frames carry.
-fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
-    use std::sync::OnceLock;
-    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
-    let table = TABLE.get_or_init(|| {
-        let mut t = [0u32; 256];
-        for (n, slot) in t.iter_mut().enumerate() {
-            let mut c = n as u32;
-            for _ in 0..8 {
-                c = if c & 1 != 0 {
-                    0xEDB8_8320 ^ (c >> 1)
-                } else {
-                    c >> 1
-                };
-            }
-            *slot = c;
-        }
-        t
-    });
-    for &b in bytes {
-        crc = table[((crc ^ u32::from(b)) & 0xFF) as usize] ^ (crc >> 8);
-    }
-    crc
+/// CRC-32/IEEE 802.3, the checksum RJS0 frames carry ([`crc32`]).
+fn crc32_update(crc: u32, bytes: &[u8]) -> u32 {
+    static TABLE: [u32; 256] = crc32::table(crc32::IEEE);
+    crc32::update(&TABLE, crc, bytes)
 }
 
 /// One RJS0 frame, as an older ruse wrote it. Only tests write the legacy format.
@@ -85,7 +66,7 @@ pub fn frame(payload: &[u8]) -> Vec<u8> {
     let len = u32::try_from(payload.len())
         .expect("a test frame fits")
         .to_le_bytes();
-    let crc = crc32_finish(crc32_update(crc32_update(CRC_INIT, &len), payload));
+    let crc = crc32::finish(crc32_update(crc32_update(crc32::INIT, &len), payload));
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&len);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -100,7 +81,7 @@ mod tests {
     #[test]
     fn crc32_matches_the_check_value() {
         assert_eq!(
-            crc32_finish(crc32_update(CRC_INIT, b"123456789")),
+            crc32::finish(crc32_update(crc32::INIT, b"123456789")),
             0xCBF4_3926
         );
     }
