@@ -52,7 +52,7 @@ pub struct Placement {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ImageBlock {
     pub path: String,
-    /// The file's version (its length and modification time) when the frame read its dimensions.
+    /// The file's version (a hash of its bytes, from `image_files`) when the frame read its dimensions.
     pub generation: u64,
     pub id: ImageId,
     pub at: Placement,
@@ -151,7 +151,7 @@ pub fn wrap_tmux(escape: &[u8]) -> Vec<u8> {
 
 /// A stable image id from its source path, the file's version and the `cols x rows` cell box it is placed
 /// in — a hash, so re-opening the same file at the same size reuses the Kitty id. The version (`generation`,
-/// from the file's length and modification time) is part of it so a rewritten file gets a new id and is sent
+/// from a hash of the file's bytes) is part of it so a rewritten file gets a new id and is sent
 /// again rather than showing the old pixels (#838). The size is part of it because a virtual placement has
 /// one box: two windows of different widths, or a resize, show one image at two sizes, and each needs its
 /// own placement for its placeholder cells to name (#1003). Masked to 24 bits (forced non-zero) so the id
@@ -566,7 +566,7 @@ mod tests {
         String::from_utf8_lossy(&buf).into_owned()
     }
 
-    /// #838: a rewritten file (a new length or modification time) is a new id, so it is sent again rather
+    /// #838: a rewritten file (new bytes, so a new content hash) is a new id, so it is sent again rather
     /// than leaving the old pixels on screen.
     #[test]
     fn a_rewritten_file_is_sent_again() {
