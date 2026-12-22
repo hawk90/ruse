@@ -888,7 +888,10 @@ otherwise the kind waits, due, for the next sync of a file of its kind. The new 
 with the old client's folder list (RFC-0045's restart order), then `didOpen` with the current text of every
 document that was open to it, the focused one first and the rest by id; a later sync sends only what moved
 since. A request with no client says why from the state: `language server exited` (recovering), `language
-server stopped; :lsp restart <key>` (stopped), `language server disabled; :lsp restart <key>` (failed). A
+server stopped; :lsp restart <key>` (stopped), `language server disabled; :lsp restart <key>` (failed). It
+says so whether or not the buffer's document was ever opened to the kind (a server that died before its
+`didOpen` is answered as one that died after, #2531); only a kind that never ran (no state, or `lsp.spawn_failed`)
+leaves the buffer with no language server, so `K` falls through to `'keywordprg'`. A
 clean exit or `SIGTERM` sets `Stopped`, logged only: no focus or deadline starts it again, but a file of its
 kind read since it stopped (`:e`, `:e!`, a disk reload, an Emacs revert; `BufferFile::load`, stamped at each
 read) does, with the old folders; `Failed` is never started by a load. A program that cannot be started sets

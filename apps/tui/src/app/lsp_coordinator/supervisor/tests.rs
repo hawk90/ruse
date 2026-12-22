@@ -817,11 +817,49 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
 /// RFC-0046 test 6: a server that crashes on every start is spawned five times, on the backoff's clock,
 /// then fails: one `lsp.server_crashed` and one `lsp.server_disabled` are shown, nothing starts it an
 /// hour later, by focus or by a load, and a hover says how to restart it.
+///
+/// #2531: the first server dies only once its document was opened to it (the test cues it after it saw the
+/// open); every later one finds the cue and dies at once, before or after its `didOpen` as the machine
+/// runs. Either order gives the same answer ([`a_server_that_dies_before_its_document_is_opened_fails_the_same`]
+/// pins the other one).
 #[test]
 fn a_server_that_always_crashes_fails_after_five_spawns() {
     let mut r = Rig::new("lsp-always-crashes");
-    r.serve(&spawned().exit(3));
+    r.serve(&spawned().after_file("{d}/crash").exit(3));
     let a = r.open("a.rs");
+    assert!(
+        r.c.lsp_docs.get(&a).is_some(),
+        "the document is opened to the first server"
+    );
+    r.touch("crash");
+    five_crashes_fail_the_kind(&mut r, a);
+}
+
+/// #2531: a server that dies before its document is opened to it (each start returns only once its reader
+/// saw the EOF, [`crate::lsp::client::await_eof_at_start`]: an event, not a delay) fails the kind as one
+/// that dies after: `K` says the kind is disabled and how to restart it, not "no language server" with a
+/// fall-through to `'keywordprg'`.
+#[test]
+fn a_server_that_dies_before_its_document_is_opened_fails_the_same() {
+    let mut r = Rig::new("lsp-dies-unopened");
+    r.serve(&spawned().exit(3));
+    crate::lsp::client::await_eof_at_start(true);
+    let a = r.open("a.rs");
+    assert!(
+        r.c.lsp_docs.get(&a).is_none(),
+        "the server was dead before the open"
+    );
+    five_crashes_fail_the_kind(&mut r, a);
+    crate::lsp::client::await_eof_at_start(false);
+    assert!(
+        r.c.lsp_docs.get(&a).is_none(),
+        "no server took the document"
+    );
+}
+
+/// Drive the always-crashing kind of [`Rig::serve`] (document `a` focused) to `Failed`, then check what
+/// [`a_server_that_always_crashes_fails_after_five_spawns`] claims.
+fn five_crashes_fail_the_kind(r: &mut Rig, a: DocumentId) {
     let t = r.until_from(
         Instant::now(),
         Duration::from_secs(20),

@@ -235,7 +235,21 @@ impl LspClient {
         client.init_id = client.next_id;
         let params = initialize_params(root_uri, client.folders.as_deref());
         let _ = client.request("initialize", Opaque(params));
+        #[cfg(test)]
+        if START_AWAITS_EOF.with(std::cell::Cell::get) {
+            client.await_eof_for_test();
+        }
         Some(client)
+    }
+
+    /// Block until the reader saw the server's EOF, under a hang guard: the [`await_eof_at_start`] seam.
+    #[cfg(test)]
+    fn await_eof_for_test(&self) {
+        let until = Instant::now() + Duration::from_secs(60);
+        while !self.eof() {
+            assert!(Instant::now() < until, "the server's stdout never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Queue `msg` for the writer thread; never blocks on the server. Whether it was queued: once the
@@ -1646,6 +1660,16 @@ thread_local! {
     /// A shutdown grace for the stops begun on this thread, in place of [`shutdown_grace`]'s: a test seam,
     /// so a test holds a stop on its server's reply (an event), free of the machine's load (#2297).
     static SHUTDOWN_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    /// Set by [`await_eof_at_start`].
+    static START_AWAITS_EOF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Have every client started on this thread (`on`) return from its start only once its reader saw the
+/// server's EOF, after `initialize` was queued: a test seam (#2531), so a server that dies at once is dead
+/// before anything after its start (the coordinator's `didOpen`) runs, by an event, not by a delay.
+#[cfg(test)]
+pub(crate) fn await_eof_at_start(on: bool) {
+    START_AWAITS_EOF.with(|w| w.set(on));
 }
 
 /// Give the stops begun on this thread the shutdown grace `grace` (`None`: the usual one): a test holds a

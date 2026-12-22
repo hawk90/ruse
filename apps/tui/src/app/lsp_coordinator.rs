@@ -460,12 +460,15 @@ impl LspCoordinator {
             .chain(self.reopen_ids())
     }
 
-    /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
+    /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server,
+    /// or by a kind whose supervised state answers for it ([`LspCoordinator::answers_by_state`]: it ran
+    /// and has no client now, so a request is refused with that state's reason, RFC-0046 R5, #2531).
     /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005); and unless
     /// the buffer's current file was found inside a trusted root (or under a library location of its kind,
     /// RFC-0045 R3) and its document is open to that file's
     /// server, so a request never goes for a URI the buffer has left (`:saveas` before the next sync,
-    /// RFC-0045 R1).
+    /// RFC-0045 R1). A kind answered by its state needs no open document: its server may have died before
+    /// the document was opened to it, and the answer is the same as after (#2531).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
         self.trusted.as_ref()?;
         let bid = ws.focused_buffer();
@@ -483,11 +486,16 @@ impl LspCoordinator {
             .and_then(|e| e.to_str())
             .and_then(lsp::server_for_ext)
             .map(|(k, _, _)| k)?;
-        let uri = self
+        let opened = self
             .lsp_docs
             .get(&bid)
             .filter(|d| d.server == key)
-            .map(|d| d.uri.clone())?;
+            .map(|d| d.uri.clone());
+        // With no client, nothing is sent: the URI only names the request that is refused.
+        let uri = opened.or_else(|| {
+            self.answers_by_state(key)
+                .then(|| lsp::path_to_uri(&bf.path))
+        })?;
         Some((key, uri))
     }
 
