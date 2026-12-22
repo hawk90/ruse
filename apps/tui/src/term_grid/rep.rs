@@ -9,8 +9,6 @@
 //! counts columns, so a wide glyph is repeated half as often), and REP before anything was printed does
 //! nothing (libvterm loops forever there, hanging nvim 0.12.6).
 
-use unicode_width::UnicodeWidthChar;
-
 use super::{Grid, COMBINING_MAX};
 
 /// The glyph REP repeats: the last char printed and its combining marks; empty before the first print.
@@ -38,11 +36,11 @@ impl RepGlyph {
 impl Grid {
     /// REP: write the last printed glyph `n` more times from the cursor, stopping at the right margin.
     pub(super) fn repeat_last(&mut self, n: u16) {
-        let Some(base) = self.rep.text.chars().next() else {
+        if self.rep.text.is_empty() {
             return; // nothing printed yet
-        };
-        // A lone mark printed one column wide, as `print` counts it.
-        let w = (UnicodeWidthChar::width(base).unwrap_or(0) as u16).max(1);
+        }
+        // The glyph's columns as `print` counted them (a lone mark one column wide).
+        let w = super::glyph_cols(&self.rep.text);
         let text = std::mem::take(&mut self.rep.text);
         for _ in 0..n {
             let col = self.cx;

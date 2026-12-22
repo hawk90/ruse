@@ -1,13 +1,16 @@
 //! The buffer list: add, focus, cycle, remove, name and reload buffers, and look them up by id.
 
 use super::{BufferInfo, Lifecycle, Replace};
-use crate::{BytePos, Document, DocumentId, TransactionOrigin, View, ViewId, Workspace};
+use crate::{
+    BytePos, Document, DocumentId, DocumentMut, TransactionOrigin, View, ViewId, Workspace,
+};
 
 impl Workspace {
-    /// The focused buffer, mutably — for a durable save to `mark_saved()` after writing to disk.
-    pub fn focused_doc_mut(&mut self) -> &mut Document {
+    /// The focused buffer, mutably for everything but its text — for a durable save to `mark_saved()` after
+    /// writing to disk. A [`DocumentMut`], so no `Document` can be put in its place (INV-TXN, #2588).
+    pub fn focused_doc_mut(&mut self) -> DocumentMut<'_> {
         let did = self.focused_buffer();
-        self.docs.get_mut(did).expect("focused doc live")
+        DocumentMut::new(self.docs.get_mut(did).expect("focused doc live"))
     }
 
     /// Make `id` the alternate buffer (`None` clears it), as `:keepalt` restores it (#609).
@@ -54,10 +57,11 @@ impl Workspace {
         self.docs.get(id)
     }
 
-    /// The buffer `id`, mutably, or `None` if it is not live (an undo block or anchor owner that outlived
-    /// a buffer switch).
-    pub fn document_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
-        self.docs.get_mut(id)
+    /// The buffer `id`, mutably for everything but its text, or `None` if it is not live (an undo block or
+    /// anchor owner that outlived a buffer switch). A [`DocumentMut`], so no `Document` can be put in its
+    /// place (INV-TXN, #2588).
+    pub fn document_mut(&mut self, id: DocumentId) -> Option<DocumentMut<'_>> {
+        self.docs.get_mut(id).map(DocumentMut::new)
     }
 
     /// The `DocumentId` of the buffer the FOCUSED window currently shows.
@@ -267,7 +271,7 @@ impl Workspace {
             return false;
         };
         if doc.bytes() == bytes.as_slice() {
-            if let Some(d) = self.document_mut(id) {
+            if let Some(d) = self.docs.get_mut(id) {
                 d.mark_saved();
             }
             return false;
@@ -275,7 +279,7 @@ impl Workspace {
         let ok = if id == self.focused_buffer() {
             self.with_focused(|st| st.with_tracked(|d, t| d.reload_tracked(bytes, t)))
         } else {
-            match self.document_mut(id) {
+            match self.docs.get_mut(id) {
                 Some(d) => d.reload_tracked(bytes, &mut []),
                 None => false,
             }

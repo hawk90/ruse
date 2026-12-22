@@ -815,8 +815,8 @@ mod tests {
     /// `u` on the focused buffer.
     fn undo(ws: &mut Workspace) {
         let id = ws.focused_buffer();
-        let doc = ws.document_mut(id).expect("the focused document");
-        assert!(doc.undo().is_some(), "something to undo");
+        let mut doc = ws.document_mut(id).expect("the focused document");
+        assert!(doc.unguarded().undo().is_some(), "something to undo");
     }
 
     /// #2428 (RFC-0051): a set carried through edits far apart made during its conversion lands where

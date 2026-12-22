@@ -114,7 +114,7 @@ pub use command::{
     BlockInsertKind, Command, CommandParseError, ForcedWise, MarkOp, OpKind, OpenKind,
     SearchOffset, SearchOp, SelectKind, VisualOp, WordCase,
 };
-pub use document::{BufferKind, Document, DocumentId, TxnError, E21};
+pub use document::{BufferKind, Document, DocumentId, DocumentMut, TxnError, E21};
 pub use edit::{Edit, EditError, EditList};
 pub use editor::{
     apply_command, batch_applies, commit, plan, CaretGravity, CinKey, CinOptions, EditorOption,

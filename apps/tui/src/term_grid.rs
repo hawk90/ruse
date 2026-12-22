@@ -15,7 +15,6 @@
 
 use std::collections::VecDeque;
 
-use unicode_width::UnicodeWidthChar;
 use vte::{Params, Perform};
 
 use crate::screen::CellStyle;
@@ -530,15 +529,22 @@ impl Grid {
         }
     }
 
-    /// Join a zero-width (combining) char to the last written glyph (#780), as libvterm does (nvim 0.12.6
-    /// `vterm/state.c`): only while the cursor is on that glyph's row, between its first column and the
-    /// column just past it. That covers a pending wrap (the cursor stays on the last column), a
+    /// Join a char to the last written glyph (#780) when it has no width of its own or continues the glyph's
+    /// grapheme cluster ([`continues`]: a flag's second half, a char after a zero-width joiner, a variation
+    /// selector), as nvim v0.13.0's vterm does (`vterm/state.c`, `utf_iscomposing`): only while the cursor is
+    /// on that glyph's row, between its first column and the column just past it. That covers a pending wrap (the cursor stays on the last column), a
     /// right-margin overwrite with DECAWM reset, and a move back onto the glyph or its right half (#1822).
     /// The mark goes on the glyph's left half (the painter skips continuations) and the cursor goes past
     /// the glyph again, re-arming a wrap at the right margin. Returns `false` when the cursor has left the
     /// glyph (a CR, a move elsewhere) or the glyph is gone; the caller then prints the mark as a lone glyph
     /// at the cursor (#1830). At most [`COMBINING_MAX`] marks are kept per cell, so a flood of marks cannot
     /// grow one cell without bound.
+    ///
+    /// The cluster is measured again by the core's width model ([`glyph_cols`], INV-WIDTH), as vterm measures
+    /// it (`utf_ClusterInfo_len`): `❤` and a VS16 together are two columns. A glyph that grows is written
+    /// again two columns wide at its column, or, with no room left on the row, moved to the next row as a wide
+    /// glyph that does not fit is (nvim v0.13.0 in a 4-column terminal: `abc❤` and a VS16 leave `abc` and
+    /// `❤️`).
     fn combine(&mut self, c: char) -> bool {
         let Some((row, col, w)) = self.last_glyph else {
             return false;
@@ -548,15 +554,30 @@ impl Grid {
             && self
                 .at(row, col)
                 .is_some_and(|cell| !cell.continuation && !cell.text.is_empty());
-        if !on_glyph {
+        if !on_glyph || !joins(&self.cells[row as usize][col as usize].text, c) {
             return false;
-        }
-        let cell = &mut self.cells[row as usize][col as usize];
-        if cell.text.chars().count() <= COMBINING_MAX {
-            cell.text.push(c);
         }
         self.rep.push_mark(c);
         self.wrap_next = false;
+        let text = &mut self.cells[row as usize][col as usize].text;
+        if text.chars().count() <= COMBINING_MAX {
+            text.push(c);
+        }
+        if w == 1 && self.cols > 1 && glyph_cols(text) == 2 {
+            let joined = std::mem::take(text);
+            if col + 1 >= self.cols {
+                let cell = &mut self.cells[row as usize][col as usize];
+                *cell = GridCell::blank(cell.style);
+                self.carriage_return();
+                self.line_feed();
+            } else {
+                self.cx = col;
+            }
+            self.write_glyph(&joined, 2);
+            self.last_glyph = Some((self.cy, self.cx, 2));
+            self.advance_past(self.cx, 2);
+            return true;
+        }
         self.advance_past(col, w);
         true
     }
@@ -844,6 +865,94 @@ impl Grid {
     }
 }
 
+/// The columns a glyph (a char with the marks and chars that joined it) takes: its cluster's cells in the
+/// core's one width model ([`ruse_core::cells::cluster_width`], INV-WIDTH), as nvim v0.13.0's vterm measures
+/// a cluster (`utf_ClusterInfo_len().cells`): `🏳`, a lone `🇰`, `🇰🇷` and `❤️` two, `1️⃣` and `é` one, a
+/// lone mark one. The screen paints it with the same model, so the two agree on every glyph.
+fn glyph_cols(text: &str) -> u16 {
+    if ruse_core::cells::cluster_width(text) >= 2 {
+        2
+    } else {
+        1
+    }
+}
+
+/// The columns a lone char takes as a glyph: [`glyph_cols`] of the one-char cluster, which for one char is its
+/// [`ruse_core::cells::char_cells`] (a mark alone is one column, as libvterm counts it).
+fn char_cols(c: char) -> u16 {
+    if ruse_core::cells::char_cells(c) >= 2 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Whether `c` joins the glyph `text` holds: it has no width of its own, or it continues the glyph's grapheme
+/// cluster ([`continues`]). An ASCII char never joins (as before #2503; a Prepend char before it, which UAX #29
+/// would join, is not handled).
+fn joins(text: &str, c: char) -> bool {
+    if c.is_ascii() {
+        return false;
+    }
+    let Some(last) = text.chars().next_back() else {
+        return false;
+    };
+    // Two chars of a plain run (CJK, kana, Hangul, Latin, Greek, Cyrillic or emoji text) never share a cluster:
+    // no UAX #29 rule but GB999 applies to the pair, so the full test is skipped on the common path.
+    if plain(last) && plain(c) {
+        return false;
+    }
+    ruse_core::cells::zero_width(c) || continues(text, c)
+}
+
+/// Whether `c` is a printable char of a plain run: two such chars side by side never share a UAX #29 cluster.
+/// Each is Grapheme_Cluster_Break Other (an Extended_Pictographic one joins only after a zero-width joiner,
+/// which is not plain), a precomposed Hangul syllable (LV or LVT, which join only jamo), and InCB None: the
+/// ranges hold no Extend, SpacingMark, Prepend, ZWJ, regional indicator, Hangul jamo, Indic consonant or
+/// linker (`plain_ranges_never_share_a_cluster` checks every char against unicode-segmentation).
+fn plain(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x20..=0x7e
+            | 0xc0..=0x24f
+            | 0x370..=0x3ff
+            | 0x400..=0x482
+            | 0x48a..=0x4ff
+            | 0x3001..=0x3029
+            | 0x3041..=0x3096
+            | 0x30a1..=0x30fa
+            | 0x3400..=0x4dbf
+            | 0x4e00..=0x9fff
+            | 0xac00..=0xd7a3
+            | 0xff01..=0xff60
+            | 0x2600..=0x27bf
+            | 0x1f300..=0x1f3fa
+            | 0x1f400..=0x1f64f
+            | 0x1f680..=0x1f6ff
+            | 0x1f900..=0x1f9ff
+    )
+}
+
+/// Whether `c` continues the grapheme cluster `text` holds (UAX #29, as nvim's vterm asks
+/// `utf_iscomposing`): a flag's second regional indicator, a char after a zero-width joiner, a variation
+/// selector. A char that starts a new cluster does not. The test runs on a stack copy of `text` and `c`: a
+/// glyph holds at most [`COMBINING_MAX`] marks after its char, so it always fits.
+fn continues(text: &str, c: char) -> bool {
+    const CAP: usize = 4 * (COMBINING_MAX + 2);
+    let mut buf = [0u8; CAP];
+    let n = text.len();
+    if n + c.len_utf8() > CAP {
+        return false;
+    }
+    buf[..n].copy_from_slice(text.as_bytes());
+    let end = n + c.encode_utf8(&mut buf[n..]).len();
+    let Ok(joined) = std::str::from_utf8(&buf[..end]) else {
+        return false;
+    };
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(n, end, true);
+    cursor.is_boundary(joined, 0) == Ok(false)
+}
+
 /// Copy the top-left overlap of `old` into a fresh `rows × cols` screen (blanks fill the rest). No reflow — good enough for slice 2.
 /// A wide glyph left without its right half becomes a blank with the glyph's pen, as xterm and VTE do, so no
 /// lone left half survives (#1785): one whose right half falls past the new right edge, and one a 1-column
@@ -858,8 +967,7 @@ fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
             continue;
         }
         for c in 0..dst.len() {
-            let wide = !dst[c].continuation
-                && dst[c].text.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
+            let wide = !dst[c].continuation && glyph_cols(&dst[c].text) == 2;
             if wide && !dst.get(c + 1).is_some_and(|n| n.continuation) {
                 dst[c] = GridCell::blank(dst[c].style);
             }
@@ -871,12 +979,11 @@ fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
 impl Perform for Grid {
     fn print(&mut self, c: char) {
         let c = self.charsets.map(c);
-        let w = UnicodeWidthChar::width(c).unwrap_or(0) as u16;
-        if w == 0 && self.combine(c) {
+        if !c.is_ascii() && self.combine(c) {
             return;
         }
         // A mark with no glyph to join prints as a lone glyph one column wide, as libvterm counts it.
-        let w = w.max(1);
+        let w = char_cols(c);
         // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
         // with DECAWM reset (libvterm).
         if self.wrap_next {
@@ -1614,6 +1721,61 @@ mod tests {
         assert_eq!(text(&g, 0).chars().count(), 1 + COMBINING_MAX);
     }
 
+    /// Each char in `plain`'s ranges behaves as `a` (Other), `😀` (Other, Extended_Pictographic), `가` (LV) or
+    /// `각` (LVT) does against every
+    /// Grapheme_Cluster_Break class on either side (and in the contexts GB9c, GB11 and GB12 read), and those
+    /// four never share a cluster with each other, so two plain chars never do and `joins` may skip the full
+    /// UAX #29 test for them.
+    #[test]
+    fn plain_ranges_never_share_a_cluster() {
+        use unicode_segmentation::UnicodeSegmentation;
+        let sides = [
+            "a",
+            "\r",
+            "\n",
+            "\u{1}",
+            "\u{301}",
+            "\u{200d}",
+            "\u{1f600}\u{200d}",
+            "\u{1f1f0}",
+            "\u{600}",
+            "\u{903}",
+            "\u{1100}",
+            "\u{1161}",
+            "\u{11a8}",
+            "\u{ac00}",
+            "\u{ac01}",
+            "\u{1f600}",
+            "\u{915}\u{94d}",
+            "\u{915}",
+            "\u{fe0f}",
+            "\u{a9}",
+        ];
+        let count = |s: String| s.graphemes(true).count();
+        let like = |c: char, model: char| {
+            sides.iter().all(|side| {
+                count(format!("{side}{c}")) == count(format!("{side}{model}"))
+                    && count(format!("{c}{side}")) == count(format!("{model}{side}"))
+            })
+        };
+        let models = ['a', '\u{1f600}', '\u{ac00}', '\u{ac01}'];
+        for p in models {
+            for c in models {
+                assert_eq!(count(format!("{p}{c}")), 2, "{p:?} then {c:?}");
+            }
+        }
+        let mut checked = 0;
+        for c in (0..=0x10_ffff)
+            .filter_map(char::from_u32)
+            .filter(|&c| super::plain(c))
+        {
+            assert!(models.iter().any(|&m| like(c, m)), "{c:?} is not plain");
+            assert!(!ruse_core::cells::zero_width(c), "{c:?}");
+            checked += 1;
+        }
+        assert!(checked > 39_000, "{checked}");
+    }
+
     /// One piece of hostile terminal output: a CSI/ESC sequence with arbitrary (often huge) parameters, a
     /// wide or combining character, a C0 control, or raw bytes.
     fn chunk() -> impl proptest::strategy::Strategy<Value = Vec<u8>> {
@@ -1645,6 +1807,16 @@ mod tests {
                 "\u{4e2d}",
                 "\u{301}",
                 "\u{1f600}",
+                // Cluster chars (#2503): a glyph INV-WIDTH calls wide that the per-char width did not, a
+                // regional indicator, a heart a VS16 widens, the VS16, a zero-width joiner, and whole
+                // clusters (a widened heart, a flag) so a resize often cuts one.
+                "\u{1f3f3}",
+                "\u{1f1f0}",
+                "\u{2764}",
+                "\u{fe0f}",
+                "\u{200d}",
+                "\u{2764}\u{fe0f}",
+                "\u{1f1f0}\u{1f1f7}",
                 "a",
                 "\t",
                 "\r\n",
@@ -1680,7 +1852,7 @@ mod tests {
                 // No lone half of a wide glyph, after a resize too (#1785).
                 for (r, row) in g.cells.iter().enumerate() {
                     for (c, cell) in row.iter().enumerate() {
-                        let wide = cell.text.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
+                        let wide = super::glyph_cols(&cell.text) == 2;
                         let next_cont = row.get(c + 1).is_some_and(|n| n.continuation);
                         proptest::prop_assert!(!cell.continuation || (c > 0 && !row[c - 1].continuation),
                             "orphan continuation at ({r},{c})");

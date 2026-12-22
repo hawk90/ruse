@@ -17,7 +17,7 @@ fn recovers_as_one_change(disk: &[u8], rec: &[u8]) -> Vec<Command> {
     apply_recovery(&mut ws, rec.to_vec(), &mut recorded);
     assert_eq!(ws.focused().doc.bytes(), rec);
     assert!(ws.focused().doc.is_modified(), "`:q` gives E37");
-    ws.focused_doc_mut().undo();
+    ws.focused_doc_mut().unguarded().undo();
     assert_eq!(
         ws.focused().doc.bytes(),
         disk,
@@ -29,9 +29,9 @@ fn recovers_as_one_change(disk: &[u8], rec: &[u8]) -> Vec<Command> {
         .unwrap()
         .replay(disk)
         .unwrap();
-    assert_eq!(st.doc.bytes(), rec, "the trace replays the recovery");
-    st.doc.undo();
-    assert_eq!(st.doc.bytes(), disk, "and replays it as one undo step");
+    assert_eq!(st.doc().bytes(), rec, "the trace replays the recovery");
+    st.doc_mut().unguarded().undo();
+    assert_eq!(st.doc().bytes(), disk, "and replays it as one undo step");
     recorded
 }
 

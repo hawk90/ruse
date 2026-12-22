@@ -19,7 +19,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use proptest::prelude::*;
-use ruse_core::{BytePos, Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
+use ruse_core::{
+    BytePos, Document, DocumentId, DocumentMut, Edit, EditList, Transaction, TransactionOrigin,
+};
 use ruse_tui::persist::encoding::{Eol, FileFormat};
 use ruse_tui::persist::journal::{self, Journals, Writer};
 use ruse_tui::persist::rj01::{self, Record};
@@ -122,10 +124,10 @@ proptest! {
         let j = Journals::in_state_home(&dir.join("state"));
         let mut d = opened(init.as_bytes());
         let mut w = Writer::new(&j, &file, FileFormat::default());
-        w.absorb(&mut d, FileFormat::default(), Instant::now());
+        w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), Instant::now());
         for op in &ops {
             run(&mut d, op);
-            w.absorb(&mut d, FileFormat::default(), Instant::now());
+            w.absorb(&mut DocumentMut::from(&mut d), FileFormat::default(), Instant::now());
             if matches!(op, Op::Sync) {
                 w.flush(&d).unwrap();
             }
@@ -166,9 +168,17 @@ fn every_record_carries_a_checksum_and_the_schema_version() {
     let j = Journals::in_state_home(&dir.join("state"));
     let mut d = opened(b"text\n");
     let mut w = Writer::new(&j, &file, FileFormat::default());
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     run(&mut d, &Op::Insert(0, "x".into()));
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    );
     w.flush(&d).unwrap();
     let raw = journal::read_journal(w.journal()).unwrap();
     const { assert!(rj01::HEAD + rj01::TRAIL <= 64, "overhead budget") };
@@ -207,11 +217,15 @@ fn the_header_and_meta_records_round_trip_through_the_offer() {
     };
     let mut d = opened(b"a\n");
     let mut w = Writer::new(&j, &file, crlf);
-    w.absorb(&mut d, crlf, Instant::now());
+    w.absorb(&mut DocumentMut::from(&mut d), crlf, Instant::now());
     run(&mut d, &Op::Insert(0, "b".into()));
-    w.absorb(&mut d, crlf, Instant::now());
+    w.absorb(&mut DocumentMut::from(&mut d), crlf, Instant::now());
     run(&mut d, &Op::Insert(0, "c".into()));
-    w.absorb(&mut d, FileFormat::default(), Instant::now()); // `:set ff=unix` before the next change
+    w.absorb(
+        &mut DocumentMut::from(&mut d),
+        FileFormat::default(),
+        Instant::now(),
+    ); // `:set ff=unix` before the next change
     w.flush(&d).unwrap();
     let r = rj01::replay(&journal::read_journal(w.journal()).unwrap(), None);
     let h = r.header.unwrap();

@@ -327,12 +327,12 @@ fn an_anchor_id_from_before_a_replace_never_resolves_after_it() {
     ] {
         let mut w = Workspace::new(b"abc\ndef\n".to_vec());
         let id = w.focused_buffer();
-        let doc = w.document_mut(id).expect("live");
+        let mut doc = w.document_mut(id).expect("live");
         let old = doc.create_line_anchor(BytePos(4), LineGravity::Keep);
         let other = doc.create_anchor(BytePos(1), Bias::After, AnchorPolicy::Clamp);
         assert_eq!(doc.resolve_anchor(old).map(|r| r.offset), Some(BytePos(4)));
         replace(&mut w, id);
-        let doc = w.document_mut(id).expect("live");
+        let mut doc = w.document_mut(id).expect("live");
         assert!(doc.resolve_anchor(old).is_none(), "{how}: retired");
         assert!(doc.resolve_anchor(other).is_none(), "{how}: retired");
         assert_eq!(doc.anchor_count(), 0, "{how}: no anchor carried over");
@@ -390,7 +390,7 @@ proptest::proptest! {
         let mut live = Vec::new();
         let mut dead = Vec::new();
         for op in ops {
-            let doc = w.document_mut(id).expect("live");
+            let mut doc = w.document_mut(id).expect("live");
             match op {
                 AnchorOp::Create(at) => {
                     let at = BytePos(at.min(doc.len()));
@@ -414,7 +414,7 @@ proptest::proptest! {
                     dead.append(&mut live);
                 }
             }
-            let doc = w.document_mut(id).expect("live");
+            let mut doc = w.document_mut(id).expect("live");
             for &a in &live {
                 proptest::prop_assert!(doc.resolve_anchor(a).is_some(), "a live id resolves");
             }

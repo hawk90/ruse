@@ -1,6 +1,6 @@
 //! Manual folds pinned to the document by line anchors, so they follow edits.
 
-use ruse_core::{AnchorId, Document, LineGravity};
+use ruse_core::{AnchorId, Document, DocumentMut, LineGravity};
 
 use super::{renest, Fold};
 
@@ -87,7 +87,7 @@ impl Anchored {
     /// line to its first byte.
     pub fn anchor(
         &mut self,
-        doc: &mut Document,
+        doc: &mut DocumentMut<'_>,
         folds: &[Fold],
         line_start: impl Fn(usize) -> usize,
     ) {
@@ -111,7 +111,7 @@ impl Anchored {
     }
 
     /// Remove every anchor this holds from `doc`.
-    pub fn release(&mut self, doc: &mut Document) {
+    pub fn release(&mut self, doc: &mut DocumentMut<'_>) {
         let ids: Vec<AnchorId> = self.folds.drain(..).flat_map(|(_, ids)| ids).collect();
         doc.remove_anchors(ids);
         self.rev = None;

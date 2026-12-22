@@ -22,12 +22,25 @@ pub(crate) fn open(ctx: &ruse_core::Context, engine: &InputEngine) -> Picker<rus
             let binding = binding.unwrap_or_else(|| "—".into());
             PickItem {
                 search: format!("{} {}", s.title, s.id),
-                display: format!("{:<28} {:>7}   {:?}", s.title, binding, s.category),
+                display: row(s.title, &binding, s.category),
                 payload: s.command,
             }
         })
         .collect();
     Picker::new(items)
+}
+
+/// One palette row: the title in 28 cells, the binding right-aligned in 7, then the category. The columns are
+/// screen cells ([`ruse_core::cells::str_cells`], INV-WIDTH), not chars as `format!`'s width counts them, so a
+/// wide or zero-width char in a title or a key does not shift the columns after it (#2503).
+fn row(title: &str, binding: &str, category: ruse_core::Category) -> String {
+    let pad =
+        |s: &str, w: usize| " ".repeat(w.saturating_sub(ruse_core::cells::str_cells(s, false)));
+    format!(
+        "{title}{} {}{binding}   {category:?}",
+        pad(title, 28),
+        pad(binding, 7)
+    )
 }
 
 /// The command-availability context of the focused view (F-004 #2 C-CONTEXT).
@@ -69,6 +82,36 @@ mod palette_tests {
         assert!(
             !ids.contains(&"core.editor.delete_back"),
             "Insert-only command hidden in Normal"
+        );
+    }
+
+    /// The row's columns are screen cells: a two-cell char takes two of the title's 28 and the binding's 7, a
+    /// combining mark none (#2503).
+    #[test]
+    fn a_palette_row_pads_in_cells() {
+        assert_eq!(
+            row("Save \u{5b57}", "w", ruse_core::Category::File),
+            format!("Save \u{5b57}{} {}w   File", " ".repeat(21), " ".repeat(6))
+        );
+        assert_eq!(
+            row("Save", "\u{e9}\u{301}", ruse_core::Category::File),
+            format!(
+                "Save{} {}\u{e9}\u{301}   File",
+                " ".repeat(24),
+                " ".repeat(6)
+            )
+        );
+        assert_eq!(
+            row(
+                "Undo \u{2014} Older State",
+                "g-",
+                ruse_core::Category::History
+            ),
+            format!(
+                "Undo \u{2014} Older State{}{}g-   History",
+                " ".repeat(10),
+                " ".repeat(6)
+            )
         );
     }
 

@@ -2193,6 +2193,60 @@
           }
         ]
       }
+    },
+    {
+      "name": "scr_showbreak_keycap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=1️⃣",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          "1️⃣ the lazy dog again and again",
+          "1️⃣, and then it rests by the ri",
+          "1️⃣ver bank",
+          "short",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_showbreak_combining",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>́",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          ">́ the lazy dog again and again",
+          ">́, and then it rests by the ri",
+          ">́ver bank",
+          "short",
+          "~"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
     }
   ]
 }

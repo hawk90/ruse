@@ -14,9 +14,6 @@
 //! Pure: no terminal and no buffer, unit-tested against nvim screens.
 
 use ruse_core::cells::{self, Glyph};
-use unicode_segmentation::UnicodeSegmentation;
-
-use crate::screen::cluster_width;
 
 pub(crate) use crate::input::display_opts::{
     parse_briopt, parse_listchars, BriOpt, ListChars, BREAKAT_DEFAULT, LISTCHARS_DEFAULT,
@@ -159,10 +156,10 @@ fn breakindent(
     usize::try_from(bri).unwrap_or(0)
 }
 
+/// The cells `s` (`'showbreak'`) takes: the core's width model ([`cells::str_cells`], INV-WIDTH), as the
+/// screen paints it.
 pub(crate) fn str_width(s: &str) -> usize {
-    s.graphemes(true)
-        .map(|g| usize::from(cluster_width(g)))
-        .sum()
+    cells::str_cells(s, false)
 }
 
 /// The size nvim gives a char at virtual column `at` without wrapping (`win_chartabsize`): a tab to the

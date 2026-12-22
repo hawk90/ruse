@@ -44,3 +44,39 @@ fn show_and_listing_match_nvim() {
         ]
     );
 }
+
+/// An entry is measured and padded in screen cells, not bytes (#2503). nvim v0.13.0 on 80 columns with
+/// `sbr=↪↪↪` keeps `showbreak=↪↪↪` (13 cells, 19 bytes) in a 20-cell column with the next entry at column 40;
+/// with seven `é` (17 cells) it still fits, with eight (18) it gets a row of its own.
+#[test]
+fn a_listing_measures_entries_in_cells() {
+    let sbr = |s: &str| (opt_def(Opt::ShowBreak), OptVal::Text(s.to_owned().into()));
+    let items = [
+        (opt_def(Opt::IgnoreCase), OptVal::Bool(true)),
+        sbr("\u{21aa}\u{21aa}\u{21aa}"),
+        (opt_def(Opt::TabStop), OptVal::Num(4)),
+    ];
+    assert_eq!(
+        listing("--- Options ---", &items, 80)[1],
+        "  ignorecase          showbreak=\u{21aa}\u{21aa}\u{21aa}       tabstop=4"
+    );
+    let seven = [
+        sbr(&"\u{e9}".repeat(7)),
+        (opt_def(Opt::TabStop), OptVal::Num(4)),
+    ];
+    assert_eq!(
+        listing("t", &seven, 80)[1],
+        format!("  showbreak={}   tabstop=4", "\u{e9}".repeat(7))
+    );
+    let eight = [
+        sbr(&"\u{e9}".repeat(8)),
+        (opt_def(Opt::TabStop), OptVal::Num(4)),
+    ];
+    assert_eq!(
+        listing("t", &eight, 80)[1..],
+        [
+            "  tabstop=4".to_string(),
+            format!("  showbreak={}", "\u{e9}".repeat(8))
+        ]
+    );
+}

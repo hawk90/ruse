@@ -384,6 +384,28 @@ fixtures! {
     combining_mark_joins_the_previous_glyph: (1, 3, "e\u{301}x".as_bytes()) => ["e\u{301}x "] @ (0, 2);
     combining_mark_joins_the_glyph_at_the_pending_wrap: (1, 2, "ab\u{301}".as_bytes()) => ["ab\u{301}"] @ (0, 1);
     combining_mark_joins_a_wide_glyph: (1, 3, "中\u{301}".as_bytes()) => ["中\u{301} "] @ (0, 2);
+    // INV-WIDTH (#2503): a glyph is a grapheme cluster as wide as the core's width model says, as nvim v0.13.0's
+    // vterm places it (`utf_iscomposing`, `utf_ClusterInfo_len`). Probed 2026-12-22: `cat` of each text then
+    // `CSI 5 G` and `Z` in `:terminal`: `🏳  Z`, `🇰🇷  Z`, `🇰  Z`, `❤️  Z`, `❤   Z`, `👨‍👩  Z`, `1️⃣   Z`; in a
+    // 4-column terminal, `abc❤️` is `abc` then `❤️`, `ab❤️x` is `ab❤️` then `x`, `abc🇰🇷` is `abc` then `🇰🇷`.
+    cluster_white_flag_takes_two_columns: (1, 6, "\u{1f3f3}\x1b[5GZ".as_bytes()) => ["\u{1f3f3}  Z "] @ (0, 5);
+    cluster_lone_regional_indicator_takes_two_columns:
+        (1, 6, "\u{1f1f0}\x1b[5GZ".as_bytes()) => ["\u{1f1f0}  Z "] @ (0, 5);
+    cluster_flag_is_one_glyph_two_columns:
+        (1, 6, "\u{1f1f0}\u{1f1f7}\x1b[5GZ".as_bytes()) => ["\u{1f1f0}\u{1f1f7}  Z "] @ (0, 5);
+    cluster_vs16_widens_its_glyph:
+        (1, 6, "\u{2764}\u{fe0f}\x1b[5GZ".as_bytes()) => ["\u{2764}\u{fe0f}  Z "] @ (0, 5);
+    cluster_text_presentation_stays_one_column: (1, 6, "\u{2764}\x1b[5GZ".as_bytes()) => ["\u{2764}   Z "] @ (0, 5);
+    cluster_zwj_sequence_is_one_glyph:
+        (1, 6, "\u{1f468}\u{200d}\u{1f469}\x1b[5GZ".as_bytes()) => ["\u{1f468}\u{200d}\u{1f469}  Z "] @ (0, 5);
+    cluster_keycap_stays_one_column:
+        (1, 6, "1\u{fe0f}\u{20e3}\x1b[5GZ".as_bytes()) => ["1\u{fe0f}\u{20e3}   Z "] @ (0, 5);
+    cluster_widened_at_the_margin_moves_to_the_next_row:
+        (2, 4, "abc\u{2764}\u{fe0f}".as_bytes()) => ["abc ", "\u{2764}\u{fe0f}  "] @ (1, 2);
+    cluster_widened_mid_row_pends_the_wrap:
+        (2, 4, "ab\u{2764}\u{fe0f}x".as_bytes()) => ["ab\u{2764}\u{fe0f}", "x   "] @ (1, 1);
+    cluster_flag_at_the_margin_wraps_whole:
+        (2, 4, "abc\u{1f1f0}\u{1f1f7}".as_bytes()) => ["abc ", "\u{1f1f0}\u{1f1f7}  "] @ (1, 2);
     // Once the cursor has left the last glyph, the mark prints as a lone glyph one column wide at the cursor
     // and a mark after it joins it (libvterm, nvim 0.12.6, #1830).
     combining_mark_with_nothing_written_is_a_lone_glyph:
@@ -842,8 +864,7 @@ fn lone_wide_half(g: &Grid) -> Option<(u16, u16)> {
     let (rows, cols) = g.size();
     let wide = |r: u16, c: u16| {
         g.cell(r, c)
-            .and_then(|(t, _)| t.chars().next())
-            .is_some_and(|ch| unicode_width::UnicodeWidthChar::width(ch) == Some(2))
+            .is_some_and(|(t, _)| ruse_core::cells::cluster_width(t) == 2)
     };
     (0..rows)
         .flat_map(|r| (0..cols).map(move |c| (r, c)))

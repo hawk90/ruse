@@ -13,9 +13,18 @@
 //!   ([`cluster_width`], [`char_cells`]); a zero-width cluster right after an invalid byte composes onto it and adds nothing.
 //!
 //! A `<Tab>` is the caller's: its width depends on the column it starts at and on `'list'`.
+//!
+//! **INV-WIDTH** (RFC-0049 slice 8, #2503): this module is the only code that asks `unicode-width`. Its
+//! `width`/`width_cjk` methods are in `clippy.toml`'s `disallowed-methods`; [`char_cells`] and
+//! [`zero_width`] carry the only exemptions, and one canary per banned path (`cells/canary.rs`) fails the
+//! build if a path stops resolving. Every other width (the core's virtual columns, the screen's cells, the
+//! terminal grid's glyphs, a menu's or a bar's label, an option's one-cell check) is computed from the
+//! functions here.
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
+
+mod canary;
 
 /// The cells a byte that is not UTF-8 takes: nvim draws it as `<xx>`.
 pub const INVALID_BYTE_CELLS: usize = 4;
@@ -275,6 +284,11 @@ fn emojilike(c: char) -> bool {
 /// emoji-like char from U+1F000 on that is not East Asian ambiguous, which the terminal width may call 1
 /// (U+1F3F3 `🏳`, a lone regional indicator `🇰`).
 #[must_use]
+#[inline]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-WIDTH: the one width model's char table (East Asian width, nvim's emoji rule)"
+)]
 pub fn char_cells(c: char) -> usize {
     let w = UnicodeWidthChar::width(c).unwrap_or(0);
     if w == 1
@@ -285,6 +299,18 @@ pub fn char_cells(c: char) -> usize {
         return 2;
     }
     w
+}
+
+/// Whether `c` is a printable char of no width of its own (a combining mark, a zero-width joiner, VS16):
+/// it rides on the glyph before it. A control char is not (it has no terminal width at all).
+#[must_use]
+#[inline]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-WIDTH: the one width model's zero-width test"
+)]
+pub fn zero_width(c: char) -> bool {
+    UnicodeWidthChar::width(c) == Some(0)
 }
 
 /// Whether a U+FE0F (VS16) right after `base` makes it an emoji presentation two cells wide, as nvim's
@@ -323,11 +349,7 @@ pub fn text_cells(g: &str, after_invalid: bool, uhex: bool) -> usize {
     if let Some(t) = transcribe(g, uhex) {
         return t.graphemes(true).map(cluster_width).sum();
     }
-    if after_invalid
-        && g.chars()
-            .next()
-            .is_some_and(|c| UnicodeWidthChar::width(c) == Some(0))
-    {
+    if after_invalid && g.chars().next().is_some_and(zero_width) {
         return 0;
     }
     cluster_width(g)

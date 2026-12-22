@@ -233,7 +233,8 @@ mod tests {
             let _ = h.screen();
             let ws = h.workspace_mut();
             let id = ws.focused_buffer();
-            let doc = ws.focused_doc_mut();
+            let mut guard = ws.focused_doc_mut();
+            let doc = guard.unguarded();
             let txn = ruse_core::Transaction::new(
                 doc.revision(),
                 ruse_core::EditList::new(vec![ruse_core::Edit::delete(ruse_core::BytePos(0), 1)])

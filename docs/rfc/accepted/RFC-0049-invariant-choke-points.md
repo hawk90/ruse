@@ -17,7 +17,8 @@ summary: >
   total, ~44 fixes stopped (14%); two recurring rules (the frontend command path, one width model), a
   brief-side clause in R7 and a two-rater re-evaluation condition are added. Amended 2026-12-18 (#2468):
   slice 1a errata, and the INV-CHILD ban list extended (`system`, `popen`, the `exec*` and `wait*`
-  families, `before_exec`).
+  families, `before_exec`). Amended 2026-12-22 (#2503, #2588): slice 8 and INV-TXN's replace hole, as
+  built.
 audience: [maintainers, contributors, llm-agents]
 status: accepted
 related:
@@ -986,6 +987,44 @@ Normative where it differs from § Slices and R3.
    `Option<Trusted>`, so `:untrust` drops the only one. The workspace children are the language servers
    only: the programs a config names for the other children (`editor.shell*`, `formatprg`, `equalprg`) are
    `security_locked` keys a workspace layer never sets (`spec/config-schema.yaml`).
+
+### #2503 and #2588: slice 8 (INV-WIDTH) and INV-TXN's replace hole, as built (2026-12-22)
+
+Landed in one PR (one commit per issue). Normative where it differs from § Slices, R3 and the #2501 amendment.
+
+1. **INV-WIDTH, the gate.** The width table has one entry: `crates/core/src/cells.rs`, whose `char_cells`
+   and `zero_width` are the only functions that ask `unicode-width`. `clippy.toml` bans
+   `unicode_width::UnicodeWidthChar::{width, width_cjk}` and `unicode_width::UnicodeWidthStr::{width,
+   width_cjk}`, each with a canary in `crates/core/src/cells/canary.rs`; every crate of the workspace reads
+   that `clippy.toml`, so the ban covers the frontends too (rung C). `apps/tui` no longer depends on
+   `unicode-width`, so a call there does not compile until the dependency is added back (DEP-UNICODE-WIDTH's
+   `allowed_layers: [core]` records the rule; `tools/rusekit` checks only that the crate names exist). A
+   char or byte count used as a width is outside any gate; the registry entry stays `PARTLY` for it.
+2. **INV-WIDTH, the sites.** `pos.rs::byte_to_cell` was removed by #2496. The TUI's direct sites were routed:
+   the terminal grid's glyph width (`term_grid.rs` `print`, `remap`, REP), the painter's lone-mark test
+   (`ui/render.rs`), the one-cell checks of `'fillchars'`, `'listchars'` and `'showbreak'`
+   (`input/display_opts.rs`), and the conformance test's wide-cell check. Two duplicates of `str_cells`
+   (`ui/message.rs` `cells`, `ui/line_layout.rs` `str_width`) now call it. Review found two more, measured
+   by bytes or chars: the `:set` listing (`input/set_cmd/show.rs`; nvim keeps `showbreak=↪↪↪` in a 20-cell
+   column) and the palette's columns (`ui/palette.rs`); both measure with `str_cells` now. The grid's
+   join test skips UAX #29 for two chars of a plain run and runs it on a stack buffer otherwise, which keeps
+   non-ASCII output within about 10% of the per-char width it replaced (`benches/term_scroll.rs`
+   `text_*`).
+3. **INV-WIDTH, what changed for the user** (each against nvim v0.13.0, probed 2026-12-22):
+   - the terminal grid places grapheme clusters as nvim's vterm does (`utf_iscomposing`,
+     `utf_ClusterInfo_len`): `🏳` and a lone `🇰` are two columns (unicode-width said one, and the screen,
+     which paints with the core's model, then blanked the glyph), `🇰🇷` and `👨‍👩` are one glyph, `❤️` widens its
+     glyph to two columns;
+   - `'fillchars'` and `'listchars'` take a lone combining mark and refuse `🏳` and `🇰` (E1512), and
+     `'showbreak'` is checked by cluster: a `<Tab>` and `❤️` are refused (E595), `1️⃣` and `>` with U+0301
+     taken (two screen-oracle fixtures, `tools/parity/fixtures/screen/i2503.jsonl`).
+4. **INV-TXN, the replace hole (#2588).** `Workspace::document_mut`, `Workspace::focused_doc_mut` and the new
+   `EditorState::doc_mut` lend a `DocumentMut` (`crates/core/src/document/guard.rs`): `Deref<Target =
+   Document>`, no `DerefMut`, and forwarders for the mutators that change no text. `EditorState`'s `doc`
+   field is private (`EditorState::doc` reads it). An assignment, `mem::swap` or `mem::replace` through any
+   of them, and `EditorState::new(..).doc`, no longer compile (compile_fail doctests). The guard's way back to
+   `&mut Document`, for tests that drive a document directly, is `DocumentMut::unguarded`, added to the
+   existing INV-TXN `disallowed-methods` list with a canary: one ban, not a second mechanism.
 
 ## D-record draft
 

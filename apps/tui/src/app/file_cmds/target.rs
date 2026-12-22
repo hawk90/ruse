@@ -94,7 +94,7 @@ pub(super) fn write_own(
         Ok(written) => {
             persist::disk::saw(path, disk);
             if mark_saved {
-                if let Some(doc) = ws.document_mut(id) {
+                if let Some(mut doc) = ws.document_mut(id) {
                     doc.mark_saved();
                 }
                 persist::journal::clear(Some(path)); // saved bytes are durable — nothing to recover

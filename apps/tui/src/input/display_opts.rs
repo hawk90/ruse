@@ -3,6 +3,19 @@
 //! grammar, so the `:set` table can check a value without reaching into the renderer, which reads the
 //! parsed forms.
 
+/// Whether `g` (one char, or one cluster) takes exactly one cell, as nvim's option checks ask
+/// (`char2cells`/`ptr2cells` != 1 is `E1512`/`E595`): the core's width model ([`ruse_core::cells`],
+/// INV-WIDTH), which counts a control char `^X` (2), a char nvim does not print `<xxxx>`, a lone regional
+/// indicator or `🏳` 2, and a lone combining mark 1, as nvim v0.13.0's `strdisplaywidth()` does.
+fn one_cell(g: &str) -> bool {
+    ruse_core::cells::text_cells(g, false, false) == 1
+}
+
+/// [`one_cell`] of one char.
+fn one_cell_char(c: char) -> bool {
+    one_cell(c.encode_utf8(&mut [0; 4]))
+}
+
 /// nvim's default `'breakat'`.
 pub(crate) const BREAKAT_DEFAULT: &str = " \t!@*-+;:,./?";
 
@@ -69,7 +82,7 @@ pub(crate) fn parse_listchars(s: &str) -> Result<ListChars, DisplayOptError> {
         let chars: Vec<char> = value.chars().collect();
         let wrong_count = || DisplayOptError::WrongCount(name.to_string());
         let wrong_width = || DisplayOptError::WrongWidth(name.to_string());
-        let narrow = |c: &char| unicode_width::UnicodeWidthChar::width(*c) == Some(1);
+        let narrow = |c: &char| one_cell_char(*c);
         let one = || match chars.as_slice() {
             [c] if narrow(c) => Ok(*c),
             [_] => Err(wrong_width()),
@@ -168,11 +181,10 @@ pub(crate) fn parse_briopt(s: &str) -> Result<BriOpt, DisplayOptError> {
     Ok(o)
 }
 
-/// nvim's `'showbreak'` check: every character one cell wide (`E595`).
+/// nvim's `'showbreak'` check: every character, with the composing chars it carries, one cell wide
+/// (`E595`, `ptr2cells` over each cluster). A `<Tab>` is `^I`, two cells: refused (nvim v0.13.0).
 pub(crate) fn check_showbreak(s: &str) -> Result<(), DisplayOptError> {
-    if s.chars()
-        .all(|c| c == '\t' || unicode_width::UnicodeWidthChar::width(c) == Some(1))
-    {
+    if unicode_segmentation::UnicodeSegmentation::graphemes(s, true).all(one_cell) {
         Ok(())
     } else {
         Err(DisplayOptError::ShowBreakWide)
@@ -294,7 +306,7 @@ pub(crate) fn parse_fillchars(s: &str) -> Result<FillChars, DisplayOptError> {
         };
         let chars: Vec<char> = value.chars().collect();
         let c = match chars.as_slice() {
-            [c] if unicode_width::UnicodeWidthChar::width(*c) == Some(1) => *c,
+            [c] if one_cell_char(*c) => *c,
             [_] => return Err(DisplayOptError::WrongWidth(name.to_string())),
             _ => return Err(DisplayOptError::WrongCount(name.to_string())),
         };
@@ -415,6 +427,85 @@ pub(crate) fn parse_foldcolumn(s: &str) -> Result<FoldColumn, DisplayOptError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// INV-WIDTH (#2503): the one-cell checks are the core's width model. nvim v0.13.0 (probed 2026-12-22,
+    /// `-u NONE`, `vim.o.fillchars = "vert:" .. c`, `vim.o.listchars = "eol:" .. c`,
+    /// `vim.o.showbreak = c`) takes exactly the chars `strdisplaywidth()` calls one cell: `a`, `·`, `❤` and a
+    /// lone U+0301 (1), and refuses `🏳` and a lone `🇰` (2, the emoji rule), `宽` (2), `^A` (2), U+0085
+    /// (`<85>`, 4), U+200B (`<200b>`, 6) and `😀` (2) with E1512 / E595. unicode-width alone took `🏳` and `🇰`
+    /// (1) and refused U+0301 (0).
+    #[test]
+    fn the_one_cell_checks_follow_the_width_model() {
+        let cases = [
+            ("a", true),
+            ("\u{b7}", true),
+            ("\u{2764}", true),
+            ("\u{301}", true),
+            ("\u{1f3f3}", false),
+            ("\u{1f1f0}", false),
+            ("\u{5bbd}", false),
+            ("\u{1}", false),
+            ("\u{85}", false),
+            ("\u{200b}", false),
+            ("\u{1f600}", false),
+        ];
+        for (c, ok) in cases {
+            let wide = |f: &str| DisplayOptError::WrongWidth(f.into());
+            assert_eq!(
+                parse_fillchars(&format!("vert:{c}")).map(|f| f.vert),
+                if ok {
+                    Ok(c.chars().next().unwrap())
+                } else {
+                    Err(wide("vert"))
+                },
+                "fillchars vert:{c:?}"
+            );
+            assert_eq!(
+                parse_listchars(&format!("eol:{c}")).map(|l| l.eol),
+                if ok {
+                    Ok(c.chars().next())
+                } else {
+                    Err(wide("eol"))
+                },
+                "listchars eol:{c:?}"
+            );
+            assert_eq!(
+                check_showbreak(c),
+                if ok {
+                    Ok(())
+                } else {
+                    Err(DisplayOptError::ShowBreakWide)
+                },
+                "showbreak {c:?}"
+            );
+        }
+        // `'showbreak'` is checked by cluster (`ptr2cells`): a `<Tab>` (`^I`) and `❤️` refused, `1️⃣` and
+        // `á` (a + U+0301) taken.
+        for (sbr, ok) in [
+            ("\t", false),
+            ("\t>", false),
+            ("\u{2764}\u{fe0f}", false),
+            ("1\u{fe0f}\u{20e3}", true),
+            ("a\u{301}", true),
+            (">>", true),
+        ] {
+            assert_eq!(check_showbreak(sbr).is_ok(), ok, "showbreak {sbr:?}");
+        }
+    }
+
+    /// The same checks where the user meets them: `:set` refuses the value with nvim's error.
+    #[test]
+    fn set_refuses_a_two_cell_option_char() {
+        let mut h = crate::headless::Headless::vim("a\n");
+        h.keys(":set fcs=vert:\u{1f3f3}<CR>");
+        assert_eq!(h.emsg(), "E1512");
+        let mut h = crate::headless::Headless::vim("a\n");
+        h.keys(":set sbr=\u{2764}\u{fe0f}<CR>");
+        assert_eq!(h.emsg(), "E595");
+        let mut h = crate::headless::Headless::vim("a\n");
+        h.keys(":set lcs=eol:\u{301}<CR>");
+        assert_eq!(h.emsg(), "", "a lone combining mark is one cell");
+    }
 
     /// nvim v0.12.6's `:set` checks (`nvim_exec2`, `-u NONE`).
     #[test]

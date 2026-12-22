@@ -184,10 +184,9 @@ fn the_exit_notice_paints_over_the_terminal_grid() {
 /// What a grid cell paints: a space for a blank, a lone combining mark on a space, else the cell's text.
 #[cfg(unix)]
 fn grid_cell_text(text: &str) -> std::borrow::Cow<'_, str> {
-    use unicode_width::UnicodeWidthChar;
     match text.chars().next() {
         None => " ".into(),
-        Some(base) if UnicodeWidthChar::width(base) == Some(0) => format!(" {text}").into(),
+        Some(base) if ruse_core::cells::zero_width(base) => format!(" {text}").into(),
         Some(_) => text.into(),
     }
 }
@@ -198,6 +197,48 @@ fn a_lone_combining_mark_in_a_grid_cell_paints_on_a_space() {
     assert_eq!(grid_cell_text(""), " ");
     assert_eq!(grid_cell_text("\u{301}"), " \u{301}");
     assert_eq!(grid_cell_text("e\u{301}"), "e\u{301}");
+}
+
+/// INV-WIDTH (#2503): the grid places a glyph as wide as the screen paints it, so a `🏳` or a `❤️` a child
+/// prints is painted whole, followed by what the child wrote after it. Grid and screen used two width models
+/// before (unicode-width per char, the core's per cluster), and the screen's second half of `🏳` was
+/// overwritten by the grid's blank next cell, which blanked the glyph. Each row is nvim v0.13.0's terminal
+/// line for `cat` of the text then `CSI 5 G` and `Z` (probed 2026-12-22).
+#[cfg(all(test, unix))]
+#[test]
+fn a_grid_glyph_paints_as_wide_as_the_grid_placed_it() {
+    for (text, want) in [
+        ("\u{1f3f3}", "\u{1f3f3}  Z "),
+        ("\u{1f1f0}", "\u{1f1f0}  Z "),
+        ("\u{1f1f0}\u{1f1f7}", "\u{1f1f0}\u{1f1f7}  Z "),
+        ("\u{2764}\u{fe0f}", "\u{2764}\u{fe0f}  Z "),
+        (
+            "\u{1f468}\u{200d}\u{1f469}",
+            "\u{1f468}\u{200d}\u{1f469}  Z ",
+        ),
+        ("\u{5bbd}", "\u{5bbd}  Z "),
+        ("e\u{301}", "e\u{301}   Z "),
+    ] {
+        let mut grid = crate::term_grid::Grid::new(1, 6);
+        crate::term_grid::ChunkParser::new()
+            .advance(&mut grid, format!("{text}\x1b[5GZ").as_bytes());
+        let mut cur = screen::Screen::new(6, 1);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 1,
+        };
+        paint_grid(&mut cur, rect, &grid);
+        let row: String = (0..6)
+            .map(|c| match &cur.cell(0, c).content {
+                screen::Content::Cluster(g) => g.to_string(),
+                screen::Content::Continuation => String::new(),
+                screen::Content::Blank => " ".into(),
+            })
+            .collect();
+        assert_eq!(row, want, "{text:?}");
+    }
 }
 
 /// The pattern a search command carries (turns on hlsearch for it), else `None` (F-009 #1).

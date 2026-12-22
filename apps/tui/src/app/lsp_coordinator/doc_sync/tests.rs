@@ -162,7 +162,8 @@ impl Rig {
 
     /// Replace `del` bytes at `at` of buffer `id` with `text`, as one user edit.
     fn edit(&mut self, id: DocumentId, at: usize, del: usize, text: &str) {
-        let doc = self.ws.document_mut(id).expect("buffer");
+        let mut guard = self.ws.document_mut(id).expect("buffer");
+        let doc = guard.unguarded();
         let edits = EditList::new(vec![Edit::replace(BytePos(at), del, text)]).expect("edit");
         doc.apply(Transaction::new(
             doc.revision(),
@@ -332,7 +333,7 @@ fn a_server_copy_matches_the_buffer_under_each_sync_kind() {
         // An `'endofline'` flip alone, then undo.
         r.files.get_mut(&a).unwrap().fmt.final_newline = false;
         r.pass();
-        r.ws.document_mut(a).unwrap().undo();
+        r.ws.document_mut(a).unwrap().unguarded().undo();
         r.pass();
         let msgs = r.converges("log", a);
         let uri = r.entry(a).uri.clone();

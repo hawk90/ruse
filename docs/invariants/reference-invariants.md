@@ -98,6 +98,24 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   indices are named indices, not untyped coordinates (D-063, RFC-0022). Gate (C):
   `crates/core/tests/no_usize_coords.rs` scans the core's `pub` API with an empty allowlist; planted-violation
   case at `:282`. *Guards:* TEXT-1/2.
+- **INV-WIDTH** — *(PARTLY ENFORCED — rung C for the width table (RFC-0049 slice 8, #2503): `clippy.toml`,
+  which every crate of the workspace reads, bans `UnicodeWidthChar::width`/`width_cjk` and
+  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/cells.rs`'s `char_cells` and `zero_width` carry the
+  only `#[expect(clippy::disallowed_methods, reason = "INV-WIDTH: …")]`, and one canary per banned path
+  (`crates/core/src/cells/canary.rs`) is the planted violation. `apps/tui` also has no `unicode-width`
+  dependency, so a call there does not compile until the dependency is added back, and the ban then flags
+  it; DEP-UNICODE-WIDTH's `allowed_layers: [core]` records the rule but no tool checks it. The core's
+  virtual columns (`editor/range.rs` `cluster_cells`), the screen (`screen.rs` `cluster_width`,
+  `put_styled`), the window layout, the messages, bars, menus, the `:set` listing and the palette rows
+  (`str_cells`), the terminal grid's glyphs (`term_grid.rs` `glyph_cols`, `char_cols`, clusters placed as
+  nvim's vterm places them) and the one-cell checks of `'fillchars'`, `'listchars'` and `'showbreak'`
+  (`input/display_opts.rs`) all measure through `cells`. Not gated: a char or byte count used as a width
+  (`format!` width, `.len()`), which no gate sees; the `:set` listing measured in bytes until review found it
+  (#2503), and a sweep then found only numbers and ASCII labels padded that way. No gate is planned.)* The
+  display width of text (how many screen cells a char, a grapheme cluster or a string takes) has one model,
+  `ruse_core::cells`; the core's virtual columns, every frontend's paint and every width a frontend
+  measures use it, so what is counted and what is painted agree (#1251, #2067). *Guards:* TERMOUT-3/4/5,
+  TERM-WIDTH-1.
 - **INV-ANCHOR** — *(PARTLY ENFORCED — rung T and X for the store: `AnchorStore`
   (`crates/core/src/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
   `Document` carries every anchor through each change (`apply_change`, `:575`);
@@ -133,8 +151,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   0c, #2475): `apply`, `apply_tracked`, `undo`, `redo`, `undo_chronological`, `undo_from`, `redo_from`,
   `chronological_from`, the `undo`/`redo`/`chronological`/`line_undo`/`retract` `_tracked` family,
   `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`, with
-  `Document::new` (a new Document put over a live one through `Workspace::document_mut` replaces its text
-  with no transaction) and `Transaction::new`. Each sanctioned site carries
+  `Document::new`, `Transaction::new` and `DocumentMut::unguarded`. Rung T for replacing a live buffer's
+  document whole (#2588): `Workspace::document_mut`, `Workspace::focused_doc_mut` and
+  `EditorState::doc_mut` lend it as a `DocumentMut` (`crates/core/src/document/guard.rs`), which derefs to
+  `&Document`, has no `DerefMut` and forwards only the mutators that change no text, and `EditorState`'s
+  `doc` field is private (`EditorState::doc` reads it). An assignment, `mem::swap` or `mem::replace` through
+  any of them, and `EditorState::new(..).doc`, do not compile (compile_fail doctests in `guard.rs`); the
+  guard's escape to `&mut Document`, for tests that drive a document directly, is the banned
+  `DocumentMut::unguarded`. Each sanctioned site carries
   `#[expect(clippy::disallowed_methods, reason = "INV-TXN: …")]` on its function: the delegating `Document`
   fns and the ones that build their own transaction (`line_undo_tracked`, `reload_tracked`,
   `reread_undoable`), `EditorState::new`, `apply_txn`, `apply_ex_edit`, `apply_planned_txn`,

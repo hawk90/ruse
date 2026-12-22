@@ -417,8 +417,8 @@ fn check_buffers(
                 }
                 st
             });
-            let edits = to_byte_edits(&st.doc.snapshot(), ledits);
-            if !ruse_core::batch_applies(st.doc.bytes(), &edits) {
+            let edits = to_byte_edits(&st.doc().snapshot(), ledits);
+            if !ruse_core::batch_applies(st.doc().bytes(), &edits) {
                 return Err(refusal(index, &uri, Cause::Refused));
             }
             st.apply_edits(&edits, TransactionOrigin::Lsp);
