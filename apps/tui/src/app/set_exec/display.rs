@@ -47,6 +47,7 @@ impl OptionHost<'_> {
                     .unwrap_or(d.sidescrolloff),
             ),
             Opt::BreakAt => OptVal::Text(d.breakat.clone().into()),
+            Opt::CpOptions => OptVal::Text(d.cpoptions.value().to_string().into()),
             Opt::Display => OptVal::Text(d.display.clone().into()),
             Opt::SideScroll => OptVal::Num(d.sidescroll),
             Opt::ScrollJump => OptVal::Num(d.scrolljump),
@@ -93,6 +94,12 @@ impl OptionHost<'_> {
                 }
             }
             (Opt::BreakAt, _) => self.ui.display.breakat = text,
+            // `:set` checked the value against the owner (`text_supported`); a refused one never reaches here.
+            (Opt::CpOptions, _) => {
+                if let Some(c) = crate::input::cpoptions::Cpoptions::parse(&text) {
+                    self.ui.display.cpoptions = c;
+                }
+            }
             (Opt::Display, _) => {
                 self.ui.display.display = text;
                 self.ui.display.display_set = true;

@@ -17,6 +17,7 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::TextWidth => "editor.textwidth",
         Opt::ScrollOff => "editor.scrolloff",
         Opt::FoldOpen => "editor.foldopen",
+        Opt::CpOptions => "editor.cpoptions",
         Opt::IgnoreCase => "editor.ignorecase",
         Opt::SmartCase => "editor.smartcase",
         Opt::WrapScan => "editor.wrapscan",
@@ -129,6 +130,9 @@ fn option_value(opt: Opt, v: &crate::config::Value) -> Option<OptVal> {
         (Opt::FileEncoding, Value::Str(s)) => crate::persist::codec::FileEncoding::from_name(s)
             .ok()
             .map(|e| OptVal::Text(e.name().into())),
+        // A `'cpoptions'` its owner does not take is ignored, as `:set cpo=` refuses it (#2573).
+        (Opt::CpOptions, Value::Str(s)) => crate::input::cpoptions::Cpoptions::parse(s)
+            .map(|c| OptVal::Text(c.value().to_string().into())),
         // `editor.wildchar = "<C-z>"`: a key as `:set wc=` takes it, or a number (#613).
         (Opt::WildChar | Opt::WildCharM, Value::Str(s)) => {
             let code = match crate::input::key_option::parse_key(s) {

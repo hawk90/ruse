@@ -288,8 +288,8 @@ const COMMENTS: &str = "s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•";
 
 const LISTPAT: &str = r"^\s*\d\+[\]:.)}\t ]\s*";
 
-/// nvim's default `'cpoptions'`: the only value ruse implements (it behaves as these flags say).
-pub const CPO_DEFAULT: &str = "aABceFs_";
+/// nvim's default `'cpoptions'` (its owner is `input::cpoptions`).
+pub const CPO_DEFAULT: &str = crate::input::cpoptions::DEFAULT;
 
 /// nvim's default `'foldopen'`.
 pub const FOLDOPEN: &str = "block,hor,mark,percent,quickfix,search,tag,undo";

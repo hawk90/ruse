@@ -76,28 +76,38 @@ fn paint_line_overlays(cur: &mut screen::Screen, rect: Rect, p: &PaneInput<'_>, 
     let leftcol = if win.wrap { 0 } else { win.leftcol };
     let cursor_vcol = win.cursor.map_or(0, |(_, v)| v);
     let is_cursor_line = p.fold_index.snap_out(p.cursor_line) == lr.line;
+    let rows = win.widths();
+    // Where the text of the line's row `r` starts: a later row in the number column under 'cpoptions' `n`.
+    let row_x = |r: usize| {
+        rect.x
+            + u16::try_from(win.row_gutter(r))
+                .unwrap_or(u16::MAX)
+                .min(rect.w)
+    };
     // The screen cell of virtual column `v` on this line, if it shows.
     let cell = |v: usize| -> Option<(u16, u16)> {
         let (r, c) = if win.wrap {
-            (v / tw.max(1), v % tw.max(1))
+            rows.place(v)
         } else if v >= leftcol && v - leftcol < tw {
             (0, v - leftcol)
         } else {
             return None;
         };
         (r >= lr.skip && r < lr.rows && r - lr.skip < lr.shown)
-            .then(|| (lr.srow + (r - lr.skip) as u16, tx + c as u16))
+            .then(|| (lr.srow + (r - lr.skip) as u16, row_x(r) + c as u16))
+            .filter(|&(_, x)| x < x1)
     };
     if let (Some(o), true) = (win.cursorline, is_cursor_line) {
         let crow = if lr.fold || !win.wrap {
             0
         } else {
-            (cursor_vcol / tw.max(1)).saturating_sub(lr.skip)
+            rows.row(cursor_vcol).saturating_sub(lr.skip)
         };
         if !p.visual && (o.line || o.screenline) {
             for r in 0..lr.shown {
                 if o.line || r == crow {
-                    for x in tx..x1 {
+                    let x0 = if lr.fold { tx } else { row_x(r + lr.skip) };
+                    for x in x0..x1 {
                         cur.set_bg(lr.srow + r as u16, x, CURSORLINE_BG);
                     }
                 }
@@ -106,8 +116,10 @@ fn paint_line_overlays(cur: &mut screen::Screen, rect: Rect, p: &PaneInput<'_>, 
         if o.number && win.num_w > 0 {
             let x0 = rect.x + (win.fold_w + win.sign_w) as u16;
             for r in 0..lr.shown {
-                // The number's row, or every row of the line with `line`.
-                if (o.line || r + lr.skip == 0) && !win.signs_in_number {
+                // The number's row, or every row of the line with `line`; not a later row whose number
+                // column holds text ('cpoptions' `n`).
+                let text_there = r + lr.skip > 0 && row_x(r + lr.skip) < tx;
+                if (o.line || r + lr.skip == 0) && !win.signs_in_number && !text_there {
                     for x in x0..(x0 + win.num_w as u16).min(x1) {
                         cur.set_bold(lr.srow + r as u16, x);
                     }
@@ -132,6 +144,8 @@ fn paint_line_overlays(cur: &mut screen::Screen, rect: Rect, p: &PaneInput<'_>, 
 struct WinGeom<'a> {
     /// The text area's first column and the window's right edge.
     tx: u16,
+    /// The gutter's cells (`tx` less the window's first column).
+    gutter: u16,
     x1: u16,
     /// The text area's width in cells.
     tw: usize,
@@ -139,6 +153,15 @@ struct WinGeom<'a> {
     leftcol: usize,
     lay_opts: crate::ui::line_layout::Layout<'a>,
     lastline: String,
+}
+
+impl WinGeom<'_> {
+    /// The first column of a wrapped line's row `r`: the text area's, or a later row's in the number column
+    /// under `'cpoptions'` `n` (#2573), never left of the window.
+    fn row_x(&self, win: &WinView, r: usize) -> u16 {
+        let back = u16::try_from(win.gutter() - win.row_gutter(r)).unwrap_or(0);
+        self.tx.saturating_sub(back).max(self.tx - self.gutter)
+    }
 }
 
 /// What the row loop of [`paint_window`] carries from one line to the next.
@@ -194,6 +217,7 @@ pub(crate) fn paint_window(
     let lastline: &str = win.fill.lastline.encode_utf8(&mut buf);
     let g = WinGeom {
         tx: rect.x + gutter,
+        gutter,
         x1: rect.x + rect.w,
         tw: usize::from(rect.w - gutter),
         leftcol: if win.wrap { 0 } else { win.leftcol },
@@ -215,7 +239,7 @@ pub(crate) fn paint_window(
         // Only what the window can show is laid out (a huge line costs its visible rows).
         let skip = if at.first { win.skip } else { 0 };
         let max_vcol = if win.wrap {
-            (skip + usize::from(rect.h - at.row) + 1).saturating_mul(g.tw.max(1))
+            win.widths().start(skip + usize::from(rect.h - at.row) + 1)
         } else {
             g.leftcol + g.tw + 1
         };
@@ -269,7 +293,8 @@ fn paint_skip_marker(cur: &mut screen::Screen, rect: Rect, g: &WinGeom<'_>, win:
     if let Some(ch) = win.list.as_ref().and_then(|lc| lc.precedes) {
         // On the first text cell, after the `'showbreak'` the row starts with (`>><r the lazy d`). Over a
         // wide glyph its other half becomes `<` (nvim's `MB_FILLER_CHAR`: `<<字漢字`).
-        let x = g.tx.saturating_add(
+        // The row shown first is a later row of its line: in the number column under 'cpoptions' `n`.
+        let x = g.row_x(win, 1).saturating_add(
             u16::try_from(crate::ui::line_layout::str_width(&win.showbreak)).unwrap_or(u16::MAX),
         );
         if x >= g.x1 {
@@ -373,7 +398,7 @@ fn paint_text_line(
     };
     // The rows above the window (`skip`) or the columns left of it are counted, not laid out.
     let min_vcol = if win.wrap {
-        skip.saturating_mul(tw.max(1))
+        win.widths().start(skip)
     } else {
         g.leftcol
     };
@@ -452,7 +477,7 @@ fn paint_cells(
 ) {
     use crate::ui::line_layout::{CellKind, CellText};
     let win = p.win;
-    let (skip, leftcol, tw) = (ln.skip, g.leftcol, g.tw);
+    let (skip, leftcol) = (ln.skip, g.leftcol);
     for c in &lay.cells {
         let (r, col) = if win.wrap {
             lay.place(c.vcol)
@@ -462,6 +487,9 @@ fn paint_cells(
         if r < skip || r - skip >= shown || Some(r - skip) == truncate_row {
             continue;
         }
+        // A later row starts in the number column under 'cpoptions' `n` (#2573), so it is wider.
+        let back = g.tx - g.row_x(win, r);
+        let tw = g.tw + usize::from(back);
         let srow = ln.srow + (r - skip) as u16;
         // Without 'wrap' the window shows the columns from `leftcol`: a wide glyph cut at the left
         // edge shows `<`, one cut at the right edge `>`.
@@ -479,7 +507,7 @@ fn paint_cells(
         if col >= tw {
             continue;
         }
-        let x = g.tx + col as u16;
+        let x = g.tx - back + col as u16;
         let byte = c.byte.map(|b| ln.ls + b);
         let style = cell_style(p, byte, kind);
         let mut buf = [0u8; 4];
@@ -641,6 +669,12 @@ fn paint_gutter(
         x += win.sign_w as u16;
     }
     if win.num_w == 0 || x >= end {
+        return;
+    }
+    // Under 'cpoptions' `n` a later row's number column holds its text (#2573): the first row shown of a
+    // window that starts inside its line draws no number there either, unless 'breakindent' keeps the
+    // column (nvim's `draw_lnum_col`).
+    if line_row > 0 && win.col_off2 > 0 && win.breakindent.is_none() {
         return;
     }
     let w = win.num_w - 1;

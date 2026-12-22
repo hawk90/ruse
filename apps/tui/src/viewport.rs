@@ -2,6 +2,8 @@
 //! vertical scroll is one `top` offset (its first displayed buffer line); [`update_topline`] keeps the
 //! cursor on screen counting wrapped rows (#615). See `docs/design/render-and-frontends.md` (v0 section).
 
+use crate::ui::line_layout::RowWidths;
+
 /// The lines a window scrolls over, as nvim's `update_topline` sees them (#615): how many there are,
 /// the screen rows each takes (wrapped rows, plus any virtual rows below it), and the closed folds.
 /// Rows are 0-based buffer lines.
@@ -382,14 +384,14 @@ pub fn update_topline(
 }
 
 /// nvim's `scroll_cursor_halfway` with 'smoothscroll' (#615): the cursor line in the middle of the
-/// window to the row, the line above it cut by skipped columns (`width` cells a row). Returns the top
+/// window to the row, the line above it cut by skipped columns (its rows `width` wide). Returns the top
 /// line and its skipped columns. With `atend` (`zz`, #2166) only the rows above the cursor line count,
 /// half of those it leaves; else a line below is added with each one above (a far jump).
 fn halfway_sms(
     lines: &impl Lines,
     cursor: usize,
     height: usize,
-    width: usize,
+    width: RowWidths,
     atend: bool,
 ) -> (usize, usize) {
     let (lo, hi) = lines.fold(cursor).unwrap_or((cursor, cursor));
@@ -444,7 +446,7 @@ fn halfway_sms(
                 } else {
                     lines.full_height(topline).max(loff.height)
                 };
-                skipcol = width * full.saturating_sub(want - before);
+                skipcol = width.start(full.saturating_sub(want - before));
             }
             break;
         }
@@ -455,8 +457,13 @@ fn halfway_sms(
 
 /// nvim's `scroll_cursor_bot` placing the top for `zb` with 'smoothscroll' (#2166): the lines from the
 /// cursor's up, at their full height, fill the window, and the first that does not fit whole shows its
-/// last rows (its skipped columns, `width` cells a row). Returns the top line and its skipped columns.
-fn bottom_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) -> (usize, usize) {
+/// last rows (its skipped columns, its rows `width` wide). Returns the top line and its skipped columns.
+fn bottom_sms(
+    lines: &impl Lines,
+    cursor: usize,
+    height: usize,
+    width: RowWidths,
+) -> (usize, usize) {
     let mut top = fold_start(lines, cursor);
     let mut l = lines.fold(cursor).map_or(cursor, |(_, e)| e) + 1;
     let mut used = 0;
@@ -475,7 +482,7 @@ fn bottom_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) ->
                 } else {
                     lines.full_height(lnum).max(h)
                 };
-                skipcol = width * full.saturating_sub(height - used);
+                skipcol = width.start(full.saturating_sub(height - used));
             }
             break;
         }
@@ -485,7 +492,7 @@ fn bottom_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) ->
     (top, skipcol)
 }
 
-/// [`update_topline`] with 'smoothscroll' when `sms` holds the text width: a far jump then centres the
+/// [`update_topline`] with 'smoothscroll' when `sms` holds the rows' widths: a far jump then centres the
 /// cursor to the row (the top line's skipped columns come back as the second value, `None` when the
 /// top line starts whole as before).
 #[must_use]
@@ -496,7 +503,7 @@ pub fn update_topline_sms(
     height: usize,
     so: usize,
     min_scroll: usize,
-    sms: Option<usize>,
+    sms: Option<RowWidths>,
 ) -> (usize, Option<usize>) {
     let half = |prefer_above: bool| match sms {
         Some(w) => {
@@ -636,7 +643,7 @@ pub fn recenter_lines(lines: &impl Lines, cursor: usize, height: usize, to: Rece
     }
 }
 
-/// [`recenter_lines`] in a window with 'smoothscroll' and 'wrap', `width` cells a row (#2166): `zz` and
+/// [`recenter_lines`] in a window with 'smoothscroll' and 'wrap', its rows `width` wide (#2166): `zz` and
 /// `zb` place the cursor line to the row, the top line cut by skipped columns (the `do_sms` branches of
 /// nvim's `scroll_cursor_halfway` / `scroll_cursor_bot`). Returns the top line and its skipped columns,
 /// `None` for `zt`, which leaves them (nvim drops them when the top line changes).
@@ -645,7 +652,7 @@ pub fn recenter_lines_sms(
     cursor: usize,
     height: usize,
     to: RecenterTo,
-    width: usize,
+    width: RowWidths,
 ) -> (usize, Option<usize>) {
     match to {
         RecenterTo::Top => (recenter_lines(lines, cursor, height, to), None),

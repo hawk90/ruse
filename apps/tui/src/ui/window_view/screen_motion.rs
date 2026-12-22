@@ -129,8 +129,8 @@ pub(crate) fn screen_motion(
     let cur_line = text.line(line);
     let lay = win.lay(cur_line);
     let virtcol = lay.cursor_vcol(line_byte, false);
-    let width1 = win.width;
-    let width2 = win.width;
+    let rows = win.widths();
+    let (width1, width2) = (rows.first, rows.rest);
     match motion {
         ScreenMotion::Down | ScreenMotion::Up if !win.wrap => Resolved::Lines {
             down: motion == ScreenMotion::Down,
@@ -152,7 +152,12 @@ pub(crate) fn screen_motion(
                 win.leftcol
             };
             if motion == ScreenMotion::Middle {
-                i += win.width / 2;
+                // The middle of the row the cursor is on: a later row is wider under 'cpoptions' `n`.
+                i += if win.wrap && i > 0 {
+                    width2 / 2
+                } else {
+                    win.width / 2
+                };
             }
             let mut byte = coladvance(&lay, i, false);
             if motion == ScreenMotion::FirstNonBlank {
@@ -274,28 +279,33 @@ pub(crate) fn screengo(
     one_more: bool,
 ) -> Resolved {
     let last = text.line_count() - 1;
-    let (width1, width2) = (win.width, win.width);
+    let rows = win.widths();
+    let (width1, width2) = (rows.first, rows.rest);
     let linetabsize = |l: usize| win.lay(text.line(l)).total;
     let mut line = line;
     let mut linelen = linetabsize(line);
     let atend = curswant == usize::MAX;
-    let mut want = if atend {
-        let mut w = width1 - 1;
-        if virtcol > w {
-            w += ((virtcol - w - 1) / width2 + 1) * width2;
+    // nvim's `want` is signed: under 'cpoptions' `n` (`width1 < width2`) a step can take it below 0, which
+    // the landing clips to column 0.
+    let as_i = |n: usize| isize::try_from(n).unwrap_or(isize::MAX);
+    let (w1, w2) = (as_i(width1), as_i(width2));
+    let mut want: isize = if atend {
+        let mut w = w1 - 1;
+        if as_i(virtcol) > w {
+            w += ((as_i(virtcol) - w - 1) / w2 + 1) * w2;
         }
         w
     } else {
-        curswant.min(row_span(linelen, width1, width2) - 1)
+        as_i(curswant.min(row_span(linelen, width1, width2) - 1))
     };
     let folded = |l: usize| crate::folds::closed_range(folds, l).is_some();
     let mut moved = false;
     let mut complete = true;
     for _ in 0..dist {
         if down {
-            let n = row_span(linelen, width1, width2);
-            if want + width2 < n && !folded(line) {
-                want += width2;
+            let n = as_i(row_span(linelen, width1, width2));
+            if want + w2 < n && !folded(line) {
+                want += w2;
             } else {
                 let Some(next) =
                     crate::folds::line_down(folds, line, 1, last).filter(|&n| n != line)
@@ -304,11 +314,15 @@ pub(crate) fn screengo(
                     break;
                 };
                 line = next;
-                want %= width2;
+                want %= w2;
+                // Below the number column (width1 < width2 under 'cpoptions' `n`): clipped to column 0.
+                if want >= w1 {
+                    want -= w2;
+                }
                 linelen = linetabsize(line);
             }
-        } else if want >= width1 && !folded(line) {
-            want -= width2;
+        } else if want >= w1 && !folded(line) {
+            want -= w2;
         } else {
             let Some(prev) = crate::folds::line_up(folds, line, 1) else {
                 complete = false;
@@ -317,7 +331,7 @@ pub(crate) fn screengo(
             line = prev;
             linelen = linetabsize(line);
             if linelen > width1 {
-                want += ((linelen - width1 - 1) / width2 + 1) * width2;
+                want += as_i(((linelen - width1 - 1) / width2 + 1) * width2);
             }
         }
         moved = true;
@@ -325,6 +339,7 @@ pub(crate) fn screengo(
     if !moved {
         return Resolved::Fail;
     }
+    let want = usize::try_from(want).unwrap_or(0);
     let lay = win.lay(text.line(line));
     let mut byte = coladvance(&lay, want, one_more);
     // Landing on a char split at the end of the row above: nvim steps back one when the wanted column

@@ -785,6 +785,7 @@ use emacs::{emacs_repeat, fold_emacs_count, EmacsArg, EmacsBinding, EmacsKey, Em
 mod cmdline;
 mod cmdwin;
 pub mod complete;
+pub(crate) mod cpoptions;
 pub(crate) mod display_opts;
 mod feed_cmdline;
 pub mod key_option;

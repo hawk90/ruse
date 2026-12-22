@@ -5,8 +5,10 @@
 //! columns that includes what the screen inserts for it: the `>` filler in the last cell when a wide
 //! glyph does not fit, the `'showbreak'` / `'breakindent'` head of each continuation row it starts or
 //! crosses, and the `'linebreak'` padding that pushes the next word to the next row. With wrapping the
-//! virtual column of a cell is then `row * width + col`, which is what `gj`, `g$` and `gm` count in
-//! (nvim's `nv_screengo`), and the inverse ([`LineLayout::char_at_vcol`]) is nvim's `coladvance`.
+//! virtual columns run on row by row: the first row holds `width1` of them and each later row `width2`
+//! ([`RowWidths`], the one owner of that arithmetic: they differ under `'cpoptions'` `n`, #2573), which is
+//! what `gj`, `g$` and `gm` count in (nvim's `nv_screengo`), and the inverse ([`LineLayout::char_at_vcol`])
+//! is nvim's `coladvance`.
 //!
 //! Without `'wrap'` the sizes are the plain cell widths (a tab to the next stop) and the window shows
 //! the columns from its `leftcol`; [`LineLayout::cells`] still holds every cell and the painter clips.
@@ -43,11 +45,85 @@ impl Default for BreakAt {
     }
 }
 
+/// The widths of a wrapped line's screen rows: the first row's and each later row's (nvim's `width1` and
+/// `width2`). They differ under `'cpoptions'` `n`, where the later rows also take the number column's cells
+/// (nvim's `win_col_off2`, #2573). The one owner of a wrapped line's row arithmetic: every site that turns a
+/// virtual column into a row and back asks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RowWidths {
+    /// The first row's width, at least 1.
+    pub first: usize,
+    /// Each later row's width, at least 1.
+    pub rest: usize,
+}
+
+impl RowWidths {
+    /// Every row `w` wide (no `'cpoptions'` `n`).
+    #[cfg(test)]
+    pub(crate) fn uniform(w: usize) -> RowWidths {
+        RowWidths {
+            first: w.max(1),
+            rest: w.max(1),
+        }
+    }
+
+    /// The row virtual column `vcol` is on.
+    pub(crate) fn row(self, vcol: usize) -> usize {
+        if vcol < self.first {
+            0
+        } else {
+            1 + (vcol - self.first) / self.rest
+        }
+    }
+
+    /// The virtual column row `row` starts at (nvim's skipped columns for `row` rows).
+    pub(crate) fn start(self, row: usize) -> usize {
+        if row == 0 {
+            0
+        } else {
+            self.first
+                .saturating_add((row - 1).saturating_mul(self.rest))
+        }
+    }
+
+    /// Row `row`'s width.
+    pub(crate) fn width(self, row: usize) -> usize {
+        if row == 0 {
+            self.first
+        } else {
+            self.rest
+        }
+    }
+
+    /// The `(row, column in the row)` of virtual column `vcol`.
+    pub(crate) fn place(self, vcol: usize) -> (usize, usize) {
+        let r = self.row(vcol);
+        (r, vcol - self.start(r))
+    }
+
+    /// The rows the virtual columns `[0, end)` take (at least 1).
+    pub(crate) fn rows(self, end: usize) -> usize {
+        if end <= self.first {
+            1
+        } else {
+            1 + (end - self.first).div_ceil(self.rest)
+        }
+    }
+
+    /// Whether `vcol` starts a row after the first.
+    pub(crate) fn starts_row(self, vcol: usize) -> bool {
+        vcol >= self.first && (vcol - self.first).is_multiple_of(self.rest)
+    }
+}
+
 /// How one line is laid out.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout<'a> {
-    /// The text area's width in cells (the window less its gutter), at least 1.
+    /// The text area's width in cells (the window less its gutter), at least 1: the first row's.
     pub width: usize,
+    /// What a wrapped line's later rows have beyond `width`: the number column under `'cpoptions'` `n`
+    /// (nvim's `win_col_off2`, #2573), else 0.
+    pub col_off2: usize,
     pub tabstop: ruse_core::Tabs,
     pub wrap: bool,
     pub linebreak: bool,
@@ -60,6 +136,21 @@ pub(crate) struct Layout<'a> {
     pub list: Option<&'a ListChars>,
     /// `'display'` `uhex`: a control char shows as `<xx>`, not `^X` (#1181).
     pub uhex: bool,
+}
+
+impl Layout<'_> {
+    /// The rows' widths: the first row `width` wide, each later one `col_off2` wider when wrapping.
+    pub(crate) fn row_widths(&self) -> RowWidths {
+        let first = self.width.max(1);
+        RowWidths {
+            first,
+            rest: if self.wrap {
+                first + self.col_off2
+            } else {
+                first
+            },
+        }
+    }
 }
 
 /// What a painted cell shows, for its highlight.
@@ -115,19 +206,23 @@ pub(crate) struct LineLayout<'t> {
     pub total: usize,
     /// Screen rows with wrapping (at least 1); 1 without.
     pub rows: usize,
-    width: usize,
+    /// The rows' widths (with wrapping).
+    widths: RowWidths,
     wrap: bool,
     /// Whether [`LineLayout::cells`] is filled (not for a layout that only places the cursor).
     with_cells: bool,
 }
 
 /// The `'breakindent'` indent of `line` (nvim's `get_breakindent_win`), less the `'showbreak'` width under
-/// `briopt` `sbr`, kept so that `briopt` `min` cells stay.
+/// `briopt` `sbr`, kept so that `briopt` `min` cells stay of a later row (`rows.rest`). Under `'cpoptions'`
+/// `n` it counts the number column the later rows take (`col_off2`), so the text stays under the first
+/// row's.
 fn breakindent(
     line: &[u8],
     o: &BriOpt,
     tabstop: ruse_core::Tabs,
-    width: usize,
+    rows: RowWidths,
+    col_off2: usize,
     sbr_w: usize,
 ) -> usize {
     let mut indent = 0usize;
@@ -143,11 +238,13 @@ fn breakindent(
     } else {
         i64::try_from(indent).unwrap_or(i64::MAX)
     };
-    let mut bri = base.saturating_add(o.shift);
+    let mut bri = base
+        .saturating_add(o.shift)
+        .saturating_add(i64::try_from(col_off2).unwrap_or(0));
     if o.sbr {
         bri -= i64::try_from(sbr_w).unwrap_or(0);
     }
-    let w = i64::try_from(width).unwrap_or(i64::MAX);
+    let w = i64::try_from(rows.rest).unwrap_or(i64::MAX);
     if bri < 0 {
         bri = 0;
     } else if bri > w - o.min {
@@ -217,14 +314,14 @@ impl<'t> LineBytes<'t> for &'t [u8] {
 /// `min_vcol` is in (with `wrap`; without it, the char at `min_vcol`), never past `max_byte`. At least one
 /// char of the run is left to walk, so the cut falls between two ASCII bytes.
 ///
-/// With `wrap` and a continuation-row head `head_w` cells wide, the first row holds `width` chars and each
-/// later one `width - head_w`, the head being in the size of the char that starts the row (nvim's
-/// `charsize_regular`): row `r > 0` starts at char `width + (r - 1) * (width - head_w)`, at virtual column
-/// `r * width`.
+/// With `wrap` and a continuation-row head `head_w` cells wide, the first row holds `rows.first` chars and
+/// each later one `rows.rest - head_w`, the head being in the size of the char that starts the row (nvim's
+/// `charsize_regular`): row `r > 0` starts at char `rows.first + (r - 1) * (rows.rest - head_w)`, at virtual
+/// column `rows.start(r)`.
 fn ascii_skip(
     line: &[u8],
     wrap: bool,
-    width: usize,
+    rows: RowWidths,
     head_w: usize,
     min_vcol: usize,
     max_byte: usize,
@@ -241,24 +338,24 @@ fn ascii_skip(
         let n = most.min(min_vcol);
         return (n, n);
     }
-    let per_row = (width - head_w).max(1);
-    let by_chars = if most < width {
+    let per_row = rows.rest.saturating_sub(head_w).max(1);
+    let by_chars = if most < rows.first {
         0
     } else {
-        1 + (most - width) / per_row
+        1 + (most - rows.first) / per_row
     };
-    let r = by_chars.min(min_vcol / width);
+    let r = by_chars.min(rows.row(min_vcol));
     if r == 0 {
         (0, 0)
     } else {
-        (width + (r - 1) * per_row, r * width)
+        (rows.first + (r - 1) * per_row, rows.start(r))
     }
 }
 
 /// The per-line facts the layout walk reads.
 struct Walk<'t, 'a> {
     lay: &'a Layout<'t>,
-    width: usize,
+    rows: RowWidths,
     ts: ruse_core::Tabs,
     list_tab: bool,
     sbr: &'t str,
@@ -286,22 +383,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         // Every char takes a cell (but concealed ones), so the graphemes past the limits plus a margin for
         // the 'linebreak' look-ahead are never read.
         let slack = 1024;
-        let width = lay.width.max(1);
+        let rows = lay.row_widths();
         let ts = lay.tabstop;
         let sbr = if lay.wrap { lay.showbreak } else { "" };
         let sbr_w = str_width(sbr);
         let bri = match (lay.wrap, &lay.breakindent) {
-            (true, Some(o)) => breakindent(line, o, ts, width, sbr_w),
+            (true, Some(o)) => breakindent(line, o, ts, rows, lay.col_off2, sbr_w),
             _ => 0,
         };
         let bytes = line;
         let blank = |b: &&u8| matches!(**b, b' ' | b'\t');
-        let head_w = (bri + sbr_w).min(width.saturating_sub(1));
+        let head_w = (bri + sbr_w).min(rows.rest.saturating_sub(1));
         let (skip_bytes, skip_vcol) = if skippable && !(lay.wrap && lay.linebreak) {
             ascii_skip(
                 line,
                 lay.wrap,
-                width,
+                rows,
                 head_w,
                 min_vcol.min(max_vcol),
                 max_byte,
@@ -311,7 +408,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let w = Walk {
             lay,
-            width,
+            rows,
             ts,
             list_tab: lay.list.is_none_or(|l| l.tab.is_some()),
             sbr,
@@ -348,7 +445,8 @@ impl<'t> Walk<'t, '_> {
     /// The size and head of the char `gi` at `vcol` (nvim's `charsize_regular`).
     fn size(&self, gi: usize, vcol: usize) -> (usize, usize, usize) {
         let (b, g) = self.graphemes[gi];
-        let width = self.width;
+        let (row, col) = self.rows.place(vcol);
+        let width = self.rows.width(row);
         let is_tab = g == Glyph::Text("\t");
         let mut size = plain_size(
             g,
@@ -359,7 +457,7 @@ impl<'t> Walk<'t, '_> {
             self.prev_invalid(gi),
         );
         let mut mb_added = 0;
-        if self.lay.wrap && size == 2 && !is_tab && g.len() > 1 && vcol % width == width - 1 {
+        if self.lay.wrap && size == 2 && !is_tab && g.len() > 1 && col == width - 1 {
             // A wide glyph that does not fit in the row's last cell: a `>` there, the glyph below.
             size += 1;
             mb_added = 1;
@@ -367,8 +465,8 @@ impl<'t> Walk<'t, '_> {
         let mut head = mb_added;
         if self.lay.wrap && self.head_w > 0 {
             let mut added = 0;
-            let mut col = vcol % width;
-            if vcol >= width && col == 0 {
+            let mut col = col;
+            if row > 0 && col == 0 {
                 // The char starts a continuation row: the row's head comes first.
                 added += self.head_w;
                 col += self.head_w;
@@ -376,7 +474,7 @@ impl<'t> Walk<'t, '_> {
             if col + size > width {
                 // The char runs into the next rows: each starts with the head too.
                 let prev_rem = width - col;
-                let w = (width - self.head_w).max(1);
+                let w = self.rows.rest.saturating_sub(self.head_w).max(1);
                 added += (size - prev_rem).div_ceil(w) * self.head_w;
             }
             head += added;
@@ -395,15 +493,16 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// nvim's `need_lbr` block: a break char before a word that does not fit in the row is padded to the
-    /// row's end. The column arithmetic is nvim's, kept as is.
+    /// row's end. The column arithmetic is nvim's, kept as is: `colmax` is the first row's width, `n` a later
+    /// row's (`colmax + win_col_off2`).
     fn linebreak_size(&self, gi: usize, vcol: usize, size: usize) -> usize {
         let as_i = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
-        let (w, v) = (as_i(self.width), as_i(vcol));
+        let (w, v) = (as_i(self.rows.first), as_i(vcol));
         let col_adj = as_i(size) - 1;
         let mut colmax = w - col_adj;
         if v >= colmax {
             colmax += col_adj;
-            let n = colmax;
+            let n = as_i(self.rows.rest);
             if n > 0 {
                 colmax += ((v - colmax) / n + 1) * n - col_adj;
             }
@@ -567,7 +666,7 @@ pub(crate) fn layout_from<'t>(
         cells: Vec::with_capacity(w.graphemes.len()),
         total: 0,
         rows: 1,
-        width: w.width,
+        widths: w.rows,
         wrap: lay.wrap,
         with_cells: max_vcol != usize::MAX || max_byte == usize::MAX,
     };
@@ -593,7 +692,7 @@ impl<'t> LineLayout<'t> {
     /// The screen `(row, col)` of virtual column `vcol` (row 0 without wrapping).
     pub(crate) fn place(&self, vcol: usize) -> (usize, usize) {
         if self.wrap {
-            (vcol / self.width, vcol % self.width)
+            self.widths.place(vcol)
         } else {
             (0, vcol)
         }

@@ -2837,6 +2837,989 @@
       }
     },
     {
+      "name": "scr_cpo_n_relativenumber",
+      "lines": [
+        "a",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "b"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> rnu cpo+=n",
+      "expect": {
+        "text": [
+          "  0 a",
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 b"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_nu_rnu",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu rnu cpo+=n",
+      "expect": {
+        "text": [
+          "1   the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  1 short",
+          "  2 third line here"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_signcolumn",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu scl=yes cpo+=n",
+      "expect": {
+        "text": [
+          "    1 the quick brown fox jump",
+          "  >>s over the lazy dog again",
+          "  >>and again, and then it res",
+          "  >>ts by the river bank",
+          "    2 short",
+          "    3 third line here"
+        ],
+        "caret": [
+          0,
+          6
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_foldcolumn",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu fdc=2 cpo+=n",
+      "expect": {
+        "text": [
+          "    1 the quick brown fox jump",
+          "  >>s over the lazy dog again",
+          "  >>and again, and then it res",
+          "  >>ts by the river bank",
+          "    2 short",
+          "    3 third line here"
+        ],
+        "caret": [
+          0,
+          6
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_breakindent",
+      "lines": [
+        "    the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu bri cpo+=n",
+      "expect": {
+        "text": [
+          "  1     the quick brown fox ju",
+          "        >>mps over the lazy do",
+          "        >>g again and again, a",
+          "        >>nd then it rests by",
+          "        >>the river bank",
+          "  2 short"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_breakindent_sbr",
+      "lines": [
+        "    the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu bri briopt=sbr cpo+=n",
+      "expect": {
+        "text": [
+          "  1     the quick brown fox ju",
+          ">>      mps over the lazy dog",
+          ">>      again and again, and t",
+          ">>      hen it rests by the ri",
+          ">>      ver bank",
+          "  2 short"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_linebreak",
+      "lines": [
+        "the quick brown fox jumped over the lazy dogs again and again, and then it rests by the river bank",
+        "short"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu lbr cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox",
+          ">>jumped over the lazy dogs",
+          ">>again and again, and then",
+          ">>it rests by the river bank",
+          "  2 short",
+          "~"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_list",
+      "lines": [
+        "a\tb the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank  ",
+        "short"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu list ts=8 cpo+=n",
+      "expect": {
+        "text": [
+          "  1 a>      b the quick brown",
+          ">>fox jumps over the lazy dog",
+          ">>again and again, and then it",
+          ">> rests by the river bank--",
+          "  2 short",
+          "~"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_numberwidth",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu nuw=6 cpo+=n",
+      "expect": {
+        "text": [
+          "    1 the quick brown fox jump",
+          ">>s over the lazy dog again an",
+          ">>d again, and then it rests b",
+          ">>y the river bank",
+          "    2 short",
+          "    3 third line here"
+        ],
+        "caret": [
+          0,
+          6
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_empty_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          "over the lazy dog again and ag",
+          "ain, and then it rests by the",
+          "river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_multibyte_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=↪\\  nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          "↪ over the lazy dog again and",
+          "↪ again, and then it rests by",
+          "↪ the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_two_multibyte_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=→→ nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          "→→over the lazy dog again and",
+          "→→again, and then it rests by",
+          "→→the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_long_showbreak",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>>>>>>>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>>>>>>>over the lazy dog agai",
+          ">>>>>>>>n and again, and then",
+          ">>>>>>>>it rests by the river",
+          ">>>>>>>>bank",
+          "  2 short"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_cursorline_number",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "gj",
+      "set": "sbr=>> nu cul culopt=number cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          1,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_fold",
+      "lines": [
+        "x",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "y",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "jzfjk",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 x",
+          "  2 ▸ 2 lines: the quick brown",
+          "  4 y",
+          "  5 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests @@@"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_cursor_end",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          3,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_gj",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "gjgj",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_gk",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$gkgk",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          1,
+          29
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_g0",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "gjgjg0",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_g_dollar",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "gjg$",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          1,
+          29
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_gm",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "gjgm",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank",
+          "  2 short",
+          "  3 third line here"
+        ],
+        "caret": [
+          1,
+          15
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_wide_at_edge",
+      "lines": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxx一二yyyyyyyyyyyyyyyyyyyyyyyyyyy三",
+        "z"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  1 xxxxxxxxxxxxxxxxxxxxxxxxx>",
+          ">>一二yyyyyyyyyyyyyyyyyyyyyyyy",
+          ">>yyy三",
+          "  2 z",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_tab",
+      "lines": [
+        "xxxxxxxxxxxxxxxxxxxxxxxx\t\tabyyyyyyyyyyyyyyyyyyyyyyyyyy\tq",
+        "z"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "$",
+      "set": "nu ts=8 cpo+=n",
+      "expect": {
+        "text": [
+          "  1 xxxxxxxxxxxxxxxxxxxxxxxx",
+          "              abyyyyyyyyyyyyyy",
+          "yyyyyyyyyyyy    q",
+          "  2 z",
+          "~",
+          "~"
+        ],
+        "caret": [
+          2,
+          16
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_tall_line",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z"
+      ],
+      "size": [
+        30,
+        5
+      ],
+      "keys": "$",
+      "set": "sbr=>> nu cpo+=n",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          ">>wn fox jumps over the lazy d",
+          ">>og again and again, and then",
+          ">> it rests by the river bank"
+        ],
+        "caret": [
+          2,
+          28
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_tall_line_nosbr",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z"
+      ],
+      "size": [
+        30,
+        5
+      ],
+      "keys": "$",
+      "set": "nu ts=8 cpo+=n",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "<<<mps over the lazy dog again",
+          " and again, and then it rests",
+          "by the river bank"
+        ],
+        "caret": [
+          2,
+          16
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_smoothscroll",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        10
+      ],
+      "keys": "<C-e><C-e>",
+      "set": "sbr=>> nu sms cpo+=n",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          ">>again, and then it rests by",
+          ">>the river bank the quick bro",
+          ">>wn fox jumps over the lazy d",
+          ">>og again and again, and then",
+          ">> it rests by the river bank",
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th"
+        ],
+        "caret": [
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_nowrap",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "40l",
+      "set": "sbr=>> nu nowrap cpo+=n",
+      "expect": {
+        "text": [
+          "  1 ver the lazy dog again and",
+          "  2",
+          "  3",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          0,
+          17
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_no_number",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "short",
+        "third line here"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "",
+      "set": "sbr=>> cpo+=n",
+      "expect": {
+        "text": [
+          "the quick brown fox jumps over",
+          ">> the lazy dog again and agai",
+          ">>n, and then it rests by the",
+          ">>river bank",
+          "short",
+          "third line here"
+        ],
+        "caret": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_scroll_rows",
+      "lines": [
+        "a",
+        "b",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "c",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "d",
+        "e"
+      ],
+      "size": [
+        30,
+        7
+      ],
+      "keys": "G",
+      "set": "sbr=>> nu cpo+=n",
+      "expect": {
+        "text": [
+          "  6 d",
+          "  7 e",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          1,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_smoothscroll_back",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        10
+      ],
+      "keys": "<C-e><C-e><C-e><C-y>",
+      "set": "sbr=>> nu sms cpo+=n",
+      "expect": {
+        "text": [
+          ">>again, and then it rests by",
+          ">>the river bank the quick bro",
+          ">>wn fox jumps over the lazy d",
+          ">>og again and again, and then",
+          ">> it rests by the river bank",
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th"
+        ],
+        "caret": [
+          4,
+          2
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_smoothscroll_nosbr",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        10
+      ],
+      "keys": "<C-e><C-e>",
+      "set": "nu sms cpo+=n",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "<<<, and then it rests by the",
+          "river bank the quick brown fox",
+          " jumps over the lazy dog again",
+          " and again, and then it rests",
+          "by the river bank the quick br",
+          "own fox jumps over the lazy do",
+          "g again and again, and then it",
+          " rests by the river bank"
+        ],
+        "caret": [
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_ctrl_d",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        8
+      ],
+      "keys": "<C-d>",
+      "set": "sbr=>> nu sms cpo+=n",
+      "expect": {
+        "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank the quick bro",
+          ">>wn fox jumps over the lazy d",
+          ">>og again and again, and then"
+        ],
+        "caret": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_ctrl_u",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        6
+      ],
+      "keys": "$<C-u>",
+      "set": "sbr=>> nu sms cpo+=n",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          ">> it rests by the river bank",
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th"
+        ],
+        "caret": [
+          2,
+          29
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_zz_sms",
+      "lines": [
+        "a",
+        "b",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        7
+      ],
+      "keys": "3G$zz",
+      "set": "sbr=>> nu sms cpo+=n",
+      "expect": {
+        "text": [
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th",
+          ">>e river bank",
+          "  4 z"
+        ],
+        "caret": [
+          4,
+          13
+        ]
+      }
+    },
+    {
+      "name": "scr_cpo_n_zb_sms",
+      "lines": [
+        "a",
+        "b",
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        7
+      ],
+      "keys": "3G$zb",
+      "set": "sbr=>> nu sms cpo+=n",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          ">> it rests by the river bank",
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th",
+          ">>e river bank"
+        ],
+        "caret": [
+          2,
+          13
+        ]
+      }
+    },
+    {
       "name": "scr_shortmess_t_yank",
       "lines": [
         "line 1",

@@ -338,6 +338,31 @@ fn cursorline_marks_the_cursor_lines_rows_like_nvim() {
     assert_eq!(a[5], ROW_N);
 }
 
+/// #2573, nvim v0.13.0 (`screenattr()`, `nu cpo+=n sbr=>> cursorline`): a later row's number column holds
+/// its text, so `CursorLineNr` stays on the first row while `CursorLine` lights the later rows from the
+/// window's edge.
+#[test]
+fn cursorline_under_cpo_n_lights_the_later_rows_from_the_edge() {
+    let paint = |culopt: &str| {
+        let mut w = Win::new(CUL, 20, 8);
+        w.globals.cpoptions = crate::input::cpoptions::Cpoptions::parse("aABceFs_n").unwrap();
+        let culopt = culopt.to_string();
+        let scr = w.paint(move |o| {
+            o.cursorline = true;
+            o.cursorlineopt = culopt.clone();
+            o.number = true;
+        });
+        attrs(&scr, 20, 8)
+    };
+    // The 43 cells take a 16-cell first row and 20-cell later rows: three rows, the third partly filled.
+    assert_eq!(
+        paint("both")[..4],
+        ["BBBBcccccccccccccccc", ROW_C, ROW_C, ROW_N]
+    );
+    assert_eq!(paint("number")[..3], ["BBBB................", ROW_N, ROW_N]);
+    assert_eq!(paint("line")[..3], ["....cccccccccccccccc", ROW_C, ROW_C]);
+}
+
 #[test]
 fn cursorline_leaves_a_visual_selection_alone() {
     let mut w = Win::new("abc\ndef\n", 10, 3);

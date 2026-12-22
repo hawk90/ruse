@@ -46,7 +46,7 @@ fn showmode_and_verbose_are_options() {
 }
 
 #[test]
-fn cpoptions_reads_nvims_default_and_refuses_another_value() {
+fn cpoptions_reads_nvims_default_takes_n_and_refuses_another_flag() {
     assert_eq!(status(":set cpo?<CR>"), "  cpoptions=aABceFs_");
     assert_eq!(status(":set cpo+=Z<CR>"), "option not supported: cpo+=Z");
     assert_eq!(
@@ -58,6 +58,17 @@ fn cpoptions_reads_nvims_default_and_refuses_another_value() {
         status(":set cpo=aABceFs_<CR>:set cpo?<CR>"),
         "  cpoptions=aABceFs_"
     );
+    // #2573: flag n (the number column holds wrapped text) comes and goes; dropping a default flag is
+    // refused.
+    assert_eq!(
+        status(":set cpo+=n<CR>:set cpo?<CR>"),
+        "  cpoptions=aABceFs_n"
+    );
+    assert_eq!(
+        status(":set cpo+=n<CR>:set cpo-=n<CR>:set cpo?<CR>"),
+        "  cpoptions=aABceFs_"
+    );
+    assert_eq!(status(":set cpo-=a<CR>"), "option not supported: cpo-=a");
 }
 
 #[test]

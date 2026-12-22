@@ -468,7 +468,10 @@ features:
     # #1151: 'history' (both rings, 0..10000), 'showmode' (the status line's mode word) and 'verbose' (above 0,
     # `:set opt?` adds `Last set from`) are options; 'cpoptions' reads nvim's default aABceFs_ and 'verbosefile'
     # reads empty, and any other value is refused as not supported (documented divergence: ruse behaves as the
-    # default flags and writes no message log); 'scrollback' (#1847, editor.scrollback) sizes a terminal's
+    # default flags and writes no message log). #2573: 'cpoptions' also takes flag n (editor.cpoptions; one
+    # owner, input/cpoptions.rs): with 'number' or 'relativenumber' a wrapped line's later rows hold 'showbreak'
+    # and text in the number column's cells, so they are that column wider (nvim's width2), and the screen
+    # motions, smooth scrolling and the caret count those rows as nvim does; 'scrollback' (#1847, editor.scrollback) sizes a terminal's
     # scrollback, per buffer as nvim's; `:options` lists the options as `:set all` does instead of opening nvim's option window.
     # 'scrolloff' is global-local: :setlocal gives a window its own value, :set drops it, a split copies it.
     # The user config's keymap.lang installs into the Lang-Arg map; the other keymap.* namespaces are read

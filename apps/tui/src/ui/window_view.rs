@@ -38,6 +38,8 @@ pub(crate) struct DisplayGlobals {
     pub sidescroll: i64,
     pub sidescrolloff: i64,
     pub scrolljump: i64,
+    /// `'cpoptions'` (its flag `n` puts a wrapped line's later rows in the number column, #2573).
+    pub cpoptions: crate::input::cpoptions::Cpoptions,
     /// The chrome the session's profile draws (#2571): set once, at startup, from the profile.
     pub chrome: crate::ui::chrome_policy::Chrome,
     /// `'display'` was set by the user (`:set`, `:set display&`; it has no config key): its last-line marker
@@ -57,6 +59,7 @@ impl Default for DisplayGlobals {
             sidescroll: 1,
             sidescrolloff: 0,
             scrolljump: 1,
+            cpoptions: crate::input::cpoptions::Cpoptions::default(),
             chrome: crate::ui::chrome_policy::Chrome::VIM,
             display_set: false,
         }
@@ -104,8 +107,12 @@ pub(crate) struct WinView {
     pub num_w: usize,
     /// Whether signs show in the number column (`signcolumn=number`).
     pub signs_in_number: bool,
-    /// The text area's width (the window's width less the gutter), at least 1.
+    /// The text area's width (the window's width less the gutter), at least 1: a wrapped line's first row.
     pub width: usize,
+    /// What a wrapped line's later rows have beyond `width` (nvim's `win_col_off2`): the number column under
+    /// `'cpoptions'` `n` with `'number'` or `'relativenumber'` (those rows start at the number column, #2573),
+    /// else 0. [`WinView::widths`] is the rows' widths.
+    pub col_off2: usize,
     pub sidescroll: usize,
     pub sidescrolloff: usize,
     pub leftcol: usize,
@@ -244,6 +251,7 @@ impl WinView {
             num_w,
             signs_in_number,
             width: rect_w.saturating_sub(fold_w + sign_w + num_w).max(1),
+            col_off2: if g.cpoptions.has('n') { num_w } else { 0 },
             sidescroll: usize::try_from(g.sidescroll).unwrap_or(0),
             sidescrolloff: usize::try_from(
                 o.sidescrolloff
@@ -300,6 +308,7 @@ impl WinView {
             num_w: 0,
             signs_in_number: false,
             width: width.max(1),
+            col_off2: 0,
             sidescroll: 1,
             sidescrolloff: 0,
             leftcol: 0,
@@ -321,10 +330,27 @@ impl WinView {
         self.fold_w + self.sign_w + self.num_w
     }
 
+    /// The gutter of a wrapped line's row `row`: a later row starts `col_off2` cells left of the first, in the
+    /// number column under `'cpoptions'` `n` (#2573).
+    pub(crate) fn row_gutter(&self, row: usize) -> usize {
+        if row > 0 && self.wrap {
+            self.gutter() - self.col_off2
+        } else {
+            self.gutter()
+        }
+    }
+
+    /// The widths of a wrapped line's rows (nvim's `width1` / `width2`): the one owner of the row
+    /// arithmetic ([`line_layout::RowWidths`]).
+    pub(crate) fn widths(&self) -> line_layout::RowWidths {
+        self.layout().row_widths()
+    }
+
     /// The line layout options.
     pub(crate) fn layout(&self) -> line_layout::Layout<'_> {
         line_layout::Layout {
             width: self.width,
+            col_off2: self.col_off2,
             tabstop: self.tabstop,
             wrap: self.wrap,
             linebreak: self.linebreak,

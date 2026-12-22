@@ -131,3 +131,26 @@ fn render_conceal_comes_from_the_config() {
     assert_eq!(screen_row(Some("render.conceal = true\n")), "Title");
     assert_eq!(screen_row(Some("[render]\nconceal = false\n")), "# Title");
 }
+
+/// #2573: `editor.cpoptions` sets `'cpoptions'` through its owner, which takes flag `n`; a value it does
+/// not take (a flag ruse does not implement) is ignored, as `:set cpo=` refuses it.
+#[test]
+fn cpoptions_comes_from_the_config_through_its_owner() {
+    let cpo = |value: &str| {
+        let dir = Scratch::new();
+        user_config(&dir, &format!("[editor]\ncpoptions = \"{value}\"\n"));
+        dir.file("f.txt", b"x\n");
+        let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+        ed.keys_then_wait_for(":set cpo?\r", "cpoptions=");
+        let row = ed
+            .rows()
+            .into_iter()
+            .find(|r| r.contains("cpoptions="))
+            .unwrap();
+        ed.keys(":q\r");
+        assert_eq!(ed.exit_status(), 0);
+        row.trim().to_string()
+    };
+    assert_eq!(cpo("aABceFs_n"), "cpoptions=aABceFs_n");
+    assert_eq!(cpo("aABceFs_Z"), "cpoptions=aABceFs_");
+}

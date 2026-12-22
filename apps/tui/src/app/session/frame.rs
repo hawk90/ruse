@@ -470,7 +470,7 @@ fn place_window(
             revision: p.doc.revision(),
         });
     let sj = viewport::scrolljump_rows(ui_opts.display.scrolljump, height);
-    let sms = (win.smoothscroll && win.wrap).then_some(win.width);
+    let sms = (win.smoothscroll && win.wrap).then_some(win.widths());
     let (top, sms_skip) = if kept {
         (pos.top, None)
     } else {

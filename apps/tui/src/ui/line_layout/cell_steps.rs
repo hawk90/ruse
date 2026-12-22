@@ -155,16 +155,12 @@ impl<'t> LineLayout<'t> {
             });
             end = at + 1;
         }
-        self.rows = if w.lay.wrap {
-            end.div_ceil(self.width).max(1)
-        } else {
-            1
-        };
+        self.rows = if w.lay.wrap { self.widths.rows(end) } else { 1 };
     }
 
     /// Whether virtual column `vcol` starts a continuation row.
     fn starts_row(&self, vcol: usize) -> bool {
-        self.wrap && vcol >= self.width && vcol.is_multiple_of(self.width)
+        self.wrap && self.widths.starts_row(vcol)
     }
 
     /// Push the head of the continuation row that starts at `vcol`: the `'breakindent'` indent and the
