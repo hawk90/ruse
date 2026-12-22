@@ -355,6 +355,21 @@ impl Job {
         matches!(self.report.read(&mut byte), Ok(1)).then_some(byte[0])
     }
 
+    /// Whether the shell's fd 0 is still blocking once `ruse` has ended, as the leader sees it on its own fd 0
+    /// (the open of the terminal it shares with `ruse`'s fd 1 and 2, as a login shell does): the leader's
+    /// last report, `b'B'` blocking or `b'N'` `O_NONBLOCK`, after any stop reports. `None` on a timeout of
+    /// `limit` per report.
+    pub fn shell_fd0_blocking(&mut self, limit: Duration) -> Option<bool> {
+        loop {
+            match self.next_report(limit)? {
+                b'S' => continue,
+                b'B' => return Some(true),
+                b'N' => return Some(false),
+                other => panic!("unexpected job report {other:?}"),
+            }
+        }
+    }
+
     /// Send `sig` to the job's process group, as a shell's `fg` sends SIGCONT. Only while the leader has
     /// not reported the job's end, so the group cannot have been reused.
     pub fn signal_group(&self, sig: libc::c_int) {
@@ -367,7 +382,9 @@ impl Job {
 
 /// The forkpty child of [`Editor::start_job`]: a minimal job-control shell. It forks `ruse` into its own
 /// process group, makes that the terminal's foreground group, writes `ruse`'s pid to `report`, then reports
-/// `S` for each stop and exits with `ruse`'s status (128 + the signal if it was killed).
+/// `S` for each stop and, once `ruse` has ended, `B` or `N` for whether its own fd 0 is blocking or
+/// `O_NONBLOCK` ([`Job::shell_fd0_blocking`], #2525), and exits with `ruse`'s status (128 + the signal if it
+/// was killed).
 ///
 /// # Safety
 ///
@@ -407,7 +424,15 @@ unsafe fn job_shell(
         }
         if libc::WIFSTOPPED(st) {
             libc::write(report, b"S".as_ptr().cast(), 1);
-        } else if libc::WIFEXITED(st) {
+            continue;
+        }
+        let blocking = libc::fcntl(0, libc::F_GETFL) & libc::O_NONBLOCK == 0;
+        libc::write(
+            report,
+            if blocking { b"B" } else { b"N" }.as_ptr().cast(),
+            1,
+        );
+        if libc::WIFEXITED(st) {
             libc::_exit(libc::WEXITSTATUS(st));
         } else {
             libc::_exit(128 + libc::WTERMSIG(st));
@@ -1124,6 +1149,28 @@ impl Editor {
             self.write_chunk(chunk, i + 1 < chunks.len(), true);
         }
         self.settle();
+    }
+
+    /// Write `bytes` as one chunk and wait until the editor has read it ([`Editor::wait_input_taken`]; on
+    /// Linux a best effort, [`SPLIT_IS_PROVEN`]), without settling: for a partial escape sequence that must
+    /// be in the editor's hands before what the test does next (#2525).
+    pub fn send_read(&mut self, bytes: &[u8]) {
+        self.write_chunk(bytes, true, true);
+    }
+
+    /// Resize the terminal from the outside, as a terminal window does: `TIOCSWINSZ` on the master, which
+    /// sends `SIGWINCH` to the editor's foreground process group.
+    pub fn resize(&self, rows: u16, cols: u16) {
+        use std::os::unix::io::AsRawFd;
+        let size = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads.
+        let got = unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+        assert_eq!(got, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
     }
 
     /// Write `bytes` to the child's terminal and return at once, without settling: for input that must
