@@ -943,8 +943,9 @@ transformation pipeline stays dumpable (§3.2).
     `UNTIL_ORPHANED` or checks `ALIVE` in its poll. Both watch `$PPID` and the test named by `RUSE_TEST_PID`,
     which the PTY harness sets on the editor, so a grandchild (a language server, a `:!` shell) ends with the
     test even when the process between them lingers. The Python scripted server watches the same two
-    (`watch_test`). A copy of the test binary a test re-runs is started `tethered`, under a shell watcher
-    that SIGKILLs it when the test is gone.
+    (`watch_test`). A copy of the test binary a test re-runs is spawned directly (so a `pre_exec`'s signal
+    dispositions survive: a shell that execs it may reset them, as dash does SIGCHLD) and then tethered
+    (`spawn_tethered`, `output_tethered`): a detached shell watcher SIGKILLs it when the test is gone.
   - Every `sh`-scripted fake language server is built by `FakeServer` (`apps/tui/tests/support/fake_lsp.rs`;
     `crate::FakeServer` in unit tests): it answers a request only after it read it (`after`, then
     `reply`, which refuses to come first), runs the same under dash (a background reader dups stdin first;

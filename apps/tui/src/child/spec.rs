@@ -703,13 +703,13 @@ mod tests {
         if std::env::var_os(STDIO_PROBE).is_some() {
             return stdio_by_class();
         }
-        let mut run = crate::tethered(std::env::current_exe().expect("test binary path"));
+        let mut run = Command::new(std::env::current_exe().expect("test binary path"));
         run.args([name, "--exact", "--test-threads=1", "--nocapture"])
             .env(STDIO_PROBE, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut copy = run.spawn().expect("re-run the test binary");
+        let mut copy = crate::spawn_tethered(&mut run).expect("re-run the test binary");
         let stdin = copy.stdin.take(); // held open, not written, until the copy is done
         let out = copy.wait_with_output().expect("the copy ends");
         drop(stdin);

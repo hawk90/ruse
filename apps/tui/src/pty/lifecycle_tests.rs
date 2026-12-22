@@ -39,11 +39,12 @@ pub(crate) fn run_probe(module: &str, env: &str, probe: &str) {
     let name = format!("{module}::{probe}");
     let exe = std::env::current_exe().expect("test binary path");
     // Tethered: a killed run does not leave the copy (and so its children) running (#2552).
-    let out = crate::tethered(exe)
-        .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
-        .env(env, probe)
-        .output()
-        .expect("re-run the test binary");
+    let out = crate::output_tethered(
+        std::process::Command::new(exe)
+            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(env, probe),
+    )
+    .expect("re-run the test binary");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -516,13 +517,13 @@ fn masters_held_by_a_later_child(masters: &[(&str, i32)]) -> String {
         .collect::<Vec<_>>()
         .join(";");
     let probe = "pty::lifecycle_tests::a_later_child_inherits_no_master_probe";
-    let out = crate::tethered(std::env::current_exe().expect("test binary path"))
-        .args([probe, "--exact", "--test-threads=1", "--nocapture"])
-        .env(PROBE_ENV, "a_later_child_inherits_no_master_probe")
-        .env(MASTERS_ENV, &masters)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("re-run the test binary");
+    let out = crate::output_tethered(
+        std::process::Command::new(std::env::current_exe().expect("test binary path"))
+            .args([probe, "--exact", "--test-threads=1", "--nocapture"])
+            .env(PROBE_ENV, "a_later_child_inherits_no_master_probe")
+            .env(MASTERS_ENV, &masters),
+    )
+    .expect("re-run the test binary");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(

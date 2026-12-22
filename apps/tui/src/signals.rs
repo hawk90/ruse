@@ -305,8 +305,10 @@ mod tests {
     /// passed.
     fn run_with_sigchld_ignored(probe: &str) {
         let name = format!("signals::tests::{probe}");
-        // Tethered (#2552); the shell execs the copy, which keeps the ignored SIGCHLD.
-        let mut command = crate::tethered(std::env::current_exe().expect("test binary path"));
+        // Tethered (#2552): spawned directly, so the ignored SIGCHLD of the hook below survives (a shell
+        // that execs the copy may reset it: dash does).
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("test binary path"));
         command
             .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
             .env(PROBE_ENV, probe)
@@ -318,7 +320,7 @@ mod tests {
                 Ok(())
             });
         }
-        let out = command.output().expect("re-run the test binary");
+        let out = crate::output_tethered(&mut command).expect("re-run the test binary");
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
