@@ -16,8 +16,8 @@ pub(super) struct StatusInput<'a> {
     /// The message is a question (it keeps its whole row).
     pub(super) question: bool,
     pub(super) status_serial: u64,
-    /// `'shortmess'` `t`: a file message too long is cut at its start.
-    pub(super) cut_file: bool,
+    /// Which messages too long are cut to fit (`'shortmess'` `t` and `T`).
+    pub(super) shorten: crate::ui::message::Shorten,
 }
 
 /// A one-shot Normal command borrowed from another mode, which that mode resumes once it completes.
@@ -140,8 +140,8 @@ fn status_text(
         status_serial,
         ..
     } = *s;
-    // A message too long for the rest of the row is shown whole above a hit-enter prompt, or a
-    // file message cut at its start (#1222). One taller than the screen is paged from its top
+    // A message too long for the rest of the row is shown whole above a hit-enter prompt, or cut: a
+    // file message at its start (#1222), one given in place in its middle (#2579). One taller than the screen is paged from its top
     // with `-- More --` (#1235).
     use crate::ui::message::{fit, fit_question, Shown};
     let shown = if question {
@@ -151,7 +151,7 @@ fn status_text(
             crate::ui::message::width(&prefix),
             status,
             usize::from(cols),
-            s.cut_file,
+            s.shorten,
         )
     };
     match shown {
@@ -282,7 +282,7 @@ fn message_rows(
             s.status,
             usize::from(cols),
             usize::from(layout.msg_rows),
-            s.cut_file,
+            s.shorten,
         )
     };
     match shown {

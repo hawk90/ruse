@@ -14,8 +14,3 @@ scr_resize_rows # #2092: 24x8 to 24x14 with the cursor on line 20: nvim's top li
 
 # 'cpoptions' beyond nvim's default (#2573).
 scr_showbreak_cpo_n # #2573: `:set cpo+=n` is not supported, so 'showbreak' is not drawn in the number column
-
-# A message as wide as the screen (#2579): nvim cuts it in the middle under the default 'shortmess' T and keeps the
-# windows; ruse grows it over the windows to a hit-enter prompt. The oracle sees only the windows (headless nvim
-# writes its messages to stdout), so the difference shows in the window rows and the caret.
-scr_shortmess_t_fewer_lines # #2579: `10dd` at 14x5: nvim shows `10 fe...lines` on the command row (a terminal probe) and keeps rows 1-2; ruse grows `10 fewer lines` over them, the caret on its prompt

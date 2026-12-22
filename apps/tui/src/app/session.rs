@@ -410,6 +410,11 @@ fn profile_engine(profile: &str) -> InputEngine {
 /// The UI options a session starts with.
 fn start_ui_opts(emacs_profile: bool) -> crate::app::set_exec::UiOptions {
     crate::app::set_exec::UiOptions {
+        // The window chrome follows the profile (#2571, `ui::chrome_policy`).
+        display: crate::ui::window_view::DisplayGlobals {
+            chrome: crate::ui::chrome_policy::Chrome::for_profile(emacs_profile),
+            ..Default::default()
+        },
         // Emacs re-reads a changed file only under auto-revert-mode, which is off (#619).
         buffers: crate::app::abandon::BufferOptions {
             autoread: !emacs_profile,

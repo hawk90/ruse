@@ -640,8 +640,13 @@ features:
     # edit message, CTRL-G), W drops the write verb, F drops the file info of :e, :e!, :b, :bn, :e #, CTRL-^
     # and the start file (without it nvim's wording: "f.txt" [readonly][noeol][dos] 3L, 12B / "g.txt" [New],
     # and CTRL-G's info for a loaded buffer), t cuts a too-long file message (without it, hit-enter), I drops
-    # the startup line. The other flags have no effect: ruse gives none of their messages. A command line
-    # closed with no new message leaves the message row empty, as nvim's does.
+    # the startup line. #2579: T cuts a message nvim gives in place (a Normal-mode command's line-count report,
+    # typed, repeated, from a macro or :normal; g&'s; the file message of :e and :r, and gf's once it lands,
+    # #640) that is too long for its rows in its middle with ... (nvim's msg_strtrunc: 10dd at 14 columns shows 10 fe...lines), no hit-enter;
+    # t cuts a file message at its start first and T cuts what is left (msg_trunc). An Ex command line's own
+    # report, errors, the write message, CTRL-G, g CTRL-G and ga are not cut by T. The other flags have no
+    # effect: ruse gives none of their messages. A command line closed with no new message leaves the
+    # message row empty, as nvim's does.
     # #1678 slice 3 (D-068, RFC-0027 §3-§4): one pager for every multi-row output; Overlay::Listing is gone.
     # :ls is one row per buffer in nvim's columns; :ls, :set/:set all, :g//p, :checkhealth and :inspect
     # config start below the typed command line; :p :nu :l :# :z, :set ts? sw?, :messages and [I (file name,
@@ -651,6 +656,12 @@ features:
     # keeps only the rows shown. 'more' (global, default on, render.more): off, the last page shows above a
     # hit-enter prompt that does not scroll back. Slice 4 (#1678, RFC-0027 §5): 'messagesopt' wait:{n} without
     # hit-enter shows such output with no prompt (on the prompt row too) and clears it after n ms.
+    # #2571: the window chrome follows the profile in one owner (ui/chrome_policy.rs, folded into WinView):
+    # the Emacs profile draws none of the markers and fillers nvim draws by default and Emacs 31.1 does not
+    # (the <<< skip marker, the 'display' @@@ / @ last-line marker, the 'fillchars' eob ~ rows) unless the
+    # user set them ('display', 'fillchars' eob:, 'listchars' precedes win); Vim and Native draw them. Opt-in
+    # chrome ('number', 'list', 'showbreak', ...), the sign column, folds and the dividers are drawn in every profile; Emacs's own tty glyphs (\ and $, a mode line
+    # per window) are deviations (docs/parity/emacs.md EMACS-DISPLAY).
     # Repoint (D-043): TERM-SYNC-1 -> census nvim.termmode.synchronizedoutput (from #91); the render-
     # architecture / heuristic / post-MVP-graphics ids (TERM-COLOR-1 truecolor, TERM-WIDTH-1 width,
     # TERM-GFX-1/2/3 images) are backlogged; NVIM-UI-2 stays derived via its other UI citer.

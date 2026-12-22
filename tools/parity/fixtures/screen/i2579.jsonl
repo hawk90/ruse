@@ -1,0 +1,6 @@
+# #2579: 'shortmess' T cuts a message nvim gives in place (a Normal-mode command's report) in its middle and keeps
+# the windows. The oracle sees only the windows (headless nvim writes its messages to stdout); a terminal probe
+# shows the message row (`10 li...anked`, `10 fe...lines`). Each report here is as wide as the 14-column screen.
+{"name": "scr_shortmess_t_yank", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12"], "size": [14, 5], "keys": "10yy"}
+{"name": "scr_shortmess_t_visual_delete", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12"], "size": [14, 5], "keys": "V9jd"}
+{"name": "scr_shortmess_t_normal_cmd", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12"], "size": [14, 5], "keys": ":normal 10dd<CR>"}

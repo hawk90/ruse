@@ -55,8 +55,10 @@ pub(crate) fn edit_message(
         return Msg::echo("");
     }
     let ro = shm.readonly_tag(read_only);
+    // nvim's `readfile` gives it in place (`msg_scroll` off): `'shortmess'` `t` cuts it at its start first,
+    // then `T` cuts what is left in its middle (#2579).
     if new {
-        return Msg::echo(format!("\"{name}\" [New]"));
+        return Msg::echo(format!("\"{name}\" [New]")).in_place();
     }
     let lines = if raw.is_empty() {
         0
@@ -84,6 +86,7 @@ pub(crate) fn edit_message(
         bytes,
         shm,
     ))
+    .in_place()
 }
 
 /// A file message without its verb: `"f.txt" [New][noeol][converted][dos] 3L, 12B`. `tags` go first

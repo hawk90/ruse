@@ -284,7 +284,8 @@ fn paint_skip_marker(cur: &mut screen::Screen, rect: Rect, g: &WinGeom<'_>, win:
         }
         return;
     }
-    if !win.showbreak.is_empty() {
+    // The profile's chrome may leave `<<<` out (the Emacs profile, #2571); a `precedes` set is drawn above.
+    if !win.showbreak.is_empty() || !win.skip_marker {
         return;
     }
     let digit = |cur: &screen::Screen, x: u16| {
@@ -420,12 +421,13 @@ fn paint_text_line(
     if partial {
         let last = srow + (shown - 1) as u16;
         match win.lastline {
+            LastLine::Plain => {}
             LastLine::Lastline => {
                 for k in 0..3.min(tw) {
                     cur.put(last, g.x1 - 1 - k as u16, &g.lastline, DIM, false);
                 }
             }
-            _ => {
+            LastLine::AtRows | LastLine::Truncate => {
                 for k in 0..3.min(tw) {
                     cur.put(last, g.tx + k as u16, &g.lastline, DIM, false);
                 }
@@ -1008,6 +1010,9 @@ pub(super) fn paint_windows(
         let win = match f.wins.get(i) {
             Some(w) => w,
             None => {
+                // Unreachable from a session (`scroll_windows` lays out one `WinView` per rect); plain,
+                // with no display option and nvim's chrome.
+                debug_assert!(f.wins.is_empty(), "window {i} has no WinView");
                 fallback = WinView::resolve(
                     p.view,
                     &crate::ui::window_view::DisplayGlobals::default(),

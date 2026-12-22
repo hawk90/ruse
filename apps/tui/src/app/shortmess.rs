@@ -8,8 +8,16 @@
 //!   buffer entered (`:e`, `:b`, CTRL-^, the startup file); `t`: a file message too long for the message
 //!   area is cut at its start with `<` instead of waiting for `<CR>` (the renderer reads it).
 //! - `I`: no startup line (`ruse — :q to quit`), which plays the part of nvim's intro screen.
+//! - `T`: a message given in place (`app::messages::Msg::in_place`: a Normal-mode command's line-count
+//!   report, `10 fewer lines`, `10 lines yanked`, `--No lines in buffer--`, typed, repeated, from a macro or
+//!   `:normal`; `g&`'s; the message `:e` and `:r` give for the file they read, and `gf` once it lands, #640) that does not fit its
+//!   rows is cut in its middle with `...` (`10 fe...lines`), with no hit-enter prompt. A file message is cut
+//!   at its start by `t` first, and `T` cuts what is left, so the read message shows `<…` by default and
+//!   the middle cut only under `shm-=t` (nvim's `msg_trunc`; the renderer reads it, `ui::message::Shorten`,
+//!   #2579). An Ex command line's own report, an error, the write message, CTRL-G, `g CTRL-G` and `ga` are
+//!   not cut by `T` (nvim 0.13.0 in a terminal).
 //!
-//! The others (`o O s S A c C q T` and the removed ones) have no effect: ruse gives none of their messages.
+//! The others (`o O s S A c C q` and the removed ones) have no effect: ruse gives none of their messages.
 //! All of it was probed with `nvim --clean` in an 80x24 PTY (RFC-0027 E28–E45).
 
 use ruse_core::BytePos;
@@ -172,6 +180,110 @@ mod tests {
         assert_eq!(
             shm.file_info(Some("f.txt"), false, false, b, BytePos(0)),
             "\"f.txt\" 3 lines --33%--"
+        );
+    }
+
+    /// The text rows of the frame a headless session paints after `keys`, at `cols` x `rows` over twelve
+    /// lines `line 1` .. `line 12`, with `set` first.
+    fn frame_after(set: &str, keys: &str, (cols, rows): (u16, u16)) -> Vec<String> {
+        use crate::headless::{Headless, Profile};
+        let text: String = (1..=12).map(|i| format!("line {i}\n")).collect();
+        let mut h = Headless::with_size(Profile::Vim, &text, cols, rows);
+        if !set.is_empty() {
+            h.set_options(set).expect("set");
+        }
+        h.keys(keys);
+        h.screen()
+            .lines()
+            .take(usize::from(rows))
+            .map(|l| l.split_once('|').map_or("", |(_, t)| t).to_string())
+            .collect()
+    }
+
+    /// #2579, nvim 0.13.0 in tmux at 14x5 (`-u NONE`, `ls=3 noshowcmd noruler`): `10dd` shows
+    /// `10 fe...lines` on the message row and keeps the windows (`line 11`, `line 12`, `~`); so do a
+    /// Visual `d`, `:normal 10dd` and a yank. Under `shm-=T`, an Ex command line (`:1,10d`) and an error the
+    /// message grows over the windows to the hit-enter prompt.
+    #[test]
+    fn big_t_cuts_a_normal_mode_message_in_its_middle() {
+        const SIZE: (u16, u16) = (14, 5);
+        let rows = frame_after("", "10dd", SIZE);
+        assert_eq!(rows[..3], ["line 11", "line 12", "~"], "{rows:#?}");
+        assert_eq!(rows[4], "10 fe...lines", "{rows:#?}");
+        assert_eq!(frame_after("", "V9jd", SIZE)[4], "10 fe...lines");
+        assert_eq!(
+            frame_after("", ":normal 10dd<CR>", SIZE)[4],
+            "10 fe...lines"
+        );
+        assert_eq!(frame_after("", "10yy", SIZE)[4], "10 li...anked");
+        assert_eq!(frame_after("", "ggdG", SIZE)[4], "--No ...fer--");
+        // `g&` runs `:%s//~/&` from a Normal-mode key: its report is given in place; `12&` is the typed
+        // `:.,.+11&&` in nvim and asks for `<CR>`.
+        let subst = ":%s/line/L/<CR><CR>u";
+        assert_eq!(
+            frame_after("", &format!("{subst}g&"), SIZE)[4],
+            "12 su...lines"
+        );
+        let hit_enter = |rows: Vec<String>| rows[4] == "Press ENTER or";
+        assert!(hit_enter(frame_after("", &format!("{subst}12&"), SIZE)));
+        assert!(hit_enter(frame_after("shm-=T", "10dd", SIZE)));
+        assert!(hit_enter(frame_after("", ":1,10d<CR>", SIZE)));
+        assert!(hit_enter(frame_after("", "/zzz<CR>", SIZE)));
+    }
+
+    /// #2579, nvim 0.13.0 in tmux at 46x6 (a command line that fits one row), under `shm-=F`: `:e` and
+    /// `:r` of `a_quite_long_directory_name_here/file.txt` (`x\ny\n`) show `<te_long_directory_name_here/
+    /// file.txt" 2L, 4B` (45 cells). nvim's `msg_trunc` cuts a file message at its start under `t` first;
+    /// `T` cuts what is left of a message given in place, so the start cut stands with or without `T`.
+    /// Only `shm-=t` gives the middle cut (`"a_quite_long_directo...here/file.txt" 2L, 4B`); without
+    /// both, the message grows to the hit-enter prompt. The write message is cut at its start too.
+    #[test]
+    fn t_cuts_the_read_message_first_and_big_t_what_is_left() {
+        use crate::headless::{Headless, Profile};
+        let dir = crate::TestDir::new("shm-big-t");
+        let long = dir.join("a_quite_long_directory_name_here");
+        std::fs::create_dir(&long).unwrap();
+        std::fs::write(long.join("file.txt"), "x\ny\n").unwrap();
+        let name = long.join("file.txt").display().to_string();
+        let last_row = |set: &str, keys: &str| {
+            let mut h = Headless::with_size(Profile::Vim, "line 1\nline 2\n", 46, 6);
+            if !set.is_empty() {
+                h.set_options(set).expect("set");
+            }
+            h.keys(keys);
+            let screen = h.screen();
+            let row = screen.lines().nth(5).unwrap_or_default();
+            row.split_once('|').map_or("", |(_, t)| t).to_string()
+        };
+        let width = crate::ui::message::width;
+        for keys in [format!(":e {name}<CR>"), format!(":r {name}<CR>")] {
+            for set in ["shm-=F", "shm-=F shm-=T"] {
+                let row = last_row(set, &keys);
+                assert!(
+                    row.starts_with('<') && row.ends_with("_here/file.txt\" 2L, 4B"),
+                    "{keys} {set}: {row:?}"
+                );
+                assert_eq!(width(&row), 45, "{keys} {set}: {row:?}");
+            }
+            let row = last_row("shm-=F shm-=t", &keys);
+            assert!(
+                row.starts_with("\"/")
+                    && row.contains("...")
+                    && row.ends_with("here/file.txt\" 2L, 4B"),
+                "{keys}: {row:?}"
+            );
+            assert_eq!(width(&row), 45, "{keys}: {row:?}");
+            assert!(
+                last_row("shm-=F shm-=tT", &keys).starts_with("Press ENTER"),
+                "{keys}"
+            );
+        }
+        // `:w` of a name too long for the row is still cut at its start (`t`).
+        let out = long.join("w.txt").display().to_string();
+        let row = last_row("", &format!(":w {out}<CR>"));
+        assert!(
+            row.starts_with('<') && row.ends_with("w.txt\" [New] 2L, 14B written"),
+            "{row:?}"
         );
     }
 }
