@@ -120,7 +120,24 @@ pub(crate) fn parse_event(
                         }
                     }
                     b'[' => parse_csi(buffer),
-                    b'\x1B' => Ok(Some(InternalEvent::Event(Event::Key(KeyCode::Esc.into())))),
+                    // RUSE P7: `ESC` before a key that is itself an escape (`ESC ESC`, `ESC ESC [ A`) is Alt plus
+                    // that key, as nvim's termkey (`termkey.c:897-945`): Alt-Esc, Alt-Up. crossterm gave one Esc
+                    // and dropped the second byte. Alt does not stack, so a run of `ESC`s adds one Alt; the run is
+                    // skipped without recursion. The Emacs editing keymap's rule is the `Decoder`'s.
+                    b'\x1B' => {
+                        let escs = buffer.iter().take_while(|&&b| b == b'\x1B').count();
+                        parse_event(&buffer[escs - 1..], input_available).map(|event_option| {
+                            event_option.map(|event| {
+                                if let InternalEvent::Event(Event::Key(key_event)) = event {
+                                    let mut alt_key_event = key_event;
+                                    alt_key_event.modifiers |= KeyModifiers::ALT;
+                                    InternalEvent::Event(Event::Key(alt_key_event))
+                                } else {
+                                    event
+                                }
+                            })
+                        })
+                    }
                     _ => parse_event(&buffer[1..], input_available).map(|event_option| {
                         event_option.map(|event| {
                             if let InternalEvent::Event(Event::Key(key_event)) = event {

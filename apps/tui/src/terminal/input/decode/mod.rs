@@ -112,6 +112,8 @@ pub(crate) struct Decoder {
     queries: Queries,
     /// P4: the CSI sequence in progress is already invalid; its bytes are dropped through its final byte.
     skip_csi: bool,
+    /// P7, the Emacs editing keymap: the held `ESC` follows an `ESC` released as a plain Esc.
+    after_esc: bool,
     /// P6: the held bytes are a control string opened while a query was out.
     string: Option<Str>,
     /// A paste past [`MAX_PASTE`]: the text bytes dropped since, and the last bytes seen (for the end code).
@@ -159,6 +161,7 @@ impl Decoder {
             reader: Reader::default(),
             queries: Queries::default(),
             skip_csi: false,
+            after_esc: false,
             string: None,
             overflow: None,
             max_held,
@@ -221,6 +224,7 @@ impl Decoder {
     /// - a paste whose end code never came is a paste of the rest, never keys (#1789, as `typeahead.rs`);
     /// - half a UTF-8 character is dropped, as is the rest of a bad CSI.
     pub(crate) fn expire(&mut self) {
+        self.after_esc = false;
         loop {
             if std::mem::take(&mut self.skip_csi) {
                 continue;
@@ -295,6 +299,13 @@ impl Decoder {
         if self.overflowing(b) {
             return;
         }
+        if self.held == [ESC] && self.escape_after_escape(b) {
+            return;
+        }
+        self.after_esc = false;
+        if self.third_escape(b) {
+            return;
+        }
         // P6: while a query is out, `ESC P`, `ESC ]` and `ESC _` open a control string (a reply); otherwise they
         // are Alt-P, Alt-] and Alt-_ at once, as crossterm reads them (the author's decision in R2).
         if self.held == [ESC] && self.queries.any {
@@ -332,6 +343,48 @@ impl Decoder {
                 self.held.clear();
             }
         }
+    }
+
+    /// P7: `b` after a held lone `ESC`, where the reader decides. True when `b` was taken.
+    /// - The Emacs editing keymap: `ESC ESC` releases the first as a plain Esc and holds the second; an `ESC`
+    ///   that follows a released one is released plain too unless a sequence (`[`, `O`) follows, so
+    ///   `feed_emacs`'s meta prefix builds the keys as Emacs reads the bytes: `ESC ESC :` is meta, `M-ESC`, `:`
+    ///   (`M-ESC :`), `ESC ESC [ A` is meta and Up (`M-Up`), `ESC ESC ESC x` is `M-ESC` then `M-x`.
+    /// - Any other reader: the vendored parser merges `ESC` and an escaped key into Alt plus that key
+    ///   (termkey), and [`Decoder::third_escape`] bounds the run.
+    fn escape_after_escape(&mut self, b: u8) -> bool {
+        let esc = || Event::Key(crossterm::event::KeyCode::Esc.into());
+        match self.reader {
+            Reader::EmacsEditing if b == ESC => {
+                self.events.push_back(esc());
+                self.after_esc = true;
+                true
+            }
+            Reader::EmacsEditing if self.after_esc && b != b'[' && b != b'O' => {
+                self.events.push_back(esc());
+                self.held.clear();
+                self.after_esc = false;
+                self.byte(b);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// P7, any reader but the Emacs editing keymap: `ESC ESC` then a third `ESC` releases the first two as
+    /// Alt-Esc and holds the third, so the held run is at most two bytes (Alt does not stack). True when `b`
+    /// was taken.
+    fn third_escape(&mut self, b: u8) -> bool {
+        if self.reader == Reader::Other && b == ESC && self.held == [ESC, ESC] {
+            self.events
+                .push_back(Event::Key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Esc,
+                    crossterm::event::KeyModifiers::ALT,
+                )));
+            self.held.truncate(1);
+            return true;
+        }
+        false
     }
 
     /// A decoded event: an `Event` is queued; the replies crossterm keeps internal are dropped, as its

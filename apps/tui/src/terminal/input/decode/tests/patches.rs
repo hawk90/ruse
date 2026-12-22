@@ -397,3 +397,58 @@ fn p6_replies_are_routed_while_a_query_is_out() {
     // crossterm waits on after a DECRQM report for a `u` or a `c`, swallowing the keys typed after it.
     assert_eq!(pristine_events(b"\x1b[?2004;2$yxyz"), vec![]);
 }
+
+/// The events of `bytes` fed whole to a decoder for `reader`, then `expire()`.
+fn as_reader(bytes: &[u8], reader: Reader) -> Vec<Event> {
+    let mut d = Decoder::new();
+    d.set_reader(reader);
+    d.feed(bytes);
+    d.expire();
+    drain(&mut d)
+}
+
+/// P7: `ESC` before an escaped key. Any reader but the Emacs editing keymap: Alt plus that key (termkey). The
+/// Emacs editing keymap: plain Escs, so `feed_emacs`'s meta prefix builds what Emacs builds from the bytes.
+#[test]
+fn p7_esc_before_an_escaped_key_depends_on_the_reader() {
+    let esc = || plain(KeyCode::Esc);
+    let alt_esc = || alt(KeyCode::Esc);
+    let other: &[(&[u8], Vec<Event>)] = &[
+        (b"\x1b\x1b", vec![alt_esc()]),
+        (b"\x1b\x1b[A", vec![alt(KeyCode::Up)]),
+        (b"\x1b\x1bOA", vec![alt(KeyCode::Up)]),
+        (b"\x1b\x1b:", vec![alt(KeyCode::Char(':'))]),
+        // A third ESC releases the first two: the run held is two bytes.
+        (b"\x1b\x1b\x1bx", vec![alt_esc(), alt(KeyCode::Char('x'))]),
+        (b"\x1b\x1b\x1b", vec![alt_esc(), esc()]),
+        (b"\x1bx", vec![alt(KeyCode::Char('x'))]),
+    ];
+    let emacs: &[(&[u8], Vec<Event>)] = &[
+        (b"\x1b\x1b", vec![esc(), esc()]),
+        // meta, then M-ESC, then `:` (Emacs: `M-ESC :`), not one `M-:`.
+        (b"\x1b\x1b:", vec![esc(), esc(), ch(':')]),
+        // meta and Up: M-Up.
+        (b"\x1b\x1b[A", vec![esc(), plain(KeyCode::Up)]),
+        (b"\x1b\x1bOA", vec![esc(), plain(KeyCode::Up)]),
+        // M-ESC, then meta + x: M-x.
+        (b"\x1b\x1b\x1bx", vec![esc(), esc(), esc(), ch('x')]),
+        // A single ESC before a key is unchanged: Alt-x, which feed_emacs reads as M-x too.
+        (b"\x1bx", vec![alt(KeyCode::Char('x'))]),
+        (b"\x1b[A", vec![plain(KeyCode::Up)]),
+    ];
+    let mut wrong = Vec::new();
+    for (reader, cases) in [(Reader::Other, other), (Reader::EmacsEditing, emacs)] {
+        for (input, want) in cases {
+            let got = as_reader(input, reader);
+            if &got != want {
+                wrong.push(format!("{reader:?} {input:?}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // crossterm: one Esc, the second ESC dropped, the rest as typed.
+    assert_eq!(
+        pristine_events(b"\x1b\x1b[A"),
+        vec![esc(), ch('['), ch('A')]
+    );
+}
