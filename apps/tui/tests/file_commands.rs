@@ -329,6 +329,9 @@ fn a_file_argument_takes_the_home_directory() {
         dir.path("").display()
     ));
     assert_eq!(read_written(&dir, "~/lit.txt", "lit\n"), "lit\n");
+    // `:cd \~` enters `./~`: the argument is expanded once (round 2 G2).
+    ed.keys(&format!(":cd \\~\r:e in.txt\riin{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "~/in.txt", "in\n"), "in\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
