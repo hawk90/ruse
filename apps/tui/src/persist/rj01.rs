@@ -814,10 +814,13 @@ pub fn replay(raw: &[u8], disk: Option<&[u8]>) -> Replay {
                 true
             }
             Record::Edit(e) => {
-                r.changes += 1;
+                // An operator's undo step that changed nothing (an empty `Fresh` edit, #2515) is no change
+                // to count: the prompt says how many changes the text has.
+                let unchanged = e.forward.is_empty() && matches!(e.kind, ChangeKind::Fresh { .. });
+                r.changes += usize::from(!unchanged);
                 r.last_change_ms = Some(e.meta.timestamp_ms);
                 if let Some(Unreplayable::DiskChanged { changes }) = &mut r.unreplayable {
-                    *changes += 1;
+                    *changes += usize::from(!unchanged);
                     true
                 } else if let Some(t) = text.as_mut() {
                     // An edit that does not fit the text is corruption, not something to apply.
@@ -989,6 +992,20 @@ mod tests {
         assert_eq!(r.text.as_deref(), Some(&b"xab\n"[..]));
         assert_eq!(r.changes, 2);
         assert_eq!(r.last_marker_ms, Some(5000));
+        // An unchanged undo step (an empty `Fresh` edit) after them is no change to count (#2515).
+        let mut j2 = j.clone();
+        encode_edit(
+            &mut j2,
+            EditMeta {
+                seq: 3,
+                timestamp_ms: 1003,
+            },
+            &entry(3, vec![], b"xab\n"),
+        )
+        .unwrap();
+        let r2 = replay(&j2, None);
+        assert_eq!(r2.changes, 2);
+        assert_eq!(r2.text.as_deref(), Some(&b"xab\n"[..]));
         assert_eq!(r.last_change_ms, Some(1002));
         assert!(!r.lost_tail);
         assert_eq!(r.last_good, j.len());
