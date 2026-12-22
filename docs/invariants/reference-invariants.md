@@ -119,18 +119,25 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-CELL** — A wide glyph's two cells exist only as a pair: a glyph two columns wide in the core's width
   model (INV-WIDTH) is followed by its continuation, and a continuation follows such a glyph, on every screen
   and scrollback row (a 1-column terminal screen alone holds a wide glyph by itself). Gate (C, by visibility;
-  RFC-0049 slice 4, #2478): each cell grid has one put, and its storage is private to the put's module, so a
-  write anywhere else does not compile (planted: `self.cells.rows[..] = …`, a `GridCell { … }` literal and
-  an in-place push onto a cell's text in `term_grid.rs` fail with E0616 and E0451).
+  RFC-0049 slice 4, #2478): each cell grid has one put, and no `&mut` to its storage is reachable from
+  outside the put's module, so a write anywhere else does not compile. Planted in `term_grid.rs`: a write to
+  `self.cells.rows[..]` and an in-place push onto a cell's text fail with E0616, a `GridCell { … }` literal
+  with E0603 (the type is private), and an `IndexMut` handing out a `Row` with E0446.
   - The terminal grid's store is `apps/tui/src/term_grid/cells.rs`. `Cells::put` measures a glyph from its
     text (`Glyph`; the caller never passes a width), blanks the partner of each half it overwrites, writes a
     wide glyph with its continuation and refuses one with no room at the last column. Erase, ICH and DCH blank
     a span after cutting the pairs at its edges. Scrolls, the alternate screen and the scrollback's departing
     rows move whole rows or screens, and a resize blanks a glyph it cuts. A join (a combining mark, VS16)
-    writes the joined glyph through the put. `GridCell` is not `Clone`.
+    writes the joined glyph through the put. The cell types (`GridCell`, with no `Clone` or `Default`, and
+    `Row`) are private to the module, so no signature outside it can name them (E0446, or
+    `private_interfaces` under `-D warnings`); reads go through `Cells::visible`, `glyph_at` and `RowView`.
   - The painter's grid is `apps/tui/src/screen.rs` (`Screen::put_clean` → `unpair`, private `cells`).
-  - `apps/tui/tests/term_grid_cell_store.rs` keeps both stores' fields private and their `pub` functions
-    from handing out a `&mut`, with planted leaks of each form. `every_store_operation_keeps_the_pairs`
+  - What the compiler cannot see (a handout of a public type that reaches the storage, such as a `&mut
+    String` into a cell's text or a closure given a row, or a field made `pub`), the scan
+    `apps/tui/tests/term_grid_cell_store.rs` refuses in both store files: `pub` fields (named or tuple),
+    `&mut`/`&'a mut` past the receiver, `*mut` or a `…Mut` type in any non-private fn's signature
+    (parameters included, any qualifiers), a `…Mut` trait impl or an impl over `&mut`, `Clone`/`Copy`/`Default`
+    on a store type, and `trait`, `macro_rules!` or non-test `mod` items, with one planted leak per form (32). `every_store_operation_keeps_the_pairs`
     (`cells.rs`) drives every store operation at random, and `hostile_output_never_panics` (`term_grid.rs`)
     checks both screens after arbitrary output and resizes.
   *Guards:* TERMOUT-3/4/5, TERM-WIDTH-1 (#782, #1734, #1785, #2054, #2609).

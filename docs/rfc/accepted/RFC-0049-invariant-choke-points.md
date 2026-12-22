@@ -1119,7 +1119,8 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
 Normative where it differs from § Slices and R3.
 
 1. **The choke point.** The terminal grid's cells live in a store, `apps/tui/src/term_grid/cells.rs`, whose
-   storage (`Cells`, `GridCell`, `ScrollRow`) is private to that module; `GridCell` is not `Clone`. Every
+   storage (`Cells`, `GridCell`, `ScrollRow`) is private to that module; `GridCell` and `Row` are private
+   types, and `GridCell` has no `Clone` or `Default`. Every
    cell write there goes through one of two primitives that keep the pair: `Cells::put`, the one put of a
    glyph, and a span blank that first cuts the pairs its edges split. The put takes a `Glyph`, whose width
    is measured from its text by the core's model (INV-WIDTH) inside the store, so no caller supplies a
@@ -1131,12 +1132,20 @@ Normative where it differs from § Slices and R3.
    `remap`, which blanks a glyph it cuts; DECALN puts `E` cell by cell. HT and the other tab controls write
    no cell. The joins own their width too, as the inventory asked: a combining mark or VS16 writes the
    joined glyph through the put.
-2. **The gate.** The compiler (visibility, R3's table). A write outside the store fails to compile; planted
-   in `term_grid.rs`: `self.cells.rows = alt.cells.rows` (E0616), an in-place `text.push` (E0616) and a
-   `GridCell { … }` literal (E0451). What the compiler cannot hold is the store's own declaration, so
-   `apps/tui/tests/term_grid_cell_store.rs` scans it: no field of a store type is `pub` in any form, and no
-   `pub` function of the store's module returns a `&mut`, with planted leaks of each form. The scan covers
-   the painter's grid (`screen.rs`, `Screen`'s fields) as well, which was C by visibility already.
+2. **The gate.** The rule is that no `&mut` to the storage is reachable from outside the store's module.
+   The compiler holds most of it (visibility, R3's table): a write outside the store fails to compile
+   (planted in `term_grid.rs`: `self.cells.rows = alt.cells.rows`, E0616; an in-place `text.push`, E0616; a
+   `GridCell { … }` literal, E0451 and, since the type became private, E0603), and since the cell types are private, a handout that names them does
+   too (an `IndexMut` with `Output = Row`, E0446; a `pub(super) fn` returning `&mut Vec<Row>`,
+   `private_interfaces`). What it cannot see is a handout of a public type that reaches the storage (an
+   `IndexMut` with `Output = String` into a cell's text compiles) or a field made `pub`, so
+   `apps/tui/tests/term_grid_cell_store.rs` scans each store file. It refuses `pub` fields (named or tuple),
+   `&mut`/`&'a mut` past the receiver, `*mut` or a `…Mut` type in any non-private fn signature (parameters
+   and qualifiers included), `…Mut` trait impls and impls over `&mut`, `Clone`/`Copy`/`Default` on a store
+   type, and `trait`, `macro_rules!` or non-test `mod` items, with one planted leak per form. The scan covers
+   the painter's grid (`screen.rs`, `Screen`) as well, which was C by visibility already. Round 1 of review
+   found the first scan read only return types and a literal `&mut`; an `IndexMut` plant then compiled a
+   pair-breaking write with the gate green. The scan was rewritten and the cell types made private.
 3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
    the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
    `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
