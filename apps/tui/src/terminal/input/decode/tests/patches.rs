@@ -209,3 +209,56 @@ fn p4_a_bad_sequence_drops_only_itself() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// P5: `expire()` resolves a held partial as keys, so the key after it is never lost (D2, #2627).
+#[test]
+fn p5_expire_resolves_a_partial_as_keys() {
+    let alt_shift = |c| key(KeyCode::Char(c), KeyModifiers::ALT | KeyModifiers::SHIFT);
+    let cases: &[(&[u8], Vec<Event>)] = &[
+        (b"\x1b", vec![plain(KeyCode::Esc)]),
+        (b"\x1b[", vec![alt(KeyCode::Char('['))]),
+        (b"\x1bO", vec![alt_shift('O')]),
+        (
+            b"\x1b[1;5",
+            vec![alt(KeyCode::Char('[')), ch('1'), ch(';'), ch('5')],
+        ),
+        (
+            b"\x1b[?62;",
+            vec![alt(KeyCode::Char('[')), ch('?'), ch('6'), ch('2'), ch(';')],
+        ),
+        // The rest fed again can hold a partial of its own: it is resolved too.
+        (b"\x1b[1\x1b", vec![plain(KeyCode::Esc)]),
+        (b"\x1b\xc3", vec![plain(KeyCode::Esc)]),
+        (b"\xc3", vec![]),
+        (b"\x1b[200~ab", vec![Event::Paste("ab".into())]),
+        (b"\x1b[>1", vec![]),
+    ];
+    for (input, want) in cases {
+        let mut d = Decoder::new();
+        d.feed(input);
+        assert_ne!(d.pending(), Pending::None, "{input:?} is held");
+        assert!(
+            drain(&mut d).is_empty(),
+            "{input:?} gives nothing before expire"
+        );
+        d.expire();
+        assert_eq!(&drain(&mut d), want, "{input:?}");
+        assert_eq!(d.pending(), Pending::None);
+    }
+    // D2: `A`, `ESC [`, the deadline, then `x`: crossterm loses the x (`ESC [ x` is one bad sequence).
+    let mut d = Decoder::new();
+    d.feed(b"A\x1b[");
+    d.expire();
+    d.feed(b"x");
+    assert_eq!(
+        drain(&mut d),
+        vec![ch('A'), alt(KeyCode::Char('[')), ch('x')]
+    );
+    assert_eq!(pristine_events(b"A\x1b[x"), vec![ch('A')]);
+    // After an expire, the tail of the old sequence is typed text, not joined to it.
+    let mut d = Decoder::new();
+    d.feed(b"\x1b");
+    d.expire();
+    d.feed(b"[A");
+    assert_eq!(drain(&mut d), vec![plain(KeyCode::Esc), ch('['), ch('A')]);
+}

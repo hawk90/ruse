@@ -166,15 +166,52 @@ impl Decoder {
         }
     }
 
-    /// Resolve whatever is held, as the deadline passed: afterwards [`Decoder::pending`] is `None`.
+    /// Resolve whatever is held, as the deadline passed (P5, nvim's `termkey_getkey_force`,
+    /// `tui/input.c:436-439`): afterwards [`Decoder::pending`] is `None`.
+    /// - a lone `ESC` is Esc;
+    /// - `ESC` and more bytes are Alt plus the first of them, and the rest is fed again as fresh input: a CSI or
+    ///   SS3 prefix gives Alt-`[` or Alt-`O` and then its bytes as typed, so a cut sequence costs no key (D2);
+    /// - a paste whose end code never came is a paste of the rest, never keys (#1789, as `typeahead.rs`);
+    /// - half a UTF-8 character is dropped, as is the rest of a bad CSI.
     pub(crate) fn expire(&mut self) {
-        if self.held == [ESC] {
-            self.events
-                .push_back(Event::Key(crossterm::event::KeyCode::Esc.into()));
+        loop {
+            if std::mem::take(&mut self.skip_csi) {
+                continue;
+            }
+            match self.pending() {
+                Pending::None => return,
+                Pending::Paste => {
+                    let held = std::mem::take(&mut self.held);
+                    self.overflow = None;
+                    let text = String::from_utf8_lossy(&held[PASTE_START.len()..]).into_owned();
+                    self.events.push_back(Event::Paste(text));
+                }
+                Pending::Utf8 => self.held.clear(),
+                Pending::Escape | Pending::Reply => {
+                    let held = std::mem::take(&mut self.held);
+                    self.resolve_escape(&held);
+                }
+            }
         }
-        self.held.clear();
-        self.skip_csi = false;
-        self.overflow = None;
+    }
+
+    /// P5: `held`, which starts with `ESC`, as keys: Esc alone, or Alt plus its next byte's key and the rest fed
+    /// again.
+    fn resolve_escape(&mut self, held: &[u8]) {
+        let next = held.get(1).map(|&b| vendored::parse_event(&[b], false));
+        let rest = match next {
+            Some(Ok(Some(InternalEvent::Event(Event::Key(mut k))))) => {
+                k.modifiers |= crossterm::event::KeyModifiers::ALT;
+                self.events.push_back(Event::Key(k));
+                &held[2..]
+            }
+            _ => {
+                self.events
+                    .push_back(Event::Key(crossterm::event::KeyCode::Esc.into()));
+                held.get(1..).unwrap_or_default()
+            }
+        };
+        self.feed(rest);
     }
 
     /// The number of bytes held, for the bound's tests.
