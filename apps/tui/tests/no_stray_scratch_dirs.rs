@@ -25,8 +25,9 @@
 //!    process's, and every other test of the binary shares it, so one that spawns a shell or reads a
 //!    relative path meanwhile runs in the wrong (or a removed) directory. `set_current_dir` and `chdir(`
 //!    appear only where [`CWD_CHANGERS`] names the file with how many and why (the product's `:cd`, a
-//!    forked child before its `execve`). A headless session's `:cd` panics before it moves anything
-//!    (`Session::cwd_pinned`); `:cd` is tested on the PTY `Editor`, a process of its own.
+//!    forked child before its `execve`); a `use` that names `chdir` or `fchdir` (an alias) counts too. A
+//!    headless session refuses `:cd` (`Session::cwd_pinned`, the error `CD_PINNED`) and moves nothing; a
+//!    test's refused `:cd` panics after the key. `:cd` is tested on the PTY `Editor`, a process of its own.
 //!
 //! Every `.rs` file under the repository root is scanned, except `target/` and hidden directories (a
 //! worktree under `.claude/`), so a new crate is covered without a list; the trees this gate was written
@@ -219,7 +220,7 @@ const CWD_CHANGERS: &[(&str, usize, &str)] = &[
     (
         "apps/tui/src/app/ex_more.rs",
         1,
-        "product: `:cd` (`change_dir`); a headless session panics before it (`Session::cwd_pinned`)",
+        "product: `:cd` (`change_dir`); a headless session refuses it (`Session::cwd_pinned`, `CD_PINNED`)",
     ),
     (
         "apps/tui/tests/support/mod.rs",
@@ -737,13 +738,29 @@ fn no_test_child_outlives_a_killed_run() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// The lines of `src` (comments blanked) that change the process's working directory, one entry a site.
+/// The lines of `src` (comments blanked) that change the process's working directory, one entry a site:
+/// each `set_current_dir`, each call `chdir(` (also `fchdir(`, any crate's: `libc`, `nix`, `rustix`), and
+/// each `chdir` or `fchdir` a `use` names (`use libc::chdir as cd;` hides the call `cd(p)`), a `use` that
+/// spans lines included.
 fn cwd_changers(src: &str) -> Vec<usize> {
     let (code, _) = lex(src);
+    let mut in_use = false;
     code.lines()
         .enumerate()
         .flat_map(|(i, line)| {
-            let n = occurrences(line, "set_current_dir") + line.matches("chdir(").count();
+            let t = line.trim_start();
+            let t = t.strip_prefix("pub").map_or(t, |r| {
+                r.strip_prefix(|c: char| c == '(')
+                    .and_then(|r| r.split_once(')'))
+                    .map_or(r, |(_, r)| r)
+                    .trim_start()
+            });
+            in_use |= t.starts_with("use ");
+            let mut n = occurrences(line, "set_current_dir") + line.matches("chdir(").count();
+            if in_use {
+                n += occurrences(line, "chdir") + occurrences(line, "fchdir");
+                in_use = !line.contains(';');
+            }
             std::iter::repeat_n(i + 1, n)
         })
         .collect()
@@ -788,6 +805,16 @@ fn the_cwd_scan_finds_planted_changes() {
             vec![1, 2],
         ),
         ("unsafe { libc::chdir(p) };", vec![1]),
+        ("unsafe { libc::fchdir(fd) };", vec![1]),
+        ("nix::unistd::chdir(p).unwrap();", vec![1]),
+        ("rustix::process::fchdir(fd).unwrap();", vec![1]),
+        ("use libc::chdir as cd;\nunsafe { cd(p) };", vec![1]),
+        (
+            "pub(crate) use nix::unistd::{\n    chdir as go,\n};\ngo(p);",
+            vec![2],
+        ),
+        ("use libc::fchdir;", vec![1]),
+        ("use std::env;\nlet chdir_count = 0;", vec![]),
         ("// std::env::set_current_dir(d)", vec![]),
         ("let s = my_set_current_dir_name();", vec![]),
     ] {
