@@ -190,7 +190,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (133, 3, 6, 8)
+            (134, 3, 6, 8)
         );
     }
 
