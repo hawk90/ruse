@@ -185,20 +185,22 @@ impl FakeServer {
         self
     }
 
-    /// Exit 0 at once, leaving a process (in the server's group) that writes `json`, a reply, a moment
-    /// later and then ends: a reply the client reads after it saw the server exit. Only after a wait for
-    /// what the server read, as [`FakeServer::reply`].
-    pub fn reply_after_exit(mut self, json: &str) -> String {
+    /// Exit 0 at once, leaving a process (in the server's group) that writes `json`, a reply, once the file
+    /// `cue` exists, and then ends: a reply the client reads after it saw the server exit, when the test
+    /// gives the cue after it saw the exit (#2509: an event, not a delay the test thread could outlast).
+    /// Only after a wait for what the server read, as [`FakeServer::reply`]. The process polls with
+    /// [`ALIVE`], so it ends with the test.
+    pub fn reply_after_exit(mut self, json: &str, cue: impl Display) -> String {
         assert!(
             self.read,
             "a reply is written only after its request is read (FakeServer::after first): {json}"
         );
         self = self.stop_reading();
-        self.script.push_str(&format!(
-            "(sleep 0.05; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{}') & exit 0",
-            json.len(),
-            single(json)
-        ));
+        let mut writer = FakeServer::new();
+        writer.poll(&format!("[ -e {} ]", double(cue)));
+        writer.frame(json);
+        self.script
+            .push_str(&format!("({}) & exit 0", writer.script.trim_end()));
         self.script
     }
 

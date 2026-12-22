@@ -520,11 +520,12 @@ fn a_fake_server_answers_after_it_reads_under_every_sh() {
         let status = talk(sh, &built(&dir), &[request], None, &frame(reply));
         assert!(status.success(), "{sh}: the branch's end: {status}");
 
-        // reply_after_exit: the server exits, its reply follows.
+        // reply_after_exit: the server exits, its reply follows on the cue.
+        let cue = dir.join("cue3");
         let script = FakeServer::logging(dir.join("in3.log").display())
             .after("initialize")
-            .reply_after_exit(reply);
-        let status = talk(sh, &script, &[request], None, &frame(reply));
+            .reply_after_exit(reply, cue.display());
+        let status = talk(sh, &script, &[request], Some(&cue), &frame(reply));
         assert!(status.success(), "{sh}: {status}");
     }
 }

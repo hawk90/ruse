@@ -3972,15 +3972,32 @@ mod tests {
         status: &mut Status,
         done: impl Fn(&LspCoordinator, &crate::sched::Scheduler) -> bool,
     ) {
+        run_without_keys_on(c, ws, sched, status, None, done);
+    }
+
+    /// [`run_without_keys`] with every pass begun at `clock` (`None`: the wall clock). On a fixed clock no
+    /// grace or deadline the passes reckon runs out while the test waits for an event (#2509); the waits
+    /// between passes still follow the scheduler's wakes and the coordinator's timer.
+    #[cfg(unix)]
+    fn run_without_keys_on(
+        c: &mut LspCoordinator,
+        ws: &mut Workspace,
+        sched: &mut crate::sched::Scheduler,
+        status: &mut Status,
+        clock: Option<Instant>,
+        done: impl Fn(&LspCoordinator, &crate::sched::Scheduler) -> bool,
+    ) {
         use std::time::{Duration, Instant};
         let begun = Instant::now();
         loop {
-            wake_pass(c, ws, sched, status);
+            wake_pass_at(c, ws, sched, status, clock.unwrap_or_else(Instant::now));
             if done(c, sched) {
                 return;
             }
             assert!(begun.elapsed() < HANG_GUARD, "never done");
-            let timer = c.wake_ms(Instant::now()).map(Duration::from_millis);
+            let timer = c
+                .wake_ms(clock.unwrap_or_else(Instant::now))
+                .map(Duration::from_millis);
             let asleep = Instant::now();
             while !sched.woken() && timer.is_none_or(|t| asleep.elapsed() < t) {
                 assert!(
@@ -4081,27 +4098,31 @@ mod tests {
     /// writes the reply after the server exited, holding its stdout): the server is retired only once its
     /// stdout reached EOF, so the reply is delivered and its task ends with it, not failed or cancelled;
     /// the passes run on wakes alone.
+    ///
+    /// #2509: the order is made, not hoped for: the reply is written on a cue the test gives once a pass
+    /// saw the exit, and every pass runs on one fixed clock, so the exit grace (`EXIT_GRACE`) cannot run
+    /// out however long the reply takes; only the EOF retires the server.
     #[cfg(unix)]
     #[test]
     fn a_reply_written_before_the_exit_is_read_is_delivered() {
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let dir = crate::TestDir::new("lsp-last-reply");
-        let go = dir.join("go");
+        let (go, cue) = (dir.join("go"), dir.join("cue"));
         let mut c = LspCoordinator::new(
             PathBuf::from("/nonexistent-ruse-exit"),
             crate::trust::Trusted::test(true),
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // Waits until it read the test's hover (request 2) and the test's cue, then exits at once, leaving
-        // behind a process that writes the reply a moment later.
+        // Waits until it read the test's hover (request 2) and the test's go, then exits at once, leaving
+        // behind a process that writes the reply on the test's cue.
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"LASTWORDS"}}"#;
         let script = crate::FakeServer::logging(dir.join("in.log").display())
             .after("initialize")
             .reply(INIT_REPLY)
             .after("textDocument/hover")
             .after_file(go.display())
-            .reply_after_exit(reply);
+            .reply_after_exit(reply, cue.display());
         fake_server(
             &mut c,
             &mut sched,
@@ -4120,15 +4141,30 @@ mod tests {
             doc,
         );
         assert_eq!(hover, Some(2));
-        // The passes run on the wall clock: the hover's deadline goes past any stall before its reply is
-        // read, so only the EOF can retire it (#2297).
-        let far = Instant::now() + 2 * HANG_GUARD;
-        c.pending.get_mut(&(key.to_string(), 2)).unwrap().deadline = Some(far);
+        let now = Instant::now();
+        // The hover's deadline lies past the fixed clock, so only its reply or the EOF can retire it.
+        c.pending.get_mut(&(key.to_string(), 2)).unwrap().deadline = Some(now + HANG_GUARD);
         std::fs::write(&go, b"").unwrap();
         let mut status = Status::default();
-        run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
-            c.pending.is_empty() && sched.lanes().is_empty()
-        });
+        // Seen exited, or already retired (a client retired at its exit has nothing left to deliver).
+        let exit_seen = |c: &LspCoordinator| c.lsp.get(key).is_none_or(LspClient::exit_seen);
+        // The exit wakes nothing (the stdout stays open), so the test makes the passes until one saw it.
+        let until = Instant::now() + HANG_GUARD;
+        while !exit_seen(&c) {
+            assert!(Instant::now() < until, "the exit was never seen");
+            std::thread::sleep(Duration::from_millis(2));
+            wake_pass_at(&mut c, &mut ws, &mut sched, &mut status, now);
+        }
+        assert!(c.hover_panel.is_none(), "the reply came before the exit");
+        std::fs::write(&cue, b"").unwrap();
+        run_without_keys_on(
+            &mut c,
+            &mut ws,
+            &mut sched,
+            &mut status,
+            Some(now),
+            |c, sched| c.pending.is_empty() && sched.lanes().is_empty(),
+        );
         assert!(c.hover_panel.is_some(), "the last reply was delivered");
         assert_eq!(c.tasks().ended(), (1, 0), "its task ended with the reply");
     }
