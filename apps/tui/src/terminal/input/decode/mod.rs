@@ -64,6 +64,17 @@ pub(crate) enum Reader {
     EmacsEditing,
 }
 
+/// The terminal queries outstanding (decoder input, not IO): set by whoever sent them, cleared when their
+/// replies are in. A reply's shape can also be a key's (`CSI 1 ; 5 R` is a cursor report at row 1 and Ctrl-F3),
+/// so it is read as a reply only while its query is out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Queries {
+    /// Some query is out (the probe's batch, a later XTGETTCAP or OSC query).
+    pub(crate) any: bool,
+    /// A cursor-position report (`CSI 6 n`) is out.
+    pub(crate) cursor_position: bool,
+}
+
 /// The decoder: bytes in by [`Decoder::feed`], events out by [`Decoder::pop`].
 #[derive(Debug)]
 pub(crate) struct Decoder {
@@ -72,6 +83,7 @@ pub(crate) struct Decoder {
     held: Vec<u8>,
     events: VecDeque<Event>,
     reader: Reader,
+    queries: Queries,
     /// A paste past [`MAX_PASTE`]: the text bytes dropped since, and the last bytes seen (for the end code).
     overflow: Option<Overflow>,
     max_held: usize,
@@ -104,6 +116,7 @@ impl Decoder {
             held: Vec::new(),
             events: VecDeque::new(),
             reader: Reader::default(),
+            queries: Queries::default(),
             overflow: None,
             max_held,
             max_paste,
@@ -113,6 +126,11 @@ impl Decoder {
     /// The reader that takes the next key (R3): set by the session before each wait.
     pub(crate) fn set_reader(&mut self, reader: Reader) {
         self.reader = reader;
+    }
+
+    /// The queries outstanding (P3, P6).
+    pub(crate) fn set_queries(&mut self, queries: Queries) {
+        self.queries = queries;
     }
 
     /// Decode `bytes`, one at a time. A sequence they leave incomplete is held for the next call or for
@@ -176,8 +194,20 @@ impl Decoder {
     /// A decoded event: an `Event` is queued; the replies crossterm keeps internal are dropped, as its
     /// `event::read` drops them.
     fn route(&mut self, ie: InternalEvent) {
-        if let InternalEvent::Event(e) = ie {
-            self.events.push_back(e);
+        match ie {
+            InternalEvent::Event(e) => self.events.push_back(e),
+            // P3: with no cursor-position query out, `CSI 1 ; m R` is modified F3, the key crossterm reads as a
+            // cursor report (`parse.rs:205`) and so never returns (D6).
+            InternalEvent::CursorPosition(..)
+                if !self.queries.cursor_position && is_modified_f3(&self.held) =>
+            {
+                if let Ok(Some(InternalEvent::Event(e))) =
+                    vendored::parse_csi_modifier_key_code(&self.held)
+                {
+                    self.events.push_back(e);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -219,4 +249,15 @@ impl Decoder {
         }
         true
     }
+}
+
+/// P3: `seq` is `ESC [ 1 ; <modifiers> R`, the shape of modified F3 (`<modifiers>` may carry `:<event type>`).
+fn is_modified_f3(seq: &[u8]) -> bool {
+    let Some(body) = seq
+        .strip_prefix(b"\x1b[1;".as_slice())
+        .and_then(|b| b.strip_suffix(b"R".as_slice()))
+    else {
+        return false;
+    };
+    !body.is_empty() && body.iter().all(|b| b.is_ascii_digit() || *b == b':')
 }

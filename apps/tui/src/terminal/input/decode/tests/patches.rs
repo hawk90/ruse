@@ -100,3 +100,45 @@ fn p2_in_band_resize_is_a_resize() {
     }
     assert_eq!(pristine_events(b"\x1b[48;24;80;480;800t"), vec![]);
 }
+
+/// P3: `CSI 1 ; m R` is modified F3 unless a cursor-position query is out; a real report is never a key.
+#[test]
+fn p3_modified_f3_unless_a_cursor_query_is_out() {
+    let f3 = |m| key(KeyCode::F(3), m);
+    let cases: &[(&[u8], Vec<Event>)] = &[
+        (b"\x1b[1;5R", vec![f3(KeyModifiers::CONTROL)]),
+        (b"\x1b[1;2R", vec![f3(KeyModifiers::SHIFT)]),
+        (b"\x1b[1;3R", vec![f3(KeyModifiers::ALT)]),
+        // Unmodified F3 is `ESC O R`, never this form.
+        (b"\x1bOR", vec![f3(KeyModifiers::NONE)]),
+        // A cursor report at another row is no key, query or not.
+        (b"\x1b[12;40Rx", vec![ch('x')]),
+        (b"\x1b[1;5;1Rx", vec![ch('x')]),
+    ];
+    for (input, want) in cases {
+        assert_eq!(&decode(input), want, "{input:?}");
+    }
+    assert_eq!(
+        pristine_events(b"\x1b[1;5R"),
+        vec![],
+        "crossterm reads a report"
+    );
+    let mut d = Decoder::new();
+    d.set_queries(Queries {
+        any: true,
+        cursor_position: true,
+    });
+    d.feed(b"\x1b[1;5Rx");
+    assert_eq!(
+        drain(&mut d),
+        vec![ch('x')],
+        "a report while the query is out"
+    );
+    // Any other query out does not make it a report.
+    d.set_queries(Queries {
+        any: true,
+        cursor_position: false,
+    });
+    d.feed(b"\x1b[1;5R");
+    assert_eq!(drain(&mut d), vec![f3(KeyModifiers::CONTROL)]);
+}
