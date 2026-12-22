@@ -495,11 +495,6 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
     }
 }
 
-/// Resolve the current Visual/Select selection into a NON-EMPTY byte span `(s, e)` plus its linewise flag
-/// (charwise/linewise; blockwise is handled separately by its callers). Shared by the in-place selection
-/// operators (`CaseSelection`, `ReplaceSelectionChar`, `PasteSelection`) whose only difference is what they
-/// do with the span. On failure it returns the cursor those arms should drop back to Normal at — `cur` when
-/// there is no anchor, `s` on an empty span (the collapse point) — matching each arm's prior inline `nop`.
 /// Visual `u`/`U`/`~`/`g?` over a charwise or linewise selection. A recase that changes nothing still ran
 /// nvim's `op_tilde`, which saved the lines (#2515): an [`unchanged_over`] step with its `'[` `']`, no `'.`.
 /// `'[` is the selection's start (column 0 when linewise); `']` its last char (the last line's last char
@@ -567,6 +562,10 @@ fn recase_selection(
     unchanged_over(s, Mode::Normal, hint, (start.line, end.line), m, false)
 }
 
+/// Resolve the current Visual/Select selection into a NON-EMPTY byte span `(s, e)` plus its linewise flag
+/// (charwise/linewise; blockwise is handled separately by its caller, Visual `r{char}`). On failure it
+/// returns the cursor that arm drops back to Normal at — `cur` when there is no anchor, `s` on an empty
+/// span (the collapse point).
 fn visual_span(st: &EditorState, b: &[u8], cur: usize) -> Result<(usize, usize, bool), usize> {
     let anchor = st.view.anchor.ok_or(cur)?;
     let line = st.view.mode.selection() == Some(SelectKind::Linewise);
