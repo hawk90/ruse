@@ -241,6 +241,8 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
                         b'~' => return parse_csi_special_key_code(buffer),
                         b'u' => return parse_csi_u_encoded_key_code(buffer),
                         b'R' => return parse_csi_cursor_position(buffer),
+                        // RUSE P2: the in-band resize report (mode 2048).
+                        b't' => return parse_csi_in_band_resize(buffer),
                         _ => return parse_csi_modifier_key_code(buffer),
                     }
                 }
@@ -293,6 +295,27 @@ pub(crate) fn parse_csi_cursor_position(buffer: &[u8]) -> io::Result<Option<Inte
     let x = next_parsed::<u16>(&mut split)?.wrapping_sub(1);
 
     Ok(Some(InternalEvent::CursorPosition(x, y)))
+}
+
+// RUSE P2: mode 2048's in-band resize report, `CSI 48 ; rows ; cols ; height-px ; width-px t`, is
+// `Resize(cols, rows)` (nvim `tui/input.c:721-741`); the pixel sizes are optional and ignored. Any other `CSI … t`
+// (a window-operation report) is an error, as before.
+fn parse_csi_in_band_resize(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    assert!(buffer.starts_with(b"\x1B[")); // ESC [
+    assert!(buffer.ends_with(b"t"));
+
+    let s = std::str::from_utf8(&buffer[2..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    if next_parsed::<u16>(&mut split)? != 48 {
+        return Err(could_not_parse_event_error());
+    }
+    let rows = next_parsed::<u16>(&mut split)?;
+    let cols = next_parsed::<u16>(&mut split)?;
+    if split.count() > 2 {
+        return Err(could_not_parse_event_error());
+    }
+    Ok(Some(InternalEvent::Event(Event::Resize(cols, rows))))
 }
 
 fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {

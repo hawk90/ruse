@@ -83,3 +83,20 @@ fn p1_modify_other_keys_is_the_csi_u_key() {
         assert_eq!(decode(bad), vec![ch('x')], "{bad:?}");
     }
 }
+
+/// P2: `CSI 48 ; rows ; cols ; ph ; pw t` is `Resize(cols, rows)`; another `CSI … t` is dropped alone.
+#[test]
+fn p2_in_band_resize_is_a_resize() {
+    let cases: &[(&[u8], Vec<Event>)] = &[
+        (b"\x1b[48;24;80;480;800t", vec![Event::Resize(80, 24)]),
+        (b"\x1b[48;50;132t", vec![Event::Resize(132, 50)]),
+        (b"\x1b[48;24;80;480;800;1tx", vec![ch('x')]),
+        (b"\x1b[48;24tx", vec![ch('x')]),
+        (b"\x1b[8;24;80tx", vec![ch('x')]),
+        (b"\x1b[48;24;99999tx", vec![ch('x')]),
+    ];
+    for (input, want) in cases {
+        assert_eq!(&decode(input), want, "{input:?}");
+    }
+    assert_eq!(pristine_events(b"\x1b[48;24;80;480;800t"), vec![]);
+}
