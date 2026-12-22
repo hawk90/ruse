@@ -575,6 +575,18 @@ fn word_end_landing(steps: &Steps, e: usize) -> usize {
     }
 }
 
+/// The end of an INCLUSIVE charwise span whose last character is at `last`: past that character, except on an
+/// empty line, where the last "character" is the line's NUL and the span ends ON it, taking no text from that
+/// line (nvim: `y/^$/e` from `foo` yanks `foo\n`). The same end `$` gives onto an empty line, so
+/// `editor::range::delete_promotes_linewise` reads either the same way (#2517).
+pub(crate) fn inclusive_end(b: &[u8], last: usize) -> usize {
+    if at_bol(b, last) && at_nul(b, last) {
+        last
+    } else {
+        next_grapheme(b, last)
+    }
+}
+
 /// The span of `<Space>` under an operator (`'whichwrap'` `s`), and whether it is inclusive: nvim's
 /// `nv_right` counts a line's end as one step (#2517). A step that cannot move right on a line with a line
 /// below first takes the line's last char in (inclusive), the next one goes to the next line's start
@@ -607,7 +619,7 @@ pub(crate) fn wrap_right_span(b: &[u8], cur: usize, n: u32) -> (usize, usize, bo
         }
         break;
     }
-    let e = if inclusive { next_grapheme(b, p) } else { p };
+    let e = if inclusive { inclusive_end(b, p) } else { p };
     (cur, e, inclusive)
 }
 
@@ -672,7 +684,7 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
             let big = m == Motion::BigWordEnd;
             let s = Steps::new(b);
             let land = repeat_step(n, cur, |p| s.prev(word_end_in(&s, p, big)));
-            (cur, next_grapheme(b, land).max(cur))
+            (cur, inclusive_end(b, land).max(cur))
         }
         // Emacs `kill-word` (`M-d`): `[cursor, emacs_word_fwd)` — the two-class forward-word span, which
         // (unlike Vim `de`) skips a leading non-word run and stops at `_`/punctuation boundaries.
@@ -690,7 +702,7 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
             let big = m == Motion::BigWordEndBack;
             let s = Steps::new(b);
             let e = repeat_step(n, cur, |e| prev_word_end(&s, e, big));
-            (e, next_grapheme(b, cur))
+            (e, inclusive_end(b, cur))
         }
         // `^` is exclusive and stops on an all-blank line's LAST blank (`BL_FIX`), so `0d^` there keeps that
         // blank instead of emptying the line (#762).
@@ -707,7 +719,7 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         // `g_` is INCLUSIVE (Vim `dg_` deletes through the last non-blank char).
         Motion::LineLastNonBlank => {
             let t = target(b, cur, m, n);
-            (cur.min(t), next_grapheme(b, cur.max(t)))
+            (cur.min(t), inclusive_end(b, cur.max(t)))
         }
         // char-search: forward includes through the landing char (`dfx` incl. x, `dtx` up to x); backward
         // spans from the landing to the cursor. A missing match is a no-op range.

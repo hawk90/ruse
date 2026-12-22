@@ -444,7 +444,7 @@ pub(crate) fn forced_span(
             } else {
                 // `dvb`/`dvt`: now inclusive — the end char is taken too.
                 OpSpan::new(
-                    (s0, motion::next_grapheme(b, e0).min(b.len()), false),
+                    (s0, motion::inclusive_end(b, e0).min(b.len()), false),
                     false,
                 )
             }

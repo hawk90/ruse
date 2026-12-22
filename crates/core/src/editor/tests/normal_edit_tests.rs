@@ -1894,6 +1894,44 @@ mod operator_span_tests {
     }
 
     #[test]
+    fn an_inclusive_end_on_an_empty_line_takes_no_line_break() {
+        // nvim v0.13.0: an inclusive span whose last char is an empty line ends on its NUL, so the line
+        // break after it stays (#2517). `dge` from the empty line of `foo||bar` deletes `o\n`.
+        let down = Command::Move(1, Motion::Down);
+        let st = run(
+            b"foo\n\nbar\n",
+            &[down.clone(), Command::Delete(1, Motion::WordEndBack)],
+        );
+        assert_eq!(st.bytes(), b"fo\nbar\n");
+        assert_eq!(st.register().text(), b"o\n");
+        let st = run(
+            b"foo\n\nbar\n",
+            &[down.clone(), Command::Yank(1, Motion::BigWordEndBack)],
+        );
+        assert_eq!(st.register().text(), b"o\n");
+        // `dv}` onto the empty line: exclusive made inclusive, through the NUL only.
+        let st = run(
+            b"foo\n\nbar\n",
+            &[Command::OpForced {
+                op: OpKind::Delete,
+                count: 1,
+                motion: Motion::ParagraphFwd,
+                wise: ForcedWise::Charwise,
+            }],
+        );
+        assert_eq!(st.bytes(), b"\nbar\n");
+        // `ye` onto an empty last line yanks up to its NUL.
+        let st = run(
+            b"foo\n\n",
+            &[
+                Command::Move(2, Motion::Right),
+                Command::Yank(1, Motion::WordEnd),
+            ],
+        );
+        assert_eq!(st.register().text(), b"o\n");
+    }
+
+    #[test]
     fn space_under_an_operator_counts_the_line_end() {
         let space = |count| Command::Delete(count, Motion::WrapRight);
         // On a last char: one step takes it, the next goes to the next line's start, which the

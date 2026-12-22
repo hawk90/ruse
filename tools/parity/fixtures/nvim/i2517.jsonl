@@ -2,7 +2,8 @@
 # Where an operator or motion leaves the cursor at a line or buffer edge: > < = go to the wanted column
 # their motion set ($, g_, |) or the one they started with; d{count}$ onto an empty line is linewise;
 # <Space> under an operator counts a line's end; e/E stop on an empty last line; {count}o/O repeat
-# with a typed NL, which empties a line left holding only autoindent; ~ at a line's end (regression).
+# with a typed NL, which empties a line left holding only autoindent; ~ at a line's end (regression);
+# an inclusive end on an empty line is its NUL (/pat/e, ge/gE, dv{motion}, g_): the line break stays.
 {"name": "i2517_gt_dollar", "lines": ["42"], "keys": ">$", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
 {"name": "i2517_lt_pipe", "lines": [" ño"], "keys": "l<|", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
 {"name": "i2517_eq2_dollar", "lines": ["snake_case", "to"], "keys": "2=$", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
@@ -124,3 +125,38 @@
 {"name": "i2517_gt_gunder_long_j", "lines": ["42", "abcdefghijklmnop"], "keys": ">g_j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
 {"name": "i2517_eq_dollar_long_j", "lines": ["  42", "abcdefghijklmnop"], "keys": "=$j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
 {"name": "i2517_gt_pipe_long_j", "lines": ["abc", "abcdefghijklmnop"], "keys": "l>5|j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_d_search_e_empty_line", "lines": ["foo", "", "bar"], "keys": "d/^$/e<CR>"}
+{"name": "i2517_d_search_e_empty_line_mid", "lines": ["xfoo", "", "bar"], "keys": "ld/^$/e<CR>"}
+{"name": "i2517_d_search_e_first_of_two_empty", "lines": ["foo", "", "", "bar"], "keys": "d/^$/e<CR>"}
+{"name": "i2517_y_search_e_empty_line", "lines": ["foo", "", "bar"], "keys": "y/^$/e<CR>"}
+{"name": "i2517_c_search_e_empty_line", "lines": ["foo", "", "bar"], "keys": "c/^$/e<CR>X<Esc>"}
+{"name": "i2517_d_search_e_word", "lines": ["foo", "  bar", "baz"], "keys": "d/bar/e<CR>"}
+{"name": "i2517_d_search_e_word_tail", "lines": ["foo", "bar  ", "baz"], "keys": "d/bar/e<CR>"}
+{"name": "i2517_d_search_e_back_empty", "lines": ["", "foo", "bar"], "keys": "Gd?^$?e<CR>"}
+{"name": "i2517_d_search_back_e_from_empty", "lines": ["foo", "", "bar"], "keys": "jd?o?e<CR>"}
+{"name": "i2517_y_search_back_e_from_empty", "lines": ["foo", "", "bar"], "keys": "jy?o?e<CR>"}
+{"name": "i2517_move_search_e_empty_match", "lines": ["foo", "", "bar"], "keys": "/^$/e<CR>"}
+{"name": "i2517_move_search_e_zs_empty", "lines": ["foo", "", "bar"], "keys": "/o\\zs/e<CR>"}
+{"name": "i2517_move_search_e_minus_empty", "lines": ["foo", "", "bar"], "keys": "/^$/e-1<CR>"}
+{"name": "i2517_n_search_e_empty_match", "lines": ["foo", "", "bar", "", "baz"], "keys": "/^$/e<CR>n"}
+{"name": "i2517_shift_search_e_empty_line", "lines": ["foo", "", "bar"], "keys": ">/^$/e<CR>", "setup": "set shiftwidth=2"}
+{"name": "i2517_shift_search_e_bar", "lines": ["foo", "", "bar"], "keys": ">/^b/e<CR>", "setup": "set shiftwidth=2"}
+{"name": "i2517_d_search_e_plus_empty", "lines": ["foo", "", "bar"], "keys": "d/^$/e+1<CR>"}
+{"name": "i2517_d_search_e_empty_last", "lines": ["foo", ""], "keys": "d/^$/e<CR>"}
+{"name": "i2517_dge_from_empty", "lines": ["foo", "", "bar"], "keys": "jdge"}
+{"name": "i2517_dgE_from_empty", "lines": ["foo", "", "bar"], "keys": "jdgE"}
+{"name": "i2517_yge_from_empty", "lines": ["foo", "", "bar"], "keys": "jyge"}
+{"name": "i2517_dvb_from_empty", "lines": ["foo", "", "bar"], "keys": "jdvb"}
+{"name": "i2517_dvbrace_onto_empty", "lines": ["foo", "", "bar"], "keys": "dv}"}
+{"name": "i2517_d2dollar_onto_empty_mid", "lines": ["foo", "", "bar"], "keys": "d2$"}
+{"name": "i2517_dpercent_empty", "lines": ["(", "", ")"], "keys": "d%"}
+{"name": "i2517_dn_e_offset", "lines": ["foo", "", "bar", "", "x"], "keys": "/^$/e<CR>ggdn"}
+{"name": "i2517_dvge_from_empty", "lines": ["foo", "", "bar"], "keys": "jdvge"}
+{"name": "i2517_d_backtick_empty", "lines": ["foo", "", "bar"], "keys": "jmagg0d`a"}
+{"name": "i2517_ye_empty_last", "lines": ["foo", ""], "keys": "llye"}
+{"name": "i2517_de_empty_last_mid", "lines": ["xfoo", ""], "keys": "llde"}
+{"name": "i2517_dg__empty", "lines": ["foo", "", "bar"], "keys": "jdg_"}
+{"name": "i2517_yg__empty", "lines": ["foo", "", "bar"], "keys": "jyg_"}
+{"name": "i2517_d2ge_from_empty", "lines": ["foo", "", "", "bar"], "keys": "2jd2ge"}
+{"name": "i2517_dvbrace_mid", "lines": ["xfoo", "", "bar"], "keys": "ldv}"}
+{"name": "i2517_dspace_tail", "lines": ["ab", "", "cd"], "keys": "ld3<Space>"}

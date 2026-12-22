@@ -174,13 +174,25 @@ fn plan_search_char(
             (lo, hi, adjusted)
         }
     };
+    // An `e` offset makes the span INCLUSIVE through the landing (`:help search-offset`), which ends ON an
+    // empty line's NUL rather than past its line break ([`motion::inclusive_end`]); the delete promotion
+    // reads that end the same way (`d/^$/e` from `foo` deletes the empty line with it, linewise, #2517).
+    let inclusive = matches!(offset, SearchOffset::End(_));
+    let hi = if inclusive {
+        motion::inclusive_end(b, cur.max(target))
+    } else {
+        hi
+    };
+    if hi <= lo {
+        return nop(cur, st.view.mode);
+    }
     let sp = OpSpan {
         s: lo,
         e: hi,
         linewise: false,
         adjusted,
         failed: false,
-        inclusive: false,
+        inclusive,
     };
     match op {
         SearchOp::Delete => apply_op(
@@ -383,7 +395,10 @@ fn search_char_landing(
         match offset {
             SearchOffset::None | SearchOffset::Start(0) => s,
             SearchOffset::Start(k) => step_char(b, s, k),
-            // `e` is relative to the match's LAST char (`e` = end-exclusive `e`, so back up one boundary).
+            // `e` is relative to the match's LAST char (`e` = end-exclusive `e`, so back up one boundary). An
+            // EMPTY match has no last char: nvim's `searchit` keeps the match start (`/^$/e` lands on the
+            // empty line, not before it, #2517).
+            SearchOffset::End(k) if s == e => step_char(b, s, k),
             SearchOffset::End(k) => step_char(b, motion::prev_grapheme(b, e), k),
             SearchOffset::Line(_) => unreachable!("line offsets take plan_search_line"),
         }
