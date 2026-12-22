@@ -73,7 +73,7 @@ holds, or it holds only below C; the registry names the rung and the gate.
   (INV-WIDTH *partly*: `unicode-width` is banned outside `cells.rs` by clippy and absent from the TUI's
   dependencies; a char or byte count used as a width is not gated)
 - A wide glyph's two cells exist only as a pair, on every cell grid. (INV-CELL: one put per grid, its storage
-  private, `term_grid/cells.rs` and `screen.rs`; #2478)
+  private, `term_grid/cells.rs` and `screen/cells.rs`; #2478)
 - Commands are semantic IDs decoupled from keys; profiles never share a key space; key resolution is two axes
   (scope, provenance). (INV-CMD-SEMANTIC *partly*: stable ids only for the 28 registered no-argument
   commands; INV-PROFILE-ISOLATION *partly*: a unit-test conflict check that does not cover the Vim grammar;

@@ -1152,8 +1152,17 @@ Normative where it differs from § Slices and R3.
    `GlyphText` and `RowView`; no interior mutability, `static`, `mod`, `#[path]`, `macro_rules!` or macro
    but `assert!`/`debug_assert!`/`matches!`; no `&mut`, `*mut` or `…Mut` type in any struct, enum, union or
    type alias. `term_grid` is `#![forbid(unsafe_code)]`, so no cast turns a read handout into a write. Each
-   form has a plant (24), and each of the reviewer's plants fails to compile or fails the gate. The
-   painter's grid (`screen.rs`, `Screen`), C by visibility already, keeps the field and handout scan.
+   form has a plant, and each of the reviewer's plants fails to compile or fails the gate. Round 3 found
+   three holes of the same class. The painter's grid (`screen.rs`), C by visibility, was held only by the
+   round-1 denylist (a `pub type` alias of `&mut Content`, `impl fmt::Write for Screen` and a `&mut Cell`
+   wrapper compiled with it green), so its cells and put moved into `screen/cells.rs` under the same
+   allowlist and a pair property of its own, and `screen` forbids `unsafe`. A store body could pass a cell's
+   `&mut` text to a parent fn (`super::hook`), so each store's `use` items are pinned and no other path
+   leaves the file (`super`, `crate`, `ruse_core`, `ruse_tui`), and the painter's value types (`Cell`,
+   `Content`, `CellStyle`) have only their pinned impls in the crate. The "driven by `apply`" check matched
+   a name in a comment, so `apply` is read with comments and literals blanked and a call counts only as the
+   tokens `cells.name(`. Known limits: a pinned import's definition, and a fn-pointer field added to a
+   pinned value type, are outside the scan.
 3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
    the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
    `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
