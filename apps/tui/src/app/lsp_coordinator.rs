@@ -461,8 +461,9 @@ impl LspCoordinator {
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server,
-    /// or by a kind whose supervised state answers for it ([`LspCoordinator::answers_by_state`]: it ran
-    /// and has no client now, so a request is refused with that state's reason, RFC-0046 R5, #2531).
+    /// or by a kind that answers without its server ([`LspCoordinator::answers_by_state`]: its client no
+    /// longer answers, or it ran and has no client now, so a request is refused with that reason, RFC-0046
+    /// R5, #2531).
     /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005); and unless
     /// the buffer's current file was found inside a trusted root (or under a library location of its kind,
     /// RFC-0045 R3) and its document is open to that file's

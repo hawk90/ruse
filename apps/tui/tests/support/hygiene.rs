@@ -291,9 +291,6 @@ impl TestDir {
     fn make_writable(_: &Path) {}
 }
 
-/// The pid in a [`TestDir`]'s name `ruse-{tag}-{pid}-{n}`, if `name` is one (`tag` non-empty; `pid` and
-/// `n` decimal). The product's `'shelltemp'` dir, `ruse-shell-{pid}-{seq}-{hex}` (`shell.rs`), can read as
-/// one when its hex has no letter; its shape (`shell-` and digits before two more fields) is no
 /// The OS temp dir `dir` (`std::env::temp_dir()`) as a base, only when it is absolute (#2559):
 /// `temp_dir` returns `TMPDIR` as it is, and a relative one names a different dir in a test that changes
 /// its working directory, and its drop and the sweep would remove the wrong one ([`TestDir::override_base`]
@@ -302,6 +299,9 @@ pub fn fallback_base(dir: PathBuf) -> Option<PathBuf> {
     dir.is_absolute().then_some(dir)
 }
 
+/// The pid in a [`TestDir`]'s name `ruse-{tag}-{pid}-{n}`, if `name` is one (`tag` non-empty; `pid` and
+/// `n` decimal). The product's `'shelltemp'` dir, `ruse-shell-{pid}-{seq}-{hex}` (`shell.rs`), can read as
+/// one when its hex has no letter; its shape (`shell-` and digits before two more fields) is no
 /// `TestDir`'s, so it is never taken for one: a live editor's dir in a shared `/tmp` is not swept.
 pub fn test_dir_pid(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("ruse-")?;
