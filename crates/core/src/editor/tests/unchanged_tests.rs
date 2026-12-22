@@ -147,4 +147,14 @@ mod unchanged_change_tests {
         assert!(st.doc.can_undo(), "a blank line is saved too");
         assert_eq!(at(&st, st.view.change_mark_start()), Some((1, 0)));
     }
+
+    /// `3~` over digits toggles nothing: one undo step, the cursor on the line's last char (nvim's
+    /// `n_swapchar` saves the line first).
+    #[test]
+    fn a_toggle_of_no_letter_is_an_unchanged_step() {
+        let st = run("123\n", 0, &[Command::ToggleCase(3)]);
+        assert_eq!(text(&st), "123\n");
+        assert!(st.doc.can_undo());
+        assert_eq!(st.view.cursor, 2);
+    }
 }

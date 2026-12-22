@@ -89,3 +89,7 @@
 {"name": "i2515_vju_same", "lines": ["abc", "de"], "keys": "lvju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2515_vj_blank_u", "lines": ["ab", "", "c"], "keys": "lvju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2515_Vju_same", "lines": ["abc", "de", "F"], "keys": "Vju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# ~ over no letter (review round 1): n_swapchar saved the line.
+{"name": "i2515_tilde_digit", "lines": ["1x"], "keys": "~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_3tilde_digits", "lines": ["123"], "keys": "3~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_tilde_digit_mid", "lines": ["a1b"], "keys": "l~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

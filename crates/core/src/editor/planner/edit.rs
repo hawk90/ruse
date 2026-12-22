@@ -176,7 +176,10 @@ fn plan_rewrite_chars(
                 // Invalid UTF-8 bytes are kept as they are (#706).
                 let flipped = recase_bytes(&b[cur..end], WordCase::Toggle);
                 if flipped == b[cur..end] {
-                    nop(end, st.view.mode) // nothing was a letter: `~` just moves right
+                    // Nothing was a letter: `~` moves right, onto the line's last char at most, and nvim's
+                    // `n_swapchar` saved the line for undo all the same (#2515).
+                    let to = if end >= le { prev_grapheme(b, le) } else { end };
+                    unchanged_line(st, cur, to, st.view.mode, hint, None)
                 } else {
                     let cursor = cur + flipped.len();
                     edit(
