@@ -620,7 +620,8 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   tab sets `'tabstop'`. A fixture whose keys err or end outside Normal mode in nvim is refused, and every
   fixture is captured under both feeds so no feed artifact is recorded (#1622). The oracle cannot see a message
   (headless nvim writes them to stdout, not to its grid); a ruse message that grows over the windows shows as a
-  divergence in the window rows (`scr_shortmess_t_fewer_lines`, #2579). The cases: wrap and `nowrap` (with
+  divergence in the window rows (`scr_shortmess_t_fewer_lines` pins that `'shortmess'` `T` keeps it on its row,
+  #2579). The cases: wrap and `nowrap` (with
   `'sidescroll'`, `'sidescrolloff'`), `'showbreak'` (with `'number'`, `cpo-n`), `'linebreak'` and `'breakat'`,
   `'breakindent'` and `'breakindentopt'`, closed folds, `:split`/`:vsplit`, `'number'`/`'relativenumber'`/
   `'numberwidth'`, `'list'` with `'listchars'`, `'tabstop'`, `'display'`, the skip-row marker, wide glyphs under

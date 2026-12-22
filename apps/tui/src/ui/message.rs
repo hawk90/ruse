@@ -4,7 +4,10 @@
 //! PTY at 80x24) shows such a message whole: it wraps across as many rows as it needs, the screen scrolls up,
 //! and `Press ENTER or type command to continue` waits on the last row (`:help hit-enter`). A file message
 //! (`"name" 3L, 12B written`) is cut at its start with a `<` instead, as the default `'shortmess'` flag `t`
-//! does; when the bar's own prefix leaves it no room, it is cut to the whole row (#1235).
+//! does; when the bar's own prefix leaves it no room, it is cut to the whole row (#1235). A message given in
+//! place (a Normal-mode command's `10 fewer lines`, the message `:e` gives) is cut in its middle with `...`
+//! instead, as the default `'shortmess'` flag `T` does (nvim's `msg_strtrunc`, #2579): it keeps its rows and
+//! never asks for `<CR>`.
 //!
 //! A message taller than the screen (`:messages`, long command output) is paged from its top as nvim's
 //! `-- More --` prompt does ([`Pager`], `:help more-prompt`), and its last page ends at the hit-enter prompt.
@@ -15,15 +18,28 @@ use unicode_segmentation::UnicodeSegmentation;
 /// nvim's hit-enter prompt (`:help hit-enter`).
 pub(crate) const HIT_ENTER: &str = "Press ENTER or type command to continue";
 
+/// Which messages too long for their rows are cut to fit them rather than grown over the windows to the
+/// hit-enter prompt (`'shortmess'` `t` and `T`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shorten {
+    /// `'shortmess'` `t`: a file message is cut at its start with `<` (nvim's `msg_may_trunc`).
+    pub(crate) start: bool,
+    /// `'shortmess'` `T` over a message given in place ([`crate::app::messages::Msg::in_place`]: a
+    /// Normal-mode command's, the edit message): it is cut in its middle with `...` (nvim's `msg_strtrunc`,
+    /// #2579).
+    pub(crate) middle: bool,
+}
+
 /// How the status bar shows its message.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Shown {
     /// The bar as it is: the message fits after the bar's prefix.
     Fits,
-    /// A file message cut at its start (`<` and its tail), to put after the prefix.
+    /// A message cut to fit after the prefix ([`Shorten`]): a file message at its start (`<` and its
+    /// tail), one given in place in its middle.
     Cut(String),
-    /// A file message cut at its start to the whole row, the bar's prefix left out: the prefix leaves it
-    /// no room (#1235). nvim's message row never holds the status line, so it cuts the message to the row.
+    /// A message cut to the whole row, the bar's prefix left out: the prefix leaves it no room (#1235).
+    /// nvim's message row never holds the status line, so it cuts the message to the row.
     CutRow(String),
     /// The message whole, wrapped to the screen width, one entry per row, for the rows above the
     /// hit-enter prompt.
@@ -36,24 +52,33 @@ pub(crate) fn width(s: &str) -> usize {
     ruse_core::cells::str_cells(s, false)
 }
 
-/// How `message` is shown after a bar prefix `prefix_cells` wide on a screen `cols` wide. `cut` is
-/// `'shortmess'` `t`: a file message too long is cut at its start; without it, it waits for `<CR>` as any
-/// other message does (nvim's `msg_may_trunc`).
-pub(crate) fn fit(prefix_cells: usize, message: &str, cols: usize, cut: bool) -> Shown {
+/// How `message` is shown after a bar prefix `prefix_cells` wide on a screen `cols` wide. `cut` says which
+/// messages too long are cut ([`Shorten`]): a file message at its start under `t`, one given in place in its
+/// middle under `T`; any other waits for `<CR>` (nvim's `msg_may_trunc`, `msg_strtrunc`).
+pub(crate) fn fit(prefix_cells: usize, message: &str, cols: usize, cut: Shorten) -> Shown {
     let room = cols.saturating_sub(prefix_cells);
     if !message.contains('\n') && width(message) <= room {
         return Shown::Fits;
     }
-    if cut && is_file_message(message) && !message.contains('\n') {
-        if room > 1 {
-            return Shown::Cut(cut_start(message, room));
-        }
-        if width(message) <= cols {
-            return Shown::CutRow(message.to_string());
-        }
-        return Shown::CutRow(cut_start(message, cols));
+    let cutter: Option<fn(&str, usize) -> String> = if message.contains('\n') {
+        None
+    } else if cut.start && is_file_message(message) {
+        Some(cut_start)
+    } else if cut.middle {
+        Some(cut_middle)
+    } else {
+        None
+    };
+    let Some(cutter) = cutter else {
+        return Shown::More(wrap(message, cols));
+    };
+    if room > 1 {
+        return Shown::Cut(cutter(message, room));
     }
-    Shown::More(wrap(message, cols))
+    if width(message) <= cols {
+        return Shown::CutRow(message.to_string());
+    }
+    Shown::CutRow(cutter(message, cols))
 }
 
 /// How a message is shown on `'cmdheight'` N ≥ 1 message rows (RFC-0027 §1.2).
@@ -71,8 +96,11 @@ pub(crate) enum Rows {
 /// cells at `ch=2` take two rows and fit, at `ch=1` they wait for `<CR>`. It fits when that is at most `n`
 /// rows. A file message that does not fit is cut at its start to `n` rows less one cell, as the default
 /// `'shortmess'` flag `t` does (`"…/f.txt" 1L, 4B written` is cut to 79 cells at `ch=1`, wrapped whole at
-/// `ch=2`). Any other grows over the windows, and so does a file message without `cut` (`'shortmess'` `t`).
-pub(crate) fn fit_rows(message: &str, cols: usize, n: usize, cut: bool) -> Rows {
+/// `ch=2`). A message given in place is cut in its middle to the same `n` rows less one cell under
+/// `'shortmess'` `T` (nvim 0.13.0 at 14x5: `10dd` shows `10 fe...lines`; at 15 columns and `ch=2` a 32-cell
+/// yank report shows 29 cells, #2579). Any other grows over the windows, and so does a file message without
+/// `t` or one given in place without `T`.
+pub(crate) fn fit_rows(message: &str, cols: usize, n: usize, cut: Shorten) -> Rows {
     let mut rows = wrap(message, cols);
     if rows.last().is_some_and(|r| width(r) >= cols) {
         rows.push(String::new());
@@ -80,11 +108,18 @@ pub(crate) fn fit_rows(message: &str, cols: usize, n: usize, cut: bool) -> Rows 
     if rows.len() <= n {
         return Rows::Fit(rows);
     }
-    if cut && is_file_message(message) && !message.contains('\n') {
-        let cut = cut_start(message, (n * cols).saturating_sub(1));
-        return Rows::Fit(wrap(&cut, cols).into_iter().take(n).collect());
+    if message.contains('\n') {
+        return Rows::More(rows);
     }
-    Rows::More(rows)
+    let room = (n * cols).saturating_sub(1);
+    let cut = if cut.start && is_file_message(message) {
+        cut_start(message, room)
+    } else if cut.middle {
+        cut_middle(message, room)
+    } else {
+        return Rows::More(rows);
+    };
+    Rows::Fit(wrap(&cut, cols).into_iter().take(n).collect())
 }
 
 /// How a question waiting for its answer is shown (#619): on the last row alone, its start cut when it is
@@ -305,6 +340,43 @@ fn cut_start(message: &str, room: usize) -> String {
     format!("<{}", tail.concat())
 }
 
+/// `message` cut in its middle to at most `room` cells, as nvim's `trunc_string` cuts it for `'shortmess'`
+/// `T`: its start in up to half of the cells left after `...`, then `...`, then as much of its end as the
+/// rest holds (`10 fewer lines` in 13 cells is `10 fe...lines`). The first char never ends the tail; when
+/// what would go is at most 3 bytes the message is kept whole, as nvim keeps it.
+fn cut_middle(message: &str, room: usize) -> String {
+    let room = room.saturating_sub(3);
+    let half = room / 2;
+    let mut used = 0;
+    // The start: the byte where it ends.
+    let mut head = message.len();
+    for (i, g) in message.grapheme_indices(true) {
+        let w = width(g);
+        if used + w > half {
+            head = i;
+            break;
+        }
+        used += w;
+    }
+    if head == message.len() {
+        return message.to_string();
+    }
+    // The end: the byte where it starts.
+    let mut tail = message.len();
+    for (i, g) in message.grapheme_indices(true).rev() {
+        let w = width(g);
+        if used + w > room || i == 0 {
+            break;
+        }
+        used += w;
+        tail = i;
+    }
+    if tail <= head + 3 {
+        return message.to_string();
+    }
+    format!("{}...{}", &message[..head], &message[tail..])
+}
+
 /// `message` broken into rows of at most `cols` cells, at any cell as nvim does (not at word ends), and at
 /// each newline.
 pub(crate) fn wrap(message: &str, cols: usize) -> Vec<String> {
@@ -331,19 +403,30 @@ pub(crate) fn wrap(message: &str, cols: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The default `'shortmess'` over a message that is not a Normal-mode one: `t` only.
+    const START: Shorten = Shorten {
+        start: true,
+        middle: false,
+    };
+    /// The default `'shortmess'` over a Normal-mode message: `t` and `T`.
+    const BOTH: Shorten = Shorten {
+        start: true,
+        middle: true,
+    };
+
     #[test]
     fn a_message_that_fits_is_left_alone() {
         assert_eq!(
-            fit(20, "E37: No write since last change", 80, true),
+            fit(20, "E37: No write since last change", 80, START),
             Shown::Fits
         );
-        assert_eq!(fit(0, &"x".repeat(80), 80, true), Shown::Fits);
+        assert_eq!(fit(0, &"x".repeat(80), 80, START), Shown::Fits);
     }
 
     #[test]
     fn a_long_message_wraps_at_the_screen_width() {
         let msg = format!("E303: {}", "y".repeat(100));
-        let Shown::More(rows) = fit(20, &msg, 80, true) else {
+        let Shown::More(rows) = fit(20, &msg, 80, START) else {
             panic!("not wrapped");
         };
         assert_eq!(rows.len(), 2);
@@ -355,13 +438,13 @@ mod tests {
     fn a_message_too_long_after_the_prefix_waits_for_enter_too() {
         // 60 cells fit the screen but not after a 30-cell prefix.
         let msg = "W".repeat(60);
-        assert_eq!(fit(30, &msg, 80, true), Shown::More(vec![msg.clone()]));
+        assert_eq!(fit(30, &msg, 80, START), Shown::More(vec![msg.clone()]));
     }
 
     #[test]
     fn a_newline_starts_a_row() {
         assert_eq!(
-            fit(0, "one\ntwo", 80, true),
+            fit(0, "one\ntwo", 80, START),
             Shown::More(vec!["one".into(), "two".into()])
         );
     }
@@ -369,7 +452,7 @@ mod tests {
     #[test]
     fn a_file_message_is_cut_at_its_start() {
         let msg = format!("\"{}/f.txt\" 3L, 12B written", "d".repeat(80));
-        let Shown::Cut(shown) = fit(20, &msg, 80, true) else {
+        let Shown::Cut(shown) = fit(20, &msg, 80, START) else {
             panic!("not cut");
         };
         assert_eq!(width(&shown), 60);
@@ -387,19 +470,19 @@ mod tests {
             "j".repeat(80)
         );
         assert!(!is_file_message(&refused));
-        assert!(matches!(fit(20, &refused, 80, true), Shown::More(_)));
+        assert!(matches!(fit(20, &refused, 80, START), Shown::More(_)));
     }
 
     #[test]
     fn a_file_message_after_a_too_wide_prefix_is_cut_to_the_row() {
         let msg = format!("\"{}/f.txt\" 3L, 12B written", "d".repeat(80));
-        let Shown::CutRow(shown) = fit(85, &msg, 80, true) else {
+        let Shown::CutRow(shown) = fit(85, &msg, 80, START) else {
             panic!("not cut to the row");
         };
         assert_eq!(width(&shown), 80);
         assert!(shown.starts_with("<ddd"), "{shown}");
         assert_eq!(
-            fit(85, "\"f.txt\" [New]", 80, true),
+            fit(85, "\"f.txt\" [New]", 80, START),
             Shown::CutRow("\"f.txt\" [New]".into())
         );
     }
@@ -492,32 +575,32 @@ mod tests {
     fn a_message_fits_its_rows_as_nvim_fits_it() {
         let x = |n: usize| "x".repeat(n);
         assert_eq!(
-            fit_rows("a\nb", 80, 2, true),
+            fit_rows("a\nb", 80, 2, START),
             Rows::Fit(vec!["a".into(), "b".into()])
         );
         assert_eq!(
-            fit_rows(&x(80), 80, 2, true),
+            fit_rows(&x(80), 80, 2, START),
             Rows::Fit(vec![x(80), String::new()])
         );
         assert_eq!(
-            fit_rows(&x(159), 80, 2, true),
+            fit_rows(&x(159), 80, 2, START),
             Rows::Fit(vec![x(80), x(79)])
         );
         assert_eq!(
-            fit_rows("a\nb\nc", 80, 2, true),
+            fit_rows("a\nb\nc", 80, 2, START),
             Rows::More(vec!["a".into(), "b".into(), "c".into()])
         );
         assert_eq!(
-            fit_rows(&x(160), 80, 2, true),
+            fit_rows(&x(160), 80, 2, START),
             Rows::More(vec![x(80), x(80), String::new()])
         );
-        assert_eq!(fit_rows(&x(79), 80, 1, true), Rows::Fit(vec![x(79)]));
+        assert_eq!(fit_rows(&x(79), 80, 1, START), Rows::Fit(vec![x(79)]));
         assert_eq!(
-            fit_rows(&x(80), 80, 1, true),
+            fit_rows(&x(80), 80, 1, START),
             Rows::More(vec![x(80), String::new()])
         );
         assert_eq!(
-            fit_rows(&x(150), 80, 3, true),
+            fit_rows(&x(150), 80, 3, START),
             Rows::Fit(vec![x(80), x(70)])
         );
     }
@@ -527,19 +610,19 @@ mod tests {
     #[test]
     fn a_long_file_message_is_cut_to_its_rows() {
         let msg = format!("\"{}/f.txt\" 1L, 4B written", "d".repeat(80));
-        let Rows::Fit(rows) = fit_rows(&msg, 80, 1, true) else {
+        let Rows::Fit(rows) = fit_rows(&msg, 80, 1, START) else {
             panic!("not cut");
         };
         assert_eq!(rows.len(), 1);
         assert_eq!(width(&rows[0]), 79);
         assert!(rows[0].starts_with("<ddd"), "{rows:?}");
         assert!(rows[0].ends_with("/f.txt\" 1L, 4B written"), "{rows:?}");
-        let Rows::Fit(rows) = fit_rows(&msg, 80, 2, true) else {
+        let Rows::Fit(rows) = fit_rows(&msg, 80, 2, START) else {
             panic!("not whole");
         };
         assert_eq!(rows.concat(), msg);
         let long = format!("\"{}/f.txt\" 1L, 4B written", "d".repeat(200));
-        let Rows::Fit(rows) = fit_rows(&long, 80, 2, true) else {
+        let Rows::Fit(rows) = fit_rows(&long, 80, 2, START) else {
             panic!("not cut");
         };
         assert_eq!(rows.iter().map(|r| width(r)).collect::<Vec<_>>(), [80, 79]);
@@ -548,9 +631,58 @@ mod tests {
 
     #[test]
     fn wide_chars_do_not_split_across_rows() {
-        let Shown::More(rows) = fit(0, &"界".repeat(41), 81, true) else {
+        let Shown::More(rows) = fit(0, &"界".repeat(41), 81, START) else {
             panic!("not wrapped");
         };
         assert_eq!(rows.iter().map(|r| width(r)).collect::<Vec<_>>(), [80, 2]);
+    }
+
+    /// nvim 0.13.0 in a terminal (`-u NONE`, `ls=3 noshowcmd noruler`, #2579): `10dd` at 14x5 shows
+    /// `10 fe...lines`; `10yy` `10 li...anked`; `10>>` `10 li... time`; `ggdG` `--No ...fer--`; at 15
+    /// columns `<C-v>9j"ay` shows `block...nto "a` at `ch=1` and 29 cells over two rows at `ch=2`.
+    #[test]
+    fn a_normal_mode_message_is_cut_in_its_middle() {
+        assert_eq!(
+            fit_rows("10 fewer lines", 14, 1, BOTH),
+            Rows::Fit(vec!["10 fe...lines".into()])
+        );
+        assert_eq!(cut_middle("10 lines yanked", 13), "10 li...anked");
+        assert_eq!(cut_middle("10 lines >ed 1 time", 13), "10 li... time");
+        assert_eq!(cut_middle("--No lines in buffer--", 13), "--No ...fer--");
+        let block = "block of 10 lines yanked into \"a";
+        assert_eq!(
+            fit_rows(block, 15, 1, BOTH),
+            Rows::Fit(vec!["block...nto \"a".into()])
+        );
+        assert_eq!(
+            fit_rows(block, 15, 2, BOTH),
+            Rows::Fit(vec!["block of 10 l..".into(), ".anked into \"a".into()])
+        );
+        // Without `T` it grows over the windows to the hit-enter prompt, as nvim's `shm-=T` does.
+        assert_eq!(
+            fit_rows("10 fewer lines", 14, 1, START),
+            Rows::More(vec!["10 fewer lines".into(), String::new()])
+        );
+        // Several rows are never cut; a message that fits is left whole.
+        assert!(matches!(fit_rows("a\nb", 14, 1, BOTH), Rows::More(_)));
+        assert_eq!(cut_middle("short", 13), "short");
+        // At `'cmdheight'` 0 it is cut to the room after the bar's prefix.
+        assert_eq!(
+            fit(4, "10 fewer lines", 14, BOTH),
+            Shown::Cut("10 ...ines".into())
+        );
+        assert_eq!(
+            fit(4, "10 fewer lines", 14, START),
+            Shown::More(vec!["10 fewer lines".into()])
+        );
+    }
+
+    /// nvim's `trunc_string`: the start takes half the cells left after `...`, the end the rest; under 3
+    /// cells only `...` is left; a wide char counts two cells.
+    #[test]
+    fn the_middle_cut_follows_trunc_string() {
+        assert_eq!(cut_middle("abcdefgh", 6), "a...gh");
+        assert_eq!(cut_middle("abcdef", 2), "...");
+        assert_eq!(cut_middle("가나다라마바사아", 9), "가...사아");
     }
 }

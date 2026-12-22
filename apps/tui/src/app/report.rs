@@ -197,7 +197,7 @@ impl NormalReport {
         let msg = match self {
             NormalReport::Delta(_) if bytes.is_empty() => {
                 // nvim says this instead of the count when the buffer is left empty.
-                status.echo("--No lines in buffer--");
+                status.give(crate::app::messages::Msg::echo("--No lines in buffer--").in_place());
                 return;
             }
             NormalReport::Delta(before) => line_delta(before, pane.doc.buffer_lines(), report),
@@ -220,8 +220,9 @@ impl NormalReport {
                 lines,
             } => shifted(lines.or_else(marked).unwrap_or(0), left, amount, report),
         };
+        // A Normal-mode command's message: `'shortmess'` `T` cuts it to its rows (#2579).
         if let Some(msg) = msg {
-            status.info(msg);
+            status.give(crate::app::messages::Msg::info(msg).in_place());
         }
     }
 }

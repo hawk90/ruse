@@ -160,7 +160,11 @@ impl Session {
             status_serial: self.ed.status.serial(),
             question: self.emacs_prompt.is_some() || self.changed_prompt.is_some(),
             cmdheight: self.ui_opts.cmdheight,
-            cut_file: self.ed.files.shortmess.has('t'),
+            // A message given in place is `T`'s and never `t`'s (#2579).
+            shorten: crate::ui::message::Shorten {
+                start: self.ed.files.shortmess.has('t') && !self.ed.status.in_place(),
+                middle: self.ed.files.shortmess.has('T') && self.ed.status.in_place(),
+            },
         };
         paint(&input, &mut self.pager)
     }

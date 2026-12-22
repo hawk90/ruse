@@ -1139,6 +1139,10 @@ related:
   - ruse gains `'showcmd'`: the last-row width becomes `v:echospace`.
   - nvim's ui2 replaces the legacy message grid upstream.
   - The Emacs-profile echo-area design needs the layout per profile.
+- **Note (2026-12-23, #2579):** `T` now takes effect. A message nvim gives in place (`msg_scroll` off: a
+  Normal-mode command's line-count report, and `readfile`'s message for `:e` and `:r`) that does not fit its
+  rows is cut in its middle with `...` (`msg_strtrunc`), with no hit-enter prompt; `t` no longer cuts the edit
+  message at its start, which was RFC-0027 E41's known divergence. Probed with nvim 0.13.0 in a terminal.
 - Refs: [RFC-0027](../docs/rfc/accepted/RFC-0027-cmdheight-shortmess-pager.md), RFC-0009, RFC-0017, D-056,
   F-006, INV-DOC-VIEW, INV-CMD-SEMANTIC, #1275, #1274, #1235, #1222.
 

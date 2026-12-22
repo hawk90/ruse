@@ -3,7 +3,7 @@
 # A fixture with a tab sets 'tabstop': ruse ships 4 (editor.tab_width), nvim 8.
 # The oracle cannot see a message: headless nvim writes its messages to stdout, not to its grid, and the
 # bar and message rows are not compared. By convention (not enforced), no message the keys give grows over
-# the windows, except in a fixture about that (scr_shortmess_t_fewer_lines, #2579).
+# the windows (scr_shortmess_t_fewer_lines pins that 'shortmess' T keeps a Normal-mode report on its row, #2579).
 {"name": "scr_wrap", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "short", "third line here"], "size": [30, 8], "keys": "$"}
 {"name": "scr_wrap_top", "lines": ["the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "short", "third line here"], "size": [30, 8], "keys": ""}
 {"name": "scr_wrap_scrolled", "lines": ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank", "line 1", "line 2", "line 3"], "size": [30, 8], "keys": "G"}

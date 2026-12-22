@@ -3,7 +3,8 @@
 //! Every message is given with its [`Kind`], decided where it is given (`status.error(..)`,
 //! `status.info(..)`, …), never guessed from its text. The kind decides two things: an [`Kind::Error`]
 //! fails the command that gave it (the rest of a `|` line, a macro, a `:normal` is dropped), and every kind
-//! but [`Kind::Echo`] is kept in the history `:messages` shows.
+//! but [`Kind::Echo`] is kept in the history `:messages` shows. Whether a message is given in place
+//! ([`Msg::in_place`], which `'shortmess'` `T` may cut, #2579) is decided where it is made too.
 //!
 //! What nvim v0.12.6 keeps (probed with `--clean` in a PTY, `execute('messages')` after each command):
 //! errors (`E492`, `E486`, …, also under `:silent`, not under `:silent!`), warnings (`W10`), and reports:
@@ -40,6 +41,8 @@ pub(crate) struct Msg {
     /// The stable code of an error or warning (D-082), decided once, when the message is made
     /// ([`Msg::new`]); `None` for a report or an echo, and for an error that starts with no number.
     pub(crate) code: Option<ErrorCode>,
+    /// `'shortmess'` `T` cuts it in its middle when it does not fit its rows ([`Msg::in_place`], #2579).
+    pub(crate) in_place: bool,
 }
 
 impl Msg {
@@ -52,7 +55,12 @@ impl Msg {
             Kind::Error | Kind::Warning => crate::codes::of_message(&text),
             Kind::Info | Kind::Echo => None,
         };
-        Msg { kind, text, code }
+        Msg {
+            kind,
+            text,
+            code,
+            in_place: false,
+        }
     }
     /// An error or a warning with a ruse code (D-082), which its text never spells (`lsp.request_timeout`).
     pub(crate) fn coded(kind: Kind, text: impl Into<String>, code: ErrorCode) -> Msg {
@@ -64,6 +72,7 @@ impl Msg {
             kind,
             text: text.into(),
             code: Some(code),
+            in_place: false,
         }
     }
     pub(crate) fn error(text: impl Into<String>) -> Msg {
@@ -74,6 +83,19 @@ impl Msg {
     }
     pub(crate) fn echo(text: impl Into<String>) -> Msg {
         Msg::new(Kind::Echo, text)
+    }
+
+    /// This message given in place of the last one, as nvim gives it with `msg_scroll` off: a Normal-mode
+    /// command's message (its line-count report: typed, repeated, from a macro or `:normal`) and the
+    /// message for editing a file (`readfile`'s, which clears `msg_scroll`). `'shortmess'` `T` cuts such a
+    /// message in its middle with `...` rather than grow it over the windows, and `t` leaves it alone (nvim
+    /// 0.13.0 in a terminal: `10dd` at 14 columns shows `10 fe...lines`, `:e` of a long path
+    /// `"a_quite_long...e.txt" 2L, 4B`; under `shm-=T` both wait for `<CR>`, #2579). Never an error: nvim's
+    /// `emsg` sets `msg_scroll`; nor an Ex command line's message (`:1,10d`), CTRL-G, `g CTRL-G` or `ga`.
+    pub(crate) fn in_place(mut self) -> Msg {
+        debug_assert!(!matches!(self.kind, Kind::Error | Kind::Warning));
+        self.in_place = true;
+        self
     }
 }
 
@@ -201,6 +223,9 @@ pub(crate) struct Status {
     last_hidden: usize,
     /// `'more'`: when off, output is not kept for `g<` (nvim v0.12.6, E26).
     more: bool,
+    /// The message shown was given in place ([`Msg::in_place`]): `'shortmess'` `T` cuts it in its middle
+    /// rather than grow it over the windows (#2579). A message given otherwise, `amend` and `g<` clear it.
+    normal: bool,
 }
 
 impl Default for Status {
@@ -218,6 +243,7 @@ impl Default for Status {
             last: Vec::new(),
             last_hidden: 0,
             more: true,
+            normal: false,
         }
     }
 }
@@ -253,6 +279,7 @@ impl Status {
         self.serial += 1;
         self.residue = None;
         self.from_end = false;
+        self.normal = false;
         let shown = if cause_only {
             links.first()
         } else {
@@ -261,7 +288,7 @@ impl Status {
         let Some(shown) = shown else {
             return;
         };
-        let (kind, code) = (shown.kind, shown.code);
+        let (kind, code, in_place) = (shown.kind, shown.code, shown.in_place && links.len() == 1);
         if links.iter().all(|m| m.text.is_empty()) {
             self.text.clear();
             self.kind = None;
@@ -309,6 +336,7 @@ impl Status {
         self.text = text;
         self.kind = Some(kind);
         self.code = code;
+        self.normal = in_place;
     }
 
     /// Give `rows` as output (RFC-0027 §3): the typed command line, when one is running, as the first row,
@@ -385,6 +413,7 @@ impl Status {
         let rows = std::mem::take(&mut self.last);
         self.serial += 1;
         self.residue = None;
+        self.normal = false;
         self.text = rows.join("\n");
         self.kind = Some(Kind::Echo);
         self.code = None;
@@ -407,6 +436,11 @@ impl Status {
     }
     pub(crate) fn give(&mut self, msg: Msg) {
         self.give_rows(msg, false, false);
+    }
+
+    /// The message shown was given in place ([`Msg::in_place`]): `'shortmess'` `T` may cut it.
+    pub(crate) fn in_place(&self) -> bool {
+        self.normal
     }
     /// [`Status::give`] for a failure whose owner already logged it with a richer event that carries the
     /// message's code (`lsp.exited`, `lsp.request_failed`): shown and kept, with no `message` event, so the
@@ -439,6 +473,7 @@ impl Status {
     /// not as that one was, with its code. The history keeps the message as it was given.
     pub(crate) fn amend(&mut self, text: impl Into<String>) {
         self.text = text.into();
+        self.normal = false;
         if self.text.is_empty() {
             self.kind = None;
             self.code = None;
@@ -460,6 +495,7 @@ impl Status {
             kind: self.kind.unwrap_or(Kind::Echo),
             text: self.text.clone(),
             code: self.code,
+            in_place: self.normal,
         }
     }
 
@@ -468,6 +504,7 @@ impl Status {
         self.serial += 1;
         self.residue = None;
         self.from_end = false;
+        self.normal = msg.in_place && !msg.text.is_empty();
         self.kind = (!msg.text.is_empty()).then_some(msg.kind);
         self.code = msg.code.filter(|_| !msg.text.is_empty());
         self.text = msg.text;

@@ -640,7 +640,11 @@ features:
     # edit message, CTRL-G), W drops the write verb, F drops the file info of :e, :e!, :b, :bn, :e #, CTRL-^
     # and the start file (without it nvim's wording: "f.txt" [readonly][noeol][dos] 3L, 12B / "g.txt" [New],
     # and CTRL-G's info for a loaded buffer), t cuts a too-long file message (without it, hit-enter), I drops
-    # the startup line. The other flags have no effect: ruse gives none of their messages. A command line
+    # the startup line. #2579: T cuts a message nvim gives in place (a Normal-mode command's line-count report,
+    # typed, repeated, from a macro or :normal; the file message of :e and :r) that is too long for its rows in
+    # its middle with ... (nvim's msg_strtrunc: 10dd at 14 columns shows 10 fe...lines), no hit-enter, and t
+    # leaves it; an Ex command line's own report, errors, the write message, CTRL-G, g CTRL-G and ga are not
+    # cut. The other flags have no effect: ruse gives none of their messages. A command line
     # closed with no new message leaves the message row empty, as nvim's does.
     # #1678 slice 3 (D-068, RFC-0027 §3-§4): one pager for every multi-row output; Overlay::Listing is gone.
     # :ls is one row per buffer in nvim's columns; :ls, :set/:set all, :g//p, :checkhealth and :inspect

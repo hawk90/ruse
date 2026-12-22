@@ -288,7 +288,8 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) status_serial: u64,
     pub(crate) question: bool,
     pub(crate) cmdheight: i64,
-    pub(crate) cut_file: bool,
+    /// Which messages too long are cut to fit (`'shortmess'` `t` and `T`).
+    pub(crate) shorten: crate::ui::message::Shorten,
 }
 
 /// What one window paints of its own View, beside its buffer's text (RFC-0037 slice 2: every window
@@ -367,7 +368,7 @@ pub(crate) fn paint_frame(
         status_serial,
         question,
         cmdheight,
-        cut_file,
+        shorten,
         ..
     } = *input;
     // The windows, the bar and the `'cmdheight'` message rows (RFC-0027 §1.1).
@@ -447,7 +448,7 @@ pub(crate) fn paint_frame(
         one_shot,
         question,
         status_serial,
-        cut_file,
+        shorten,
     };
     let prefix = bar_prefix(ws, &status_input);
     paint_bar(&mut cur, &prefix, bottom);
