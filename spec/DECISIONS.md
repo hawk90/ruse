@@ -1239,7 +1239,8 @@ related:
     to stdout and is rejected.
   - **Slices 1-3 (v0.2.18):** on Unix ruse reads that fd once per readiness and decodes it with crossterm
     0.29.0's `parse.rs`, vendored (MIT) and patched: `CSI 27` (as crossterm #1182), `CSI 48 … t`, modified F3, an
-    error drops only its own bytes, `ESC` + an escaped key is Alt + that key (termkey's rule), `expire()` resolves a held partial as keys (as nvim's forced getkey), replies
+    error drops only its own bytes, `ESC` + an escaped key is Alt + that key (termkey's rule) except under the Emacs editing hold, where the
+    first `ESC` is a plain Esc so the meta prefix builds `M-ESC`, `expire()` resolves a held partial as keys (as nvim's forced getkey), replies
     routed to the probe sink. The decoder holds no clock: the escape deadline is a session timer seen by the
     scheduler's wait (`input.ttimeoutlen` 50 / `input.ttimeout` on, as nvim 0.13.0, restarted at each read that leaves a
     partial; at least 1 s for a reply in flight, any partial under kitty, and a prefix of a paste or mouse marker).

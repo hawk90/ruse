@@ -377,7 +377,7 @@ separate commit with its tests:
 | P3 | `CSI 1 ; m R` with no cursor-position query outstanding | F3 with modifiers | crossterm reads every `CSI … R` as a report (`parse.rs:205`) |
 | P4 | an error | drops the bytes of the bad sequence only, never a following byte that starts a new one (TUX-2, `pty_input.rs:168`) | D2 |
 | P5 | `expire()` while `pending()` is `Escape` | a lone `ESC` → Esc; `ESC` + bytes → Alt + the first byte, the rest fed again as fresh input; a `CSI`/`SS3` prefix → Alt-`[` / Alt-`O` plus the rest | nvim's `termkey_getkey_force` (`tui/input.c:436-439`, timer `tinput_timer_cb` `:474-486`) |
-| P7 | `ESC` followed by a key that is itself an escape (`ESC ESC`, `ESC ESC [ A`) | Alt plus that key: `ESC ESC` → Alt-Esc, `ESC ESC [ A` → Alt-Up, as nvim's termkey (`termkey.c:897-945`, at the pin). Under the Emacs profile Alt-Esc is `M-ESC`, which `feed_emacs` reached before as meta prefix then Esc (`feed_emacs.rs:24-30`): same key | 0.29 emits one Esc and drops the second byte (`parse.rs:77`) |
+| P7 | `ESC` followed by a key that is itself an escape (`ESC ESC`, `ESC ESC [ A`) | Depends on the hold (R3), told to the decoder with it. **`deadline`** (Vim, Native, and every non-editing reader under Emacs): Alt plus that key, `ESC ESC` → Alt-Esc, `ESC ESC [ A` → Alt-Up, as nvim's termkey (`termkey.c:897-945`, at the pin); the Vim session splits an Alt key into Esc + key anyway (`app/session/keys.rs:36-42`). **`keymap`** (the Emacs editing keymap): the first `ESC` is released as a plain Esc and the second `ESC` is fed again as fresh input, so `feed_emacs`'s meta prefix (`feed_emacs.rs:24-30`) builds the keys: `ESC ESC :` → meta, then `M-ESC`, then `:` (Emacs: `M-ESC :` through esc-map), and `ESC ESC [ A` → meta + Up (M-Up). Alt does not stack, so termkey's merge would turn `ESC ESC :` into one `M-:` under a hold that never resolves an isolated `ESC ESC` | 0.29 emits one Esc and drops the second byte (`parse.rs:77`) |
 | P6 | replies (`CSI ? … u`, `CSI ? … c`, `CSI ? … $ y`, `CSI row ; col R` while a query is out; DCS/OSC/APC strings only while a query is out) | routed to the probe sink (R5), dropped otherwise | `caps/probe.rs` |
 
 N1 has one unverified shape, unchanged from the draft: whether a real xterm sends `C-S-a` as codepoint 97 or 65
@@ -420,6 +420,9 @@ question for the maintainer): gate on an outstanding query.
   it; holding Esc there would break `M-x` cancel. Ruse's deliberate deviation from Emacs, which holds a lone ESC in `y-or-n-p`, `read-char-choice` and the minibuffer too: Esc cancels where ruse binds it. `keymap` has no effect
   under the Vim and Native profiles (it equals `deadline` there). The session
   knows which, because it routes the key; it tells the reader through `events::set_hold(Hold)` before each wait.
+  When the hold switches from `keymap` to `deadline` while a partial is held (a picker or prompt opens on a timer
+  or an LSP reply while an Emacs-editing `ESC` waits), the timer is armed from the later of the switch and the last
+  byte, so the held partial resolves `input.ttimeoutlen` after that, never at once and never unbounded.
   Every consumer that takes a bare Esc before or instead of the editing keymap (grep `KeyCode::Esc` in
   `apps/tui/src`, non-test hits at `84ed977f`; slice 2a re-greps), so gets the deadline under both policies:
   the `M-x` minibuffer (`input/feed_cmdline.rs:360` with `cl.mx`), `:terminal` mode (`pty.rs:86`, `:91` encode Esc
@@ -566,13 +569,16 @@ acceptance (its V2 and V3 are done here).
   `pty_input.rs` input, kitty, mouse, paste, focus, the DA1/DECRQM replies) runs through pristine and patched, each
   fed whole and at every split point; every difference must fall in a declared input class: `CSI 27 ; … ~` (P1),
   `CSI 48 ; … t` (P2), `CSI 1 ; m R` with no query out (P3), a byte after an invalid sequence (P4), a partial
-  followed by `expire()` (P5), replies while a query is out (P6), `ESC` followed by an escaped key (P7). Any other difference fails.
+  followed by `expire()` (P5), replies while a query is out (P6), `ESC` followed by an escaped key (P7; the patched decoder runs under both
+  holds, `deadline` merging to Alt and `keymap` releasing a plain Esc first). Any other difference fails.
   **Smoke, PTY:** a few corpus entries, each written whole to a PTY in its own child process (crossterm's event
   source is a process singleton), read with crossterm's public `event::read`, equal pristine's output for the
   entries whose events crossterm returns (it filters internal events), which shows that pristine is crossterm.
 - **Slice 2a.** PTY, Vim profile: `ESC`, 30 ms, `OA` gives Up; 200 ms gives Esc and `O`; `A`, `ESC [`, `x` keeps the
   `x` (D2, #2627); `ESC [ 2`, 200 ms, `00~text` then `CSI 201 ~` is one paste (the marker wait); under kitty a
-  split `ESC [` waits 1 s. Emacs profile: `ESC`, 300 ms, `[A` gives Up while editing; a lone Esc in a picker and at
+  split `ESC [` waits 1 s. Emacs profile, editing: `ESC ESC :` gives `M-ESC` then `:` (not `M-:`), and
+  `ESC ESC ESC x` gives `M-ESC`, then meta + `x` (`M-x`); Vim profile: `ESC ESC [ A` is Alt-Up, split by the session
+  into Esc + Up. A picker opened on a timer while an Emacs-editing `ESC` is held resolves it after the deadline. Emacs profile: `ESC`, 300 ms, `[A` gives Up while editing; a lone Esc in a picker and at
   `--More--` cancels after the deadline. `ttimeoutlen=0` resolves at once. Hang-up without SIGHUP
   (the draft's setup: the PTY slave on fd 0-2 but not the controlling tty; macOS gives EOF **[draft-probe]**): exit
   status 1, reason `input_eof`, not a signal death. In-band resize where the test terminal confirms 2048. The whole
@@ -716,8 +722,8 @@ Measured above: (a1), (a2), (b), (c1), (c2), (d) termina / termwiz / vt-push-par
   at once, as crossterm reads it today.
 - Mouse: ruse turns on modes 1002, 1003 and 1006 (`caps/sequences.rs:35`) and drops every `Event::Mouse`
   (`event_loop.rs:811`); the decoder keeps decoding mouse reports, and routing stays #1839 (v0.2.18).
-- The residual ambiguity of a paste opener cut exactly after `ESC [` under a legacy encoding is declared, not
-  solved (R3; crossterm #993).
+- The residual ambiguity of a paste opener cut after `ESC` or `ESC [` under a legacy encoding is declared, not
+  solved (R3; nvim `tui/input.c:549-551`; crossterm #993).
 
 ## Proposed records
 
@@ -772,6 +778,16 @@ Measured above: (a1), (a2), (b), (c1), (c2), (d) termina / termwiz / vt-push-par
    sees the same `M-ESC`; the differential class renamed.
 8. `event/stream.c` cited as `:55-65` (MSWIN) and `:66-71` (Unix `uv_pipe_open`).
 9. F-010.AC5 and the `input.ttimeoutlen` desc name the at-least-1-s cases.
+
+## Changes since review round 3 (2026-12-22, NOT READY on P7 under Emacs; round-2 fixes verified)
+
+1. P7 depends on the hold: termkey's Alt merge under `deadline`; under the Emacs `keymap` hold an `ESC` before an
+   `ESC` is released as a plain Esc so `feed_emacs`'s meta prefix builds `M-ESC` (`ESC ESC :` is `M-ESC :`, not
+   `M-:`; `ESC ESC [ A` is still M-Up). Slice 2a tests for `ESC ESC :` and `ESC ESC ESC x`; the differential class
+   runs under both holds; D-071 updated.
+2. R3: switching the hold from `keymap` to `deadline` with a partial held arms the timer from the later of the
+   switch and the last byte.
+3. The author's-decision residue bullet now reads "after `ESC` or `ESC [`".
 
 ## Verification record
 
