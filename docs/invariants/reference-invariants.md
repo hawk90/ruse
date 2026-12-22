@@ -582,8 +582,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   private `O_NONBLOCK` open of the terminal device on fd 0 (`terminal::tty::open_private`, libuv's
   `uv_tty_init` rule, RFC-0030 slice 0, #2525), so crossterm's inner read returns `EAGAIN` and its loop goes
   back to its wait; `a_partial_escape_sequence_does_not_block_a_resize` (`apps/tui/tests/pty_tty_reopen.rs`)
-  fails without it. `RUSE_TTY_REOPEN=0`, or a failed reopen (logged `degrade terminal tty_reopen`), leaves the
-  shell's blocking open on fd 0, as before. Not held: a partial holds its key, not the loop: with no escape
+  fails without it. Rung C for the reader: `clippy.toml` bans `std::io::stdin` (a blocking read, and a buffer
+  `poll` cannot see), so the terminal is read only through `terminal::tty::fd()`; `tty::stdin_is_terminal`
+  (an `isatty`) and `ruse agent`'s stdio carry the `#[expect]`, with a canary in `tty.rs` (#2633).
+  `RUSE_TTY_REOPEN=0`, or a failed reopen (logged `degrade terminal tty_reopen`), leaves the shell's blocking
+  open on fd 0, as before (`the_off_switch_keeps_the_shells_open_and_says_so`). Not held: a partial holds its key, not the loop: with no escape
   deadline it waits for its next byte and the key after it can be lost (#2627, RFC-0030 slice 2a, D-071).)*
   The event loop
   never blocks while there is work it must take: a wake from background work and the readiness of user input
