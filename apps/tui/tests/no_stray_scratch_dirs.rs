@@ -188,8 +188,8 @@ const HUNG_UP: &[(&str, usize, &str)] = &[
     ),
     (
         "apps/tui/tests/pty_intercepts.rs",
-        1,
-        "an assert on the `:terminal` name: the command runs on the editor's PTY",
+        2,
+        "a `:terminal` command typed into the editor, on its PTY, and the assert on its name",
     ),
     (
         "apps/tui/tests/pty_sched.rs",
@@ -434,6 +434,7 @@ fn shell_words(stmt: &str) -> Vec<String> {
     let text = stmt
         .replace("\\\n", " ")
         .replace("\\n", " ")
+        .replace("\\r", " ")
         .replace("\\\"", "\"")
         .replace("\\t", " ")
         .replace("r#\"", " \"")
@@ -458,6 +459,18 @@ fn shell_words(stmt: &str) -> Vec<String> {
         words.push(w);
     }
     words
+}
+
+/// The seconds a `sleep` argument names: a number, with an optional `s`, `m`, `h` or `d` unit.
+fn seconds(arg: &str) -> Option<f64> {
+    let (num, unit) = match arg.char_indices().last()? {
+        (i, 's') => (&arg[..i], 1.0),
+        (i, 'm') => (&arg[..i], 60.0),
+        (i, 'h') => (&arg[..i], 3600.0),
+        (i, 'd') => (&arg[..i], 86400.0),
+        _ => (arg, 1.0),
+    };
+    num.parse::<f64>().ok().map(|n| n * unit)
 }
 
 /// Whether a statement's words make a script that outlives a killed run: `trap [--] '' <signals>` whose
@@ -520,7 +533,7 @@ fn outlives(words: &[String]) -> bool {
                 let secs = words[i + 1..]
                     .iter()
                     .find(|s| !matches!(s.as_str(), "(" | ")" | ".arg" | ".args"))
-                    .and_then(|s| bare(s).parse::<f64>().ok());
+                    .and_then(|s| seconds(&bare(s)));
                 if secs.is_some_and(|n| n >= LONG_SLEEP) {
                     return true;
                 }
@@ -793,6 +806,9 @@ fn the_scan_finds_planted_violations() {
         "    cmd.args([\"-c\", \"sleep 600\"]);\n",
         "    let s = [\"/bin/sh\", \"-c\", \"echo READY; sleep 100\"];\n",
         "    Command::new(\"sleep\").arg(\"600\").spawn();\n",
+        // Round 2 review: a unit suffix, and a line typed with `\r`.
+        "    sh(\"sleep 5m\");\n",
+        "    ed.keys(\"exec sleep 600\\r\");\n",
         "    let c = Command::new(\"sleep\")\n        .args([\"30\"])\n        .spawn();\n",
     ] {
         assert_eq!(unbounded_hup_ignorers(script).len(), 1, "{script}");
