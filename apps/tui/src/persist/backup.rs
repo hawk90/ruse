@@ -559,9 +559,9 @@ fn emacs_vars_in(s: &str, var: &impl Fn(&str) -> Option<std::ffi::OsString>) -> 
     while let Some(i) = rest.find('$') {
         out.push_str(&rest[..i]);
         let tail = &rest[i + 1..];
-        if tail.starts_with('$') {
+        if let Some(after) = tail.strip_prefix('$') {
             out.push('$');
-            rest = &tail[1..];
+            rest = after;
             continue;
         }
         let (name, used) = match tail.strip_prefix('{') {
