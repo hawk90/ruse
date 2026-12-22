@@ -125,6 +125,7 @@ $r ins.txt
 .,$!sort
 .,$d
 .,$j
+.,+1d
 .,+1j
 .,.+1d
 .2d
@@ -164,6 +165,7 @@ $r ins.txt
 0put
 0put =
 0put ='z'
+0r %
 0r OTHER
 0r ins.txt
 0r {}
@@ -1200,6 +1202,7 @@ r !echo" "y
 r !ls|wc
 r !sort
 r !the cmd
+r %
 r OTHER
 r ins.txt
 r!echo hi
