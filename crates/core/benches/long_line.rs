@@ -3,6 +3,11 @@
 //! lays out its rows in screen columns, so these walk the whole line: linear since #1109, quadratic before
 //! (one `$` did not finish in minutes).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use ruse_core::{apply_command, Command, EditorState, Motion, SelectKind};
 

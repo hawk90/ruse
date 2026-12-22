@@ -4,6 +4,11 @@
 //! after an Insert-mode cursor key (its own `nvim_buf_set_lines` is undoable), `ZZ`/`ZQ`, Ex parsing, and
 //! the Emacs count motions that must keep crossing lines — is pinned here.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{apply_command, Command, EditorState, LineAddr, SubRange};
 use ruse_tui::input::{parse_ex, Ex, Feed, InputEngine};

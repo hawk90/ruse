@@ -2,6 +2,11 @@
 //! and core exactly like `parity_compare.rs`. The oracle's `nvim_buf_set_lines` is not an undo boundary,
 //! so a fixture whose keys undo (`u`) records an artifact; these pins assert what `.` REPLAYS instead.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{apply_command, Command, EditorState};
 use ruse_tui::input::{Feed, InputEngine};

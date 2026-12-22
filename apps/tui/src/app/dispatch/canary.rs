@@ -37,3 +37,11 @@ const _: () = {
 const _: () = {
     let _ = ruse_core::Workspace::apply;
 };
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: canary for `ruse_core::editor::commit::apply_command`"
+)]
+const _: () = {
+    let _ = ruse_core::apply_command;
+};

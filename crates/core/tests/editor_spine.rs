@@ -1,6 +1,11 @@
 //! Headless tests for the editor spine (RFC-0012 Phase C1): the plan/commit command pipeline and the
 //! command-level trace with its determinism contract. No terminal — the crossterm TUI is C2.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use ruse_core::{apply_command, Command, EditorState, Effect, Mode, Motion, Trace, TraceError};
 
 /// The command sequence for "type ` world` at end of line, then leave insert" — reused across tests.

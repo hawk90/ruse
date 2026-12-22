@@ -111,4 +111,7 @@ disallowed-methods = [
     { path = "ruse_tui::app::dispatch::run_cmd", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
     { path = "ruse_tui::app::dispatch::run_cmd_reported", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
     { path = "ruse_tui::app::dispatch::run_repeat", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
+    # The core's own executor under `Workspace::apply`: outside the core, a scratch `EditorState` would run a
+    # `Command` past the command path (review of #2502).
+    { path = "ruse_core::editor::commit::apply_command", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
 ]

@@ -5,6 +5,11 @@
 //! Every expectation below was captured from Neovim v0.12.6 with keys sent ONE PER RPC INPUT
 //! (`nvim --headless --listen`, `--remote-send` per key), which is how a user types them (#789-#800).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{apply_command, EditorState, Mode};
 use ruse_tui::input::{Feed, InputEngine};
