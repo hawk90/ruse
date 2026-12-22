@@ -523,7 +523,7 @@ differential test below catches. Every cache is derived, so dropping one is alwa
 | C2 | search spans (TUI painter, `highlight/search.rs` `CachedSearch`), the focused window's and one per other shown buffer | `(buffer, revision, visible range, pattern, (magic, ignorecase, smartcase))`; the regex by `(pattern, options)` | key mismatch | the per-buffer map pruned to the shown buffers each frame | hit: same key; miss: the range searched again; rebuild: a regex compile |
 | C3 | line index (TUI, `line_index.rs` `LineIndex`, `PaneIndexes`): a view of L1 through the document's snapshot | `(buffer, revision)` | key mismatch takes the new snapshot | the focused buffer's, and one per other shown buffer, pruned each frame | hit: same key; miss and rebuild: a new snapshot (the core carries or scans L1). Bytes: 8 per line |
 | C4 | indent folds per View (TUI session, `fold_rev` → `folds::IndentKey`) | `(buffer, revision, tabs: 'tabstop' + 'vartabstop', resolved 'shiftwidth')` | key mismatch recomputes (an option change too, as nvim's `foldUpdateAll`, #2159); `:set fdm` clears the key | one per View with indent folds; dropped with retired Views | hit: same key; miss and rebuild: a recompute |
-| C5 | image files (TUI painter, `image_files.rs` `ImageFiles`) | the path and the file's stamp (length, modification time, regular) | a stamp change re-reads; a path that cannot be stat'ed drops its entry | an entry per path seen (small); a PNG's bytes released after each frame | hit: unchanged file; miss: new, changed or gone; rebuild: a file read |
+| C5 | image files (TUI painter, `image_files.rs` `ImageFiles`) | the path, the look that read it (`persist::disk::Look`) and the bytes' hash | a stat that moved re-reads; an equal stat vouches only once settled (`Look::vouches_for`, #2548), else the bytes are hashed and decoded again only when the hash moved; a path that cannot be stat'ed drops its entry | an entry per path seen (small); a PNG's bytes released after each frame | hit: unchanged file; miss: new, changed or gone; rebuild: a file read |
 | C6 | diagnostics per buffer (TUI, `lsp_coordinator.rs`) | none: server state, converted against the focused buffer's bytes at arrival (#778, slice 4) | each publish replaces the buffer's set | publishes for an unfocused buffer are dropped (#778) | rebuild: a publish taken in; no lookups |
 
 Not caches: a frame's own fallbacks (a `LineIndex` built inside one frame for a buffer with no held index)
@@ -541,7 +541,7 @@ undos and redos, scrolls, window splits and switches, search patterns, case opti
 and after each step checks that every cache answers what a fresh computation from the current document
 answers: the focused and pane line indexes against a scan, the highlighter against a fresh one at its key,
 the search spans against a fresh `CachedSearch`, and each indent View's folds against `compute_indent_folds`.
-C5 reads files, so its stamp rule is tested on its own (`image_files.rs`); C6 is not derived.
+C5 reads files, so its look rule is tested on its own (`image_files.rs`); C6 is not derived.
 
 ## Failure modes
 

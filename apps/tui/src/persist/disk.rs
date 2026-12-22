@@ -7,8 +7,8 @@
 //! timestamp tick as the stat, of the same length and in place, leaves the stat as it was, and so does a
 //! write between a read and the stat taken after it. Such a stat makes the next look hash the bytes, until
 //! one is taken [`RACY`] after the modification time (git's "racily clean" entries). Every check of a file
-//! against what ruse holds goes through here: the buffers' files ([`check`]) and the config layers
-//! (`config::Stamp`).
+//! against what ruse holds goes through here: the buffers' files ([`check`]), the config layers
+//! (`config::Stamp`) and the image files a document shows (`image_files`, #2548).
 
 use std::fs;
 use std::hash::Hasher;
@@ -64,11 +64,19 @@ impl Look {
     /// `path` as it is now, through a symbolic link.
     #[must_use]
     pub fn of(path: &Path) -> Look {
-        let at = SystemTime::now();
-        Look {
-            stat: fs::metadata(path).ok().map(|m| stat_of(&m)),
+        Look::with_meta(path, SystemTime::now()).0
+    }
+
+    /// `path` through a symbolic link, with the metadata the stat read, for a caller that needs more of it
+    /// (its type) without a second stat. `at` is the caller's clock read just before: an injected clock in
+    /// a test (`image_files`), else [`SystemTime::now`].
+    pub fn with_meta(path: &Path, at: SystemTime) -> (Look, std::io::Result<fs::Metadata>) {
+        let meta = fs::metadata(path);
+        let look = Look {
+            stat: meta.as_ref().ok().map(stat_of),
             at,
-        }
+        };
+        (look, meta)
     }
 
     /// `path` as `probe` looks at it.
