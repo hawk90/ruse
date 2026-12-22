@@ -16,7 +16,7 @@
 //!   [`ImageFiles::release`]; the format and dimensions stay.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::SystemTime;
@@ -303,6 +303,7 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     impl ImageFiles {
         fn dims(&mut self, path: &str) -> Option<(u32, u32)> {
