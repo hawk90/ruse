@@ -553,13 +553,23 @@ mod tests {
         );
         let (c, pid, _) = agent(&script);
         // Opening the FIFO waits for the member to open it; its EOF comes once every writer is gone.
+        // `echo ready` runs as soon as the `&` forks, before the member's redirection opens the FIFO, so the
+        // test waits for that open (the event) before it ends the agent: a member SIGKILLed while still
+        // blocked in its open never becomes a writer, and the reader's open would then wait forever.
+        let (opened_tx, opened) = mpsc::channel();
         let (eof_tx, eof) = mpsc::channel();
         let reader = fifo.clone();
         thread::spawn(move || {
             let mut rest = Vec::new();
-            let got = std::fs::File::open(reader).and_then(|mut f| f.read_to_end(&mut rest));
+            let got = std::fs::File::open(reader).and_then(|mut f| {
+                let _ = opened_tx.send(());
+                f.read_to_end(&mut rest)
+            });
             let _ = eof_tx.send(got);
         });
+        opened
+            .recv_timeout(HANG_GUARD)
+            .expect("the member opens the FIFO");
         let since = Instant::now();
         drop(c);
         let events = trace(pid, since);
