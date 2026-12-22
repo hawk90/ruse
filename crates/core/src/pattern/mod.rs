@@ -325,7 +325,7 @@ impl Regex {
             if stop() {
                 return true;
             }
-            let le = hay[ls..].find('\n').map_or(n, |i| ls + i);
+            let le = crate::pos::raw::line_end(hay.as_bytes(), ls);
             let mut next = le + 1;
             let mut col = ls;
             let mut prev_end: Option<usize> = None;
@@ -339,7 +339,7 @@ impl Regex {
                 let whole = hit.whole.0;
                 if whole > le {
                     // The leftmost match starts on a later line: no line before it has one.
-                    next = hay[..whole].rfind('\n').map_or(0, |i| i + 1);
+                    next = crate::pos::raw::line_start(hay.as_bytes(), whole);
                     break;
                 }
                 let m = hit.rep;
@@ -443,7 +443,7 @@ impl Regex {
         let limit = if self.multiline {
             hay.len()
         } else {
-            hay[e..].find('\n').map_or(hay.len(), |i| e + i)
+            crate::pos::raw::line_end(hay.as_bytes(), e)
         };
         let mut tries = 0;
         let mut attempt = |end: usize| -> Option<Hit> {

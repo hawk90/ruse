@@ -406,10 +406,7 @@ fn go_case_indent(
     let mut end = ls;
     let mut prev = None;
     while end > 0 {
-        let start = b[..end - 1]
-            .iter()
-            .rposition(|&c| c == b'\n')
-            .map_or(0, |i| i + 1);
+        let start = ruse_core::pos::line_start(b, ruse_core::BytePos(end - 1)).0;
         let line = &b[start..end - 1];
         if !line.iter().all(|&c| c.is_ascii_whitespace()) {
             prev = Some(line);
@@ -457,10 +454,7 @@ fn prev_line_indent(b: &[u8], ls: usize, ts: impl Into<ruse_core::Tabs>) -> usiz
     let ts: ruse_core::Tabs = ts.into();
     let mut end = ls;
     while end > 0 {
-        let start = b[..end - 1]
-            .iter()
-            .rposition(|&c| c == b'\n')
-            .map_or(0, |i| i + 1);
+        let start = ruse_core::pos::line_start(b, ruse_core::BytePos(end - 1)).0;
         let line = &b[start..end - 1];
         if !line.iter().all(|&c| c.is_ascii_whitespace()) {
             return indent_cols(line, ts);

@@ -852,14 +852,8 @@ pub(super) fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
 /// The cursor line a snippet's variables read once the typed prefix `start..cursor` is replaced: the line's
 /// text without the prefix, its zero-based index, and the word at the cursor ([`cword`]).
 fn snippet_line(snapshot: &[u8], start: usize, cursor: usize) -> (String, usize, String) {
-    let line_start = snapshot[..start]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
-    let line_end = snapshot[cursor..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(snapshot.len(), |i| cursor + i);
+    let line_start = ruse_core::pos::line_start(snapshot, ruse_core::BytePos(start)).0;
+    let line_end = ruse_core::pos::line_end(snapshot, ruse_core::BytePos(cursor)).0;
     let mut line = snapshot[line_start..start].to_vec();
     line.extend_from_slice(&snapshot[cursor..line_end]);
     let index = snapshot[..start].iter().filter(|&&b| b == b'\n').count();

@@ -174,10 +174,7 @@ impl Workspace {
         let b = doc.bytes();
         let line = line.min(line_count(b).saturating_sub(1));
         let start = doc.nth_line_start(line).0;
-        let end = b[start..]
-            .iter()
-            .position(|&c| c == b'\n')
-            .map_or(b.len(), |i| start + i);
+        let end = crate::pos::raw::line_end(b, start);
         let pos = (start + col).min(end.saturating_sub(1).max(start));
         let pos = BytePos(crate::motion::snap(b, pos));
         self.place_focused_cursor(pos);
@@ -241,10 +238,7 @@ impl Workspace {
             } else {
                 doc.nth_line_start(line).0
             };
-            let end = new_b[start..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(new_b.len(), |i| start + i);
+            let end = crate::pos::raw::line_end(new_b, start);
             // On the line's text, the last char at most (Normal mode); an empty line keeps its start.
             let pos = (start + col).min(end.saturating_sub(1).max(start));
             v.set_cursor(BytePos(crate::motion::snap(new_b, pos)));

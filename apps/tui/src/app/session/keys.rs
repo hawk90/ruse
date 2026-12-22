@@ -322,10 +322,7 @@ impl Session {
                 let b = ws.focused().doc.bytes();
                 let line = ruse_core::pos::line_of(b, ws.focused().view.cursor());
                 let start = ruse_core::pos::nth_line_start(b, line).0.min(b.len());
-                let end = b[start..]
-                    .iter()
-                    .position(|&c| c == b'\n')
-                    .map_or(b.len(), |n| start + n);
+                let end = ruse_core::pos::line_end(b, ruse_core::BytePos(start)).0;
                 let text = ruse_core::pattern::as_typed(&b[start..end]).into_owned();
                 engine.cmdline_splice(&text);
             }

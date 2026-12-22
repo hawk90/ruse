@@ -58,10 +58,7 @@ impl Edit {
     pub fn lines_changed(old: &[u8], new: Vec<u8>) -> Edit {
         let common = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
         // The shared head, cut back to just after its last newline.
-        let head = old[..common]
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |i| i + 1);
+        let head = crate::pos::raw::line_start(old, common);
         let room = (old.len() - head).min(new.len() - head);
         let same_tail = old[head..]
             .iter()
@@ -105,10 +102,7 @@ impl Edit {
         while common < olen && old[common] == new_at(common) {
             common += 1;
         }
-        let head = old[..common]
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |i| i + 1);
+        let head = crate::pos::raw::line_start(old, common);
         let room = olen - head; // `new` is the longer side
                                 // Everything after `at` is shared at the end; the shared tail may run on back before it.
         let mut same_tail = (olen - at).min(room);

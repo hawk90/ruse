@@ -373,14 +373,8 @@ fn snap(old: &[u8], new: &[u8], mut s: Span) -> Span {
             s.new_end += 1;
         }
         if ill_formed_lines(old, s.a, s.old_end) || ill_formed_lines(new, s.a, s.new_end) {
-            let start = old[..s.a]
-                .iter()
-                .rposition(|&b| b == b'\n')
-                .map_or(0, |i| i + 1);
-            let tail = old[s.old_end..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .unwrap_or(old.len() - s.old_end);
+            let start = ruse_core::pos::line_start(old, ruse_core::BytePos(s.a)).0;
+            let tail = ruse_core::pos::line_end(old, ruse_core::BytePos(s.old_end)).0 - s.old_end;
             s = Span {
                 a: start,
                 old_end: s.old_end + tail,
@@ -395,14 +389,8 @@ fn snap(old: &[u8], new: &[u8], mut s: Span) -> Span {
 
 /// Whether the lines of `v` that `a..end` touches hold an ill-formed subpart.
 fn ill_formed_lines(v: &[u8], a: usize, end: usize) -> bool {
-    let start = v[..a]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
-    let stop = v[end..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(v.len(), |i| end + i);
+    let start = ruse_core::pos::line_start(v, ruse_core::BytePos(a)).0;
+    let stop = ruse_core::pos::line_end(v, ruse_core::BytePos(end)).0;
     std::str::from_utf8(&v[start..stop]).is_err()
 }
 

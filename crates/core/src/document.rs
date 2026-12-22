@@ -1052,12 +1052,7 @@ impl Document {
             let n = t.iter().filter(|&&b| b == b'\n').count() + 1;
             n - usize::from(t.last() == Some(&b'\n'))
         };
-        let line_end = |t: &[u8], from: usize| -> usize {
-            t[from..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(t.len(), |i| from + i)
-        };
+        let line_end = crate::pos::raw::line_end;
         let old = self.bytes();
         let (n_old, n_new) = (lines(old), lines(new));
         let (mut a, mut b) = (0, 0);

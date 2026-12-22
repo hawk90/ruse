@@ -36,10 +36,7 @@ pub(crate) fn open(diags: &[Diag], bytes: &[u8]) -> Picker<usize> {
 fn line_col(bytes: &[u8], off: usize) -> (usize, usize) {
     let off = off.min(bytes.len());
     let line = ruse_core::pos::count_newlines(&bytes[..off]) + 1;
-    let line_start = bytes[..off]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |p| p + 1);
+    let line_start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(off)).0;
     (line, off - line_start + 1)
 }
 
