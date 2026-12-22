@@ -828,7 +828,7 @@ fn a_server_that_always_crashes_fails_after_five_spawns() {
     r.serve(&spawned().after_file("{d}/crash").exit(3));
     let a = r.open("a.rs");
     assert!(
-        r.c.lsp_docs.get(&a).is_some(),
+        r.c.lsp_docs.contains_key(&a),
         "the document is opened to the first server"
     );
     r.touch("crash");
@@ -846,13 +846,13 @@ fn a_server_that_dies_before_its_document_is_opened_fails_the_same() {
     crate::lsp::client::await_eof_at_start(true);
     let a = r.open("a.rs");
     assert!(
-        r.c.lsp_docs.get(&a).is_none(),
+        !r.c.lsp_docs.contains_key(&a),
         "the server was dead before the open"
     );
     five_crashes_fail_the_kind(&mut r, a);
     crate::lsp::client::await_eof_at_start(false);
     assert!(
-        r.c.lsp_docs.get(&a).is_none(),
+        !r.c.lsp_docs.contains_key(&a),
         "no server took the document"
     );
 }
