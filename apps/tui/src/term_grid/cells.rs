@@ -4,9 +4,12 @@
 //! width model (INV-WIDTH, [`ruse_core::cells`]) is followed by its continuation, and a continuation follows
 //! such a left half. The one exception is a 1-column screen, which holds a wide glyph alone.
 //!
-//! The storage is private to this module, so the compiler refuses a write anywhere else
-//! (`tests/term_grid_cell_store.rs` keeps the fields and the `&mut` accessors from going public). Every
-//! write here goes through one of two primitives that keep the pair:
+//! The storage is private to this module, so the compiler refuses a write anywhere else: `GridCell` and
+//! `Row` are private types, so no signature outside the module can name them (`private_interfaces`, an error
+//! under `-D warnings`), and every field is private. `tests/term_grid_cell_store.rs` keeps it that way: no
+//! `pub` field, no `&mut`, `*mut` or `…Mut` type in a non-private signature, no `…Mut` trait impl, no
+//! `Clone`/`Copy`/`Default` on a store type. Every write here goes through one of two primitives that keep
+//! the pair:
 //!
 //! - [`Cells::put`], the one put of a glyph: the glyph's width is measured from its text ([`Glyph`]), never
 //!   taken from the caller; the halves it overwrites lose their partners first; a wide glyph is written
@@ -16,7 +19,6 @@
 //! The bulk operations (erase, ICH/DCH, scroll, resize, the scrollback's departing rows) are built on
 //! those or move whole rows, which carry their pairs with them.
 
-use super::RowView;
 use crate::screen::CellStyle;
 
 /// Combining marks kept per cell; further marks are dropped (#780). xterm keeps 2 by default (up to 10 with
@@ -24,11 +26,10 @@ use crate::screen::CellStyle;
 pub(super) const COMBINING_MAX: usize = 8;
 
 /// One grid cell: the (usually single-char) text, its style, and whether it is the right half of a wide glyph
-/// to the left (the painter skips continuations — the wide glyph already covered two columns). The default
-/// is a blank in the default style, which a scrollback row is padded with past its stored cells (#1853).
-/// Not `Clone`: no code outside this module can copy a half to somewhere else.
-#[derive(Debug, Default)]
-pub(super) struct GridCell {
+/// to the left (the painter skips continuations — the wide glyph already covered two columns). Private to this
+/// module, with no `Clone` or `Default`: no code outside it can name, build or copy a cell.
+#[derive(Debug)]
+struct GridCell {
     text: String,
     style: CellStyle,
     continuation: bool,
@@ -52,22 +53,19 @@ impl GridCell {
         }
     }
 
-    /// The cell's text: empty for a blank and for a continuation.
-    pub(super) fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub(super) fn style(&self) -> &CellStyle {
-        &self.style
+    /// A blank in the default pen: a fresh screen's cell, and what a scrollback row is padded with past its
+    /// stored cells (#1853).
+    fn empty() -> GridCell {
+        GridCell::blank(DEFAULT_PEN)
     }
 
     /// The right half of a wide glyph.
-    pub(super) fn is_continuation(&self) -> bool {
+    fn is_continuation(&self) -> bool {
         self.continuation
     }
 
     /// The cell as the painter sees it: `None` for the right half of a wide glyph.
-    pub(super) fn visible(&self) -> Option<(&str, &CellStyle)> {
+    fn visible(&self) -> Option<(&str, &CellStyle)> {
         (!self.continuation).then_some((self.text.as_str(), &self.style))
     }
 
@@ -106,23 +104,32 @@ fn char_cols(c: char) -> u16 {
 /// width its text does not have (#2609).
 #[derive(Clone, Copy)]
 pub(super) struct Glyph<'a> {
-    text: &'a str,
+    text: GlyphText<'a>,
     cols: u16,
 }
 
-impl<'a> Glyph<'a> {
-    /// One char, encoded into `buf`: the print path, which measures it once.
-    pub(super) fn of_char(c: char, buf: &'a mut [u8; 4]) -> Glyph<'a> {
+/// What a [`Glyph`] writes: one char (the print path), or a cluster.
+#[derive(Clone, Copy)]
+enum GlyphText<'a> {
+    Char(char),
+    Cluster(&'a str),
+}
+
+impl Glyph<'static> {
+    /// One char: the print path, which measures it once.
+    pub(super) fn of_char(c: char) -> Glyph<'static> {
         Glyph {
-            text: c.encode_utf8(buf),
+            text: GlyphText::Char(c),
             cols: char_cols(c),
         }
     }
+}
 
+impl<'a> Glyph<'a> {
     /// A cluster: a char with the marks and chars joined to it (a join, REP).
     pub(super) fn of_cluster(text: &'a str) -> Glyph<'a> {
         Glyph {
-            text,
+            text: GlyphText::Cluster(text),
             cols: glyph_cols(text),
         }
     }
@@ -145,14 +152,28 @@ impl Cells {
     pub(super) fn blank(rows: u16, cols: u16) -> Cells {
         Cells {
             rows: (0..rows)
-                .map(|_| (0..cols).map(|_| GridCell::default()).collect())
+                .map(|_| (0..cols).map(|_| GridCell::empty()).collect())
                 .collect(),
             cols,
         }
     }
 
-    pub(super) fn get(&self, row: u16, col: u16) -> Option<&GridCell> {
+    fn get(&self, row: u16, col: u16) -> Option<&GridCell> {
         self.rows.get(usize::from(row))?.get(usize::from(col))
+    }
+
+    /// The cell at `(row, col)` as the painter sees it: `(text, style)`, an empty text for a blank, `None` for
+    /// a continuation or out of bounds.
+    pub(super) fn visible(&self, row: u16, col: u16) -> Option<(&str, &CellStyle)> {
+        self.get(row, col).and_then(GridCell::visible)
+    }
+
+    /// The glyph written at `(row, col)`, as `(text, style)`: `None` for a blank, a continuation or out of
+    /// bounds.
+    pub(super) fn glyph_at(&self, row: u16, col: u16) -> Option<(&str, CellStyle)> {
+        self.get(row, col)
+            .filter(|c| !c.continuation && !c.text.is_empty())
+            .map(|c| (c.text.as_str(), c.style))
     }
 
     /// The columns the glyph at `(row, col)` covers: 2 for the left half of a pair, else 1.
@@ -185,7 +206,10 @@ impl Cells {
         }
         let cell = &mut line[i];
         cell.text.clear();
-        cell.text.push_str(glyph.text);
+        match glyph.text {
+            GlyphText::Char(c) => cell.text.push(c),
+            GlyphText::Cluster(text) => cell.text.push_str(text),
+        }
         cell.style = style;
         cell.continuation = false;
         if wide {
@@ -357,6 +381,31 @@ pub(super) const DEFAULT_PEN: CellStyle = CellStyle {
     conceal: false,
 };
 
+/// A read-only view of one grid row, for readers outside the grid (the scrollback, #1751). A scrollback
+/// row stores its cells up to the last one that is not a default-pen blank (#1853); the view pads it
+/// back to its width with such blanks.
+#[derive(Clone, Copy)]
+pub struct RowView<'a> {
+    cells: &'a [GridCell],
+    width: u16,
+}
+
+impl<'a> RowView<'a> {
+    /// The row's width in cells. A scrollback row keeps the width the screen had when it scrolled off.
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// The cell at `col` as `(text, style)`, with `Grid::cell`'s meaning: `None` for a continuation cell
+    /// or past the row's end, an empty string for a blank.
+    pub fn cell(&self, col: u16) -> Option<(&'a str, &'a CellStyle)> {
+        match self.cells.get(col as usize) {
+            Some(c) => c.visible(),
+            None => (col < self.width).then_some(("", &DEFAULT_PEN)),
+        }
+    }
+}
+
 /// One scrollback row: its cells up to the last one that is not a blank in the default pen, and the width
 /// the screen had when it scrolled off, so a full scrollback of short lines costs its text (#1853). Read
 /// only once stored.
@@ -383,7 +432,7 @@ fn take_written(row: &mut Row, width: u16) -> ScrollRow {
         .rposition(|c| !c.text.is_empty() || c.continuation || c.style != DEFAULT_PEN)
         .map_or(0, |i| i + 1);
     let cells: Vec<GridCell> = row.drain(..keep).collect();
-    row.resize_with(usize::from(width), GridCell::default);
+    row.resize_with(usize::from(width), GridCell::empty);
     ScrollRow { cells, width }
 }
 
@@ -515,7 +564,7 @@ mod tests {
             mut row in proptest::collection::vec(cell(), 0..24),
             blanks in 0usize..24,
         ) {
-            row.extend(std::iter::repeat_with(GridCell::default).take(blanks));
+            row.extend(std::iter::repeat_with(GridCell::empty).take(blanks));
             let width = row.len() as u16;
             let reference: Row = row.iter().map(GridCell::dup).collect();
             let kept = take_written(&mut row, width);
@@ -543,7 +592,7 @@ mod tests {
         );
         assert!(cells.get(0, 1).is_some_and(GridCell::is_continuation));
         assert_eq!(cells.put(0, 2, &Glyph::of_cluster("\u{4e2d}"), pen), 0);
-        assert_eq!(cells.get(0, 2).map(GridCell::text), Some(""));
+        assert_eq!(cells.get(0, 2).map(|c| c.text.as_str()), Some(""));
         assert_eq!(
             cells.put(0, 1, &Glyph::of_cluster("a"), pen),
             1,
@@ -551,7 +600,7 @@ mod tests {
         );
         assert_eq!(cells.lone_half(), None);
         assert_eq!(
-            cells.get(0, 0).map(GridCell::text),
+            cells.get(0, 0).map(|c| c.text.as_str()),
             Some(""),
             "the left half went too"
         );

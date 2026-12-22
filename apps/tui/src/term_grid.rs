@@ -27,7 +27,8 @@ mod reply;
 mod scrollback;
 mod sgr;
 mod tabs;
-use cells::{Cells, Glyph, GridCell, ScrollRow, COMBINING_MAX};
+pub use cells::RowView;
+use cells::{Cells, Glyph, ScrollRow, COMBINING_MAX};
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
 pub use chunk::{ChunkParser, SLICE_CELLS};
@@ -38,31 +39,6 @@ use tabs::default_tab_stop;
 /// is a `String` allocated per cell, and the erase that later clears it frees it. Bench `term_slice` at load
 /// ~200: DECALN 119-146 ns a cell, a whole-screen erase 5-17 ns.
 const TEXT_CELL: usize = 16;
-
-/// A read-only view of one grid row, for readers outside the grid (the scrollback, #1751). A scrollback
-/// row stores its cells up to the last one that is not a default-pen blank (#1853); the view pads it
-/// back to its width with such blanks.
-#[derive(Clone, Copy)]
-pub struct RowView<'a> {
-    cells: &'a [GridCell],
-    width: u16,
-}
-
-impl<'a> RowView<'a> {
-    /// The row's width in cells. A scrollback row keeps the width the screen had when it scrolled off.
-    pub fn width(&self) -> u16 {
-        self.width
-    }
-
-    /// The cell at `col` as `(text, style)`, with [`Grid::cell`]'s meaning: `None` for a continuation cell
-    /// or past the row's end, an empty string for a blank.
-    pub fn cell(&self, col: u16) -> Option<(&'a str, &'a CellStyle)> {
-        match self.cells.get(col as usize) {
-            Some(c) => c.visible(),
-            None => (col < self.width).then_some(("", &cells::DEFAULT_PEN)),
-        }
-    }
-}
 
 /// The key-encoding modes the child set (#1743), which `pty::encode_key` follows. One set for both
 /// screens, as in xterm; RIS resets them.
@@ -346,7 +322,7 @@ impl Grid {
     /// The cell at `(row, col)` as `(text, style)`, or `None` for a continuation cell or out of bounds — the
     /// painter skips those. Blank cells return an empty string (paint a space with the cell's background).
     pub fn cell(&self, row: u16, col: u16) -> Option<(&str, &CellStyle)> {
-        self.at(row, col).and_then(GridCell::visible)
+        self.cells.visible(row, col)
     }
 
     /// Show `text` as the child's exit notice (#1834). It is not grid text: as nvim's `TermClose` handler
@@ -383,10 +359,6 @@ impl Grid {
     /// Every scrollback row, oldest first; `.rev()` walks up from the screen.
     pub fn scrollback(&self) -> impl DoubleEndedIterator<Item = RowView<'_>> + ExactSizeIterator {
         self.scrollback.iter().map(ScrollRow::view)
-    }
-
-    fn at(&self, row: u16, col: u16) -> Option<&GridCell> {
-        self.cells.get(row, col)
     }
 
     /// A bulk operation wrote (cleared, dropped) `cells` cells ([`Grid::written`]).
@@ -455,23 +427,19 @@ impl Grid {
         let Some((row, col)) = self.last_glyph else {
             return false;
         };
-        let Some(cell) = self.at(row, col) else {
+        let Some((text, kept)) = self.cells.glyph_at(row, col) else {
             return false;
         };
         let w = self.cells.cols_at(row, col);
-        let on_glyph = row == self.cy
-            && (col..=col + w).contains(&self.cx)
-            && !cell.is_continuation()
-            && !cell.text().is_empty();
-        if !on_glyph || !joins(cell.text(), c) {
+        let on_glyph = row == self.cy && (col..=col + w).contains(&self.cx);
+        if !on_glyph || !joins(text, c) {
             return false;
         }
-        let mut joined = String::with_capacity(cell.text().len() + c.len_utf8());
-        joined.push_str(cell.text());
+        let mut joined = String::with_capacity(text.len() + c.len_utf8());
+        joined.push_str(text);
         if joined.chars().count() <= COMBINING_MAX {
             joined.push(c);
         }
-        let kept = *cell.style();
         self.rep.push_mark(c);
         self.wrap_next = false;
         let glyph = Glyph::of_cluster(&joined);
@@ -678,8 +646,7 @@ impl Grid {
     /// the cursor, the pending wrap and the margins; the DEC behaviour is the reference here.
     fn screen_alignment(&mut self) {
         self.wrote(self.screen_cells() * TEXT_CELL);
-        let mut buf = [0; 4];
-        let e = Glyph::of_char('E', &mut buf);
+        let e = Glyph::of_char('E');
         for row in 0..self.rows {
             for col in 0..self.cols {
                 self.cells.put(row, col, &e, CellStyle::default());
@@ -814,8 +781,7 @@ impl Perform for Grid {
             return;
         }
         // A mark with no glyph to join prints as a lone glyph one column wide, as libvterm counts it.
-        let mut buf = [0; 4];
-        let glyph = Glyph::of_char(c, &mut buf);
+        let glyph = Glyph::of_char(c);
         let w = glyph.cols();
         // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
         // with DECAWM reset (libvterm).
