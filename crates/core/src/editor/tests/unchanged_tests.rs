@@ -121,4 +121,30 @@ mod unchanged_change_tests {
         );
         assert_eq!(text(&st), "AbC\n");
     }
+
+    /// Visual `u` over lower case changes nothing (review round 1): one undo step, `'modified'` unset,
+    /// `'[` `']` on the selection, no `'.`; on a blank line too.
+    #[test]
+    fn a_visual_recase_of_nothing_is_an_unchanged_step() {
+        let lower = [
+            Command::EnterVisual {
+                kind: SelectKind::Linewise,
+            },
+            Command::CaseSelection(WordCase::Downcase),
+        ];
+        let mut st = run("abc\nx\n", 0, &[]);
+        st.doc.mark_saved();
+        for c in &lower {
+            apply_command(&mut st, c);
+        }
+        assert_eq!(text(&st), "abc\nx\n");
+        assert!(!st.doc.is_modified());
+        assert!(st.doc.can_undo());
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((0, 0)));
+        assert_eq!(at(&st, st.view.change_mark_end()), Some((0, 2)));
+        assert_eq!(at(&st, st.view.last_change()), None);
+        let st = run("a\n\n", 2, &lower);
+        assert!(st.doc.can_undo(), "a blank line is saved too");
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((1, 0)));
+    }
 }

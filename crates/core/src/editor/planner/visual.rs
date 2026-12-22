@@ -102,18 +102,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd:
             if let Some(block) = selection_block(st, b, cur) {
                 return block_recase(b, &block, *case, hint);
             }
-            let (s, e, _line) = match visual_span(st, b, cur) {
-                Ok(v) => v,
-                Err(c) => return nop(c, Mode::Normal),
-            };
-            // A byte that is not UTF-8 is kept as it is (#706, #1243).
-            let new = recase_bytes(&b[s..e], *case);
-            edit(
-                one(Edit::replace(BytePos(s), e - s, new)),
-                s,
-                Mode::Normal,
-                hint,
-            )
+            recase_selection(st, b, cur, *case, hint)
         }
         // Visual `r{char}` — overwrite every non-newline char in the selection with `c`, keeping line
         // breaks and the byte length's char count; cursor to the span start, back to Normal. A block fills
@@ -506,6 +495,73 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
 /// operators (`CaseSelection`, `ReplaceSelectionChar`, `PasteSelection`) whose only difference is what they
 /// do with the span. On failure it returns the cursor those arms should drop back to Normal at — `cur` when
 /// there is no anchor, `s` on an empty span (the collapse point) — matching each arm's prior inline `nop`.
+/// Visual `u`/`U`/`~`/`g?` over a charwise or linewise selection. A recase that changes nothing still ran
+/// nvim's `op_tilde`, which saved the lines (#2515): an [`unchanged_over`] step with its `'[` `']`, no `'.`.
+/// `'[` is the selection's start (column 0 when linewise); `']` its last char (the last line's last char
+/// when linewise), raw on a line's end (`v$`). A selection that is one empty line is an empty region whose
+/// end `op_tilde` takes one char back, onto the line above's end (as [`super::empty_region`]).
+fn recase_selection(
+    st: &EditorState,
+    b: &[u8],
+    cur: usize,
+    case: crate::WordCase,
+    hint: GroupHint,
+) -> Plan {
+    let Some(anchor) = st.view.anchor else {
+        return nop(cur, Mode::Normal);
+    };
+    let line = st.view.mode.selection() == Some(SelectKind::Linewise);
+    let (s, e) = selection_range(b, anchor, cur, line);
+    let mark = |p: usize| {
+        let p = p.min(b.len());
+        MarkAt::new(
+            crate::pos::raw::line_of(b, p),
+            MarkCol::Byte(p - line_start(b, p)),
+        )
+    };
+    if s >= e {
+        // One empty line, charwise.
+        let start = mark(s);
+        let end = if start.line > 0 {
+            MarkAt::new(start.line - 1, MarkCol::LineEnd)
+        } else {
+            start
+        };
+        let m = OpMarks {
+            start,
+            end,
+            dot: start,
+        };
+        return unchanged_over(s, Mode::Normal, hint, (start.line, start.line), m, false);
+    }
+    // A byte that is not UTF-8 is kept as it is (#706, #1243).
+    let new = recase_bytes(&b[s..e], case);
+    if new[..] != b[s..e] {
+        return edit(
+            one(Edit::replace(BytePos(s), e - s, new)),
+            s,
+            Mode::Normal,
+            hint,
+        );
+    }
+    let last = prev_grapheme(b, e);
+    let (start, end) = if line {
+        let last_line = crate::pos::raw::line_of(b, last);
+        (
+            MarkAt::new(crate::pos::raw::line_of(b, s), MarkCol::Byte(0)),
+            MarkAt::new(last_line, MarkCol::LastChar),
+        )
+    } else {
+        (mark(s), mark(last))
+    };
+    let m = OpMarks {
+        start,
+        end,
+        dot: start,
+    };
+    unchanged_over(s, Mode::Normal, hint, (start.line, end.line), m, false)
+}
+
 fn visual_span(st: &EditorState, b: &[u8], cur: usize) -> Result<(usize, usize, bool), usize> {
     let anchor = st.view.anchor.ok_or(cur)?;
     let line = st.view.mode.selection() == Some(SelectKind::Linewise);

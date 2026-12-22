@@ -77,3 +77,15 @@
 {"name": "i2515_S_blank", "lines": ["x", ""], "keys": "yyjS<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2515_cc_blank", "lines": ["x", ""], "keys": "yyjcc<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2515_cw_blank", "lines": ["x", ""], "keys": "yyjcw<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# Visual u/U/~ that change nothing (review round 1): op_tilde saved the lines.
+{"name": "i2515_vu_same", "lines": ["abc", "x"], "keys": "lvu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vU_same", "lines": ["ABC", "x"], "keys": "vlU", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_Vu_same", "lines": ["abc", "x"], "keys": "Vu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_v~_digits", "lines": ["12", "x"], "keys": "v~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vu_blank", "lines": ["a", ""], "keys": "jvu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_Vu_blank", "lines": ["a", ""], "keys": "jVu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vu_same_U", "lines": ["abc"], "keys": "xvuU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2515_v$u_same", "lines": ["abc", "x"], "keys": "lv$u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vju_same", "lines": ["abc", "de"], "keys": "lvju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vj_blank_u", "lines": ["ab", "", "c"], "keys": "lvju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_Vju_same", "lines": ["abc", "de", "F"], "keys": "Vju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
