@@ -228,7 +228,7 @@ fn leaks(src: &str, fields_of: Option<&[&str]>, types: &[&str]) -> Vec<(usize, S
             }
         }
         let inside = depth > 0;
-        if opened.is_some_and(|n| checked(n)) || inside {
+        if opened.is_some_and(&checked) || inside {
             let opens = line.matches('{').count();
             let closes = line.matches('}').count();
             depth = (depth + opens).saturating_sub(closes);
