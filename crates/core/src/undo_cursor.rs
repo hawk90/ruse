@@ -80,12 +80,25 @@ pub(crate) enum UndoEntry {
     /// whole for undo (`:e!` under `'undoreload'`, #2187), so `u`/`CTRL-R` go to `uh_cursor` and bracket
     /// every line with `'[`/`']`. Its edits hold only the changed lines, and may be none.
     Whole,
+    /// The lines `top..top + size` (0-based) saved by an operator that then changed nothing (nvim's `u_save`
+    /// before an `op_*` that found nothing to do, #2515): an undo step with no edits, whose `u` brings back
+    /// the same text and puts the cursor and `'[` `']` `'.` on those lines. See
+    /// [`crate::editor`]'s `Unchanged`, the one owner of what such a change leaves.
+    Unchanged { top: usize, size: usize },
     /// No entry: the lines are in an earlier change of the same undo step, which saved them already. A
     /// block change copying its text down the block (nvim's `op_change` saves nothing for that copy; its
     /// `op_delete` saved the block's lines), or what an Insert types after its first change ([`InsertSave`]).
     /// The lines it adds or removes grow or shrink that earlier entry, as nvim's `u_getbot` finds the bottom
     /// of an entry only when the next save comes ([`Entries::push`]).
     Covered,
+}
+
+impl UndoEntry {
+    /// Whether a change of this shape is an undo step even with no edits: a re-read ([`UndoEntry::Whole`])
+    /// and an operator that changed nothing ([`UndoEntry::Unchanged`]).
+    pub(crate) fn steps_without_edits(self) -> bool {
+        matches!(self, UndoEntry::Whole | UndoEntry::Unchanged { .. })
+    }
 }
 
 /// Which changes of a text-entry session (Insert, Replace) make an undo entry of their own (#1631). nvim's
@@ -212,6 +225,15 @@ pub(crate) fn entries(
     out: &mut Vec<Entry>,
 ) {
     if shape == UndoEntry::Covered {
+        return;
+    }
+    if let UndoEntry::Unchanged { top, size } = shape {
+        out.push(Entry {
+            top,
+            oldsize: size,
+            newsize: size,
+            same: size,
+        });
         return;
     }
     if shape == UndoEntry::Whole {

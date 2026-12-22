@@ -44,6 +44,9 @@ pub(crate) struct OpSpan {
     /// The motion failed (`dj` on the last line, `3dd` there): the operator is a no-op, and `c` stays in
     /// Normal.
     pub(crate) failed: bool,
+    /// The charwise motion is inclusive ([`motion_inclusive`]): an empty span then sits on a line's end
+    /// (`d$` on an empty line), which nvim's `oap->empty` does not count as an empty region (#2515).
+    pub(crate) inclusive: bool,
 }
 
 impl OpSpan {
@@ -54,6 +57,7 @@ impl OpSpan {
             linewise,
             adjusted,
             failed: false,
+            inclusive: false,
         }
     }
 
@@ -210,7 +214,10 @@ pub(crate) fn op_span_full(b: &[u8], cur: usize, m: Motion, count: u32) -> OpSpa
             if takes_exclusive_rule_on_span(m) {
                 exclusive_op_span(b, s, e)
             } else {
-                OpSpan::new((s, e, false), false)
+                OpSpan {
+                    inclusive: motion_inclusive(m),
+                    ..OpSpan::new((s, e, false), false)
+                }
             }
         }
     }

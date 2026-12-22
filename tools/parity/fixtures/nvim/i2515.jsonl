@@ -1,0 +1,95 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2515, one JSON object per line.
+{"name": "i2515_d0_col0", "lines": ["baz", "qux"], "keys": "d0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_dh_col0", "lines": ["baz", "qux"], "keys": "dh", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_d|_col0", "lines": ["baz", "qux"], "keys": "d|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_c0_col0", "lines": ["baz", "qux"], "keys": "c0<Esc>", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_ch_col0", "lines": ["baz", "qux"], "keys": "ch<Esc>", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_c|_col0", "lines": ["baz", "qux"], "keys": "c|<Esc>", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_y0_col0", "lines": ["baz", "qux"], "keys": "y0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_yh_col0", "lines": ["baz", "qux"], "keys": "yh", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_y|_col0", "lines": ["baz", "qux"], "keys": "y|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_g~0_col0", "lines": ["baz", "qux"], "keys": "g~0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_g~h_col0", "lines": ["baz", "qux"], "keys": "g~h", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_g~|_col0", "lines": ["baz", "qux"], "keys": "g~|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gu0_col0", "lines": ["baz", "qux"], "keys": "gu0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_guh_col0", "lines": ["baz", "qux"], "keys": "guh", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gu|_col0", "lines": ["baz", "qux"], "keys": "gu|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gU0_col0", "lines": ["baz", "qux"], "keys": "gU0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gUh_col0", "lines": ["baz", "qux"], "keys": "gUh", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gU|_col0", "lines": ["baz", "qux"], "keys": "gU|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_g?0_col0", "lines": ["baz", "qux"], "keys": "g?0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_g?h_col0", "lines": ["baz", "qux"], "keys": "g?h", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_g?|_col0", "lines": ["baz", "qux"], "keys": "g?|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_>0_col0", "lines": ["baz", "qux"], "keys": ">0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_>h_col0", "lines": ["baz", "qux"], "keys": ">h", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_>|_col0", "lines": ["baz", "qux"], "keys": ">|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_<0_col0", "lines": ["baz", "qux"], "keys": "<0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_<h_col0", "lines": ["baz", "qux"], "keys": "<h", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_<|_col0", "lines": ["baz", "qux"], "keys": "<|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_=0_col0", "lines": ["baz", "qux"], "keys": "=0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_=h_col0", "lines": ["baz", "qux"], "keys": "=h", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_=|_col0", "lines": ["baz", "qux"], "keys": "=|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gq0_col0", "lines": ["baz", "qux"], "keys": "gq0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gqh_col0", "lines": ["baz", "qux"], "keys": "gqh", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gq|_col0", "lines": ["baz", "qux"], "keys": "gq|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gw0_col0", "lines": ["baz", "qux"], "keys": "gw0", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gwh_col0", "lines": ["baz", "qux"], "keys": "gwh", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_gw|_col0", "lines": ["baz", "qux"], "keys": "gw|", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_jdh_line2", "lines": ["ab", "cd"], "keys": "jdh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_ldh_mid", "lines": ["abc"], "keys": "lldh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_jch_line2", "lines": ["ab", "cd"], "keys": "jch<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lch_mid", "lines": ["abc"], "keys": "llch<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_jyh_line2", "lines": ["ab", "cd"], "keys": "jyh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lyh_mid", "lines": ["abc"], "keys": "llyh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_jg~h_line2", "lines": ["ab", "cd"], "keys": "jg~h", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lg~h_mid", "lines": ["abc"], "keys": "llg~h", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_jgUh_line2", "lines": ["ab", "cd"], "keys": "jgUh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lgUh_mid", "lines": ["abc"], "keys": "llgUh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_jg?h_line2", "lines": ["ab", "cd"], "keys": "jg?h", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lg?h_mid", "lines": ["abc"], "keys": "llg?h", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_x_blank", "lines": ["a", ""], "keys": "jx", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_dl_blank", "lines": ["a", ""], "keys": "jdl", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_D_blank", "lines": ["a", ""], "keys": "jD", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_C_blank", "lines": ["a", ""], "keys": "jC<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_cl_blank", "lines": ["a", ""], "keys": "jcl<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_dw_blank", "lines": ["a", "", "b"], "keys": "jdw", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_yl_blank", "lines": ["a", ""], "keys": "jyl", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_y$_blank", "lines": ["a", ""], "keys": "jy$", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_bh_yh", "lines": ["baz"], "keys": "l\"_yh", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_ctrl_a_none", "lines": ["abc"], "keys": "<C-a>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_ctrl_a_none_u", "lines": ["abc", "x"], "keys": "<C-a>xu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lt_col0", "lines": ["a"], "keys": "<<", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_gt_blank", "lines": ["a", ""], "keys": "j>>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_lt_col0_u", "lines": ["a", "b"], "keys": "<<ju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_guu_same", "lines": ["abc"], "keys": "guu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_gUU_same", "lines": ["ABC"], "keys": "gUU", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_g~~_digits", "lines": ["12"], "keys": "g~~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_eqeq_same", "lines": ["a"], "keys": "==", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_gqq_same", "lines": ["a"], "keys": "gqq", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vlt_col0", "lines": ["a", "b"], "keys": "Vj<", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_blk_lt_col0", "lines": ["a", "b"], "keys": "<C-v>j<", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_blk_u_same", "lines": ["a", "b"], "keys": "<C-v>ju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_blk_d_past", "lines": ["abc", "a"], "keys": "$<C-v>jd", "observe": ["marks", "regs"], "setup": "set expandtab shiftwidth=4 | let &undolevels = &undolevels"}
+{"name": "i2515_pct_d_blank", "lines": ["", ""], "keys": ":%d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_range_d_blank", "lines": ["", "", ""], "keys": ":.,+1d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_S_emptied", "lines": [" "], "keys": "ddS<Esc>", "observe": ["marks", "regs"]}
+{"name": "i2515_cc_emptied", "lines": ["x"], "keys": "ddcc<Esc>", "observe": ["marks", "regs"]}
+{"name": "i2515_S_blank", "lines": ["x", ""], "keys": "yyjS<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_cc_blank", "lines": ["x", ""], "keys": "yyjcc<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_cw_blank", "lines": ["x", ""], "keys": "yyjcw<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# Visual u/U/~ that change nothing (review round 1): op_tilde saved the lines.
+{"name": "i2515_vu_same", "lines": ["abc", "x"], "keys": "lvu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vU_same", "lines": ["ABC", "x"], "keys": "vlU", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_Vu_same", "lines": ["abc", "x"], "keys": "Vu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_v~_digits", "lines": ["12", "x"], "keys": "v~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vu_blank", "lines": ["a", ""], "keys": "jvu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_Vu_blank", "lines": ["a", ""], "keys": "jVu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vu_same_U", "lines": ["abc"], "keys": "xvuU", "observe": ["marks", "regs"], "setup": "call append('$', '') | $d _ | call cursor(1, 1)"}
+{"name": "i2515_v$u_same", "lines": ["abc", "x"], "keys": "lv$u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vju_same", "lines": ["abc", "de"], "keys": "lvju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_vj_blank_u", "lines": ["ab", "", "c"], "keys": "lvju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_Vju_same", "lines": ["abc", "de", "F"], "keys": "Vju", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# ~ over no letter (review round 1): n_swapchar saved the line.
+{"name": "i2515_tilde_digit", "lines": ["1x"], "keys": "~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_3tilde_digits", "lines": ["123"], "keys": "3~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2515_tilde_digit_mid", "lines": ["a1b"], "keys": "l~", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

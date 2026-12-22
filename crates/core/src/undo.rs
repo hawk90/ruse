@@ -830,6 +830,21 @@ impl UndoHistory {
         self.nodes[self.current].seq
     }
 
+    /// The `seq` of the newest node on the current node's path to the root that holds a different text: the
+    /// current node's own, unless it is an undo step that changed nothing ([`UndoEntry::Unchanged`], #2515),
+    /// whose text is its parent's. What the modified state compares, so such a step, its undo and its redo
+    /// leave the buffer as modified as it was (nvim's `u_save` does not set `'modified'`).
+    #[must_use]
+    pub fn text_seq(&self) -> MonotonicSeq {
+        let mut id = self.current;
+        while let (UndoEntry::Unchanged { .. }, Some(parent)) =
+            (self.nodes[id].undo_entry, self.nodes[id].parent)
+        {
+            id = parent;
+        }
+        self.nodes[id].seq
+    }
+
     /// The `seq` of the root: the oldest state undo can reach.
     #[must_use]
     pub fn root_seq(&self) -> MonotonicSeq {

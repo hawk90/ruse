@@ -2,9 +2,10 @@
 //!
 //! Split out of `planner/mod.rs` (#1392); the items are as they were there.
 
-use super::{edit, edit_yank, nop, recase, recase_span};
+use super::{edit, edit_yank, nop, recase, recase_span, unchanged, unchanged_over};
 use crate::editor::{
-    cluster_cells, Action, Block, BlockInsert, BlockRow, MarkAt, MarkCol, OpMarks, RegWrite, MAXCOL,
+    cluster_cells, Action, Block, BlockInsert, BlockRow, MarkAt, MarkCol, OpMarks, RegWrite,
+    Unchanged, MAXCOL,
 };
 use crate::motion::{line_end, prev_grapheme};
 use crate::undo_cursor::UndoEntry;
@@ -39,7 +40,16 @@ pub(super) fn block_recase(b: &[u8], block: &Block, case: WordCase, hint: GroupH
                 ..edit(list, at, Mode::Normal, hint)
             }
         }
-        _ => nop(at, Mode::Normal),
+        // Nothing to recase: `op_tilde` saved the block's lines and marked its corners all the same (#2515).
+        _ => {
+            let (start, end) = block_corners(b, block);
+            let m = OpMarks {
+                start,
+                end,
+                dot: start,
+            };
+            unchanged_over(at, Mode::Normal, hint, (start.line, end.line), m, false)
+        }
     }
 }
 
@@ -144,17 +154,20 @@ pub(super) fn block_op(b: &[u8], block: &Block, op: OpKind, hint: GroupHint) -> 
                 ..nop(Mode::Normal)
             }
         }
+        // nvim's `op_delete` empty-line check: a delete that is not linewise, over one line, on an empty
+        // line does nothing at all — no undo step, no marks, no register (`<C-v>d` on `[""]`, #2623). It is
+        // the check that makes `D` on an empty line a no-op; a block of 2+ rows passes it and saves.
+        OpKind::Delete if block.rows.len() == 1 && top.ls == top.le => nop(Mode::Normal),
         OpKind::Delete => {
             // nvim marks the block even when it removes nothing: `op_delete` saves for undo and calls
             // `changed_lines` whatever it deleted.
             let op_marks = Some(block_delete_marks(b, block));
             let edits = deletes();
             if edits.is_empty() {
-                // The block sits entirely past every line's end — nothing to remove.
-                return Plan {
-                    op_marks,
-                    ..nop(Mode::Normal)
-                };
+                // The block sits entirely past every line's end — nothing to remove (#2515).
+                let m = block_delete_marks(b, block);
+                let lines = (m.start.line, m.end.line);
+                return unchanged_over(top_left, Mode::Normal, hint, lines, m, true);
             }
             let list = EditList::new(edits).expect("block-row deletes are disjoint (one per line)");
             Plan {
@@ -184,20 +197,50 @@ pub(super) fn block_op(b: &[u8], block: &Block, op: OpKind, hint: GroupHint) -> 
             };
             let list =
                 EditList::new(deletes()).expect("block-row deletes are disjoint (one per line)");
-            let is_edit = !list.is_empty();
             Plan {
-                action: Action::BlockInsertArm {
-                    edits: list,
-                    hint,
-                    session,
-                },
-                is_edit,
                 set_register: Some(RegWrite::Edit(reg)),
                 op_marks: Some(block_delete_marks(b, block)),
-                undo_entry: UndoEntry::One,
-                ..self::nop(top_left, Mode::Insert)
+                ..arm_block_change(b, block, list, session, hint, top_left)
             }
         }
+    }
+}
+
+/// Arm a block change (`<C-v>c`, `c<C-v>`) once `edits` have deleted the block. nvim's `op_change` runs
+/// `op_delete`, whose block path saves the rows for undo and calls `changed_lines` whatever it removed, so
+/// a block that removes nothing (`<C-v>c` on `[""]`) is still an undo step: [`unchanged`] over its rows
+/// (#2623). The caller adds the register and the marks.
+pub(super) fn arm_block_change(
+    b: &[u8],
+    block: &Block,
+    edits: EditList,
+    session: BlockInsert,
+    hint: GroupHint,
+    cursor: usize,
+) -> Plan {
+    let is_edit = !edits.is_empty();
+    let action = Action::BlockInsertArm {
+        edits,
+        hint,
+        session,
+    };
+    if is_edit {
+        return Plan {
+            action,
+            is_edit,
+            undo_entry: UndoEntry::One,
+            ..nop(cursor, Mode::Insert)
+        };
+    }
+    let u = Unchanged {
+        top: crate::pos::raw::line_of(b, block.rows[0].ls),
+        size: block.rows.len(),
+        marks: None,
+        dot: None,
+    };
+    Plan {
+        action,
+        ..unchanged(cursor, Mode::Insert, hint, u)
     }
 }
 

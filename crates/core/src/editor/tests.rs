@@ -12,4 +12,5 @@ mod search_tests;
 mod substitute_tests;
 mod text_object_tests;
 mod typeahead_tests;
+mod unchanged_tests;
 mod visual_tests;

@@ -1,0 +1,50 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2623, one JSON object per line.
+# Deleting a buffer's one empty line leaves the same line: no undo step, no '.
+{"name": "i2623_dd_lone_undo", "lines": [""], "keys": "dd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_dgg_lone_undo", "lines": [""], "keys": "dgg", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_exd_lone", "lines": [""], "keys": ":d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_exd_lone_noundo", "lines": [""], "keys": ":d<CR>", "observe": ["marks", "regs"]}
+{"name": "i2623_pct_d_lone", "lines": [""], "keys": ":%d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_dd_lone_x", "lines": [""], "keys": "ddix<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# The Visual twin (review round 2): `Vd` on [""] is the lone-line delete; `vd` there is an empty region (a step, no marks).
+{"name": "i2623_Vd_lone", "lines": [""], "keys": "Vd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vd_lone", "lines": [""], "keys": "vd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_Vd_lone_noundo", "lines": [""], "keys": "Vd", "observe": ["marks", "regs"]}
+{"name": "i2623_vd_lone_noundo", "lines": [""], "keys": "vd", "observe": ["marks", "regs"]}
+{"name": "i2623_vd_blank_line2", "lines": ["a", ""], "keys": "jvd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_Vx_lone", "lines": [""], "keys": "Vx", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vd_blank_mid", "lines": ["a", "", "b"], "keys": "jvd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_Vd_blank_mid", "lines": ["a", "", "b"], "keys": "jVd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# Review round 3: nvim's op_delete empty-line check (a delete, not linewise, over one line, on an empty line,
+# does nothing); a block of 2+ rows saves. A Visual change over an empty region saves the line, then Insert.
+{"name": "i2623_cv_d_lone", "lines": [""], "keys": "<C-v>d", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_D_lone", "lines": [""], "keys": "<C-v>D", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_x_lone", "lines": [""], "keys": "<C-v>x", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_d_blank_mid", "lines": ["a", "", "b"], "keys": "j<C-v>d", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jd_two_blank", "lines": ["", ""], "keys": "<C-v>jd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jdollar_d_two_blank", "lines": ["", ""], "keys": "<C-v>j$d", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_d_cv_lone", "lines": [""], "keys": "d<C-v>l", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_lone", "lines": [""], "keys": "vc<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vs_lone", "lines": [""], "keys": "vs<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_lone", "lines": [""], "keys": "<C-v>c<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_x_lone", "lines": [""], "keys": "vcx<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_blank_last", "lines": ["a", ""], "keys": "jvc<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_blank_mid", "lines": ["a", "", "b"], "keys": "jvc<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_two_blank", "lines": ["", ""], "keys": "vc<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vd_two_blank", "lines": ["", ""], "keys": "vd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_x_lone", "lines": [""], "keys": "<C-v>cx<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_c_cv_lone", "lines": [""], "keys": "c<C-v>l<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_lone_u", "lines": [""], "keys": "<C-v>c<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# Review round 4: u and CTRL-R of an empty change go to where its operator saved the lines (uh_cursor), the block's top-left.
+{"name": "i2623_cv_jc_typed_u", "lines": ["", ""], "keys": "<C-v>jcXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_typed_u_redo", "lines": ["", ""], "keys": "<C-v>jcXY<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_typed_u", "lines": [""], "keys": "<C-v>cXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_typed_u_redo", "lines": [""], "keys": "<C-v>cXY<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_mixed_u", "lines": ["", "ab", ""], "keys": "<C-v>jjcXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_mixed_u_redo", "lines": ["", "ab", ""], "keys": "<C-v>jjcXY<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_blank_mid_u", "lines": ["a", "", "", "b"], "keys": "j<C-v>jcXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_typed_u", "lines": ["a", ""], "keys": "jvcX<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_typed_u_redo", "lines": ["a", ""], "keys": "jvcX<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_c0_typed_u", "lines": ["a", ""], "keys": "jc0X<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_c0_typed_u_redo", "lines": ["a", ""], "keys": "jc0X<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_esc_u", "lines": ["", ""], "keys": "<C-v>jc<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

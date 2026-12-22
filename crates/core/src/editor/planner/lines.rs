@@ -3,8 +3,13 @@
 //!
 //! Split out of `planner/mod.rs` (#1392); the items are as they were there.
 
-use super::{beep, edit, hspace_end, indent_cols, mark_line_target, nop, one, MAX_PUT_BYTES};
-use crate::editor::{format, op_landing, want_col, MarkAt, MarkCol, OpMarks, MAXCOL};
+use super::{
+    beep, edit, hspace_end, indent_cols, mark_line_target, nop, one, unchanged, unchanged_over,
+    MAX_PUT_BYTES,
+};
+use crate::editor::{
+    format, op_landing, want_col, Action, MarkAt, MarkCol, OpMarks, Unchanged, MAXCOL,
+};
 use crate::motion::{self, line_end, line_start, next_grapheme};
 use crate::{
     BytePos, CellRules, Command, Edit, EditList, EditorState, GroupHint, Mode, Motion, Plan,
@@ -304,12 +309,19 @@ pub(super) fn plan_format_lines(
     } else {
         last
     };
+    let top = crate::pos::raw::line_of(b, start);
     if new[..] == b[start..end] {
-        return nop(cursor, Mode::Normal);
+        // nvim's `op_format` saved the lines and marked them, `']` where the cursor ends (#2514, #2515).
+        let (end_line, end_col) = super::op_marks::line_col(&st.doc, last);
+        let marks = OpMarks {
+            start: MarkAt::new(top, MarkCol::Byte(0)),
+            end: MarkAt::new(end_line, MarkCol::Byte(end_col)),
+            dot: MarkAt::new(top, MarkCol::Byte(0)),
+        };
+        return unchanged_over(cursor, Mode::Normal, hint, (top, top + n - 1), marks, false);
     }
     // nvim's `op_format` marks (#1302): `'[` on the first line (column 0 here; the callers move it to where
     // the operator started), `']` where the cursor ends, `'.` where the formatting's last change put it.
-    let top = crate::pos::raw::line_of(b, start);
     let (end_line, end_col) = if last > start + new_len {
         // The line after the block: its first non-blank.
         (top + fb.lines.len(), last - (start + new_len) - 1)
@@ -374,10 +386,15 @@ pub(super) fn plan_comment(
 
 /// `=` over lines `[first_line, last_line]` (0-based, inclusive): the Lisp rules under `'lisp'`, else the C
 /// rules (nvim's `=` runs `get_c_indent` whenever no 'indentexpr' is set), applied by `plan_set_indents`.
+///
+/// `span` is where the operator started and ended (nvim's `oap->start` / `oap->end`, raw positions), which
+/// `op_reindent` sets `'[` and `']` to; `'.` goes to column 0 of the first line it reindented. When no line
+/// changes, the operator still saved the lines for undo ([`unchanged`], #2514, #2515).
 pub(super) fn plan_reindent(
     st: &EditorState,
     first_line: usize,
     last_line: usize,
+    span: (usize, usize),
     hint: GroupHint,
 ) -> Plan {
     let b = st.bytes();
@@ -406,7 +423,42 @@ pub(super) fn plan_reindent(
         };
         super::cindent::reindent(b, first_line, last_line, &e)
     };
-    plan_set_indents(st, first_line, last_line, &cols, hint)
+    let p = plan_set_indents(st, first_line, last_line, &cols, hint);
+    let start = super::op_marks::mark_at(&st.doc, span.0);
+    let end = super::op_marks::mark_at(&st.doc, span.1);
+    let first_changed = match &p.action {
+        Action::Txn { edits, .. } => edits.edits().first().map(|e| e.pos.0),
+        _ => None,
+    };
+    // `op_reindent` saves with `u_savecommon`, which keeps `U`'s line (#2516).
+    let p = Plan {
+        saves_no_line: true,
+        ..p
+    };
+    match first_changed {
+        Some(at) => Plan {
+            op_marks: Some(OpMarks {
+                start,
+                end,
+                dot: MarkAt::new(st.doc.line_of(BytePos(at)), MarkCol::Byte(0)),
+            }),
+            ..p
+        },
+        None => Plan {
+            saves_no_line: true,
+            ..unchanged(
+                p.cursor,
+                p.mode,
+                hint,
+                Unchanged {
+                    top: first_line,
+                    size: last_line.saturating_sub(first_line) + 1,
+                    marks: Some((start, end)),
+                    dot: None,
+                },
+            )
+        },
+    }
 }
 
 /// Where `=` leaves the cursor on its first line, reindented to `indent` before `text` (the line from its
@@ -543,8 +595,10 @@ pub(super) fn plan_shift_times(
                 edits.push(Edit::replace(BytePos(ls), ws, want));
             }
         }
-        if le >= b.len() {
-            break; // no more lines: a count past the end shifts the lines that exist (#1159).
+        if le + 1 >= b.len() {
+            // No more lines: a count past the end shifts the lines that exist (#1159). The slot after a
+            // final newline is no line, so `']` stays on the last one (#2514).
+            break;
         }
         ls = le + 1;
     }
@@ -566,18 +620,18 @@ pub(super) fn plan_shift_times(
     // here; the callers move it to where the operator started, `start_col_at`), `']` on the last line's last
     // byte, `'.` at column 0 of the first line (`changed_lines`).
     let top = st.doc.line_of(BytePos(first_ls));
-    let op_marks = Some(OpMarks {
+    let last = st.doc.line_of(BytePos(last_ls));
+    let marks = OpMarks {
         start: MarkAt::new(top, MarkCol::Byte(0)),
-        end: MarkAt::new(st.doc.line_of(BytePos(last_ls)), MarkCol::LastByte),
+        end: MarkAt::new(last, MarkCol::LastByte),
         dot: MarkAt::new(top, MarkCol::Byte(0)),
-    });
+    };
     if edits.is_empty() {
-        // Nothing to indent/unindent (e.g. `<<` at column 0, or `>>` on an empty line): a pure cursor move.
-        return Plan {
-            op_marks,
-            ..nop(cursor, st.mode())
-        };
+        // Nothing to indent/unindent (`<<` at column 0, `>>` on an empty line): nvim's `op_shift` saved the
+        // lines and called `changed_lines` all the same (#2515).
+        return unchanged_over(cursor, st.mode(), hint, (top, last), marks, true);
     }
+    let op_marks = Some(marks);
     let edits = EditList::new(edits)
         .expect("shift edits sit at distinct line starts, so they are disjoint");
     Plan {

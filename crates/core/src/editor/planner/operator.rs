@@ -122,10 +122,6 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
                 &st.view.curswant,
                 st.view.cell_rules(),
             );
-            if sp.s >= sp.e && *op == OpKind::Change && !sp.linewise {
-                // An empty charwise change still drops into Insert (Vim).
-                return nop(sp.s, Mode::Insert);
-            }
             let landing = view_landing(st, b, cur, *motion, *count, *op == OpKind::Yank);
             apply_op(st, b, cur, mark_op(*op), sp, landing, hint)
         }
@@ -157,11 +153,10 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
             motion,
         } => {
             // Resolve the motion's byte span, then shift every LINE it touches (Vim `>` is always linewise).
+            // An empty motion (`>h` at column 0) still shifts the cursor's line (nvim's `op_shift`, #2515).
             let (s, e, _) = op_span(b, cur, *motion, *count);
-            if s >= e {
-                nop(cur, st.view.mode)
-            } else {
-                let (first_line, last_line) = touched_lines(b, s, e);
+            {
+                let (first_line, last_line) = touched_lines(b, s, e, cur);
                 let lines = (last_line - first_line + 1) as u32;
                 // `'[` is the earlier of the cursor and the motion's end (nvim's `oap->start`, #1302).
                 let landing = view_landing(st, b, cur, *motion, *count, false);
@@ -171,13 +166,26 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
         }
         Command::Reindent { count, motion } => {
             // `=` over a motion — reindent every LINE it touches (always linewise, like `>`).
+            // An empty motion (`=0`) still reindents the cursor's line (#2515).
             let (s, e, _) = op_span(b, cur, *motion, *count);
-            if s >= e {
-                nop(cur, st.view.mode)
-            } else {
-                let (first, last) = touched_lines(b, s, e);
-                plan_reindent(st, first, last, hint)
-            }
+            let (first, last) = touched_lines(b, s, e, cur);
+            // `==` ends on the last line's first non-blank, a blank line's last blank (`BL_WHITE | BL_FIX`).
+            let landing = match *motion {
+                Motion::Line => {
+                    motion::first_non_blank_fix(b, crate::pos::raw::nth_line_start(b, last))
+                }
+                // A vertical motion onto a shorter line rests on its last char, the raw column nvim's
+                // `oap->start` keeps (as for a delete, #1615).
+                m => {
+                    let at = view_landing(st, b, cur, m, *count, false);
+                    if motion::at_nul(b, at) && !motion::at_bol(b, at) {
+                        prev_grapheme(b, at)
+                    } else {
+                        at
+                    }
+                }
+            };
+            plan_reindent(st, first, last, (cur.min(landing), cur.max(landing)), hint)
         }
         Command::Format {
             count,
@@ -193,7 +201,7 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
             } else {
                 let landing = view_landing(st, b, cur, *motion, *count, true);
                 let at = if linewise { cur.min(landing) } else { s };
-                let (first, last) = touched_lines(b, s, e);
+                let (first, last) = touched_lines(b, s, e, cur);
                 plan_comment(st, first, last, at, hint)
             }
         }
@@ -203,6 +211,16 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
 
 /// The indent setters the frontend resolves into per-line levels or columns.
 fn plan_indent_set(st: &EditorState, cur: usize, hint: GroupHint, cmd: &Command) -> Plan {
+    // The tree-aware `=` saves no line for `U`, as the core one does not (#2516); Insert's `CTRL-F` and
+    // 'indentkeys' are typed in the text-entry session, which keeps its own line.
+    let p = plan_indent_set_lines(st, cur, hint, cmd);
+    Plan {
+        saves_no_line: st.view.mode != Mode::Insert,
+        ..p
+    }
+}
+
+fn plan_indent_set_lines(st: &EditorState, cur: usize, hint: GroupHint, cmd: &Command) -> Plan {
     match cmd {
         Command::SetIndents {
             first_line,
@@ -245,8 +263,13 @@ fn view_landing(
     )
 }
 
-/// The first and last line the non-empty byte span `s..e` touches.
-fn touched_lines(b: &[u8], s: usize, e: usize) -> (usize, usize) {
+/// The first and last line the byte span `s..e` touches; an empty span touches the cursor's line, which a
+/// line operator over an empty motion still acts on (nvim's `oap->line_count` is 1, #2515).
+fn touched_lines(b: &[u8], s: usize, e: usize, cur: usize) -> (usize, usize) {
+    if s >= e {
+        let line = crate::pos::raw::line_of(b, cur);
+        return (line, line);
+    }
     (
         crate::pos::raw::line_of(b, s),
         crate::pos::raw::line_of(b, e - 1),
@@ -466,10 +489,9 @@ fn plan_format(
     hint: GroupHint,
 ) -> Plan {
     let b = st.bytes();
+    // An empty motion (`gq0`) still formats the cursor's line (#2515).
     let (s, e, _) = op_span(b, cur, motion, count);
-    if s >= e {
-        return nop(cur, st.view.mode);
-    }
+    let (s, e) = if s >= e { (cur, cur + 1) } else { (s, e) };
     // Through the last touched line (exclusive of its trailing newline).
     let p = plan_format_lines(
         st,

@@ -542,8 +542,14 @@ impl Document {
         }
         // An empty edit list changes nothing, so it is no undo step and leaves the modified state alone
         // (INV-UNDO, #765); the revision still advances (INV-TXN).
-        // A re-read's step is recorded even when it changes nothing (`UndoEntry::Whole`, #2187).
-        if txn.edits.is_empty() && txn.undo_entry != undo_cursor::UndoEntry::Whole {
+        // A re-read's step is recorded even when it changes nothing (`UndoEntry::Whole`, #2187), and so is
+        // an operator's that saved its lines and changed nothing (`UndoEntry::Unchanged`, #2515).
+        debug_assert!(
+            !matches!(txn.undo_entry, undo_cursor::UndoEntry::Unchanged { .. })
+                || txn.edits.is_empty(),
+            "an unchanged step carries no edits (#2515)"
+        );
+        if txn.edits.is_empty() && !txn.undo_entry.steps_without_edits() {
             let base = self.revision();
             self.log.advance(&EditList::default());
             self.note_change(base, txn.origin);
@@ -574,7 +580,13 @@ impl Document {
         if track {
             let fresh = txn.group_hint == GroupHint::BreakBefore;
             let mut line_undo = std::mem::take(&mut self.line_undo);
-            line_undo.on_edit(&self.text, &*self, &txn.edits, fresh);
+            match txn.undo_entry {
+                // An operator that saved one line and changed nothing still saves it for `U` (#2515).
+                undo_cursor::UndoEntry::Unchanged { top, size: 1 } if txn.edits.is_empty() => {
+                    line_undo.on_save(&self.text, &*self, top, fresh);
+                }
+                _ => line_undo.on_edit(&self.text, &*self, &txn.edits, fresh),
+            }
             self.line_undo = line_undo;
         }
         let saved: Vec<Option<(usize, usize)>> = tracked
@@ -900,8 +912,11 @@ impl Document {
     /// Before a change: the caret it starts from (the column `U` returns to) and whether it begins a new
     /// command, which lets it save its line for `U` (see [`crate::line_undo`]); a change that does not is
     /// typed in a text-entry session, which saves its lines for `u` only once (#1631).
-    pub(crate) fn prime_line_undo(&mut self, cursor: usize, new_command: bool) {
-        self.line_undo.prime(cursor, new_command);
+    ///
+    /// `saves_line` is whether the change saves its line for `U` as nvim's `u_save` does (`=` does not,
+    /// #2516).
+    pub(crate) fn prime_line_undo(&mut self, cursor: usize, new_command: bool, saves_line: bool) {
+        self.line_undo.prime(cursor, new_command, saves_line);
         self.insert_save.prime(!new_command);
     }
 
@@ -964,14 +979,14 @@ impl Document {
     /// though the revision counter has climbed.
     #[must_use]
     pub fn is_modified(&self) -> bool {
-        self.saved_node != Some(self.undo.current_seq())
+        self.saved_node != Some(self.undo.text_seq())
     }
 
     /// Mark the current state as the one on disk (called after a save, or at open for a loaded file). It
     /// also closes the undo group, so a change after the save is a step of its own and undoing it lands
     /// back on the saved state (#766).
     pub fn mark_saved(&mut self) {
-        self.saved_node = Some(self.undo.current_seq());
+        self.saved_node = Some(self.undo.text_seq());
         self.saves += 1;
         self.undo.sync();
     }

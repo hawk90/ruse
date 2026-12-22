@@ -7,9 +7,10 @@ use super::op_marks::{
     delete_marks, inclusive_yank_marks, start_col_at, visual_op_start, with_marks, yank_mark_span,
 };
 use super::{
-    block_insert_point, block_op, block_recase, captured, edit, edit_yank, nop, one, plan_comment,
-    plan_format_lines, plan_join, plan_linewise_change, plan_paste_selection, plan_reindent,
-    plan_shift_times, recase_bytes, replace_selection_with,
+    arm_block_change, block_insert_point, block_op, block_recase, captured, delete_lone_line, edit,
+    edit_yank, nop, one, plan_comment, plan_format_lines, plan_join, plan_linewise_change,
+    plan_paste_selection, plan_reindent, plan_shift_times, recase_bytes, replace_selection_with,
+    unchanged_line, unchanged_over,
 };
 use crate::editor::{
     at_vcol, block_at, block_geom, cluster_cells, range, selection_range, vcols_at, want_col,
@@ -102,18 +103,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd:
             if let Some(block) = selection_block(st, b, cur) {
                 return block_recase(b, &block, *case, hint);
             }
-            let (s, e, _line) = match visual_span(st, b, cur) {
-                Ok(v) => v,
-                Err(c) => return nop(c, Mode::Normal),
-            };
-            // A byte that is not UTF-8 is kept as it is (#706, #1243).
-            let new = recase_bytes(&b[s..e], *case);
-            edit(
-                one(Edit::replace(BytePos(s), e - s, new)),
-                s,
-                Mode::Normal,
-                hint,
-            )
+            recase_selection(st, b, cur, *case, hint)
         }
         // Visual `r{char}` — overwrite every non-newline char in the selection with `c`, keeping line
         // breaks and the byte length's char count; cursor to the span start, back to Normal. A block fills
@@ -245,19 +235,27 @@ fn plan_block_insert(
         width,
     };
     let list = EditList::new(edits).expect("block-insert enter edits are disjoint (one per line)");
-    let is_edit = !list.is_empty();
+    let cursor = insert_start + seed.len();
+    let arm = if change {
+        arm_block_change(b, &block, list, session, hint, cursor)
+    } else {
+        let is_edit = !list.is_empty();
+        Plan {
+            action: Action::BlockInsertArm {
+                edits: list,
+                hint,
+                session,
+            },
+            is_edit,
+            undo_entry: UndoEntry::One,
+            ..nop(cursor, Mode::Insert)
+        }
+    };
     Plan {
-        action: Action::BlockInsertArm {
-            edits: list,
-            hint,
-            session,
-        },
-        is_edit,
         set_register: reg.map(RegWrite::Edit),
         // A change's delete marks the block as nvim's `op_delete` (#1302); a seeded one has typed already.
         op_marks: (change && seed.is_empty()).then(|| block_delete_marks(b, &block)),
-        undo_entry: UndoEntry::One,
-        ..nop(insert_start + seed.len(), Mode::Insert)
+        ..arm
     }
 }
 
@@ -322,6 +320,7 @@ fn plan_selection_span(
                 .then(|| inclusive_yank_marks(&st.doc, (s, e)))
                 .flatten(),
         ),
+        OpKind::Delete if line && b == b"\n" => delete_lone_line(Mode::Normal),
         OpKind::Delete if s < e => {
             // nvim's `op_delete` marks (#1302), from the selection as it was.
             let kind = if line {
@@ -372,7 +371,12 @@ fn plan_selection_span(
             hint,
             reg,
         ),
-        // Empty selection: just leave Visual (Change still opens Insert).
+        // A charwise area on an empty line that cannot take its newline (the last line) is an empty
+        // region: nvim's `op_delete` saves the line for undo and deletes nothing, before its empty-line
+        // check (#2623, as `x` there); a change then opens Insert (as `c0`).
+        OpKind::Change if !line => unchanged_line(st, s, s, Mode::Insert, hint, None),
+        OpKind::Delete if !line => unchanged_line(st, s, s, Mode::Normal, hint, None),
+        // A linewise selection is never empty; nothing to do.
         OpKind::Change => nop(s, Mode::Insert),
         OpKind::Delete => nop(s, Mode::Normal),
     }
@@ -421,7 +425,7 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
             ))
         }
         VisualOp::Join { spaces } => plan_join(st, lo, lines.max(2), Mode::Normal, hint, !spaces),
-        VisualOp::Reindent => normal(plan_reindent(st, first, last, hint)),
+        VisualOp::Reindent => normal(plan_reindent(st, first, last, (lo, hi), hint)),
         VisualOp::Comment => normal(plan_comment(st, first, last, lo, hint)),
         VisualOp::Format => {
             let (s, e) = (line_start(b, lo), line_end(b, hi));
@@ -501,11 +505,77 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
     }
 }
 
+/// Visual `u`/`U`/`~`/`g?` over a charwise or linewise selection. A recase that changes nothing still ran
+/// nvim's `op_tilde`, which saved the lines (#2515): an [`unchanged_over`] step with its `'[` `']`, no `'.`.
+/// `'[` is the selection's start (column 0 when linewise); `']` its last char (the last line's last char
+/// when linewise), raw on a line's end (`v$`). A selection that is one empty line is an empty region whose
+/// end `op_tilde` takes one char back, onto the line above's end (as [`super::empty_region`]).
+fn recase_selection(
+    st: &EditorState,
+    b: &[u8],
+    cur: usize,
+    case: crate::WordCase,
+    hint: GroupHint,
+) -> Plan {
+    let Some(anchor) = st.view.anchor else {
+        return nop(cur, Mode::Normal);
+    };
+    let line = st.view.mode.selection() == Some(SelectKind::Linewise);
+    let (s, e) = selection_range(b, anchor, cur, line);
+    let mark = |p: usize| {
+        let p = p.min(b.len());
+        MarkAt::new(
+            crate::pos::raw::line_of(b, p),
+            MarkCol::Byte(p - line_start(b, p)),
+        )
+    };
+    if s >= e {
+        // One empty line, charwise.
+        let start = mark(s);
+        let end = if start.line > 0 {
+            MarkAt::new(start.line - 1, MarkCol::LineEnd)
+        } else {
+            start
+        };
+        let m = OpMarks {
+            start,
+            end,
+            dot: start,
+        };
+        return unchanged_over(s, Mode::Normal, hint, (start.line, start.line), m, false);
+    }
+    // A byte that is not UTF-8 is kept as it is (#706, #1243).
+    let new = recase_bytes(&b[s..e], case);
+    if new[..] != b[s..e] {
+        return edit(
+            one(Edit::replace(BytePos(s), e - s, new)),
+            s,
+            Mode::Normal,
+            hint,
+        );
+    }
+    let last = prev_grapheme(b, e);
+    let (start, end) = if line {
+        let last_line = crate::pos::raw::line_of(b, last);
+        (
+            MarkAt::new(crate::pos::raw::line_of(b, s), MarkCol::Byte(0)),
+            MarkAt::new(last_line, MarkCol::LastChar),
+        )
+    } else {
+        (mark(s), mark(last))
+    };
+    let m = OpMarks {
+        start,
+        end,
+        dot: start,
+    };
+    unchanged_over(s, Mode::Normal, hint, (start.line, end.line), m, false)
+}
+
 /// Resolve the current Visual/Select selection into a NON-EMPTY byte span `(s, e)` plus its linewise flag
-/// (charwise/linewise; blockwise is handled separately by its callers). Shared by the in-place selection
-/// operators (`CaseSelection`, `ReplaceSelectionChar`, `PasteSelection`) whose only difference is what they
-/// do with the span. On failure it returns the cursor those arms should drop back to Normal at — `cur` when
-/// there is no anchor, `s` on an empty span (the collapse point) — matching each arm's prior inline `nop`.
+/// (charwise/linewise; blockwise is handled separately by its caller, Visual `r{char}`). On failure it
+/// returns the cursor that arm drops back to Normal at — `cur` when there is no anchor, `s` on an empty
+/// span (the collapse point).
 fn visual_span(st: &EditorState, b: &[u8], cur: usize) -> Result<(usize, usize, bool), usize> {
     let anchor = st.view.anchor.ok_or(cur)?;
     let line = st.view.mode.selection() == Some(SelectKind::Linewise);
@@ -683,13 +753,13 @@ fn plan_block_shift(
         .sum();
     let new_len = (top.le - top.ls).saturating_add_signed(delta);
     let cursor = top.ls + col.min(new_len.saturating_sub(1));
-    let op_marks = Some(block_shift_marks(b, block, col));
+    let marks = block_shift_marks(b, block, col);
     if edits.is_empty() {
-        return Plan {
-            op_marks,
-            ..nop(cursor, st.mode())
-        };
+        // `op_shift` saved the block's lines and called `changed_lines` all the same (#2515).
+        let lines = (marks.start.line, marks.end.line);
+        return unchanged_over(cursor, st.mode(), hint, lines, marks, true);
     }
+    let op_marks = Some(marks);
     let edits = EditList::new(edits).expect("one edit per block row, top to bottom: disjoint");
     Plan {
         op_marks,

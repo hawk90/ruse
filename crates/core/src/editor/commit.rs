@@ -9,7 +9,7 @@
 
 use super::{
     lisp, planner, prepare_selection_op, Action, BlockGeom, Mark, MarkAt, MarkCol, MarkWrite,
-    OpMarks, RegWrite, UndoStep, MAXCOL,
+    OpMarks, RegWrite, Unchanged, UndoStep, MAXCOL,
 };
 use crate::motion::{self, col_of, line_end, line_start, prev_grapheme, snap};
 use crate::{
@@ -26,7 +26,8 @@ mod typeahead;
 use classify::{adds_text, is_jump, uses_reg_one};
 use curswant::{keeps_curswant_on_failure, update_curswant};
 use insert_state::{
-    drop_opened_line_undo, select_replace_start, set_insert_state, track_insert_start, Opened,
+    drop_opened_line_undo, opened_line_start, select_replace_start, set_insert_state,
+    track_insert_start, Opened,
 };
 use placement::{change_start, edit_bracket, undo_step, undo_target};
 pub(crate) use typeahead::TypeaheadRun;
@@ -92,11 +93,14 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
         // change is (and the first after an undo break, which the transaction's `BreakBefore` hint carries).
         new_command: !is_text_entry(st.view.mode),
         undo_entry: plan.undo_entry,
+        saves_line: !plan.saves_no_line,
     };
     // Whether the buffer ended in a newline before this command: only then is a cursor left at the end
     // the phantom slot (see the clamp below). `x` on the one char of an unterminated last line leaves that
     // line empty, which the byte model spells the same as a final newline.
     let entry_terminated = st.doc.bytes().last() == Some(&b'\n');
+    // A lone empty line, which a delete leaves as the emptied buffer: the same one empty line to nvim.
+    let entry_lone_empty = st.doc.bytes() == b"\n";
     // The undo group before the command: an edit that leaves a different one began a new undo step.
     let entry_group = st.doc.history().current_group();
     // Leaving a selection remembers it (anchor, active end, kind) for `gv` and `'<`/`'>` — the depth-1
@@ -123,6 +127,7 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
         st.view.last_insert = Some(Mark::at(entry.cursor));
     }
     let entry_rev = st.doc.revision();
+    let line_undo = matches!(plan.action, Action::LineUndo);
     let applied = apply_action(st, plan.action, plan.mode, &entry);
     // The cursor the plan computed is valid for the post-action buffer, except undo/redo which resize the
     // text unpredictably — clamp and snap to a char boundary either way.
@@ -148,7 +153,16 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
     // A yank's marks are only `'[` `']`: it changes nothing. A no-op `<Esc>` ending a block insert stays in
     // the insert's undo step, as nvim's `block_insert` saves into it.
     let yank = matches!(plan.set_register, Some(RegWrite::Yank(..)));
-    if plan.is_edit || (op_marks.is_some() && !yank) {
+    // Deleting a lone empty line (`dd`, `dgg` on `[""]`) leaves the one empty line nvim had: no line
+    // changed, so no `'.` (#2514).
+    let deletes = matches!(
+        plan.set_register,
+        Some(RegWrite::Edit(_) | RegWrite::EditRingOne(_))
+    );
+    let same_lines = entry_lone_empty
+        && !is_text_entry(plan.mode)
+        && (st.doc.bytes().is_empty() || (deletes && !plan.is_edit && st.doc.bytes() == b"\n"));
+    if (plan.is_edit || (op_marks.is_some() && !yank)) && !same_lines {
         let new_step = (!plan.is_edit && !is_text_entry(entry.mode))
             || st.doc.history().current_group() != entry_group;
         // A change typed in Insert/Replace puts `'.` where it began, on the char it typed (nvim's
@@ -163,10 +177,19 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
         let b = st.doc.bytes();
         st.view.dot_past_end |= op_marks.is_some() && !st.view.keep_jumps && past_last_line(b, dot);
     }
+    // nvim's `u_undoline` calls `changed_bytes(lnum, 0)`: `U` leaves `'.` at column 0 of its line.
+    if line_undo && st.doc.revision() != entry_rev {
+        let ls = line_start(st.doc.bytes(), st.view.cursor);
+        st.view.push_change(&st.doc, ls, false);
+    }
     let leaving_entry = set_change_marks(st, &entry, &plan.set_register, &applied);
-    if let Some((start, end, _)) = op_marks {
+    let black_hole_yank = yank && st.view.pending_register == Some('_');
+    if let Some((start, end, _)) = op_marks.filter(|_| !black_hole_yank) {
         st.view.change_start = Some(start);
         st.view.change_end = Some(end);
+    }
+    if let Some(u) = plan.unchanged {
+        leave_unchanged(st, u);
     }
     st.view.snap_offsets(st.doc.bytes());
     // The `<BS>`-restore history lives only while a replace session is active; drop it on any exit, and
@@ -200,6 +223,33 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
     effects
 }
 
+/// What an operator that changed no text leaves beyond its undo step, which its empty transaction made
+/// ([`Unchanged`], #2515): `'[` `']` where it ran, `'.` only when nvim's operator still called
+/// `changed_lines`. Its step continues into the Insert a `c` opens, as nvim's `op_change` saves the line
+/// once for both.
+fn leave_unchanged(st: &mut EditorState, u: Unchanged) {
+    let at = |m: MarkAt| {
+        resolve_op_marks(
+            &st.doc,
+            OpMarks {
+                start: m,
+                end: m,
+                dot: m,
+            },
+        )
+        .0
+    };
+    if let Some((start, end)) = u.marks {
+        st.view.change_start = Some(at(start));
+        st.view.change_end = Some(at(end));
+    }
+    if let Some(dot) = u.dot {
+        let dot = at(dot).at;
+        st.view.push_change(&st.doc, dot, true);
+    }
+    st.view.last_was_edit = true;
+}
+
 /// The state a command found, read before [`commit`] runs its action.
 struct Entry {
     cursor: usize,
@@ -209,6 +259,8 @@ struct Entry {
     new_command: bool,
     /// How the plan's edits map onto Vim undo entries ([`Plan::undo_entry`], #1612).
     undo_entry: crate::undo_cursor::UndoEntry,
+    /// Whether the change saves its line for `U` (not `=`, #2516).
+    saves_line: bool,
 }
 
 /// What a plan's action left for the rest of [`commit`] to read.
@@ -295,7 +347,8 @@ fn apply_action(st: &mut EditorState, action: Action, mode: Mode, entry: &Entry)
             hint,
             session,
         } => {
-            if !edits.is_empty() {
+            // A block change that removes nothing is still an undo step (`UndoEntry::Unchanged`, #2623).
+            if !edits.is_empty() || entry.undo_entry.steps_without_edits() {
                 out.edit_span = apply_planned(st, edits, hint, entry);
             }
             // Retain this block's geometry so a later `.` (dot-repeat) can rebuild an equivalent block at
@@ -335,7 +388,6 @@ fn apply_planned(
     entry: &Entry,
 ) -> Option<(usize, usize)> {
     let span = edit_bracket(&edits);
-    st.doc.prime_line_undo(entry.cursor, entry.new_command);
     let start = change_start(
         st.doc.bytes(),
         entry.mode,
@@ -343,6 +395,10 @@ fn apply_planned(
         entry.anchor,
         &edits,
     );
+    // `U` returns to the column the change saved its line at, where the operator had moved the cursor
+    // (nvim's `u_saveline` reads `w_cursor` after `op_tilde` went to the start, #2516).
+    st.doc
+        .prime_line_undo(start, entry.new_command, entry.saves_line);
     st.apply_planned_txn(edits, hint, start, entry.undo_entry);
     span
 }
@@ -401,8 +457,9 @@ fn set_change_marks(
         st.view.insert_start = None;
     } else if !is_text_entry(plan_mode) {
         // A completed Normal-mode edit, or a yank (which carries its own span since it makes no edits).
+        // A yank into the black hole is nothing to do for nvim's `op_yank`: it returns before the marks.
         let yank_span = match set_register {
-            Some(RegWrite::Yank(_, span)) => Some(*span),
+            Some(RegWrite::Yank(_, span)) if st.view.pending_register != Some('_') => Some(*span),
             _ => None,
         };
         if let Some((s, e)) = edit_span.or(yank_span) {
@@ -649,6 +706,9 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
     // The text before the plan's first edit is the same after it, unless something past the commit edits
     // too: what tells a key that stayed on its line without walking the line (#2058).
     let same = first_edit_pos(&p.action);
+    // An operator that changed nothing made an undo step, but it still failed to move or change anything
+    // for the wanted column's sake (`<C-a>` with no number, #1171, #2515).
+    let unchanged = p.unchanged.is_some();
     let mut effects = commit(st, p);
     let committed = st.doc.revision();
     typeahead::settle(st, cmd, entry_mode, entry_rev);
@@ -675,12 +735,13 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
     ));
     let failed = !was_refused
         && st.view.cursor == entry_cursor
-        && st.doc.revision() == entry_rev
+        && (st.doc.revision() == entry_rev || unchanged)
         && st.view.mode == entry_mode;
     let kept_col = failed && keeps_curswant_on_failure(st, cmd, effects.contains(&Effect::Beep));
     track_insert_start(st, cmd, entry_mode, entry_cursor, entry_rev, &entry_col);
     select_replace_start(st, cmd, entry_mode, entry_rev);
     drop_opened_line_undo(st, cmd, entry_rev);
+    opened_line_start(st, cmd, entry_mode);
     // `CTRL-G U` + `<Left>`/`<Right>` moves without starting a new undo group.
     if matches!(cmd, Command::InsertCaretStep { .. }) {
         st.view.last_was_edit = entry_was_edit;
@@ -858,6 +919,8 @@ fn refuse_unwritable_register(st: &EditorState, cmd: &Command, p: &Plan) -> Opti
         set_mark: None,
         op_marks: None,
         undo_entry: crate::undo_cursor::UndoEntry::PerEdit,
+        unchanged: None,
+        saves_no_line: false,
     })
 }
 

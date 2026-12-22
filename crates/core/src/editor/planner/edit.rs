@@ -2,7 +2,7 @@
 //!
 //! Split out of [`super::plan_cmd`] (#1349); the arms are as they were there.
 
-use super::{beep, captured, edit, edit_yank, nop, one, plan_join, recase_bytes};
+use super::{beep, captured, edit, edit_yank, nop, one, plan_join, recase_bytes, unchanged_line};
 use crate::editor::{advance_graphemes, advance_n, block_geom, selection_range, MAXCOL};
 use crate::motion::{line_end, line_start, prev_boundary, prev_grapheme};
 use crate::{
@@ -74,7 +74,15 @@ fn plan_delete(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &Co
             // char is a grapheme cluster: a base with its composing marks, a ZWJ emoji sequence (#696).
             let le = line_end(b, cur);
             let (end, _) = advance_graphemes(b, cur, *count, le);
-            if end <= cur {
+            if end <= cur
+                && !b.is_empty()
+                && st.view.caret == CaretGravity::OnChar
+                && st.view.mode == Mode::Normal
+            {
+                // `x` on an empty line is `dl` over an empty region: nvim's `op_delete` saves the line for
+                // undo and deletes nothing (#2515).
+                unchanged_line(st, cur, cur, st.view.mode, hint, None)
+            } else if end <= cur {
                 nop(cur, st.view.mode)
             } else {
                 let reg = captured(b, cur, end, false);
@@ -168,7 +176,10 @@ fn plan_rewrite_chars(
                 // Invalid UTF-8 bytes are kept as they are (#706).
                 let flipped = recase_bytes(&b[cur..end], WordCase::Toggle);
                 if flipped == b[cur..end] {
-                    nop(end, st.view.mode) // nothing was a letter: `~` just moves right
+                    // Nothing was a letter: `~` moves right, onto the line's last char at most, and nvim's
+                    // `n_swapchar` saved the line for undo all the same (#2515).
+                    let to = if end >= le { prev_grapheme(b, le) } else { end };
+                    unchanged_line(st, cur, to, st.view.mode, hint, None)
                 } else {
                     let cursor = cur + flipped.len();
                     edit(
@@ -202,7 +213,11 @@ fn plan_increment_number(
             st.view.mode,
             hint,
         ),
-        None => nop(cur, st.view.mode), // no number on the rest of the line
+        // No number on the rest of the line: nvim's `op_addsub` saved the line for undo first (#2515).
+        None if st.view.caret == CaretGravity::OnChar && st.view.mode == Mode::Normal => {
+            unchanged_line(st, cur, cur, st.view.mode, hint, None)
+        }
+        None => nop(cur, st.view.mode),
     }
 }
 

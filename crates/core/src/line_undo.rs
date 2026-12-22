@@ -31,6 +31,9 @@ pub(crate) struct LineUndo {
     armed: bool,
     /// The caret before the next change, set by the editor; the saved column comes from it.
     cursor: Option<usize>,
+    /// The next change saves no line, whatever it changes: nvim's `op_reindent` saves its lines with
+    /// `u_savecommon`, which keeps `U`'s line, not `u_save` (#2516). Set by [`LineUndo::prime`].
+    skip: bool,
 }
 
 /// `[start, end)` of the line holding byte `pos` (`end` is its newline, or the buffer end).
@@ -67,10 +70,36 @@ fn changes_lines(pre: &[u8], list: &EditList) -> bool {
 }
 
 impl LineUndo {
-    /// Before a change: record the caret, and arm saving when a new command starts.
-    pub(crate) fn prime(&mut self, cursor: usize, arm: bool) {
+    /// Before a change: record the caret, and arm saving when a new command starts. `saves` is whether the
+    /// change saves its line for `U` the way nvim's `u_save` does; `=` does not (#2516).
+    pub(crate) fn prime(&mut self, cursor: usize, arm: bool, saves: bool) {
         self.cursor = Some(cursor);
         self.armed |= arm;
+        self.skip = !saves;
+    }
+
+    /// Track an operator's save of the lines `top..top + size` that then changed nothing (an empty undo
+    /// step, #2515): nvim's `u_save` saves one line for `U` all the same, so `U` puts back the same text.
+    pub(crate) fn on_save(&mut self, pre: &[u8], lines: &impl Lines, top: usize, fresh: bool) {
+        let cursor = self.cursor.take();
+        self.armed |= fresh;
+        if std::mem::take(&mut self.skip) || !std::mem::take(&mut self.armed) {
+            return;
+        }
+        if self.saved.as_ref().map(|s| s.line) == Some(top) {
+            return;
+        }
+        if let Some((s, e)) = bounds_of(pre, lines, top) {
+            let col = match cursor {
+                Some(c) if (s..=e).contains(&c) => c - s,
+                _ => 0,
+            };
+            self.saved = Some(Saved {
+                line: top,
+                text: pre[s..e].to_vec(),
+                col,
+            });
+        }
     }
 
     /// Drop the saved line (`o`, `O`, `<CR>`). `disarm` also stops the rest of the command from saving a
@@ -87,7 +116,8 @@ impl LineUndo {
     /// `lines` are `pre`'s; they are read only when a line is saved or followed.
     pub(crate) fn on_edit(&mut self, pre: &[u8], lines: &impl Lines, list: &EditList, fresh: bool) {
         let cursor = self.cursor.take();
-        self.armed |= fresh;
+        let skip = std::mem::take(&mut self.skip);
+        self.armed |= fresh && !skip;
         let edits = list.edits();
         let (Some(first), Some(last)) = (edits.first(), edits.last()) else {
             return;
@@ -96,7 +126,7 @@ impl LineUndo {
         let one_line = !pre[lo..last.end().0].contains(&b'\n')
             && !edits.iter().any(|e| e.ins.contains(&b'\n'));
         if one_line {
-            if std::mem::take(&mut self.armed) {
+            if !skip && std::mem::take(&mut self.armed) {
                 let line = lines.line_of(lo);
                 if self.saved.as_ref().map(|s| s.line) != Some(line) {
                     let (s, e) = bounds_at(pre, lo);
@@ -259,7 +289,7 @@ mod tests {
 
     fn on_line(line: usize) -> LineUndo {
         let mut u = LineUndo::default();
-        u.prime(4 * line, true);
+        u.prime(4 * line, true, true);
         u.edit(TEXT, &list(vec![Edit::delete(BytePos(4 * line), 1)]), false);
         u
     }
@@ -270,7 +300,7 @@ mod tests {
         assert_eq!(saved_line(&u), Some(1));
         assert_eq!(u.saved.as_ref().unwrap().text, b"def");
         // A second change on the same line keeps the first copy.
-        u.prime(4, true);
+        u.prime(4, true, true);
         u.edit(
             b"abc\nef\nghi\n",
             &list(vec![Edit::delete(BytePos(4), 1)]),

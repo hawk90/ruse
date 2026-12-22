@@ -15,19 +15,26 @@ pub(super) fn line_col(doc: &crate::Document, pos: usize) -> (usize, usize) {
     (line, pos - doc.nth_line_start(line).0)
 }
 
+/// The mark on `pos`'s line at its raw byte column.
+pub(super) fn mark_at(doc: &crate::Document, pos: usize) -> MarkAt {
+    let (line, col) = line_col(doc, pos);
+    MarkAt::new(line, MarkCol::Byte(col))
+}
+
 /// `p` with its `'[` on `pos`'s byte column (an offset of the text before the command), its line kept: nvim's
 /// line operators set `'[` from `oap->start`, the raw position the operator started at (the earlier of the
 /// cursor and the motion's end), not from the edited bytes. A plan without marks is returned as it is.
-pub(super) fn start_col_at(p: Plan, b: &[u8], pos: usize) -> Plan {
-    let Some(mut m) = p.op_marks else {
-        return p;
-    };
+pub(super) fn start_col_at(mut p: Plan, b: &[u8], pos: usize) -> Plan {
     let pos = pos.min(b.len());
-    m.start.col = MarkCol::Byte(pos - line_start(b, pos));
-    Plan {
-        op_marks: Some(m),
-        ..p
+    let col = MarkCol::Byte(pos - line_start(b, pos));
+    if let Some(m) = p.op_marks.as_mut() {
+        m.start.col = col;
     }
+    // An operator that changed nothing names its marks in its `Unchanged` record (#2515).
+    if let Some((start, _)) = p.unchanged.as_mut().and_then(|u| u.marks.as_mut()) {
+        start.col = col;
+    }
+    p
 }
 
 /// The change marks of nvim's `op_delete` for a line- or charwise delete of `[s, e)` (not a block one):
