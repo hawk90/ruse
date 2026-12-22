@@ -7,10 +7,10 @@ use super::op_marks::{
     delete_marks, inclusive_yank_marks, start_col_at, visual_op_start, with_marks, yank_mark_span,
 };
 use super::{
-    block_insert_point, block_op, block_recase, captured, delete_lone_line, edit, edit_yank, nop,
-    one, plan_comment, plan_format_lines, plan_join, plan_linewise_change, plan_paste_selection,
-    plan_reindent, plan_shift_times, recase_bytes, replace_selection_with, unchanged_line,
-    unchanged_over,
+    arm_block_change, block_insert_point, block_op, block_recase, captured, delete_lone_line, edit,
+    edit_yank, nop, one, plan_comment, plan_format_lines, plan_join, plan_linewise_change,
+    plan_paste_selection, plan_reindent, plan_shift_times, recase_bytes, replace_selection_with,
+    unchanged_line, unchanged_over,
 };
 use crate::editor::{
     at_vcol, block_at, block_geom, cluster_cells, range, selection_range, vcols_at, want_col,
@@ -235,19 +235,27 @@ fn plan_block_insert(
         width,
     };
     let list = EditList::new(edits).expect("block-insert enter edits are disjoint (one per line)");
-    let is_edit = !list.is_empty();
+    let cursor = insert_start + seed.len();
+    let arm = if change {
+        arm_block_change(b, &block, list, session, hint, cursor)
+    } else {
+        let is_edit = !list.is_empty();
+        Plan {
+            action: Action::BlockInsertArm {
+                edits: list,
+                hint,
+                session,
+            },
+            is_edit,
+            undo_entry: UndoEntry::One,
+            ..nop(cursor, Mode::Insert)
+        }
+    };
     Plan {
-        action: Action::BlockInsertArm {
-            edits: list,
-            hint,
-            session,
-        },
-        is_edit,
         set_register: reg.map(RegWrite::Edit),
         // A change's delete marks the block as nvim's `op_delete` (#1302); a seeded one has typed already.
         op_marks: (change && seed.is_empty()).then(|| block_delete_marks(b, &block)),
-        undo_entry: UndoEntry::One,
-        ..nop(insert_start + seed.len(), Mode::Insert)
+        ..arm
     }
 }
 
@@ -363,11 +371,13 @@ fn plan_selection_span(
             hint,
             reg,
         ),
-        // Empty selection: just leave Visual (Change still opens Insert).
-        OpKind::Change => nop(s, Mode::Insert),
-        // A charwise area on an empty line is an empty region: nvim's `op_delete` saves the line for
-        // undo and deletes nothing (#2623, as `x` there).
+        // A charwise area on an empty line that cannot take its newline (the last line) is an empty
+        // region: nvim's `op_delete` saves the line for undo and deletes nothing, before its empty-line
+        // check (#2623, as `x` there); a change then opens Insert (as `c0`).
+        OpKind::Change if !line => unchanged_line(st, s, s, Mode::Insert, hint, None),
         OpKind::Delete if !line => unchanged_line(st, s, s, Mode::Normal, hint, None),
+        // A linewise selection is never empty; nothing to do.
+        OpKind::Change => nop(s, Mode::Insert),
         OpKind::Delete => nop(s, Mode::Normal),
     }
 }

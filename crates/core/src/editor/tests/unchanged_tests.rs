@@ -213,4 +213,50 @@ mod unchanged_change_tests {
         assert_eq!(at(&st, st.view.last_change()), None);
         assert_eq!(at(&st, st.view.change_mark_start()), None);
     }
+
+    /// nvim's `op_delete` empty-line check (review round 3): a one-row block delete on an empty line does
+    /// nothing (no step, no marks), while a block of two rows saves and marks; a charwise Visual change on
+    /// the lone empty line is an empty region, an undo step, then Insert.
+    #[test]
+    fn a_block_delete_on_one_empty_row_is_nothing_and_an_empty_visual_change_saves() {
+        let block = |extra: &[Command]| {
+            let mut c = vec![Command::EnterVisual {
+                kind: SelectKind::Blockwise,
+            }];
+            c.extend_from_slice(extra);
+            c.push(Command::DeleteSelection);
+            c
+        };
+        let st = run("\n", 0, &block(&[]));
+        assert!(!st.doc.can_undo(), "one empty row: no step");
+        assert_eq!(at(&st, st.view.change_mark_start()), None);
+        let st = run("a\n\nb\n", 2, &block(&[]));
+        assert!(!st.doc.can_undo(), "one empty row mid-buffer: no step");
+        let st = run("\n\n", 0, &block(&[Command::Move(1, Motion::Down)]));
+        assert!(st.doc.can_undo(), "two empty rows save");
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((0, 0)));
+        let st = run(
+            "\n",
+            0,
+            &[
+                Command::EnterVisual {
+                    kind: SelectKind::Charwise,
+                },
+                Command::ChangeSelection,
+            ],
+        );
+        assert!(st.doc.can_undo(), "`vc` saves the line");
+        assert_eq!(st.mode(), Mode::Insert);
+        for change in [
+            Command::ChangeSelection,
+            Command::BlockInsert(BlockInsertKind::Change),
+        ] {
+            let mut cmds = block(&[]);
+            cmds[1] = change;
+            let st = run("\n", 0, &cmds);
+            assert!(st.doc.can_undo(), "`<C-v>c` saves the line");
+            assert!(!st.doc.is_modified());
+            assert_eq!(st.mode(), Mode::Insert);
+        }
+    }
 }

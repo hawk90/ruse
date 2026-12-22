@@ -347,7 +347,8 @@ fn apply_action(st: &mut EditorState, action: Action, mode: Mode, entry: &Entry)
             hint,
             session,
         } => {
-            if !edits.is_empty() {
+            // A block change that removes nothing is still an undo step (`UndoEntry::Unchanged`, #2623).
+            if !edits.is_empty() || entry.undo_entry.steps_without_edits() {
                 out.edit_span = apply_planned(st, edits, hint, entry);
             }
             // Retain this block's geometry so a later `.` (dot-repeat) can rebuild an equivalent block at
