@@ -394,11 +394,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `every_crash_signal_gets_the_restore_handler` (`signals.rs`) checks the handler on every crash signal against
   a list of its own. Not held: SIGKILL (and the kernel's out-of-memory kill) runs nothing in the process; only a
   process outside it could restore the terminal. The input half of the terminal's lifecycle, a partial escape
-  sequence blocking crossterm's read, is INV-WAKE's (#2525, open pending RFC-0030).)* Every way the process ends
-  hands the terminal back as it was found: raw mode off, the alternate screen left, the cursor shown, and every
-  mode the editor pushed (keyboard protocol, bracketed paste, mouse, focus and resize reports) popped. One owner
-  arms and runs the restore; no other code enters or leaves those modes. *Guards:* TERMIN-2/3/4, TERMIN-9/10,
-  stability §6.
+  sequence blocking crossterm's read, is INV-WAKE's (#2525, open until RFC-0030's slice 0 lands).)* Every way
+  the process ends hands the terminal back as it was found: raw mode off, the alternate screen left, the cursor
+  shown, and every mode the editor pushed (keyboard protocol, bracketed paste, mouse, focus and resize reports)
+  popped. One owner arms and runs the restore; no other code enters or leaves those modes. *Guards:*
+  TERMIN-2/3/4, TERMIN-9/10, stability §6.
 - **INV-REMOTE-FIRST** — *(DEFERRED by [D-039] / RFC-0012 — downgraded from an active invariant to a deferred
   design commitment; ruse is a terminal modal editor first, and "remote-first from day one" is xi-editor's
   failed shape. Re-boundary trigger: ≥2 months of local dogfooding. Retained here for when it is re-earned as
@@ -577,8 +577,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
   RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Not held: crossterm
   reads the tty fd blocking, so a lone partial escape sequence (`ESC [`, `ESC O`) blocks its `read` until the
-  next byte, and a wake meanwhile waits for it (#2525, open pending RFC-0030: ruse's own tty reader, with the
-  escape timeout owned by the scheduler).)* The event loop
+  next byte, and a wake meanwhile waits for it (#2525, open until RFC-0030's slice 0 lands: RFC-0030, accepted
+  (D-071), makes ruse own the tty reader, with the escape deadline owned by the scheduler).)* The event loop
   never blocks while there is work it must take: a wake from background work and the readiness of user input
   are each either seen before the loop waits or end its wait, and neither hides the other.
   *Guards:* SCHED-002 (user input outranks background work), INV-SCHED-1.
