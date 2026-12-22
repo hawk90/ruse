@@ -530,20 +530,60 @@ fn expand_in(s: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Strin
 }
 
 /// A name typed into an Emacs file prompt (`find-file`, `write-file`, the save-as of
-/// `save-some-buffers`): `substitute-in-file-name`, then the `~` (#2539 review F5). `$NAME` / `${NAME}`
-/// expand first; then a `//` or a `/~` (alone or before a `/`) starts the name again, so a name typed after
-/// the prefilled default directory stands on its own (Emacs 31.1: `~/w/~/x` is `~/x`, `/a/b//c/d` is
-/// `/c/d`, `/a/$HOME/x` is `$HOME/x`); then a leading `~` is the home directory. `~user` is not looked up
-/// (#2649), so `/a/~x/y` stays.
+/// `save-some-buffers`): `substitute-in-file-name`, then the `~` (#2539 review F5), as Emacs 31.1's
+/// `fileio.c` does it. A `//` or a `/~` (alone or before a `/`) starts the name again, so a name typed after
+/// the prefilled default directory stands on its own (`~/w/~/x` is `~/x`, `/a/b//c/d` is `/c/d`); then the
+/// variables ([`emacs_vars_in`]); then the restart again, for a value that made one (`/a/$HOME/x` is
+/// `$HOME/x`); then a leading `~` is the home directory. `~user` is not looked up (#2649), so `/a/~x/y`
+/// stays.
 pub fn substitute_in_file_name(s: &str) -> String {
     substitute_in(s, |name| std::env::var_os(name))
 }
 
 /// [`substitute_in_file_name`] with the environment `var`.
 fn substitute_in(s: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
-    let vars = vars_in(s, &var);
+    let vars = emacs_vars_in(embedded_root(s), &var);
     let (home, rest) = split_home(embedded_root(&vars), &var);
     home + rest
+}
+
+/// Emacs's `substitute-env-in-file-name` (`env.el`, `substitute-env-vars` with undefined names kept): a
+/// `$` then a run of letters, digits and `_`, or `${NAME}` (any name without braces), is the variable's
+/// value when it is set (an empty one included) and stays as typed when it is not; `$$` is one `$`; any
+/// other `$` is itself. A value is not scanned again (round 2 G1: `/a/$UNDEFINED/x` stays,
+/// `/a/$$HOME` is `/a/$HOME`).
+fn emacs_vars_in(s: &str, var: &impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    // One cursor, in bytes: each step slices `rest` by the length it measured (#2493).
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        if tail.starts_with('$') {
+            out.push('$');
+            rest = &tail[1..];
+            continue;
+        }
+        let (name, used) = match tail.strip_prefix('{') {
+            Some(t) => match t.find(['{', '}']) {
+                Some(end) if end > 0 && t[end..].starts_with('}') => (&t[..end], end + 2),
+                _ => ("", 0),
+            },
+            None => {
+                let end = tail
+                    .find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                    .unwrap_or(tail.len());
+                (&tail[..end], end)
+            }
+        };
+        match var(name).filter(|_| !name.is_empty()) {
+            Some(v) => out.push_str(&v.to_string_lossy()),
+            None => out.push_str(&rest[i..=i + used]),
+        }
+        rest = &tail[used..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The name from the last place a new one starts inside `s` (Emacs's `search_embedded_absfilename`): a
@@ -867,6 +907,42 @@ mod tests {
             ("/a/~/b//c", "/c"),
             ("~x/y", "~x/y"),
             ("plain.txt", "plain.txt"),
+        ] {
+            assert_eq!(substitute_in(typed, env), want, "{typed}");
+        }
+    }
+
+    /// Round 2 G1: the variables of an Emacs prompt's name are `substitute-env-in-file-name`'s, against
+    /// Emacs 31.1 (`HOME=/h/u E= D='$HOME'`, `(substitute-in-file-name s)`): an unset name stays as
+    /// typed, `$$` is `$`, a value is not scanned again, an empty one can make a `//` restart.
+    #[test]
+    fn an_emacs_prompt_name_keeps_an_unset_variable_and_halves_dollars() {
+        let env = |n: &str| {
+            let v = match n {
+                "HOME" => "/h/u",
+                "E" => "",
+                "D" => "$HOME",
+                _ => return None,
+            };
+            Some(std::ffi::OsString::from(v))
+        };
+        for (typed, want) in [
+            ("/a/$UNDEFINEDZZ/x", "/a/$UNDEFINEDZZ/x"),
+            ("/a/${UNDEFZZ}/x", "/a/${UNDEFZZ}/x"),
+            ("/a/$$x", "/a/$x"),
+            ("/a/$$HOME", "/a/$HOME"),
+            ("price$x.txt", "price$x.txt"),
+            ("/a/${}/b", "/a/${}/b"),
+            ("/a/$", "/a/$"),
+            ("/a/$-b", "/a/$-b"),
+            ("/a/${HOME", "/a/${HOME"),
+            ("/a/$E/b", "/b"),
+            ("/a/$HOME$HOME", "/h/u/h/u"),
+            ("/a/${HOME}x", "/h/ux"),
+            ("/a/$HOMEx", "/a/$HOMEx"),
+            ("/a/$$$HOME", "/a/$/h/u"),
+            ("/a/$D/b", "/a/$HOME/b"),
+            ("/a/$UNDEF//x", "/x"),
         ] {
             assert_eq!(substitute_in(typed, env), want, "{typed}");
         }
