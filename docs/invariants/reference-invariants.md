@@ -267,15 +267,17 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (RFC-0049 slice 7, #2502): `Session::dispatch_resolved(cmd, via)` runs the chain's ten steps in order
   (closed folds, 'foldopen', 'formatprg'/'equalprg', 'indentkeys', the tree rewrite, hlsearch, the special
   registers, the run with its report, the re-indent, the fold opening), and the `Via` (`Typed`, `Repeat`,
-  `Plain`) names which of them apply; `dispatch_repeat` runs a counted repeat; `Editing::step` runs a `Step`
-  of the session's own (a mode change, a placement, `:earlier`'s undo steps), a type that admits no editing
-  command. Rung C: `Editing::run`, the one call of the executor, is private to that module (compiler), and
-  clippy bans the executors under it, `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat` and
-  `Workspace::apply` (`clippy.toml`), with `#[expect(clippy::disallowed_methods, reason = "INV-CMD-PATH:
-  …")]` on the command path's own functions in `commands.rs` and `dispatch.rs`; one canary per banned path
-  (`apps/tui/src/app/dispatch/canary.rs`) is the planted violation. Integration tests and a bench that walk
-  the core's undo with `Workspace::apply` take a file-level `allow` (`session_fuzz.rs`, `parity_compare.rs`,
-  `crates/core/benches/workspace.rs`). An Ex edit is not a `Command`: it goes through `run_ex` (RFC-0020,
+  `Plain`, `Ex`) names which of them apply; `dispatch_repeat` runs a counted repeat; `Editing::step` runs a
+  `Step` of the session's own (a mode change, a placement, the register armed), a type that admits no
+  command that changes the text (an undo too goes through the path: `:earlier`/`:later` as `Via::Ex`).
+  Rung C: `Editing::run`, the one call of the executor, is private to that module (compiler), and clippy
+  bans the executors under it, `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat`, `Workspace::apply`
+  and the core's `apply_command` (`clippy.toml`), with `#[expect(clippy::disallowed_methods, reason =
+  "INV-CMD-PATH: …")]` on the command path's own functions in `commands.rs` and `dispatch.rs` and on the
+  core's own callers of `apply_command` (`Workspace::apply`, a trace replay, `:join`, `:>`); one canary per
+  banned path (`apps/tui/src/app/dispatch/canary.rs`) is the planted violation. Integration tests and
+  benches that drive a bare `EditorState` or walk the core's undo with `Workspace::apply` take a file-level
+  `allow`. An Ex edit is not a `Command`: it goes through `run_ex` (RFC-0020,
   D-061), and the end of every `:` line refreshes the special registers' slots (#2271).
   *Guards:* CMD-1.
 
@@ -288,7 +290,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   argument (`InputEngine::waits_for_argument`: a find, mark or register char, the command line, an Insert
   `CTRL-V`/`CTRL-K`/`CTRL-R`/`CTRL-G` prefix, an Emacs prefix key, `ESC` meta or `C-u` argument) is read once
   per key, and the boundary owners (Emacs View mode, the completion popup, the snippet `<Tab>`, the Normal
-  and Insert chords, `H`/`M`/`L`) are not offered a key it waits for.
+  and Insert chords, `H`/`M`/`L`) are not offered a key it waits for. Exempt: an intercept may still
+  change the buffer through Ex (`&` through `run_ex_line`, a placement through `place_cursor`, a snippet's
+  edits through `run_ex`), since an Ex edit is not a `Command` (RFC-0020); and it may take an
+  `Editing::step`, which admits no command that changes the text.
   *Choke point and gate (rung C, RFC-0049 slices 5a-5b, #2479 #2480):* the owners live in
   `apps/tui/src/app/session/intercepts.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
   `snippet_keys.rs`; the `key-intercepts` → `command-path` edge of `forbidden_module_edges`
