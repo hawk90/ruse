@@ -112,11 +112,7 @@ impl Workspace {
         doc.mark_saved();
         doc.set_modifiable(modifiable);
         // Every other view of the buffer keeps its place, clamped into the new text (#686, #687).
-        for v in self.views.values_mut().filter(|v| v.doc() == id) {
-            let c = crate::motion::snap(doc.bytes(), v.cursor().0);
-            v.set_cursor(BytePos(c));
-            v.snap_offsets(doc.bytes());
-        }
+        resnap_views(&mut self.views, id, doc.bytes());
         self.docs.put(id, doc);
         self.lifecycle.push(Lifecycle::Replaced {
             doc: id,
@@ -142,11 +138,7 @@ impl Workspace {
         let ok =
             self.with_focused(|st| st.with_tracked(|d, t| d.reread_undoable(bytes, cursor, t)));
         if let Some(doc) = self.docs.get(id) {
-            for v in self.views.values_mut().filter(|v| v.doc() == id) {
-                let c = crate::motion::snap(doc.bytes(), v.cursor().0);
-                v.set_cursor(BytePos(c));
-                v.snap_offsets(doc.bytes());
-            }
+            resnap_views(&mut self.views, id, doc.bytes());
         }
         self.lifecycle.push(Lifecycle::Replaced {
             doc: id,
@@ -279,11 +271,7 @@ impl Workspace {
             }
         };
         if let Some(doc) = self.docs.get(id) {
-            for v in self.views.values_mut().filter(|v| v.doc() == id) {
-                let c = crate::motion::snap(doc.bytes(), v.cursor().0);
-                v.set_cursor(BytePos(c));
-                v.snap_offsets(doc.bytes());
-            }
+            resnap_views(&mut self.views, id, doc.bytes());
         }
         ok
     }
@@ -498,6 +486,15 @@ impl Workspace {
 }
 
 /// How many lines `bytes` holds, Vim's way: a final `\n` ends the last line rather than opening one.
+/// Keep every view of buffer `id` in `bytes`, its re-read text: its cursor clamped into the text and onto
+/// a char's first byte, its scroll offsets clamped too. The one re-snap of the reload paths (#2406).
+fn resnap_views(views: &mut super::Arena<ViewId, View>, id: DocumentId, bytes: &[u8]) {
+    for v in views.values_mut().filter(|v| v.doc() == id) {
+        v.set_cursor(BytePos(crate::motion::snap(bytes, v.cursor().0)));
+        v.snap_offsets(bytes);
+    }
+}
+
 fn line_count(bytes: &[u8]) -> usize {
     let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
     if bytes.last().is_none_or(|&b| b != b'\n') {

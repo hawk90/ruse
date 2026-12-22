@@ -128,15 +128,23 @@ impl Session {
             return false;
         };
         persist::disk::saw(&path, &raw);
-        let fmt = self.ed.files.write.read_format(&raw);
-        self.ed.ws.reload_undoable(id, fmt.to_buffer(&raw));
-        if let Some(bf) = self.ed.files.get_mut(&id) {
-            bf.fmt = fmt;
-            bf.reloads = bf.reloads.saturating_add(1);
-            bf.load = crate::app::dispatch::next_load();
-        }
+        self.reread_from(id, &raw);
+        // The buffer was unmodified and now holds the file: nothing is left to recover.
         persist::journal::clear(Some(&path));
         true
+    }
+
+    /// The re-read shared by `'autoread'` and Emacs's `revert-buffer` (#2406): buffer `id` takes the file's
+    /// `raw` bytes in the format they are read with, as ONE undoable change, and its file records the
+    /// re-read ([`crate::app::dispatch::BufferFile::reread`]). What differs stays with each caller: the
+    /// backup visit (a revert's only) before, and after it the journal (cleared after `'autoread'`, of an
+    /// unmodified buffer; discarded after a revert, whose edits were let go).
+    pub(super) fn reread_from(&mut self, id: DocumentId, raw: &[u8]) {
+        let fmt = self.ed.files.write.read_format(raw);
+        self.ed.ws.reload_undoable(id, fmt.to_buffer(raw));
+        if let Some(bf) = self.ed.files.get_mut(&id) {
+            bf.reread(fmt);
+        }
     }
 
     /// The idle trigger of [`Session::check_disk`]: once [`persist::journal::IDLE`] passed since the last

@@ -272,3 +272,37 @@ fn a_failed_save_of_a_file_buffer_ends_the_queue_with_its_error() {
         assert_eq!(h.text(), "xone\n", "{answer}");
     }
 }
+
+/// #2406: `'autoread'` and `revert-buffer` share one re-read: the buffer takes the file's new text in the
+/// format it is read with (CRLF here), as one undoable change, and its file counts one more reload with a
+/// later load stamp.
+#[test]
+fn autoread_and_revert_reread_alike() {
+    type Path = fn(&mut crate::app::session::Session, ruse_core::DocumentId);
+    let paths: [(&str, Path); 2] = [
+        ("autoread", |s, id| {
+            assert!(s.autoread(id));
+        }),
+        ("revert", |s, id| s.revert_now(id)),
+    ];
+    for (name, reread) in paths {
+        let dir = TestDir::new("emacs-reread");
+        let f = dir.file("f.txt", "one\n");
+        let mut h = Headless::visiting(Profile::Emacs, &f);
+        std::fs::write(&f, "two\r\nlines\r\n").unwrap();
+        let s = h.session_mut();
+        let id = s.ed.ws.focused_buffer();
+        let (reloads, load) = s.ed.files.get(&id).map(|bf| (bf.reloads, bf.load)).unwrap();
+        reread(s, id);
+        let bf = s.ed.files.get(&id).unwrap();
+        assert_eq!(bf.fmt.eol, crate::persist::encoding::Eol::Crlf, "{name}");
+        assert_eq!(bf.reloads, reloads + 1, "{name}");
+        assert!(bf.load > load, "{name}");
+        assert_eq!(s.ed.ws.focused().doc.bytes(), b"two\nlines\n", "{name}");
+        assert!(!s.ed.ws.focused().doc.is_modified(), "{name}");
+        assert!(
+            s.ed.ws.focused().doc.can_undo(),
+            "{name}: one undoable change"
+        );
+    }
+}

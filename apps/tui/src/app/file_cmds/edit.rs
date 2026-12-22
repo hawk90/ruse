@@ -50,9 +50,7 @@ pub(super) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, args: F
             // continues the buffer's revisions (#687), and the highlighter reparses on a new revision
             // against the bytes it last saw, so it never shows the pre-reload text (#894).
             if let Some(bf) = files.get_mut(&id) {
-                bf.fmt = fmt;
-                bf.reloads = bf.reloads.saturating_add(1);
-                bf.load = crate::app::dispatch::next_load();
+                bf.reread(fmt);
                 // `++bad` dropped or replaced bytes: 'readonly', as nvim, so a `:w` does not lose them.
                 if read.bad_changed {
                     bf.read_only = true;
