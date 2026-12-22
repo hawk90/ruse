@@ -133,11 +133,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
     `private_interfaces` under `-D warnings`); reads go through `Cells::visible`, `glyph_at` and `RowView`.
   - The painter's grid is `apps/tui/src/screen.rs` (`Screen::put_clean` → `unpair`, private `cells`).
   - What the compiler cannot see (a handout of a public type that reaches the storage, such as a `&mut
-    String` into a cell's text or a closure given a row, or a field made `pub`), the scan
-    `apps/tui/tests/term_grid_cell_store.rs` refuses in both store files: `pub` fields (named or tuple),
-    `&mut`/`&'a mut` past the receiver, `*mut` or a `…Mut` type in any non-private fn's signature
-    (parameters included, any qualifiers), a `…Mut` trait impl or an impl over `&mut`, `Clone`/`Copy`/`Default`
-    on a store type, and `trait`, `macro_rules!` or non-test `mod` items, with one planted leak per form (32). `every_store_operation_keeps_the_pairs`
+    String` into a cell's text, a wrapper or alias holding one, or interior mutability) is held by an
+    allowlist, `apps/tui/tests/term_grid_cell_store.rs`: `cells.rs` declares exactly its pinned non-private
+    API, and each of its `&mut self` operations is driven by the pair property; it has no trait impl, derives
+    only `Debug` (and `Clone`/`Copy` on `Glyph`, `GlyphText`, `RowView`), no interior mutability, `static`,
+    `mod`, `#[path]`, `macro_rules!` or macro but `assert!`/`debug_assert!`/`matches!`, and no `&mut`, `*mut`
+    or `…Mut` type in a struct, enum, union or type alias; `term_grid` forbids `unsafe` (`#![forbid(unsafe_code)]`).
+    One plant per form (24). The painter's grid (`screen.rs`, `Screen`) keeps the field and handout scan.
+    `every_store_operation_keeps_the_pairs`
     (`cells.rs`) drives every store operation at random, and `hostile_output_never_panics` (`term_grid.rs`)
     checks both screens after arbitrary output and resizes.
   *Guards:* TERMOUT-3/4/5, TERM-WIDTH-1 (#782, #1734, #1785, #2054, #2609).

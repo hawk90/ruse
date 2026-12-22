@@ -1138,14 +1138,22 @@ Normative where it differs from § Slices and R3.
    `GridCell { … }` literal, E0451 and, since the type became private, E0603), and since the cell types are private, a handout that names them does
    too (an `IndexMut` with `Output = Row`, E0446; a `pub(super) fn` returning `&mut Vec<Row>`,
    `private_interfaces`). What it cannot see is a handout of a public type that reaches the storage (an
-   `IndexMut` with `Output = String` into a cell's text compiles) or a field made `pub`, so
-   `apps/tui/tests/term_grid_cell_store.rs` scans each store file. It refuses `pub` fields (named or tuple),
-   `&mut`/`&'a mut` past the receiver, `*mut` or a `…Mut` type in any non-private fn signature (parameters
-   and qualifiers included), `…Mut` trait impls and impls over `&mut`, `Clone`/`Copy`/`Default` on a store
-   type, and `trait`, `macro_rules!` or non-test `mod` items, with one planted leak per form. The scan covers
-   the painter's grid (`screen.rs`, `Screen`) as well, which was C by visibility already. Round 1 of review
-   found the first scan read only return types and a literal `&mut`; an `IndexMut` plant then compiled a
-   pair-breaking write with the gate green. The scan was rewritten and the cell types made private.
+   `IndexMut` with `Output = String` into a cell's text compiles) or a field made `pub`. Round 1 of review
+   found the first scan read only return types and a literal `&mut` (an `IndexMut` plant compiled a
+   pair-breaking write with the gate green), so the cell types became private and the scan a denylist of
+   handout forms. Round 2 found that a denylist cannot be complete: a type alias of `&'a mut String`, a
+   `-> impl fmt::Write + '_`, a wrapper struct holding a `&mut String`, `Cell`/`RefCell`, `impl fmt::Write
+   for Cells`, `include!` and a macro defined outside all wrote a cell from `print` with it green. So
+   `apps/tui/tests/term_grid_cell_store.rs` holds `cells.rs` by an allowlist: its non-private declarations
+   are exactly a pinned API (`STORE_API`, token for token), whose mutating operations (`put`, `erase`,
+   `blank_row`, `scroll_up`, `scroll_down`, `insert_blanks`, `delete_cells`, `take_departing`) each return
+   an owned value and are each driven by `every_store_operation_keeps_the_pairs`; `remap` takes `&self` and
+   returns a new store. It has no trait impl; derives are `Debug`, and `Clone`/`Copy` only on `Glyph`,
+   `GlyphText` and `RowView`; no interior mutability, `static`, `mod`, `#[path]`, `macro_rules!` or macro
+   but `assert!`/`debug_assert!`/`matches!`; no `&mut`, `*mut` or `…Mut` type in any struct, enum, union or
+   type alias. `term_grid` is `#![forbid(unsafe_code)]`, so no cast turns a read handout into a write. Each
+   form has a plant (24), and each of the reviewer's plants fails to compile or fails the gate. The
+   painter's grid (`screen.rs`, `Screen`), C by visibility already, keeps the field and handout scan.
 3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
    the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
    `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
