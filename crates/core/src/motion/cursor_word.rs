@@ -1,36 +1,39 @@
 //! The word or keyword under or before the cursor: `*` / `#`, `<cword>` / `<cWORD>`, the completion base.
 
-use super::boundary::{at_bol, at_nul, next_boundary, prev_boundary, snap, Steps};
+use super::boundary::{at_bol, at_nul, snap, Steps};
 use super::word::cluster_class;
 
 /// The keyword span under (or, failing that, forward on the current line from) the cursor — Vim `*`/`#`/
 /// `gd` (nvim's `find_ident_at_pos`). A keyword is a run of characters of one Vim class of 2 or more
 /// ([`crate::charclass::vim_class`]), so "API를" holds two keywords, "API" and "를", as for nvim (#745).
-/// Returns `None` when the current line has no keyword at or after the cursor.
+/// The text is walked by grapheme cluster, each of the class of its base char (nvim's `mb_get_class` on a
+/// char with its composing chars, #2494): a combining mark after `.` is punctuation with it, not a keyword
+/// of its own. Returns `None` when the current line has no keyword at or after the cursor.
 pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> {
     use crate::charclass::WORD;
     if b.is_empty() {
         return None;
     }
-    // The chars of the line, a byte that is not UTF-8 one char with its Latin-1 class (#1243).
+    // The cells of the line, a byte that is not UTF-8 one cell with its Latin-1 class (#1243).
     let class = |p: usize| cluster_class(b, p);
-    // 1. The first keyword char at or after the cursor, on its line.
+    let steps = Steps::new(b);
+    // 1. The first keyword cell at or after the cursor, on its line.
     let mut at = snap(b, cur.min(b.len() - 1));
     while class(at) < WORD {
         if at_nul(b, at) {
             return None;
         }
-        at = next_boundary(b, at);
+        at = steps.next(at);
     }
     let this = class(at);
     // 2. Back to the start of the run of that class, 3. on to its end.
     let mut start = at;
-    while !at_bol(b, start) && class(prev_boundary(b, start)) == this {
-        start = prev_boundary(b, start);
+    while !at_bol(b, start) && class(steps.prev(start)) == this {
+        start = steps.prev(start);
     }
     let mut end = at;
     while !at_nul(b, end) && class(end) == this {
-        end = next_boundary(b, end);
+        end = steps.next(end);
     }
     Some((start, end))
 }
@@ -38,7 +41,7 @@ pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> 
 /// The `<cword>` (`big == false`) or `<cWORD>` (`big == true`) span under the cursor — the buffer text
 /// Vim's command-line `c_CTRL-R_CTRL-W` / `c_CTRL-R_CTRL-A` splice at the cmdline caret, and `:rename`'s
 /// default (`:help c_CTRL-R_CTRL-W`, `:help expand()` `<cword>`/`<cWORD>`): nvim's `find_ident_at_pos`
-/// with `FIND_IDENT|FIND_STRING` and with `FIND_STRING`. A character's class is Vim's
+/// with `FIND_IDENT|FIND_STRING` and with `FIND_STRING`. A cell's class is Vim's class of its base char
 /// ([`crate::charclass::vim_class`], a byte that is not UTF-8 its Latin-1 char's), the one rule `*` reads
 /// (#2494): "API를" holds the keywords "API" and "를".
 ///
@@ -47,11 +50,11 @@ pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> 
 /// back to where the class changes and on to a blank — so `C-r C-w` on `foo ...` at the first `.` yields
 /// `...`, where `*` bells.
 ///
-/// `<cWORD>`: from the first non-blank at or after the cursor, the run of non-blank characters (Vim's
-/// class 0 is blank, so U+00A0 and U+3000 end it).
+/// `<cWORD>`: from the first non-blank at or after the cursor, the run of non-blank cells.
 ///
-/// Returns `None` when the rest of the line (from the cursor) is blank. Verified against nvim v0.13.0
-/// (`tools/parity/fixtures/nvim/i2494.jsonl`).
+/// A blank is a cell of class 0: a space, a tab, U+00A0, U+3000 (nvim 0.13.0 skips them all before the
+/// run: `"　..."` gives `...`). Returns `None` when the rest of the line (from the cursor) is blank.
+/// Verified against nvim v0.13.0 (`tools/parity/fixtures/nvim/i2494.jsonl`).
 pub(crate) fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usize, usize)> {
     if b.is_empty() {
         return None;
@@ -62,10 +65,11 @@ pub(crate) fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usi
         }
     }
     let class = |p: usize| cluster_class(b, p);
-    // 1. The first char at or after the cursor that is not a space or a tab (nvim's `ascii_iswhite`).
+    let steps = Steps::new(b);
+    // 1. The first cell at or after the cursor that is not blank.
     let mut at = snap(b, cur.min(b.len() - 1));
-    while !at_nul(b, at) && matches!(b[at], b' ' | b'\t') {
-        at = next_boundary(b, at);
+    while !at_nul(b, at) && class(at) == 0 {
+        at = steps.next(at);
     }
     let this = class(at);
     if this == 0 {
@@ -74,16 +78,16 @@ pub(crate) fn cword_under_cursor(b: &[u8], cur: usize, big: bool) -> Option<(usi
     // 2. Back to a blank; with `FIND_IDENT` (`<cword>`) also to a change of class.
     let mut start = at;
     while !at_bol(b, start) {
-        let c = class(prev_boundary(b, start));
+        let c = class(steps.prev(start));
         if c == 0 || (!big && c != this) {
             break;
         }
-        start = prev_boundary(b, start);
+        start = steps.prev(start);
     }
     // 3. On to a blank.
     let mut end = at;
     while class(end) != 0 {
-        end = next_boundary(b, end);
+        end = steps.next(end);
     }
     Some((start, end))
 }
