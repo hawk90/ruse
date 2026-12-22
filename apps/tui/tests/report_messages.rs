@@ -51,6 +51,33 @@ const CASES: &[(&str, Kept, Kept, Kept)] = &[
         &["3 lines yanked into \"a"],
         &[],
     ),
+    // The session's own keys run the command they stand for through the command path, report included
+    // (INV-CMD-PATH, #2502; nvim 0.13.0, 22 text rows): an operator over `H`/`M`/`L`, `zp`/`zP`, `zy`.
+    ("5GdL", &["6 fewer lines"], &["6 fewer lines"], &[]),
+    ("5GdH", &["5 fewer lines"], &["5 fewer lines"], &[]),
+    ("dM", &["5 fewer lines"], &["5 fewer lines"], &[]),
+    ("5GyL", &["6 lines yanked"], &["6 lines yanked"], &[]),
+    (
+        "y2jzp",
+        &["3 lines yanked", "3 more lines"],
+        &["3 lines yanked", "3 more lines"],
+        &[],
+    ),
+    (
+        "y2jzP",
+        &["3 lines yanked", "3 more lines"],
+        &["3 lines yanked", "3 more lines"],
+        &[],
+    ),
+    ("yjzp", &["2 lines yanked", "2 more lines"], &[], &[]),
+    ("Vjjzy", &["3 lines yanked"], &["3 lines yanked"], &[]),
+    ("3GVjzy", &["2 lines yanked"], &[], &[]),
+    (
+        "<C-v>jjlzy",
+        &["block of 3 lines yanked"],
+        &["block of 3 lines yanked"],
+        &[],
+    ),
     // Deletes and changes: lines more or fewer.
     ("dd", &["1 line less"], &[], &[]),
     ("3dd", &["3 fewer lines"], &["3 fewer lines"], &[]),
@@ -263,4 +290,27 @@ fn sort_u_reports_the_lines_it_drops() {
     h.keys(":set report=0<CR>:sort<CR>");
     assert!(h.messages().is_empty());
     assert_eq!(h.text(), "a\nb\n");
+}
+
+/// `H`/`M`/`L` under an operator count a closed fold as one screen line and take it whole (the command path's
+/// fold step, INV-CMD-PATH #2502). nvim 0.13.0, 22 text rows, `a1`..`a60` with the folds `3,12` and `20,40`
+/// closed, from line 1 unless the keys move first: `(keys, message, lines left, cursor row)`.
+#[test]
+fn an_operator_over_h_m_l_takes_closed_folds_whole() {
+    let text: String = (1..=60).map(|i| format!("a{i}\n")).collect();
+    for (keys, msg, left, row) in [
+        ("dM", "40 fewer lines", 20, 1),
+        ("yM", "40 lines yanked", 60, 1),
+        ("5GdL", "49 fewer lines", 11, 3),
+        ("dL", "51 fewer lines", 9, 1),
+        ("yL", "51 lines yanked", 60, 1),
+        ("5GyL", "49 lines yanked", 60, 3),
+    ] {
+        let mut h = Headless::vim(&text);
+        h.keys(":3,12fold<CR>:20,40fold<CR>gg");
+        h.keys(keys);
+        assert_eq!(h.messages().last().map(String::as_str), Some(msg), "{keys}");
+        assert_eq!(h.text().lines().count(), left, "{keys}");
+        assert_eq!(h.cursor_row_col().0, row, "{keys}");
+    }
 }

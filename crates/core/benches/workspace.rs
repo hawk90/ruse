@@ -11,6 +11,11 @@
 //! (8.5 µs instead of 0.8); the live-only arenas hold the one live View, so it should match a fresh
 //! workspace's.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the bench measures `Workspace::apply` itself, below the frontend's command path"
+)]
+
 use criterion::{criterion_group, criterion_main, Criterion};
 use ruse_core::{Command, Motion, SplitDir, Workspace};
 

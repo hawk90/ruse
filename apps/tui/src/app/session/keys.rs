@@ -1,16 +1,14 @@
-//! The owners `Session::route_key` offers a key to, before and after the Normal intercepts (#1354): the
-//! macro layer, the completion popup, the prompts, an open picker, a terminal buffer, and last the input
-//! engine. Each borrows the `Session` fields it uses, as `route_key` did.
+//! The two ends of `Session::route_key` (#1354): the macro layer before the intercepts (`intercepts`), and
+//! the input engine after them, with the finishing of what it fed back; and the terminal buffer's steps
+//! after every key. Each borrows the `Session` fields it uses.
 
-use super::normal_keys::focused_folds;
+use super::intercepts::focused_folds;
 use super::{
-    confirm_key, is_ctrl, no_previous_pattern, note_word_search, open_file_into_buffer,
-    place_cursor, pty, record_register_writes, resolve_screen_motion, run_ex, run_repeat,
-    search_misses, sync_journals, sync_special_registers, viewport_line, Accepted, BytePos,
-    Command, Editing, ExCmd, ExCompletion, Feed, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode,
-    Pending, PickOutcome, Prefix, Session, E35,
+    no_previous_pattern, note_word_search, record_register_writes, resolve_screen_motion, run_ex,
+    search_misses, sync_special_registers, viewport_line, BytePos, Editing, ExCmd, ExCompletion,
+    Feed, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode, Pending, Prefix, Session, Step, Via,
+    E35,
 };
-use crate::app::lsp_coordinator::Warns;
 
 /// `:rename`'s prompt answered after focus or the cursor left the symbol it was opened on (#1019).
 const RENAME_MOVED: &str = "rename cancelled: the cursor moved while the name was asked";
@@ -162,301 +160,6 @@ impl Session {
         Some(key)
     }
 
-    /// The completion popup and omni-completion keys (F-014): whether they took `key`.
-    pub(super) fn popup_owns(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    files,
-                    recorded,
-                    status,
-                    ..
-                },
-            emacs_profile,
-            engine,
-            lsp,
-            ui_opts,
-            readonly,
-            ..
-        } = self;
-        let revision = frame.doc.revision();
-        let snapshot = frame.doc.bytes();
-        // An accept waiting for its item's resolve (#1018) holds the keys typed meanwhile; one that gets
-        // here anyway (a headless run feeds keys without the hold) finishes it first.
-        let now = std::time::Instant::now();
-        let warns = Warns {
-            files,
-            read_only: readonly,
-        };
-        if lsp.finish_held_accept(now, true, ws, warns, status, &mut |ws, ex| {
-            run_ex(ex, ws, recorded)
-        }) {
-            if let Some(accepted) = lsp.take_accepted_snippet() {
-                self.start_snippet(accepted);
-            }
-            return self.popup_owns(key, frame);
-        }
-        // F-014 #5: the completion pum owns the keystream while open (nav / accept / dismiss); `<C-x><C-o>`
-        // in Vim/Native Insert opens it. Each returns whether it consumed the key (so the loop `continue`s).
-        let warns = Warns {
-            files,
-            read_only: readonly,
-        };
-        if lsp.on_completion_key(key, ws, warns, status, &mut |ws, ex| {
-            run_ex(ex, ws, recorded)
-        }) {
-            // An accepted snippet item starts its tabstop session (#1017).
-            if let Some(accepted) = lsp.take_accepted_snippet() {
-                self.start_snippet(accepted);
-            }
-            return true;
-        }
-        // The engine owns `CTRL-X`; the coordinator claims only the `<C-o>` after it, with a server (#602).
-        let armed = engine.insert_ctrl_x_pending();
-        if lsp.on_omni_key(
-            key,
-            armed,
-            ws,
-            files,
-            snapshot,
-            revision,
-            *emacs_profile,
-            status,
-        ) {
-            engine.end_insert_ctrl_x();
-            return true;
-        }
-        // A server trigger character typed in Insert mode requests completion once it is in (#1018).
-        lsp.note_typed_key(key, ws, files, ui_opts.autotrigger, *emacs_profile);
-        false
-    }
-
-    /// The `:s///c` confirm loop and the pending prompts: whether one took `key`.
-    pub(super) fn prompt_owns(&mut self, key: KeyEvent) -> bool {
-        let report = self.ui_opts.report;
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    recorded,
-                    status,
-                    ..
-                },
-            confirm,
-            swap,
-            changed_prompt,
-            emacs_prompt,
-            swap_answer,
-            confirm_rests,
-            ..
-        } = self;
-        // A `:s///c` confirm loop owns the keystream while active: y/n/a/l/q per match (F-009 #2). The
-        // `:`-line rests it held run once routing is done.
-        if confirm.is_some() {
-            if let Some(rests) = confirm_key(confirm, key, ws, recorded, status, report) {
-                *confirm_rests = Some(rests);
-            }
-            return true;
-        }
-        // A backwards-range prompt owns the next key; [`Session::on_key`] answers it once routing is done.
-        if swap.is_some() || changed_prompt.is_some() || emacs_prompt.is_some() {
-            *swap_answer = Some(key);
-            return true;
-        }
-        false
-    }
-
-    /// An open picker: whether it took `key`, and the action an accepted item runs.
-    pub(super) fn picker_owns(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    files,
-                    recorded,
-                    status,
-                    ..
-                },
-            highlighters,
-            overlay,
-            lsp,
-            journal_writers,
-            journal_failed,
-            sched,
-            readonly,
-            ..
-        } = self;
-        // A picker owns the keystream while open (F-004 / F-013 NAT-3): its transient keymap filters/moves,
-        // Enter accepts (the session runs the payload-specific action below), Esc closes.
-        if let Some(open) = overlay.as_mut() {
-            let (outcome, accepted) = open.on_key(key);
-            if !matches!(outcome, PickOutcome::Continue) {
-                *overlay = None;
-            }
-            match accepted {
-                None => {}
-                // The line, diagnostics, marks and position pickers jump the cursor to a byte offset.
-                Some(Accepted::Jump(offset)) => place_cursor(ws, recorded, offset),
-                // The buffer picker switches the focused window to the selected buffer.
-                Some(Accepted::Buffer(id)) => {
-                    ws.focus_buffer(id);
-                }
-                // The file picker opens the selected path into a buffer (the interactive form of `:e`).
-                Some(Accepted::File(p)) => {
-                    status.give(
-                        open_file_into_buffer(&p.display().to_string(), ws, files, highlighters)
-                            .status,
-                    );
-                }
-                // F-014: the references picker jumps to the selected location. The `spans` borrow is
-                // released by now (render is done), so opening a cross-file buffer here is free — no defer
-                // needed (unlike the response-loop goto). The open helper focuses the buffer already
-                // holding this file (#848), so the current file and another open file both move without a
-                // second Document.
-                Some(Accepted::Location(uri, l, c)) => 'jump: {
-                    // A location that is not a local file (#1936) is reported and not opened.
-                    let Some(path) = crate::lsp::uri_to_path(&uri) else {
-                        status.error(crate::app::lsp_coordinator::not_local_file(&uri));
-                        break 'jump;
-                    };
-                    let target = std::fs::canonicalize(&path).unwrap_or(path);
-                    let before = ws.focused_buffer();
-                    let opened = open_file_into_buffer(
-                        &target.display().to_string(),
-                        ws,
-                        files,
-                        highlighters,
-                    );
-                    if opened.id.is_some() {
-                        let bytes = ws.focused().doc.bytes();
-                        let at = crate::lsp::model::lsp_pos_to_byte(bytes, l, c);
-                        // A move in the same buffer is recorded (#1134); a trace does not follow a switch
-                        // to another buffer, so a placement there is not.
-                        if ws.focused_buffer() == before {
-                            place_cursor(ws, recorded, at);
-                        } else {
-                            ws.place_focused_cursor(BytePos(at));
-                        }
-                    } else {
-                        status.give(opened.status);
-                    }
-                }
-                // F-014: the code-action picker applies the selected action's WorkspaceEdit (inline, as
-                // the `spans` borrow is released post-render — like the references jump).
-                Some(Accepted::Action(action)) => {
-                    if !action.edit.is_empty() {
-                        // An LSP edit batch syncs the journal first (RFC-0023 §4, #1202).
-                        sync_journals(ws, files, journal_writers, journal_failed, status, sched);
-                    }
-                    lsp.apply_code_action(
-                        &action,
-                        ws,
-                        files,
-                        highlighters,
-                        readonly,
-                        status,
-                        &mut |ws, ex| run_ex(ex, ws, recorded),
-                    );
-                }
-                // The command palette dispatches the selected command by its stable id, through the same
-                // path as a typed key's command (so it is resolved, undone and recorded like any other,
-                // #689).
-                Some(Accepted::Command(cmd)) => self.run_resolved_cmd(cmd, frame),
-            }
-            return true;
-        }
-        false
-    }
-
-    /// A terminal buffer: whether it took `key`.
-    #[cfg(unix)]
-    pub(super) fn terminal_owns(&mut self, key: KeyEvent) -> bool {
-        let Session {
-            ed: Editing { ws, .. },
-            prefix,
-            #[cfg(unix)]
-            terminals,
-            ..
-        } = self;
-        // F-011 terminal routing: a terminal buffer owns the keystream. In Terminal mode keys forward to the
-        // PTY child, except `CTRL-\ CTRL-N` which drops to Terminal-Normal and `CTRL-\ CTRL-O` which drops
-        // there for one command; both fill the terminal's read-only document with its scrollback and screen
-        // (#1007). In Terminal-Normal, `i`/`a`/`A` resume Terminal; every other key falls through to the
-        // normal grammar over those lines (motions, yanks, `/`, `:q`, `C-w`).
-        #[cfg(unix)]
-        {
-            let tid = ws.focused_buffer();
-            if terminals.contains_key(&tid) {
-                match ws.focused().view.mode() {
-                    Mode::Terminal => {
-                        if matches!(prefix, Prefix::TermEscape) {
-                            *prefix = Prefix::None;
-                            if is_ctrl(key, 'n') {
-                                self.ed.run(Command::EnterTerminalNormal);
-                                self.enter_terminal_lines();
-                                return true;
-                            }
-                            // `t_CTRL-\_CTRL-O` (#1733): Terminal-Normal for one command, with Terminal
-                            // as the return address; `settle_terminal_one_shot` resumes it.
-                            if is_ctrl(key, 'o') {
-                                self.ed.run(Command::EnterTerminalNormal);
-                                self.enter_terminal_lines();
-                                self.engine.begin_terminal_one_shot();
-                                return true;
-                            }
-                            // Not the escape: the swallowed `CTRL-\` is dropped; fall through to send `key`.
-                        }
-                        if is_ctrl(key, '\\') {
-                            *prefix = Prefix::TermEscape;
-                            return true;
-                        }
-                        // The child exited (`[Process exited N]` is drawn): any other key closes the
-                        // terminal buffer and is used up, as nvim 0.12.6 does in Terminal mode (#1816).
-                        if terminals.get(&tid).is_some_and(|t| !t.is_running()) {
-                            self.close_exited_terminal(tid);
-                            return true;
-                        }
-                        if let Some(t) = terminals.get_mut(&tid) {
-                            // The child's key modes (DECCKM, modifyOtherKeys) shape the bytes (#1743).
-                            if let Some(bytes) = pty::encode_key(key, t.grid().key_modes()) {
-                                t.send(&bytes);
-                            }
-                        }
-                        return true;
-                    }
-                    // Only the plain keys resume: `<C-a>` / `<C-i>` are not `a` / `i` (#1069). Anything else
-                    // falls through to the normal editor grammar (read-only over the terminal's lines).
-                    Mode::TerminalNormal
-                        if matches!(key.code, KeyCode::Char('i' | 'a' | 'A'))
-                            && !crate::input::is_chord(key)
-                            // Not the argument of a pending command: `"a`, `fa`, `ma`, `ya` (#1733).
-                            && self.engine.pending() == Pending::Base =>
-                    {
-                        // Inside a one-shot, `i` is its command and resumes Terminal itself.
-                        self.engine.finish_terminal_one_shot();
-                        // A count or `"x` typed before it (`2i`, `"ai`) does not wait for the next
-                        // Terminal-Normal command (#1781).
-                        let _ = self.engine.take_count();
-                        self.ed.run(Command::EnterTerminal);
-                        return true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        false
-    }
-
-    /// Close the terminal buffer `id` whose child has exited (#1816): nvim wipes it on the next key in
-    /// Terminal mode, without a message. Every window showing it moves to the alternate buffer, or the next
-    /// listed one, or a new empty buffer when it was the last, in Normal mode.
-    #[cfg(unix)]
-    fn close_exited_terminal(&mut self, id: ruse_core::DocumentId) {
-        // The terminal and its highlighter go with the lifecycle drain (RFC-0040 R3).
-        self.ed.ws.remove_buffer(id);
-    }
-
     /// After a key, a terminal buffer left in Normal mode (a selection's `<Esc>` or `CTRL-C`) is in
     /// Terminal-Normal, as nvim 0.12.6 shows `nt` there, so `i` resumes Terminal mode (#1831).
     #[cfg(unix)]
@@ -464,7 +167,7 @@ impl Session {
         if self.ed.ws.focused().view.mode() == Mode::Normal
             && self.terminals.contains_key(&self.ed.ws.focused_buffer())
         {
-            self.ed.run(Command::EnterTerminalNormal);
+            self.ed.step(Step::TerminalNormal);
         }
     }
 
@@ -490,7 +193,7 @@ impl Session {
             Mode::Terminal => self.engine.finish_terminal_one_shot(),
             Mode::TerminalNormal if idle => {
                 self.engine.finish_terminal_one_shot();
-                self.ed.run(Command::EnterTerminal);
+                self.ed.step(Step::Terminal);
             }
             _ => {}
         }
@@ -541,7 +244,7 @@ impl Session {
             fed @ (Feed::Beep { .. } | Feed::Cmd(_) | Feed::KeepJumps(_)) => {
                 self.run_fed(fed, frame)
             }
-            fed @ (Feed::Replay(_) | Feed::Repeat(_)) => self.repeat_fed(fed, frame),
+            fed @ (Feed::Replay(_) | Feed::Repeat(_)) => self.repeat_fed(fed),
         }
     }
 
@@ -751,7 +454,7 @@ impl Session {
             // An unknown key (#1111): record the failure, so a macro or `:normal` stops here.
             Feed::Beep { clear_register } => {
                 if clear_register {
-                    ed.run(Command::SetRegister(None));
+                    ed.step(Step::Register(None));
                 }
                 ed.ws.beep();
             }
@@ -797,93 +500,31 @@ impl Session {
         }
     }
 
-    /// `.` and the other repeats: each replayed command is recorded and applied, so the trace (F-022)
-    /// captures the resolved edit, not the key.
+    /// `.` and the other repeats: each replayed command goes through the command path (INV-CMD-PATH,
+    /// [`Via::Repeat`]), so the trace (F-022) captures the resolved edit, not the key.
     /// The commands go in as typeahead (#1650): nvim stuffs a `.` (and a count's repeats, `i_CTRL-A`) into
     /// the input, so a run of their chars leaves `'.` on its first. They are a redo (#2168): what a `<C-r>`
     /// inserted is re-typed as text, in the run of the chars around it.
-    fn repeat_fed(&mut self, fed: Feed, frame: &FrameCtx) {
-        let report = self.ui_opts.report;
+    fn repeat_fed(&mut self, fed: Feed) {
         let typeahead = self.ed.ws.typeahead();
         let redo = self.ed.ws.redo();
         self.ed.ws.set_typeahead(true);
         self.ed.ws.set_redo(true);
-        let Session {
-            ed,
-            line_idx,
-            engine,
-            folds,
-            last_ex_line,
-            alt_file,
-            ..
-        } = self;
-        let snapshot = frame.doc.bytes();
         match fed {
-            // `.` (dot-repeat) replays the last change; record and apply each concrete command so the
-            // trace (F-022) captures the resolved edit, not the `.` keypress.
+            // `.` over a closed fold acts on it as the typed command did (#819): its first command meets the
+            // buffer as it is now; the rest follow from where that one leaves it. A first that fails there
+            // runs nothing more.
             Feed::Replay(cmds) => {
-                sync_special_registers(
-                    &mut ed.ws,
-                    &mut ed.recorded,
-                    engine,
-                    last_ex_line,
-                    &ed.files,
-                    alt_file,
-                );
-                // `.` over a closed fold acts on it as the typed command did (#819): its first command
-                // meets the buffer as it is now; the rest follow from where that one leaves it.
-                let fv = focused_folds(folds, &ed.ws);
-                let mut cmds = cmds.into_iter();
-                let first = cmds.next().and_then(|c| {
-                    crate::app::fold_cmds::prepare(
-                        c,
-                        &mut ed.ws,
-                        fv,
-                        line_idx,
-                        snapshot,
-                        &mut ed.recorded,
-                    )
-                });
-                // Python re-indents on the replayed keys as on the typed ones (nvim's redo re-types them).
-                let can = &mut self.can_cindent;
-                let highlighters = &self.highlighters;
-                if let Some(first) = first {
-                    for cmd in std::iter::once(first).chain(cmds) {
-                        let after =
-                            crate::app::indent_keys::before(&cmd, &ed.ws, highlighters, can);
-                        let indenter = crate::app::indent_keys::has_indenter(&ed.ws, highlighters);
-                        ed.ws.set_indenter(indenter);
-                        ed.run_reported(cmd, report);
-                        if let Some(fix) =
-                            crate::app::indent_keys::after(after, &ed.ws, highlighters)
-                        {
-                            ed.run(fix);
-                        }
+                for (i, cmd) in cmds.into_iter().enumerate() {
+                    if !self.dispatch_resolved(cmd, Via::Repeat { first: i == 0 }) {
+                        break;
                     }
                 }
             }
-            Feed::Repeat(r) => {
-                sync_special_registers(
-                    &mut ed.ws,
-                    &mut ed.recorded,
-                    engine,
-                    last_ex_line,
-                    &ed.files,
-                    alt_file,
-                );
-                run_repeat(
-                    r,
-                    &mut ed.ws,
-                    &ed.files,
-                    &mut ed.recorded,
-                    &mut ed.status,
-                    &mut ed.quit,
-                    report,
-                );
-            }
+            Feed::Repeat(r) => self.dispatch_repeat(r),
             _ => unreachable!("routed by feed_engine"),
         }
-        ed.ws.set_redo(redo);
-        ed.ws.set_typeahead(typeahead);
+        self.ed.ws.set_redo(redo);
+        self.ed.ws.set_typeahead(typeahead);
     }
 }

@@ -431,14 +431,6 @@ impl InputEngine {
         )
     }
 
-    /// Whether the Emacs profile is between commands: no minibuffer, prefix key, argument or meta pending.
-    pub(crate) fn emacs_idle(&self) -> bool {
-        self.cmdline.is_none()
-            && self.emacs_prefix.is_none()
-            && self.emacs_arg.is_none()
-            && !self.emacs_meta
-    }
-
     /// End the current Normal-grammar sequence: the Normal-family layer drops its OWN transient state
     /// (count / operator / awaiting / forced-wise) at a command boundary. This is the layer resetting
     /// itself, not the engine reaching into a foreign layer (KL-OBL-4) — sticky repeat state survives.
@@ -517,6 +509,21 @@ impl InputEngine {
             Awaiting::BracketPrefix { open_bracket } => Pending::Bracket { open: open_bracket },
             _ => Pending::Argument,
         }
+    }
+
+    /// Whether the next key belongs to the engine whatever an owner before it would make of it
+    /// (INV-KEY-ROUTE, RFC-0049 slice 5a): [`Pending::Argument`] (a find, mark or register char, the
+    /// command line, an Emacs prefix key or `ESC` meta), an Emacs `C-u` argument, or an Insert prefix that
+    /// reads the next key itself (`CTRL-V`, `CTRL-K`, `CTRL-R`, `CTRL-G`). The Insert `CTRL-X` submode is
+    /// not one: its next key is the source the session's completion owners resolve.
+    #[must_use]
+    pub fn waits_for_argument(&self) -> bool {
+        self.pending() == Pending::Argument
+            || self.emacs_arg.is_some()
+            || self.insert.ctrl_g
+            || self.insert.ctrl_r
+            || self.insert.digraph.is_some()
+            || self.insert.literal.is_some()
     }
 
     /// Whether the next key starts a new command with nothing of one typed before it: [`Pending::Base`]

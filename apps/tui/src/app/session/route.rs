@@ -5,8 +5,9 @@
 use crossterm::event::{KeyEvent, KeyEventKind};
 use ruse_core::{BytePos, ExCmd, GroupKind, Mode};
 
-use super::{scrolloff_for, Editing, Flow, FrameCtx, Prefix, Session};
-use crate::app::dispatch::{note_ex, run_repeat};
+use super::intercepts::{Act, Decision};
+use super::{scrolloff_for, Flow, FrameCtx, Prefix, Session, Via};
+use crate::app::dispatch::note_ex;
 use crate::input::Feed;
 
 impl Session {
@@ -178,34 +179,22 @@ impl Session {
             }
         }
         self.sync_undo_before_typed();
+        let terminal_shot = self.engine.in_terminal_one_shot();
         let visual_append = self.visual_paste_appends(mode, frame.doc.bytes());
         let out = self.engine.paste(&text, mode, visual_append);
         let ro_watch = self.readonly.watch(&self.ed.ws, &self.ed.files);
-        let report = self.ui_opts.report;
         let trace_before = (self.ed.recorded.len(), self.ed.ws.focused_buffer());
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    files,
-                    recorded,
-                    status,
-                    quit,
-                },
-            ..
-        } = self;
-        match out {
-            Feed::Cmd(cmd) => self.ed.run(cmd),
-            Feed::Replay(cmds) => {
-                for cmd in cmds {
-                    self.ed.run(cmd);
-                }
-            }
-            Feed::Repeat(r) => run_repeat(r, ws, files, recorded, status, quit, report),
-            _ => {}
-        }
-        // A paste changes the text as typing does: the snippet's mirrors follow it (#2359).
-        self.follow_snippet();
+        // The paste's commands are finished as a key's are (INV-KEY-ROUTE): the command path, then the
+        // steps after every input. The snippet's mirrors follow it as they follow typing (#2359).
+        let acts = match out {
+            Feed::Cmd(cmd) => vec![Act::Run(cmd, Via::Plain)],
+            Feed::Replay(cmds) => cmds.into_iter().map(|c| Act::Run(c, Via::Plain)).collect(),
+            Feed::Repeat(r) => vec![Act::Repeat(r)],
+            _ => Vec::new(),
+        };
+        let focused_h = self.focused_height(frame);
+        self.finish_owned(acts, frame, focused_h);
+        self.after_input(terminal_shot, frame);
         self.readonly
             .warn(ro_watch, &self.ed.ws, &mut self.ed.status);
         self.trace_watch
@@ -259,17 +248,15 @@ impl Session {
     }
 
     pub(super) fn route(&mut self, raw_key: KeyEvent, from_replay: bool, frame: &FrameCtx) {
-        // Emacs View mode (`view-read-only`) takes its keys between commands (#619).
-        if self.emacs_profile
-            && !self.overlay_open()
-            && self.engine.emacs_idle()
-            && self.view_key(raw_key, frame)
-        {
-            return;
-        }
-        #[cfg(unix)]
         let terminal_shot = self.engine.in_terminal_one_shot();
         self.route_key(raw_key, from_replay, frame);
+        self.after_input(terminal_shot, frame);
+    }
+
+    /// The steps after every key and every paste, once its commands ran: the snippet's mirrors, Emacs's
+    /// read-only message, a window key's Ex command, and a terminal buffer's mode. `terminal_shot` is
+    /// whether a `t_CTRL-\_CTRL-O` one-shot was in flight before the input.
+    fn after_input(&mut self, terminal_shot: bool, frame: &FrameCtx) {
         self.follow_snippet();
         // A read-only buffer refuses a change in Emacs's words (#619).
         if self.emacs_profile
@@ -299,45 +286,45 @@ impl Session {
         self.keep_terminal_normal();
         #[cfg(unix)]
         self.settle_terminal_one_shot(terminal_shot);
+        #[cfg(not(unix))]
+        let _ = terminal_shot;
     }
 
     pub(super) fn route_key(&mut self, raw_key: KeyEvent, from_replay: bool, frame: &FrameCtx) {
         if raw_key.kind == KeyEventKind::Release {
             return;
         }
-        // The owners, in the order they claim a key; the first that takes it ends the routing.
+        // The macro layer first: it may take the key, or split an Alt key into `<Esc>` and the key.
         let Some(key) = self.macro_key(raw_key, from_replay) else {
             return;
         };
         // F-014: any key dismisses a shown hover panel (a fresh `K` re-populates it after its response).
         self.lsp.clear_hover();
-        if self.popup_owns(key, frame)
-            || self.prompt_owns(key)
-            || self.picker_owns(key, frame)
-            || self.snippet_owns(key)
-        {
-            return;
-        }
-        #[cfg(unix)]
-        if self.terminal_owns(key) {
-            return;
-        }
         // The focused pane's visible height (for the scroll / recenter commands).
         let focused_h = self.focused_height(frame);
-        if self.zf_owns(key)
-            || self.z_prefix_owns(key, frame, focused_h)
-            || self.window_prefix_owns(key, frame)
-        {
-            return;
+        // The one finishing point (INV-KEY-ROUTE): an owner's commands run here, and a key no owner
+        // took goes to the engine, whose output `feed_engine` finishes.
+        match self.intercept(key, frame, focused_h) {
+            Decision::Own(acts) => self.finish_owned(acts, frame, focused_h),
+            Decision::Pass => self.feed_engine(key, frame),
         }
-        let at = self.key_ctx();
-        if self.normal_chord_owns(key, at, frame, focused_h)
-            || self.insert_chord_owns(key, frame, focused_h)
-            || self.screen_line_owns(key, at, frame, focused_h)
-        {
-            return;
+    }
+
+    /// Run what an owner resolved its key to, in order, through the command path (INV-CMD-PATH). A
+    /// command the command path refuses at its fold step ends the run.
+    fn finish_owned(&mut self, acts: Vec<Act>, frame: &FrameCtx, focused_h: usize) {
+        for act in acts {
+            match act {
+                Act::Run(cmd, via) => {
+                    if !self.dispatch_resolved(cmd, via) {
+                        return;
+                    }
+                }
+                Act::Resolve(cmd) => self.run_resolved_cmd(cmd, frame),
+                Act::Repeat(r) => self.dispatch_repeat(r),
+                Act::Scroll(key) => self.scroll_key(key, frame, focused_h),
+            }
         }
-        self.feed_engine(key, frame);
     }
 
     /// The focused pane's visible height in rows.

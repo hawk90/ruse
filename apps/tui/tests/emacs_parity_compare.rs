@@ -18,6 +18,11 @@
 //! The corpus is `tests/parity/emacs/fixtures/corpus.yaml` — JSON-in-YAML (a subset of YAML 1.2), captured
 //! by `tools/parity/emacs_oracle.py`. Run with `-- --nocapture` to see the tally.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use ruse_core::{apply_command, CaretGravity, EditorState};
 use ruse_tui::headless::Headless;
 use ruse_tui::input::emacs_command_by_name;

@@ -4,8 +4,8 @@
 use super::{
     dest_in_range, enter_message, give_report, goto_line, lines_outcome, may_quit, parse_ex,
     place_cursor, pos_picker, quit_window, regex_error_msg, report, run_ex, runs_external, to_i64,
-    BufTarget, Command, DocumentId, EditSpec, Editing, Ex, ExCmd, ExOutcome, ExRange, FrameCtx,
-    KeyCode, KeyEvent, KeyModifiers, Mode, Overlay, ReadSource, Session, Silence, SplitDir,
+    BufTarget, DocumentId, EditSpec, Editing, Ex, ExCmd, ExOutcome, ExRange, FrameCtx, KeyCode,
+    KeyEvent, KeyModifiers, Mode, Overlay, ReadSource, Session, Silence, SplitDir, Step,
     SwapPrompt, WriteSpec, WriteTarget,
 };
 use crate::input::blank::{is_blank, Blanks};
@@ -42,7 +42,7 @@ impl Session {
                 // Only `i_CTRL-O` runs an Ex command in Insert mode; its return is dropped, and the
                 // cursor stays where `CTRL-O` left it (no `<Esc>` step back) unless it sat past the end.
                 let at = ed.ws.focused().view.cursor().0;
-                ed.run(Command::EnterNormal);
+                ed.step(Step::Normal);
                 let b = ed.ws.focused().doc.bytes();
                 if at < ruse_core::pos::line_end(b, ruse_core::BytePos(at)).0 {
                     place_cursor(&mut ed.ws, &mut ed.recorded, at);
@@ -54,21 +54,21 @@ impl Session {
             return;
         }
         let enter = match kind {
-            StartKind::Insert if bang => Command::AppendLineEnd,
-            StartKind::Insert => Command::EnterInsert,
-            StartKind::Replace => Command::EnterReplace,
-            StartKind::VirtualReplace => Command::EnterVirtualReplace,
+            StartKind::Insert if bang => Step::AppendLineEnd,
+            StartKind::Insert => Step::Insert,
+            StartKind::Replace => Step::Replace,
+            StartKind::VirtualReplace => Step::VirtualReplace,
         };
         if bang && kind != StartKind::Insert {
             // `:startreplace!` replaces from the end of the line: enter at the line's end, as `A` does.
-            ed.run(Command::AppendLineEnd);
-            ed.run(Command::EnterNormal);
+            ed.step(Step::AppendLineEnd);
+            ed.step(Step::Normal);
             let pane = ed.ws.focused();
             let b = pane.doc.bytes();
             let end = ruse_core::pos::line_end(b, pane.view.cursor()).0;
             place_cursor(&mut ed.ws, &mut ed.recorded, end);
         }
-        ed.run(enter);
+        ed.step(enter);
     }
 
     /// Run one `:`-line, one command at a time (RFC-0033 slice 1b, D-074): take its first command
@@ -77,7 +77,18 @@ impl Session {
     /// own. A prompt the command raised (backwards range, `'confirm'`, `:s///c`) stops the line, and the
     /// frame hands its rest to the prompt, one entry per frame, innermost first; an empty entry keeps the
     /// frames counted.
+    ///
+    /// The special registers' stored slots are refreshed once the line has run (#2271): its commands may
+    /// set the last search pattern (`:s`, `:g`, `:v`, a `:/pat/` range), whether they matched or failed, as
+    /// nvim stores the pattern before it scans. The command path does the same before each command it runs
+    /// (INV-CMD-PATH).
     pub(super) fn run_ex_line(&mut self, line: String, frame: &FrameCtx) {
+        self.run_ex_commands(line, frame);
+        self.sync_registers();
+    }
+
+    /// [`Session::run_ex_line`]'s commands, one at a time.
+    fn run_ex_commands(&mut self, line: String, frame: &FrameCtx) {
         let mut next = Some(line);
         while let Some(text) = next.take() {
             // A terminal the previous command focused shows its current lines to this one (#2270).
@@ -860,8 +871,8 @@ impl Session {
                 recursive,
             } => self.ex_fold_open(range, open, recursive),
             Ex::FoldDo { range, closed, cmd } => self.ex_fold_do(range, closed, cmd, frame),
-            Ex::Earlier(n) => time_travel(true, n, ed),
-            Ex::Later(n) => time_travel(false, n, ed),
+            Ex::Earlier(n) => self.time_travel(TimeTravel { older: true, n }),
+            Ex::Later(n) => self.time_travel(TimeTravel { older: false, n }),
             Ex::Filter { range, cmd } => self.ex_filter(range, cmd),
             Ex::Shell(cmd) => self.ex_shell(cmd),
             Ex::RepeatSubstitute(spec) => self.ex_repeat_substitute(spec),
@@ -984,22 +995,22 @@ pub(super) struct ExAfter {
     config_reload: bool,
 }
 
-/// `:earlier {n}` (`older`) / `:later {n}`: `n` steps of `g-` / `g+`, recorded and applied one by one so
-/// each lands in the trace. The walk stops at the end of the undo time line, where a step changes nothing,
-/// so a huge count costs no more steps than there are changes (#685); CTRL-C stops it too.
-pub(super) fn time_travel(older: bool, n: u32, ed: &mut Editing) {
-    let cmd = if older {
-        Command::UndoOlder
-    } else {
-        Command::UndoNewer
-    };
-    for _ in 0..n {
-        let before = ed.ws.focused().doc.revision();
-        ed.run(cmd.clone());
-        if ed.ws.focused().doc.revision() == before || ruse_core::interrupt::breakcheck() {
-            break;
-        }
+/// `:earlier {n}` (`older`) or `:later {n}`, as the Ex dispatch parsed it. Its fields are private to this
+/// module, so only the Ex line builds one and [`Session::time_travel`] is reachable from it alone
+/// (INV-KEY-ROUTE, review round 2): an intercept that must walk the undo tree runs the Ex line.
+pub(super) struct TimeTravel {
+    older: bool,
+    n: u32,
+}
+
+impl TimeTravel {
+    /// `:earlier` (`true`) or `:later`.
+    pub(super) fn older(&self) -> bool {
+        self.older
     }
-    let dir = if older { "earlier" } else { "later" };
-    ed.status.info(format!("{n} change(s) {dir}"));
+
+    /// The count of steps.
+    pub(super) fn n(&self) -> u32 {
+        self.n
+    }
 }

@@ -456,6 +456,10 @@ impl Workspace {
     /// Run a command against the FOCUSED Window (the swap-trick — see the module docs). Swaps the
     /// focused `(Document, View)` out of their arena entries into an [`EditorState`], runs the unchanged
     /// `apply_command` pipeline, swaps them back, and returns the [`Effect`]s for the frontend.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: the workspace runs a Command on the focused document, the core's own executor"
+    )]
     pub fn apply(&mut self, cmd: &Command) -> Vec<Effect> {
         let vid = self.windows[self.focus].view;
         let effects = self.with_view(vid, |st, clipboard| {

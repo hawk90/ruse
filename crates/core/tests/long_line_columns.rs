@@ -4,6 +4,11 @@
 //! quadratic version is orders of magnitude over it. It bounds this thread's CPU time, which a loaded
 //! machine barely stretches, not wall time (#2297).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use std::time::Duration;
 
 use ruse_core::{apply_command, Command, EditorState, Motion, SelectKind};

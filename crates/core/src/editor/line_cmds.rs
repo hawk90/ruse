@@ -161,6 +161,10 @@ impl EditorState {
     /// raw-concatenate form. No range = the cursor's line; like Vim, a single-line target joins it with the
     /// NEXT line. The cursor lands on the join seam, exactly where `J` leaves it. Returns the number of
     /// lines that were joined (0 if there was nothing to join).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: `:join` runs `J` on its own state, inside the core"
+    )]
     pub fn join_lines(&mut self, range: SubRange, no_space: bool) -> usize {
         let cursor_line = self.doc.line_of(BytePos(self.view.cursor));
         let (first, last) = resolve_lines(range, line_count(&self.doc), cursor_line);
@@ -214,6 +218,10 @@ impl EditorState {
     /// hint is `Continue`). Unlike normal `>>`, the cursor lands on the first non-blank of the range's LAST
     /// line (Vim's ex-shift behaviour — verified against nvim v0.12.4). No range = the cursor's line. Returns
     /// the number of lines in the range.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: `:>` runs `>>` on its own state, inside the core"
+    )]
     pub fn shift_lines(&mut self, range: SubRange, left: bool, levels: u32) -> usize {
         let cursor_line = self.doc.line_of(BytePos(self.view.cursor));
         let (first, last) = resolve_lines(range, line_count(&self.doc), cursor_line);

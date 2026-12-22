@@ -152,6 +152,17 @@ fn read_only_mode_refuses_changes() {
     assert_eq!(h.text(), "aone\n");
 }
 
+/// A paste is refused in Emacs's words too: it is finished as a key is (INV-KEY-ROUTE, #2480).
+#[test]
+fn read_only_mode_refuses_a_paste() {
+    let (_dir, f) = file("one\n");
+    let mut h = emacs(&f);
+    h.keys("<C-x><C-q>");
+    assert!(h.paste("xy"));
+    assert_eq!(h.status(), "Buffer is read-only: #<buffer f.txt>");
+    assert_eq!(h.text(), "one\n");
+}
+
 #[test]
 fn find_file_of_a_changed_file_asks_to_reread() {
     let (_dir, f) = file("one\n");

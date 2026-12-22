@@ -16,6 +16,7 @@ $pu ='a\|b'
 $pu ='a\|b'|1d
 $pu! ='x'|1d
 $put
+$put /
 $put =''
 $put ='z'
 $put!
@@ -77,6 +78,7 @@ $r ins.txt
 %s/b/c/g
 %s/b\na/X/g
 %s/b\nc/X/
+%s/ba/x/
 %s/foo/X/g
 %s/y/Z/
 %s/zzz/y/
@@ -150,9 +152,11 @@ $r ins.txt
 /b/;/zz/d
 /b/d
 /b/s/b/X/
+/baz/
 /two/<C-v><Tab>,<C-v><Tab>/four/d
 /zz/
 /zz/d
+/zzz/
 0
 08}
 0d
@@ -322,6 +326,7 @@ $r ins.txt
 2,6y
 2,<C-v><Tab>3d
 2,=2
+20,40fold
 2;+1d
 2;+1d 2
 2;99d
@@ -403,6 +408,7 @@ $r ins.txt
 3 et
 3"x
 3,$s/^/X/
+3,12fold
 3,2
 3,2d
 3,2s/a/X/
@@ -481,6 +487,7 @@ $r ins.txt
 4,5fold
 4,5j
 4,5m1
+4,9fold
 4<
 4>
 4d
@@ -499,6 +506,7 @@ $r ins.txt
 4z=1
 5
 5,/b/d
+5,10fold
 5,6fold
 5,7d
 5,7fold
@@ -721,10 +729,12 @@ e! ++enc={name}
 e! +5,6fold
 ea 3
 earlier
+earlier 2
 earlier 3
 earlier 4000000000
 earlier 999
 earlier x
+earlier<C-v>
 edit a.txt
 edit!
 ene
@@ -836,6 +846,8 @@ g/b/y
 g/b/y 2
 g/b/y A
 g/b\|d/s/[0-9]/\r/
+g/baz/d
+g/baz/s/z/Z/
 g/c/2,1d|1d
 g/c/normal vl
 g/c/s/c/a/
@@ -902,6 +914,7 @@ keepj|d
 keepmarks 2d
 keeppatterns /b/d
 keeppatterns s/a/X/
+keeppatterns s/bar/x/
 keex
 kfoo
 l
@@ -911,6 +924,7 @@ lat 1
 lat 5
 later
 later 2
+later 3
 later 4000000000
 later 999
 let @a="\<Esc>jx"
@@ -1320,6 +1334,7 @@ s/b/q/
 s/b/r/
 s/b/x/
 s/b/x/|
+s/bar/x/
 s/baz/<C-r><C-w>/
 s/c/Q/
 s/foo/bar/
@@ -1332,6 +1347,7 @@ s/x/y/
 s/xy/Z/g
 s/z/b/|d
 s/zzz/q/
+s/zzz/x/
 s/zzz/y/
 s/zzz/y/e
 s/ß/\u&/
@@ -1959,6 +1975,7 @@ sor!|d
 sort
 sort " comment
 sort / /
+sort /./
 sort /./ n
 sort //
 sort /X/
@@ -2051,6 +2068,7 @@ trust
 trust ++remove
 untrust
 v//d
+v/a/d
 v/a/normal Az
 v/b/d
 v/b/j

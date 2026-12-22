@@ -2,12 +2,11 @@
 //! `:!` and `:terminal`.
 
 #[cfg(unix)]
-use ruse_core::Command;
 use ruse_core::{ExCmd, LineAddr, SubRange};
 
 #[cfg(unix)]
 use crate::app::dispatch::{lines_outcome, run_ex};
-use crate::app::session::{read_text, with_shell_failure, Editing, FrameCtx, Session};
+use crate::app::session::{read_text, with_shell_failure, Editing, FrameCtx, Session, Step};
 use crate::input::ReadSource;
 use crate::persist;
 #[cfg(unix)]
@@ -160,7 +159,7 @@ impl Session {
                     ed.ws.focus_buffer(id);
                     terminals.insert(id, term);
                     sched.register_pty(id, &pump);
-                    ed.run(Command::EnterTerminal);
+                    ed.step(Step::Terminal);
                     ed.status.echo("terminal started (CTRL-\\ CTRL-N to leave)");
                 }
                 Err(e) => ed.status.error(format!("E: cannot start terminal: {e}")),

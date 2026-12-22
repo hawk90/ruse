@@ -261,6 +261,52 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   plugin-suggested → built-in. Plugins cannot force global keys, and a plugin never installs a layer — only
   bindings into one. *Guards:* PROFILE-3/6/7.
 
+- **INV-CMD-PATH** — A resolved `Command` reaches the editor through one path, the frontend's command path,
+  which applies the rewrite steps and the side effects every path needs (the special registers, `.`'s fold
+  and indent steps) in one coded order. The choke point is `apps/tui/src/app/session/commands.rs`
+  (RFC-0049 slice 7, #2502): `Session::dispatch_resolved(cmd, via)` runs the chain's ten steps in order
+  (closed folds, 'foldopen', 'formatprg'/'equalprg', 'indentkeys', the tree rewrite, hlsearch, the special
+  registers, the run with its report, the re-indent, the fold opening), and the `Via` (`Typed`, `Repeat`,
+  `Plain`) names which of them apply; `dispatch_repeat` runs a counted repeat; `Editing::step` runs a
+  `Step` of the session's own (a mode change, a placement, the register armed), a type that admits no
+  command that changes the text (an undo too goes through the path: `:earlier`/`:later` run their
+  `g-`/`g+` steps with none of the chain's steps, through `Session::time_travel`, which takes a
+  `TimeTravel` only the Ex line can build, so no key owner reaches it).
+  Rung C: `Editing::run`, the one call of the executor, is private to that module (compiler), and clippy
+  bans the executors under it, `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat`, `Workspace::apply`
+  and the core's `apply_command` (`clippy.toml`), with `#[expect(clippy::disallowed_methods, reason =
+  "INV-CMD-PATH: …")]` on the command path's own functions in `commands.rs` and `dispatch.rs` and on the
+  core's own callers of `apply_command` (`Workspace::apply`, a trace replay, `:join`, `:>`); one canary per
+  banned path (`apps/tui/src/app/dispatch/canary.rs`) is the planted violation. Integration tests and
+  benches that drive a bare `EditorState` or walk the core's undo with `Workspace::apply` take a file-level
+  `allow`. An Ex edit is not a `Command`: it goes through `run_ex` (RFC-0020,
+  D-061), and the end of every `:` line refreshes the special registers' slots (#2271).
+  *Guards:* CMD-1.
+
+- **INV-KEY-ROUTE** — A key reaches the editor through one chain, `on_key` → `route` → `route_key`: the
+  macro layer, then the intercepts in a fixed order, then the input engine. Each intercept returns a
+  decision, `Pass` or `Own` with the commands its key resolved to, and runs none itself; `route_key`'s one
+  finishing point (`finish_owned`, `app/session/route.rs`) runs them through the command path
+  (INV-CMD-PATH), and the steps after every input (`after_input`) follow. A bracketed paste's commands go
+  through the same `finish_owned` and `after_input`. Whether the engine waits for the key as its own
+  argument (`InputEngine::waits_for_argument`: a find, mark or register char, the command line, an Insert
+  `CTRL-V`/`CTRL-K`/`CTRL-R`/`CTRL-G` prefix, an Emacs prefix key, `ESC` meta or `C-u` argument) is read once
+  per key, and the boundary owners (Emacs View mode, the completion popup, the snippet `<Tab>`, the Normal
+  and Insert chords, `H`/`M`/`L`) are not offered a key it waits for. Exempt: an intercept may still
+  change the buffer through Ex (`&` as `:&&`, `ex_repeat_substitute`; `CTRL-Z` as `:stop`, `run_ex_line`; a placement
+  through `place_cursor`; a completion's accepted edits through `run_ex`), since an Ex edit is not a `Command` (RFC-0020); and it may take an
+  `Editing::step`, which admits no command that changes the text.
+  An intercept chooses its `Via` by review, not by type: `Act::Run(undo, Via::Plain)` compiles and stays on
+  the path (the registers step) but skips 'foldopen'.
+  *Choke point and gate (rung C, RFC-0049 slices 5a-5b, #2479 #2480):* the owners live in
+  `apps/tui/src/app/session/intercepts.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
+  `snippet_keys.rs`; the `key-intercepts` → `command-path` edge of `forbidden_module_edges`
+  (`spec/architecture.yaml`, `ruse arch deps`) forbids them a call of `.run(`, `.run_reported(`,
+  `dispatch_resolved(`, `dispatch_repeat(`, `run_resolved_cmd(`, `finish_owned(` or `feed_engine(`
+  (clippy cannot ban a method by caller module), with a planted case per pattern in
+  `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`).
+  *Guards:* CMD-1, PARITY.
+
 ## Plugin & Extension
 
 - **INV-PLUGIN-NO-CORE** — *(NOT YET ENFORCED — rung P: no plugin host or extension surface exists; F-016 is

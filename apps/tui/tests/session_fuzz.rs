@@ -17,6 +17,11 @@
 //!     mid-way (it can end at an interior node with an orphaned redo), which is why it is a separate test
 //!     over a restricted alphabet rather than an assertion on the general one.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the fuzz walks the core's undo history with `Workspace::apply`, below the session"
+)]
+
 #[allow(
     dead_code,
     reason = "the shared test hygiene module: this file uses only its TestFile"

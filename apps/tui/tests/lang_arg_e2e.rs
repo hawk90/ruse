@@ -10,6 +10,11 @@
 //! and the whole `:lmap` typed-command path wires the map. Each is a way the feature could be subtly
 //! wrong that a happy-path `feed` unit test would miss.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{apply_command, Command, EditorState, Motion};
 use ruse_tui::input::{parse_ex, Ex, Feed, InputEngine};

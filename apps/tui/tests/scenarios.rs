@@ -1557,3 +1557,23 @@ fn keyword_line_lookup_reports_e349_off_a_keyword() {
     feed_str(&mut h, "j[i");
     assert_eq!(h.status(), "E349: No identifier under cursor");
 }
+
+#[test]
+fn typed_earlier_opens_the_fold_and_a_normal_one_does_not() {
+    // 'foldopen' `undo` (the default) opens the fold the cursor ends in after a TYPED `:earlier`/`:later`,
+    // once, as nvim's `u_undo_end` does (`KeyTyped`, #2502); one a `:normal` runs keeps it
+    // closed, and so does `fdo=hor`. nvim 0.13.0: after `j`, line 8 when it opened, 11 when it did not.
+    let text: String = (1..=20).map(|i| format!("a{i}\n")).collect();
+    for (keys, row) in [
+        ("7Gx:5,10fold<CR>:earlier<CR>j", 8),
+        ("7Gxu:5,10fold<CR>:later<CR>j", 8),
+        (":set fdo=hor<CR>7Gx:5,10fold<CR>:earlier<CR>j", 11),
+        ("7Gx:5,10fold<CR>:normal :earlier<C-v><CR><CR>j", 11),
+    ] {
+        let mut h = Headless::vim(&text);
+        h.keys(keys);
+        let line7 = if keys.contains(":later") { "7" } else { "a7" };
+        assert_eq!(h.text().lines().nth(6), Some(line7), "{keys}: the walk ran");
+        assert_eq!(h.cursor_row_col().0, row, "{keys}");
+    }
+}

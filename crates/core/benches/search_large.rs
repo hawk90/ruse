@@ -4,6 +4,11 @@
 //! end. Now a search scans from the cursor line and stops at its first landing, so `near` costs a few
 //! lines and `far` the distance to the other end.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use criterion::{criterion_group, criterion_main, Criterion};
 use ruse_core::{apply_command, BytePos, Command, EditorState, SearchOffset, SearchOp};
 

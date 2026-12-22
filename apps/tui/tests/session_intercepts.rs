@@ -743,6 +743,36 @@ fn a_failed_search_sets_the_search_register() {
     assert_eq!(search_register(&h), "");
 }
 
+/// #2271: an Ex command that searches sets `"/` once its line has run, matched or failed, as nvim stores the
+/// pattern before it scans (nvim 0.13.0, `tools/parity/fixtures/nvim/i2271.jsonl`): `:s`, `:g`, `:v` and a
+/// `:/pat/` range do, `:sort /pat/` does not, and `:keeppatterns` puts it back. Read from the store, so no
+/// later command refreshes it first; `":` is stored at the same point.
+#[test]
+fn an_ex_command_that_searches_sets_the_search_register() {
+    for (keys, want) in [
+        ("/foo<CR>:s/zzz/x/<CR>", "zzz"),
+        ("/foo<CR>:s/bar/x/<CR>", "bar"),
+        ("/foo<CR>:%s/ba/x/<CR>", "ba"),
+        ("/foo<CR>:g/zzz/d<CR>", "zzz"),
+        ("/foo<CR>:g/baz/d<CR>", "baz"),
+        // The command `:g` runs searches last.
+        ("/foo<CR>:g/baz/s/z/Z/<CR>", "z"),
+        ("/foo<CR>:v/a/d<CR>", "a"),
+        ("/foo<CR>:/baz/<CR>", "baz"),
+        ("/foo<CR>:/zzz/<CR>", "zzz"),
+        ("/foo<CR>:sort /./<CR>", "foo"),
+        ("/foo<CR>:keeppatterns s/bar/x/<CR>", "foo"),
+    ] {
+        let h = run("foo bar\nbaz\n", keys);
+        assert_eq!(search_register(&h), want, "{keys}");
+    }
+    let h = run("foo bar\nbaz\n", ":s/zzz/x/<CR>");
+    assert_eq!(
+        String::from_utf8_lossy(h.registers().get(Some(':')).text()),
+        "s/zzz/x/"
+    );
+}
+
 /// The `"/` slot as stored, without the refresh a `"/p` or `c_CTRL-R` runs first (`:registers` does not
 /// list it).
 fn search_register(h: &Headless) -> String {

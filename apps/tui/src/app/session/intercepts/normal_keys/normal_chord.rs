@@ -10,7 +10,7 @@ use crate::app::dispatch::{is_ctrl, place_cursor};
 // The pickers come through the session's own imports; this module is their only user.
 use crate::app::session::{
     buffer_picker, file_picker, focused_context, line_picker, page_key, palette, Editing, FrameCtx,
-    Prefix, ScrollKey, Session,
+    Prefix, ScrollKey, Session, Step,
 };
 use crate::input::Pending;
 use crate::ui::overlay::Overlay;
@@ -110,7 +110,7 @@ impl Session {
         }
         self.engine.take_count();
         if at.visual {
-            self.ed.run(ruse_core::Command::EnterNormal);
+            self.ed.step(Step::Normal);
         }
         self.run_ex_line("stop".to_string(), frame);
         true

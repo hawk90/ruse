@@ -8,6 +8,11 @@
 //! those clusters: the position conversions, `l`/`h` stepping, `$`, and `x` deleting one cluster at a
 //! time. The cell-layout half lives in the renderer's tests (`apps/tui/src/ui/render.rs`).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use ruse_core::pos::{byte_to_grapheme, grapheme_to_byte, GraphemePos};
 use ruse_core::{apply_command, BytePos, Command, EditorState, Motion};
 

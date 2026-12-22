@@ -1026,6 +1026,94 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    `&mut Document`, for tests that drive a document directly, is `DocumentMut::unguarded`, added to the
    existing INV-TXN `disallowed-methods` list with a canary: one ban, not a second mechanism.
 
+### #2502: slice 7, INV-CMD-PATH as built (2026-12-22)
+
+1. **The one path.** `app/session/commands.rs` is the command path. `Session::dispatch_resolved(cmd, via)`
+   runs the ten steps in one coded order: closed folds, the 'foldopen' decision, 'formatprg'/'equalprg',
+   'indentkeys' (before, and the indenter), the tree rewrite, hlsearch, the special registers, the run
+   (with its report or not), the re-indent, the fold opening. `Via` names which steps a path takes:
+   `Typed` (a typed key, the palette) all; `Repeat { first }` (`.` and a counted Insert's repeats) the folds
+   and registers for its first command only, then the indent steps and the report, replacing the copy
+   `repeat_fed` kept, and the fold opening nvim does for a key whoever typed it (a shift's, `op_shift`;
+   entering Insert, `edit()`) but not 'foldopen'; `Plain` (an Insert chord, a paste, an Emacs View key) the
+   special registers only and no report. The `g-`/`g+` steps of `:earlier`/`:later` take none of the
+   steps (a private `Steps::NONE`, no `Via`, so no input can run a command with none), and
+   `Session::time_travel` applies 'foldopen' once at its end for a typed line (`u_undo_end`); it takes a
+   `TimeTravel` whose fields are private to `ex_line.rs`, so only the Ex line reaches it. It reads the live document, not the frame's snapshot, so a command after another in the same
+   key sees its edit. `dispatch_repeat` runs a counted repeat; `sync_registers` refreshes the slots.
+2. **The session's own steps.** A mode change or a placement is not an editing command:
+   `Editing::step(Step)` runs it, and `Step` (`Normal`, `Insert`, the Visual and Select kinds, `Terminal`,
+   `Register(None)`, `Lines(n, down)`, `ToByte(n)`, …) admits no command that changes the text. (An
+   `Undo` step was dropped in review round 1: an intercept could undo through it past the path.) The 48
+   `ed.run` sites listed at `b1cd2fc6` are either the path (`Via`) or a `Step`.
+3. **The gate, rung C.** `Editing::run` and `run_reported` are private to `commands.rs` (the compiler);
+   clippy bans `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat`, `Workspace::apply` and the core's
+   `apply_command` (`clippy.toml`), with `#[expect(reason = "INV-CMD-PATH: …")]` on the path's own
+   functions in `commands.rs` and `dispatch.rs`, on the core's own callers of `apply_command`
+   (`Workspace::apply`, a trace replay, `:join`, `:>`), and one canary per banned path
+   (`app/dispatch/canary.rs`). The tests and benches that drive a bare `EditorState` or walk the core's
+   undo with `Workspace::apply` take a file-level allow. The planted
+   `ws.apply` and `run_cmd` calls fail clippy; a planted `ed.run` fails to compile.
+4. **Ex lines.** An Ex edit is not a `Command` (RFC-0020, `run_ex`); the end of every `:` line refreshes
+   the special registers (`run_ex_line`), so a `:s`, `:g`, `:v`, `:sort /pat/` or `:/pat/` range leaves
+   its pattern in `"/` (nvim 0.13.0, `tools/parity/fixtures/nvim/i2271.jsonl`; #2271). A `:trace save` line
+   is in its own trace only by that refresh (`":`), which comes after the save.
+5. **Found by routing.** `H`/`M`/`L` under an operator, `zp`/`zP` and `zy` ran without the report and the
+   folds step: `5GdL` now reports `6 fewer lines`, `y2jzp` `3 more lines` and `Vjjzy` `3 lines yanked`, as
+   nvim does (`report_messages.rs`). `.` on a closed fold opens it after a shift or an insert, as nvim
+   does and ruse did not; a typed `:earlier`/`:later` opens it under 'foldopen' `undo`; and the fold
+   opened is the one the cursor is in after the edit, the folds carried through it first (`o` just above
+   a closed fold leaves it closed). An undo or redo that changes nothing (`u`, `C-r`, `g+`,
+   `:later`) opens no fold; `g-` and `:earlier` open it even at the oldest state; `U` opens none. nvim 0.13.0,
+   `tools/parity/fixtures/nvim/i2502.jsonl`.
+
+### #2479: slice 5a, the key decisions as built (2026-12-22)
+
+1. **The decision.** `app/session/intercepts.rs` holds `Decision` (`Pass`, or `Own(Vec<Act>)`) and `Act`:
+   `Run(cmd, via)` through the command path, `Resolve(cmd)` for the palette's command (the session's own
+   answers, a search, then the path, as a typed key's command), and `Scroll(key)` for `i_<PageDown>`, whose
+   undo break runs before its scroll. `Session::intercept` offers the key to the owners in the order
+   `route_key` had (Emacs View mode, the popup, the prompts, the picker, the snippet `<Tab>`, a terminal
+   buffer, `zf`, `z`, `C-w`, the Normal chords, the Insert chords, `H`/`M`/`L`), and `route_key` runs an
+   `Own` in `finish_owned` or feeds a `Pass` to the engine. The popup, prompts, picker and terminal moved
+   from `keys.rs` to `intercepts/overlays.rs` and `intercepts/terminal.rs`, and `normal_keys.rs` (with
+   `normal_chord.rs` and `z_fold.rs`) to `intercepts/`. Emacs View mode moved from `route` into the chain,
+   after the macro layer, which takes no Emacs key.
+2. **The one wait check.** `InputEngine::waits_for_argument` is the one definition of "the engine waits for
+   this key": `Pending::Argument` (which holds the command line, an Emacs prefix key and `ESC` meta), an
+   Emacs `C-u` argument, or an Insert prefix that reads the next key (`CTRL-V`, `CTRL-K`, `CTRL-R`,
+   `CTRL-G`); the `CTRL-X` submode is not one, as its next key is the omni key. `key_ctx` reads it once
+   (`KeyCtx::waits`); the boundary owners do not get a key it waits for. It replaces
+   `InputEngine::emacs_idle`. Fixed by it: a completion menu that opens while the engine waits (a reply
+   landing after `CTRL-V` or `C-u`) took the key, so `CTRL-V CTRL-N` cycled the menu and left `CTRL-V`
+   pending, and `C-u C-n` cycled it and left the argument for the next command.
+3. **Steps inside an owner.** An owner may still call `Editing::step` (a mode change or placement, not a
+   command): the terminal escape before it fills the terminal's lines, `{count}zz`, Visual `zf`'s
+   `<Esc>`, `CTRL-Z` from Visual before `:stop`. A held completion accept is finished before any owner,
+   waiting engine or not (`finish_held_accept_on_key`).
+4. **Not moved.** The owners keep their family checks (`KeyCtx::chord`, `cancels_op`, `Pending::Bracket`
+   for `[z`, `Pending::Base` for a terminal's `i`), which say which keys a family takes at a boundary; the
+   wait check says only that no boundary owner takes an argument. The snippet module stays where it is,
+   with its `<Tab>` owner returning a bool the chain wraps.
+
+### #2480: slice 5b, the INV-KEY-ROUTE gate and paste, as built (2026-12-22)
+
+1. **The scan.** The `key-intercepts` → `command-path` edge of `forbidden_module_edges` scans
+   `intercepts.rs`, `intercepts/**`, `emacs_files/view_mode.rs` and `snippet_keys.rs` (its `<Tab>` owner)
+   for `.run(`, `.run_reported(`, `dispatch_resolved(`, `dispatch_repeat(`, `run_resolved_cmd(`,
+   `finish_owned(` and `feed_engine(`; `TestForbiddenEdgesPlanted` plants one line per pattern. A planted
+   `ed.run` in `z_fold.rs` fails `ruse arch deps`. `Editing::step`, `run_ex` (an Ex edit) and the engine's
+   own `feed` stay allowed: they run no `Command`.
+2. **The finishing point.** `finish_owned` moved from `intercepts.rs` to `route.rs`, beside `route_key`, so
+   the scanned module holds no call of the path. The steps `route` ran after `route_key` (the snippet
+   mirrors, Emacs's read-only message, a window key's Ex command, the terminal buffer's mode) are one
+   function, `after_input`.
+3. **Paste.** `on_paste` turns the engine's paste `Feed` into acts (`Act::Repeat` added for a counted
+   Insert) and runs them through `finish_owned`, then `after_input`. Fixed by it: Emacs refused a paste into
+   a read-only buffer with Vim's E21 instead of `Buffer is read-only: #<buffer f.txt>`
+   (`emacs_files.rs`). A paste into a terminal buffer, or with a picker or prompt open, still returns
+   before the engine, as before.
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

@@ -232845,6 +232845,337 @@
       }
     },
     {
+      "name": "i2271_s_fails",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:s/zzz/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "zzz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E486",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_s_matches",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:s/bar/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo x",
+          "baz",
+          "bar"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_s_whole_file",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:%s/ba/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo xr",
+          "xz",
+          "ba"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_g_fails",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:g/zzz/d<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "zzz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_g_matches",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:g/baz/s/z/Z/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baZ",
+          "z"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_v_matches",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:v/a/d<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "a"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_range_search",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:/baz/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "baz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_range_search_fails",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:/zzz/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "zzz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E486",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_sort_pattern",
+      "lines": [
+        "foo bar",
+        "baz",
+        "abc"
+      ],
+      "keys": "/foo<CR>:sort /./<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "baz",
+          "abc",
+          "foo bar",
+          "foo"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_keeppatterns",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:keeppatterns s/bar/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo x",
+          "baz",
+          "foo"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_g_deletes",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:g/baz/d<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "baz\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "lsp_bad_subcommand_e5800",
       "lines": [
         "a"
@@ -236465,6 +236796,5157 @@
         "emsg": "E5806",
         "failed": true,
         "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_shift",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>gg>>7G.<Esc>j",
+      "setup": "set shiftwidth=4 expandtab",
+      "expect": {
+        "text": [
+          "    a1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "    a5 w",
+          "    a6 w",
+          "    a7 w",
+          "    a8 w",
+          "    a9 w",
+          "    a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_insert",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggifoo<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "fooa1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7foo w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          8,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_append",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggAfoo<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "a1 wfoo",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 wfoo",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          8,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_insert_after",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggafoo<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "afoo1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 wfoo",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          8,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_insert_bol",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggIfoo<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "fooa1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "fooa7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          8,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_replace",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggRz<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "z1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "z7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          8,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_ciw",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggciwz<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "z w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "z",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a5 w\na6 w\na7 w\na8 w\na9 w\na10 w",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_cc",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggccz<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "z",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "z",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a5 w\na6 w\na7 w\na8 w\na9 w\na10 w\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_s",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggsz<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "z1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "z",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a5 w\na6 w\na7 w\na8 w\na9 w\na10 w",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_x",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggx7G.<Esc>j",
+      "expect": {
+        "text": [
+          "1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a5 w\na6 w\na7 w\na8 w\na9 w\na10 w\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_J",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggJ7G.<Esc>j",
+      "expect": {
+        "text": [
+          "a1 w a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          9,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_tilde",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>gg~7G.<Esc>j",
+      "expect": {
+        "text": [
+          "A1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          11,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_rx",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggrx7G.<Esc>j",
+      "expect": {
+        "text": [
+          "x1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "x7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          11,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_gUU",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>gggUU7G.<Esc>j",
+      "expect": {
+        "text": [
+          "A1 W",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "A5 W",
+          "A6 W",
+          "A7 W",
+          "A8 W",
+          "A9 W",
+          "A10 W",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          11,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_ctrl_a",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>gg<C-a>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "a2 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a8 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          11,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_o",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggoz<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "a1 w",
+          "z",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "z",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          13,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_O",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggOz<Esc>7G.<Esc>j",
+      "expect": {
+        "text": [
+          "z",
+          "a1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "z",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_dd",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggdd7G.<Esc>j",
+      "expect": {
+        "text": [
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a5 w\na6 w\na7 w\na8 w\na9 w\na10 w\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_yyp",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggyyp7G.<Esc>j",
+      "expect": {
+        "text": [
+          "a1 w",
+          "a1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a1 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          13,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a1 w\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "a1 w\n",
+          "type": "linewise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_shift_left",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>gg<<7G.<Esc>j",
+      "setup": "set shiftwidth=4 expandtab",
+      "expect": {
+        "text": [
+          "a1 w",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_shift_motion",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>gg>j7G.<Esc>j",
+      "setup": "set shiftwidth=4 expandtab",
+      "expect": {
+        "text": [
+          "    a1 w",
+          "    a2 w",
+          "a3 w",
+          "a4 w",
+          "    a5 w",
+          "    a6 w",
+          "    a7 w",
+          "    a8 w",
+          "    a9 w",
+          "    a10 w",
+          "    a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_earlier_opens",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>:earlier<CR>j",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          8,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_later_opens",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu:5,10fold<CR>:later<CR>j",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          8,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_earlier_fdo_hor",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":set fdo=hor<CR>7Gx:5,10fold<CR>:earlier<CR>j",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          11,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_earlier_2",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx9Gx:5,10fold<CR>:earlier 2<CR>j",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          8,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_dot_o_above_fold",
+      "lines": [
+        "a1 w",
+        "a2 w",
+        "a3 w",
+        "a4 w",
+        "a5 w",
+        "a6 w",
+        "a7 w",
+        "a8 w",
+        "a9 w",
+        "a10 w",
+        "a11 w",
+        "a12 w",
+        "a13 w",
+        "a14 w",
+        "a15 w",
+        "a16 w",
+        "a17 w",
+        "a18 w",
+        "a19 w",
+        "a20 w"
+      ],
+      "keys": ":5,10fold<CR>ggoz<Esc>5G.<Esc>jj",
+      "expect": {
+        "text": [
+          "a1 w",
+          "z",
+          "a2 w",
+          "a3 w",
+          "a4 w",
+          "z",
+          "a5 w",
+          "a6 w",
+          "a7 w",
+          "a8 w",
+          "a9 w",
+          "a10 w",
+          "a11 w",
+          "a12 w",
+          "a13 w",
+          "a14 w",
+          "a15 w",
+          "a16 w",
+          "a17 w",
+          "a18 w",
+          "a19 w",
+          "a20 w"
+        ],
+        "cursor": [
+          13,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_u_restores_above_fold",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "4Gdd:4,9fold<CR>ujj",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_earlier_restores_above_fold",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "4Gdd:4,9fold<CR>:earlier<CR>jj",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2502_later_no_history",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":5,10fold<CR>7G:later<CR>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_later_at_newest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7G:later<CR>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_later_at_newest_after_redo",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu<C-r>:5,10fold<CR>7G:later<CR>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_later_count_at_newest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7G:later 3<CR>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_later_redoes",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu:5,10fold<CR>7G:later<CR>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_ctrl_r_at_newest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7G<C-r>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_g_plus_at_newest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7Gg+",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_u_undoes",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7Gu",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_ctrl_r_redoes",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu:5,10fold<CR>7G<C-r>",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_U_line_undo",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7GU",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_u_no_history",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":5,10fold<CR>7Gu",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_u_at_oldest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu:5,10fold<CR>7Gu",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_U_no_history",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":5,10fold<CR>7GU",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_g_minus_no_history",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":5,10fold<CR>7Gg-",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_g_minus_at_oldest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu:5,10fold<CR>7Gg-",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_earlier_no_history",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":5,10fold<CR>7G:earlier<CR>",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_earlier_3_at_oldest",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gxu:5,10fold<CR>7G:earlier 3<CR>",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_later_no_history_disk",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": ":5,10fold<CR>7G:later<CR>",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "a7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_ctrl_r_at_newest_disk",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7G<C-r>",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2502_g_plus_at_newest_disk",
+      "lines": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "a10",
+        "a11",
+        "a12",
+        "a13",
+        "a14",
+        "a15",
+        "a16",
+        "a17",
+        "a18",
+        "a19",
+        "a20"
+      ],
+      "keys": "7Gx:5,10fold<CR>7Gg+",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "7",
+          "a8",
+          "a9",
+          "a10",
+          "a11",
+          "a12",
+          "a13",
+          "a14",
+          "a15",
+          "a16",
+          "a17",
+          "a18",
+          "a19",
+          "a20"
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            5,
+            10,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
       }
     }
   ]

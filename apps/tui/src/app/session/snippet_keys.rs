@@ -5,7 +5,7 @@
 
 use ruse_core::SelectKind;
 
-use super::{place_cursor, Command, KeyCode, KeyEvent, KeyModifiers, Mode, Session};
+use super::{place_cursor, KeyCode, KeyEvent, KeyModifiers, Mode, Session, Step};
 use crate::app::dispatch::run_ex;
 use crate::app::lsp_coordinator::AcceptedSnippet;
 use crate::app::snippet_session::{Dir, Landing, SnippetSession};
@@ -157,15 +157,15 @@ impl Session {
             Landing::Insert { at } | Landing::Final { at } => {
                 if mode != Mode::Insert {
                     if mode != Mode::Normal {
-                        self.ed.run(Command::EnterNormal);
+                        self.ed.step(Step::Normal);
                     }
-                    self.ed.run(Command::EnterInsert);
+                    self.ed.step(Step::Insert);
                 }
                 place_cursor(&mut self.ed.ws, &mut self.ed.recorded, at);
             }
             Landing::Select { start, end } => {
                 if mode != Mode::Normal {
-                    self.ed.run(Command::EnterNormal);
+                    self.ed.step(Step::Normal);
                 }
                 // Leaving Insert may have changed the text (an autoindent removed): read the range again.
                 let (start, end) = self
@@ -181,11 +181,11 @@ impl Session {
                 }
                 let kind = SelectKind::Charwise;
                 place_cursor(&mut self.ed.ws, &mut self.ed.recorded, start);
-                self.ed.run(Command::EnterVisual { kind });
+                self.ed.step(Step::Visual(kind));
                 place_cursor(&mut self.ed.ws, &mut self.ed.recorded, last);
-                self.ed.run(Command::SwapSelectionEnds);
-                self.ed.run(Command::EnterSelect { kind });
-                self.ed.run(Command::SetRegister(Some('_')));
+                self.ed.step(Step::SwapSelectionEnds);
+                self.ed.step(Step::Select(kind));
+                self.ed.step(Step::Register(Some('_')));
             }
         }
     }

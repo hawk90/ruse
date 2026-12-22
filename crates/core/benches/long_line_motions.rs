@@ -4,6 +4,11 @@
 //! guarded. Before #1224 every grapheme step re-validated and re-segmented the whole line, so one word
 //! motion cost O(line) per character crossed (a 64 MiB line ran > 120 s).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the test drives a bare EditorState with the core's apply_command"
+)]
+
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use ruse_core::{apply_command, Command, EditorState, Motion};
 

@@ -464,11 +464,8 @@ pub(crate) fn opens_fold(cmd: &Command, fdo: &str) -> bool {
         | Command::SearchPrev(_)
         | Command::SearchWordUnder { .. }
         | Command::GotoFirstMatch(_) => has("search"),
-        Command::Undo
-        | Command::Redo
-        | Command::UndoOlder
-        | Command::UndoNewer
-        | Command::LineUndo => has("undo"),
+        // Not `U`: nvim's `u_undoline` opens no fold (0.13.0, `i2502_U_line_undo`).
+        Command::Undo | Command::Redo | Command::UndoOlder | Command::UndoNewer => has("undo"),
         Command::GotoNamedMark(_)
         | Command::GotoNamedMarkLine(_)
         | Command::GotoContextMark

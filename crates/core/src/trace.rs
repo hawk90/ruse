@@ -211,6 +211,10 @@ impl Trace {
 
     /// [`Trace::replay_until`] with a `growth` budget in place of [`MAX_REPLAY_GROWTH`], so a test can
     /// reach it without building gigabytes.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: a trace replays its commands on a bare EditorState, the core's own executor"
+    )]
     fn replay_within(
         &self,
         initial: &[u8],
