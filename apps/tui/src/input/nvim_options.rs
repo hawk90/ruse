@@ -145,3 +145,18 @@ pub(crate) const NVIM_SET_COMPLETION: &str = concat!(
     "winminwidth:wmw winwidth:wiw wrap: wrapmargin:wm wrapscan:ws write: writeany:wa writebackup:wb ",
     "writedelay:wd",
 );
+
+/// The options whose `:set` makes nvim forget the wanted column (`curswant`) unless it is the end of the
+/// line (#2521): `did_set_option` sets `w_set_curswant` for an option whose `redraw` flags hold
+/// `current_window`, `current_buffer`, `all_windows` or `curswant` and not `highlight_only`
+/// (`kOptFlagCurswant | kOptFlagRedrAll`, option.c). Generated from the pinned nvim v0.13.0's
+/// `src/nvim/options.lua` (`full_name` of each such option); regenerate when the pin moves.
+pub(crate) const CURSWANT_OPTIONS: &str = concat!(
+    "ambiwidth arabic arabicshape breakat breakindent breakindentopt cmdheight concealcursor ",
+    "conceallevel cpoptions diff diffexpr diffopt display emoji fileencoding fileformat fillchars ",
+    "foldclose foldcolumn foldenable foldexpr foldignore foldlevel foldlevelstart foldmarker ",
+    "foldmethod foldminlines foldnestmax foldopen foldtext guitablabel guitabtooltip keymap ",
+    "laststatus linebreak list listchars number numberwidth relativenumber rightleft rightleftcmd ",
+    "scrollback showbreak showtabline signcolumn smoothscroll statuscolumn synmaxcol tabstop ",
+    "vartabstop virtualedit wrap",
+);

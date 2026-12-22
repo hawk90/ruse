@@ -40,7 +40,7 @@
 
 use std::borrow::Cow;
 
-use super::nvim_options::{NVIM_BOOLEAN_OPTIONS, NVIM_OPTIONS};
+use super::nvim_options::{CURSWANT_OPTIONS, NVIM_BOOLEAN_OPTIONS, NVIM_OPTIONS};
 
 mod assign;
 mod show;
@@ -49,6 +49,14 @@ mod table;
 pub use assign::*;
 pub use show::*;
 pub use table::*;
+
+/// Whether setting `opt` makes nvim forget the wanted column (`curswant`), at any scope and even to the
+/// value it has (#2521, [`CURSWANT_OPTIONS`]).
+#[must_use]
+pub fn invalidates_curswant(opt: Opt) -> bool {
+    let name = opt_def(opt).name;
+    CURSWANT_OPTIONS.split(' ').any(|n| n == name)
+}
 
 /// Which copy of an option a command writes and shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -1,0 +1,150 @@
+[
+ {
+  "diffs": [],
+  "name": "i2521_ts2",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_ts_same",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_vts",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_nu",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_rnu",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_list",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_lcs",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_lbr",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_sbr",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_bri",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [
+   "cursor [3,7] != [3,0]"
+  ],
+  "name": "i2521_cole",
+  "raw_diffs": [
+   "cursor [3,7] != [3,0]"
+  ]
+ },
+ {
+  "diffs": [],
+  "name": "i2521_dy",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_wrap",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_fdc",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_scl",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_keeps_sw",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_keeps_et",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_keeps_sts",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_keeps_tw",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_keeps_query",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [
+   "emsg \"E492\" != \"\""
+  ],
+  "name": "i2521_keeps_echo",
+  "raw_diffs": [
+   "emsg \"E492\" != \"\""
+  ]
+ },
+ {
+  "diffs": [],
+  "name": "i2521_setlocal",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_setglobal",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_ts2_j",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_dollar_kept",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_pipe",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_list_on_tab",
+  "raw_diffs": []
+ },
+ {
+  "diffs": [],
+  "name": "i2521_list_mid",
+  "raw_diffs": []
+ }
+]

@@ -342,3 +342,42 @@ fn display_uhex_counts_a_control_char_as_four_cells() {
     assert_eq!(col(":set display+=uhex<CR>6|"), 2);
     assert_eq!(col(":set display+=uhex<CR>:set display-=uhex<CR>4|"), 2);
 }
+
+/// #2521: setting an option that changes display columns forgets the wanted column, as nvim's
+/// `did_set_option` sets `w_set_curswant`, so the next vertical move measures the caret anew; an option
+/// that changes no column keeps it, and so does `$` (the end of the line). nvim v0.13.0, measured with
+/// `jl:set {opt}<CR>kjj` on `\tab`/`x`/`abcdefghij` (ts=8): forgotten lands on col 0, kept on col 7.
+#[test]
+fn a_display_column_option_forgets_the_wanted_column() {
+    let row_col = |set: &str| {
+        let mut h = Headless::vim("\tab\nx\nabcdefghij\n");
+        h.keys(":set ts=8<CR>");
+        h.keys(&format!("jl:{set}<CR>kjj"));
+        h.cursor_row_col()
+    };
+    for set in [
+        "set ts=2",
+        "set ts=8",
+        "setlocal ts=2",
+        "setglobal ts=2",
+        "set vts=2",
+        "set nu",
+        "set list",
+        "set lbr",
+        "set nowrap",
+        "set dy=uhex",
+    ] {
+        assert_eq!(row_col(set), (3, 0), ":{set}");
+    }
+    for set in ["set sw=2", "set et", "set tw=5", "set ts?"] {
+        assert_eq!(row_col(set), (3, 7), ":{set}");
+    }
+    // `$` stays the end of the line.
+    let mut h = Headless::vim("\tab\nx\nabcdefghijklm\n");
+    h.keys(":set ts=8<CR>$jk:set ts=2<CR>jj");
+    assert_eq!(h.cursor_row_col(), (3, 12));
+    // Under 'list' the caret on a tab stands on its first cell, so the column is the tab's start.
+    let mut h = Headless::vim("\tab\nx\nabcdefghij\n");
+    h.keys(":set ts=8<CR>jk:set list<CR>jj");
+    assert_eq!(h.cursor_row_col(), (3, 0));
+}

@@ -1,0 +1,29 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2521, one JSON object per line.
+# Setting an option that changes display columns forgets the wanted column (nvim did_set_option:
+# w_set_curswant) unless it is the end of the line; the next vertical move measures the caret anew.
+{"name": "i2521_ts2", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set ts=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_ts_same", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set ts=8<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_vts", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set vts=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_nu", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set nu<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_rnu", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set rnu<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_list", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set list<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_lcs", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set lcs=tab:>-<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_lbr", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set lbr<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_sbr", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set sbr=><CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_bri", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set bri<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_dy", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set dy=uhex<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_wrap", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set nowrap<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_fdc", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set fdc=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_scl", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set scl=yes<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_keeps_sw", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set sw=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_keeps_et", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set et<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_keeps_sts", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set sts=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_keeps_tw", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set tw=5<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_keeps_query", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:set ts?<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_setlocal", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:setlocal ts=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_setglobal", "lines": ["\tab", "x", "abcdefghij"], "keys": "jl:setglobal ts=2<CR>kjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_ts2_j", "lines": ["\tab", "abcdefghij"], "keys": ":set ts=2<CR>j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_dollar_kept", "lines": ["\tab", "x", "abcdefghijklm"], "keys": "$jk:set ts=2<CR>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_pipe", "lines": ["\tab", "x", "abcdefghijklm"], "keys": "5|jk:set ts=2<CR>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_list_on_tab", "lines": ["\tab", "x", "abcdefghij"], "keys": "jk:set list<CR>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2521_list_mid", "lines": ["\tab", "abcdefghij"], "keys": "l:set list<CR>hj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}

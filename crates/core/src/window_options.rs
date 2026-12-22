@@ -1,9 +1,11 @@
 //! nvim's window-local display and fold options (#615, #616, #2078), kept on each [`crate::View`] so a split copies them,
 //! as nvim copies a window's options into the window `:split` makes.
 //!
-//! The core never reads these values. They are plain data the frontend lays out, paints and scrolls with
-//! (like the View's `top` and its own `'scrolloff'`); the core only stores them, gives new Views the
-//! global copy ([`crate::Workspace::window_defaults`]) and copies them on a split.
+//! The core reads one of these values: `'list'`, which puts the caret on a tab's first cell, so the wanted
+//! column it measures is the tab's start (nvim's `getvcol`, #2521). The rest are plain data the frontend
+//! lays out, paints and scrolls with (like the View's `top` and its own `'scrolloff'`); the core only
+//! stores them, gives new Views the global copy ([`crate::Workspace::window_defaults`]) and copies them
+//! on a split.
 
 /// The window-local display and fold options. Field defaults are nvim v0.12.6's.
 #[derive(Clone, Debug, PartialEq, Eq)]

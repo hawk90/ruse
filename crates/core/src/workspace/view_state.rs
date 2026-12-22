@@ -119,6 +119,12 @@ impl Workspace {
         self.with_focused(|st| st.set_cursor(pos));
     }
 
+    /// Forget the FOCUSED view's wanted column after an option changed display columns (#2521): see
+    /// [`EditorState::refresh_curswant`]. The new column, or `None` when `$` kept the end of the line.
+    pub fn refresh_focused_curswant(&mut self) -> Option<usize> {
+        self.with_focused(crate::EditorState::refresh_curswant)
+    }
+
     /// The FOCUSED view's set marks (`a`-`z`, `.`, `^`) as `(name, byte offset)` for `:marks` (swap-trick).
     pub fn marks_snapshot(&mut self) -> Vec<(char, BytePos)> {
         self.with_focused(|st| st.marks_snapshot())
