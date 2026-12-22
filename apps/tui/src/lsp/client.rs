@@ -1132,14 +1132,7 @@ fn shutdown_grace() -> Duration {
     if let Some(grace) = SHUTDOWN_WAIT.with(std::cell::Cell::get) {
         return grace;
     }
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("RUSE_DEBUG_SHUTDOWN_GRACE_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-    {
-        return Duration::from_millis(ms);
-    }
-    SHUTDOWN_GRACE
+    crate::debug_env::duration("RUSE_DEBUG_SHUTDOWN_GRACE_MS", SHUTDOWN_GRACE)
 }
 
 /// Start stopping the `(kind, client)` pairs together at `now` with the shutdown grace (debug-raised by

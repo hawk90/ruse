@@ -230,21 +230,7 @@ impl Session {
 /// debug build reads `RUSE_DEBUG_DISK_IDLE_MS` instead when it is set, so an end-to-end test can move the
 /// check out of the way and tell a wake's paint from the idle check's (#2289). Not in a release build.
 fn disk_idle() -> std::time::Duration {
-    #[cfg(debug_assertions)]
-    {
-        static IDLE: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
-        let set = IDLE.get_or_init(|| {
-            let ms = std::env::var("RUSE_DEBUG_DISK_IDLE_MS")
-                .ok()?
-                .parse()
-                .ok()?;
-            Some(std::time::Duration::from_millis(ms))
-        });
-        if let Some(idle) = *set {
-            return idle;
-        }
-    }
-    persist::journal::IDLE
+    crate::debug_env::duration("RUSE_DEBUG_DISK_IDLE_MS", persist::journal::IDLE)
 }
 
 /// The journal part of `:checkhealth` (RFC-0023 §8): the journal directory and each file buffer's journal,

@@ -63,6 +63,8 @@ pub mod child;
 // Stable error codes: the TUI table (D-082).
 pub(crate) mod codes;
 pub(crate) mod config;
+// The debug build's `RUSE_DEBUG_*_MS` duration overrides (#2405).
+pub(crate) mod debug_env;
 pub(crate) mod health;
 // The image files a document names, read only when regular and once per change (F-031, #1920).
 pub(crate) mod image_files;

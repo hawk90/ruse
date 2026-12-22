@@ -894,21 +894,7 @@ const TYPEAHEAD_PAINT: std::time::Duration = crate::sched::BUDGET;
 /// end-to-end test counts the frames a burst paints free of how long its keys take on a loaded machine.
 /// Not in a release build.
 fn typeahead_paint() -> std::time::Duration {
-    #[cfg(debug_assertions)]
-    {
-        static HOLD: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
-        let set = HOLD.get_or_init(|| {
-            let ms = std::env::var("RUSE_DEBUG_TYPEAHEAD_PAINT_MS")
-                .ok()?
-                .parse()
-                .ok()?;
-            Some(std::time::Duration::from_millis(ms))
-        });
-        if let Some(hold) = *set {
-            return hold;
-        }
-    }
-    TYPEAHEAD_PAINT
+    crate::debug_env::duration("RUSE_DEBUG_TYPEAHEAD_PAINT_MS", TYPEAHEAD_PAINT)
 }
 
 /// [`Painter::due`] with the time of the last paint (`last_paint`, moved to `now` when this pass paints) and

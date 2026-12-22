@@ -145,14 +145,7 @@ const RESOLVE_WAIT: Duration = Duration::from_millis(500);
 /// end-to-end test holds the accept on its server's reply free of how loaded the machine is. Not in a
 /// release build.
 fn resolve_wait() -> Duration {
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("RUSE_DEBUG_RESOLVE_WAIT_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-    {
-        return Duration::from_millis(ms);
-    }
-    RESOLVE_WAIT
+    crate::debug_env::duration("RUSE_DEBUG_RESOLVE_WAIT_MS", RESOLVE_WAIT)
 }
 
 /// Completion's trigger-character and accept-wait state (#1018).
