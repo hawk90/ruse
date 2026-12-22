@@ -208,9 +208,15 @@ impl Headless {
         }
     }
 
-    /// This session is driven by arbitrary keys (a fuzzer, a generated or oracle-chosen session): a `:cd`
-    /// is the error it reports, not a mistake of the caller's. The process's working directory stays put
-    /// either way.
+    /// This session is driven by arbitrary keys: a `:cd` is the error it reports, not a mistake of the
+    /// caller's. The process's working directory stays put either way.
+    ///
+    /// The policy: a driver whose keys no one wrote for ruse calls this. That covers the fuzzer
+    /// (`fuzz/fuzz_targets/key_session.rs`), `session_fuzz`'s proptest keys, and `parity_compare`, whose one
+    /// driver (`drive_ruse`) also replays the #2505 generated sessions. A driver of hand-picked fixtures
+    /// stays loud: `screen_parity` and `emacs_parity_compare` run on the default, because a `:cd` in one of
+    /// their fixtures is the fixture author's mistake (it would test the process's directory, not the
+    /// session's), and it should fail there.
     #[must_use]
     pub fn arbitrary_keys(mut self) -> Headless {
         self.loud_cd = false;
