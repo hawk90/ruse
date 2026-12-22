@@ -3,9 +3,9 @@
 //! over the focused window's screen rows. Split from `session.rs` (#1496).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ruse_core::{Command, Workspace};
+use ruse_core::Workspace;
 
-use super::{Editing, FrameCtx};
+use super::{Editing, FrameCtx, Step};
 use crate::app::dispatch::{is_ctrl, place_cursor};
 use crate::input::{Feed, InputEngine};
 use crate::line_index;
@@ -211,7 +211,7 @@ pub(super) fn run_scroll(
             place_cursor(&mut ed.ws, &mut ed.recorded, at);
         } else {
             let target = u32::try_from(at + 1).unwrap_or(u32::MAX);
-            ed.run(Command::Move(target, ruse_core::Motion::GotoByte));
+            ed.step(Step::ToByte(target));
         }
     }
     *screen_want = Some((ed.ws.focused().view.cursor().0, done.pos.curswant));

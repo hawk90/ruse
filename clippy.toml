@@ -102,4 +102,13 @@ disallowed-methods = [
     # (`load_startup`) and `:trust` (`grant_trust`). Canaries in `apps/tui/src/trust.rs`.
     { path = "ruse_tui::trust::Trusted::at_startup", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
     { path = "ruse_tui::trust::Trusted::by_command", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
+    # INV-CMD-PATH (RFC-0049 slice 7, #2502): a resolved `Command` reaches the editor only through the command
+    # path in `app/session/commands.rs` (`Session::dispatch_resolved`, `dispatch_repeat`, `Editing::step`),
+    # whose private `Editing::run` calls these executors. Each sanctioned site carries
+    # `#[expect(clippy::disallowed_methods, reason = "INV-CMD-PATH: …")]`; one canary per path
+    # (`apps/tui/src/app/dispatch/canary.rs`).
+    { path = "ruse_core::workspace::Workspace::apply", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
+    { path = "ruse_tui::app::dispatch::run_cmd", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
+    { path = "ruse_tui::app::dispatch::run_cmd_reported", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
+    { path = "ruse_tui::app::dispatch::run_repeat", reason = "INV-CMD-PATH: run a Command only through the session's command path (dispatch_resolved; RFC-0049, D-091)" },
 ]

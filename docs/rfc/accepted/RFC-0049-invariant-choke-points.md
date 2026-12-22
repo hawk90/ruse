@@ -1026,6 +1026,35 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    `&mut Document`, for tests that drive a document directly, is `DocumentMut::unguarded`, added to the
    existing INV-TXN `disallowed-methods` list with a canary: one ban, not a second mechanism.
 
+### #2502: slice 7, INV-CMD-PATH as built (2026-12-22)
+
+1. **The one path.** `app/session/commands.rs` is the command path. `Session::dispatch_resolved(cmd, via)`
+   runs the ten steps in one coded order: closed folds, the 'foldopen' decision, 'formatprg'/'equalprg',
+   'indentkeys' (before, and the indenter), the tree rewrite, hlsearch, the special registers, the run
+   (with its report or not), the re-indent, the fold opening. `Via` names which steps a path takes:
+   `Typed` (a typed key, the palette) all; `Repeat { first }` (`.` and a counted Insert's repeats) the folds
+   and registers for its first command only, then the indent steps and the report, replacing the copy
+   `repeat_fed` kept; `Plain` (an Insert chord, a paste, an Emacs View key) the special registers only and
+   no report. It reads the live document, not the frame's snapshot, so a command after another in the same
+   key sees its edit. `dispatch_repeat` runs a counted repeat; `sync_registers` refreshes the slots.
+2. **The session's own steps.** A mode change, a placement or `:earlier`'s undo steps are not editing
+   commands: `Editing::step(Step)` runs them, and `Step` (`Normal`, `Insert`, the Visual and Select kinds,
+   `Terminal`, `Register(None)`, `Lines(n, down)`, `ToByte(n)`, `Undo(older)`, …) admits no edit. The 48
+   `ed.run` sites listed at `b1cd2fc6` are either the path (`Via`) or a `Step`.
+3. **The gate, rung C.** `Editing::run` and `run_reported` are private to `commands.rs` (the compiler);
+   clippy bans `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat` and `Workspace::apply`
+   (`clippy.toml`), with `#[expect(reason = "INV-CMD-PATH: …")]` on the path's own functions in
+   `commands.rs` and `dispatch.rs` and one canary per banned path (`app/dispatch/canary.rs`). The tests
+   and the bench that walk the core's undo with `Workspace::apply` take a file-level allow. The planted
+   `ws.apply` and `run_cmd` calls fail clippy; a planted `ed.run` fails to compile.
+4. **Ex lines.** An Ex edit is not a `Command` (RFC-0020, `run_ex`); the end of every `:` line refreshes
+   the special registers (`run_ex_line`), so a `:s`, `:g`, `:v`, `:sort /pat/` or `:/pat/` range leaves
+   its pattern in `"/` (nvim 0.13.0, `tools/parity/fixtures/nvim/i2271.jsonl`; #2271). A `:trace save` line
+   is in its own trace only by that refresh (`":`), which comes after the save.
+5. **Found by routing.** `H`/`M`/`L` under an operator, `zp`/`zP` and `zy` ran without the report and the
+   folds step: `5GdL` now reports `6 fewer lines`, `y2jzp` `3 more lines` and `Vjjzy` `3 lines yanked`, as
+   nvim does (`report_messages.rs`).
+
 ## D-record draft
 
 See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

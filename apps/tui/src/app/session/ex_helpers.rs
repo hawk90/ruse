@@ -6,7 +6,7 @@ use ruse_core::{Command, ExCmd, Workspace};
 
 use crate::app::dispatch::{lines_outcome, run_ex};
 use crate::app::messages::Status;
-use crate::app::session::Editing;
+use crate::app::session::{Editing, Step};
 use crate::input::{Ex, ReadSource, WriteTarget};
 
 /// Give a command's line-count report (#1276), or clear the line when it has none ('report' not passed).
@@ -63,14 +63,8 @@ pub(super) fn with_shell_failure(out: &crate::shell::ShellOutput, lines: String)
 pub(super) fn goto_line(line: usize, ed: &mut Editing) {
     let b = ed.ws.focused().doc.bytes();
     let here = ruse_core::pos::line_of(b, ed.ws.focused().view.cursor()) + 1;
-    let (n, motion) = if line >= here {
-        (line - here, ruse_core::Motion::Down)
-    } else {
-        (here - line, ruse_core::Motion::Up)
-    };
-    if n > 0 {
-        let cmd = Command::Move(n as u32, motion);
-        ed.run(cmd);
+    if line != here {
+        ed.step(Step::Lines(line.abs_diff(here) as u32, line > here));
     }
 }
 

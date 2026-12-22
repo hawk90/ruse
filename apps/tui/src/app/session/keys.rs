@@ -5,10 +5,10 @@
 use super::normal_keys::focused_folds;
 use super::{
     confirm_key, is_ctrl, no_previous_pattern, note_word_search, open_file_into_buffer,
-    place_cursor, pty, record_register_writes, resolve_screen_motion, run_ex, run_repeat,
-    search_misses, sync_journals, sync_special_registers, viewport_line, Accepted, BytePos,
-    Command, Editing, ExCmd, ExCompletion, Feed, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode,
-    Pending, PickOutcome, Prefix, Session, E35,
+    place_cursor, pty, record_register_writes, resolve_screen_motion, run_ex, search_misses,
+    sync_journals, sync_special_registers, viewport_line, Accepted, BytePos, Editing, ExCmd,
+    ExCompletion, Feed, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode, Pending, PickOutcome,
+    Prefix, Session, Step, Via, E35,
 };
 use crate::app::lsp_coordinator::Warns;
 
@@ -393,14 +393,14 @@ impl Session {
                         if matches!(prefix, Prefix::TermEscape) {
                             *prefix = Prefix::None;
                             if is_ctrl(key, 'n') {
-                                self.ed.run(Command::EnterTerminalNormal);
+                                self.ed.step(Step::TerminalNormal);
                                 self.enter_terminal_lines();
                                 return true;
                             }
                             // `t_CTRL-\_CTRL-O` (#1733): Terminal-Normal for one command, with Terminal
                             // as the return address; `settle_terminal_one_shot` resumes it.
                             if is_ctrl(key, 'o') {
-                                self.ed.run(Command::EnterTerminalNormal);
+                                self.ed.step(Step::TerminalNormal);
                                 self.enter_terminal_lines();
                                 self.engine.begin_terminal_one_shot();
                                 return true;
@@ -438,7 +438,7 @@ impl Session {
                         // A count or `"x` typed before it (`2i`, `"ai`) does not wait for the next
                         // Terminal-Normal command (#1781).
                         let _ = self.engine.take_count();
-                        self.ed.run(Command::EnterTerminal);
+                        self.ed.step(Step::Terminal);
                         return true;
                     }
                     _ => {}
@@ -464,7 +464,7 @@ impl Session {
         if self.ed.ws.focused().view.mode() == Mode::Normal
             && self.terminals.contains_key(&self.ed.ws.focused_buffer())
         {
-            self.ed.run(Command::EnterTerminalNormal);
+            self.ed.step(Step::TerminalNormal);
         }
     }
 
@@ -490,7 +490,7 @@ impl Session {
             Mode::Terminal => self.engine.finish_terminal_one_shot(),
             Mode::TerminalNormal if idle => {
                 self.engine.finish_terminal_one_shot();
-                self.ed.run(Command::EnterTerminal);
+                self.ed.step(Step::Terminal);
             }
             _ => {}
         }
@@ -541,7 +541,7 @@ impl Session {
             fed @ (Feed::Beep { .. } | Feed::Cmd(_) | Feed::KeepJumps(_)) => {
                 self.run_fed(fed, frame)
             }
-            fed @ (Feed::Replay(_) | Feed::Repeat(_)) => self.repeat_fed(fed, frame),
+            fed @ (Feed::Replay(_) | Feed::Repeat(_)) => self.repeat_fed(fed),
         }
     }
 
@@ -751,7 +751,7 @@ impl Session {
             // An unknown key (#1111): record the failure, so a macro or `:normal` stops here.
             Feed::Beep { clear_register } => {
                 if clear_register {
-                    ed.run(Command::SetRegister(None));
+                    ed.step(Step::Register(None));
                 }
                 ed.ws.beep();
             }
@@ -797,93 +797,31 @@ impl Session {
         }
     }
 
-    /// `.` and the other repeats: each replayed command is recorded and applied, so the trace (F-022)
-    /// captures the resolved edit, not the key.
+    /// `.` and the other repeats: each replayed command goes through the command path (INV-CMD-PATH,
+    /// [`Via::Repeat`]), so the trace (F-022) captures the resolved edit, not the key.
     /// The commands go in as typeahead (#1650): nvim stuffs a `.` (and a count's repeats, `i_CTRL-A`) into
     /// the input, so a run of their chars leaves `'.` on its first. They are a redo (#2168): what a `<C-r>`
     /// inserted is re-typed as text, in the run of the chars around it.
-    fn repeat_fed(&mut self, fed: Feed, frame: &FrameCtx) {
-        let report = self.ui_opts.report;
+    fn repeat_fed(&mut self, fed: Feed) {
         let typeahead = self.ed.ws.typeahead();
         let redo = self.ed.ws.redo();
         self.ed.ws.set_typeahead(true);
         self.ed.ws.set_redo(true);
-        let Session {
-            ed,
-            line_idx,
-            engine,
-            folds,
-            last_ex_line,
-            alt_file,
-            ..
-        } = self;
-        let snapshot = frame.doc.bytes();
         match fed {
-            // `.` (dot-repeat) replays the last change; record and apply each concrete command so the
-            // trace (F-022) captures the resolved edit, not the `.` keypress.
+            // `.` over a closed fold acts on it as the typed command did (#819): its first command meets the
+            // buffer as it is now; the rest follow from where that one leaves it. A first that fails there
+            // runs nothing more.
             Feed::Replay(cmds) => {
-                sync_special_registers(
-                    &mut ed.ws,
-                    &mut ed.recorded,
-                    engine,
-                    last_ex_line,
-                    &ed.files,
-                    alt_file,
-                );
-                // `.` over a closed fold acts on it as the typed command did (#819): its first command
-                // meets the buffer as it is now; the rest follow from where that one leaves it.
-                let fv = focused_folds(folds, &ed.ws);
-                let mut cmds = cmds.into_iter();
-                let first = cmds.next().and_then(|c| {
-                    crate::app::fold_cmds::prepare(
-                        c,
-                        &mut ed.ws,
-                        fv,
-                        line_idx,
-                        snapshot,
-                        &mut ed.recorded,
-                    )
-                });
-                // Python re-indents on the replayed keys as on the typed ones (nvim's redo re-types them).
-                let can = &mut self.can_cindent;
-                let highlighters = &self.highlighters;
-                if let Some(first) = first {
-                    for cmd in std::iter::once(first).chain(cmds) {
-                        let after =
-                            crate::app::indent_keys::before(&cmd, &ed.ws, highlighters, can);
-                        let indenter = crate::app::indent_keys::has_indenter(&ed.ws, highlighters);
-                        ed.ws.set_indenter(indenter);
-                        ed.run_reported(cmd, report);
-                        if let Some(fix) =
-                            crate::app::indent_keys::after(after, &ed.ws, highlighters)
-                        {
-                            ed.run(fix);
-                        }
+                for (i, cmd) in cmds.into_iter().enumerate() {
+                    if !self.dispatch_resolved(cmd, Via::Repeat { first: i == 0 }) {
+                        break;
                     }
                 }
             }
-            Feed::Repeat(r) => {
-                sync_special_registers(
-                    &mut ed.ws,
-                    &mut ed.recorded,
-                    engine,
-                    last_ex_line,
-                    &ed.files,
-                    alt_file,
-                );
-                run_repeat(
-                    r,
-                    &mut ed.ws,
-                    &ed.files,
-                    &mut ed.recorded,
-                    &mut ed.status,
-                    &mut ed.quit,
-                    report,
-                );
-            }
+            Feed::Repeat(r) => self.dispatch_repeat(r),
             _ => unreachable!("routed by feed_engine"),
         }
-        ed.ws.set_redo(redo);
-        ed.ws.set_typeahead(typeahead);
+        self.ed.ws.set_redo(redo);
+        self.ed.ws.set_typeahead(typeahead);
     }
 }

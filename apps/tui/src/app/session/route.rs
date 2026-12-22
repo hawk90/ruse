@@ -5,8 +5,8 @@
 use crossterm::event::{KeyEvent, KeyEventKind};
 use ruse_core::{BytePos, ExCmd, GroupKind, Mode};
 
-use super::{scrolloff_for, Editing, Flow, FrameCtx, Prefix, Session};
-use crate::app::dispatch::{note_ex, run_repeat};
+use super::{scrolloff_for, Flow, FrameCtx, Prefix, Session, Via};
+use crate::app::dispatch::note_ex;
 use crate::input::Feed;
 
 impl Session {
@@ -181,27 +181,17 @@ impl Session {
         let visual_append = self.visual_paste_appends(mode, frame.doc.bytes());
         let out = self.engine.paste(&text, mode, visual_append);
         let ro_watch = self.readonly.watch(&self.ed.ws, &self.ed.files);
-        let report = self.ui_opts.report;
         let trace_before = (self.ed.recorded.len(), self.ed.ws.focused_buffer());
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    files,
-                    recorded,
-                    status,
-                    quit,
-                },
-            ..
-        } = self;
         match out {
-            Feed::Cmd(cmd) => self.ed.run(cmd),
+            Feed::Cmd(cmd) => {
+                self.dispatch_resolved(cmd, Via::Plain);
+            }
             Feed::Replay(cmds) => {
                 for cmd in cmds {
-                    self.ed.run(cmd);
+                    self.dispatch_resolved(cmd, Via::Plain);
                 }
             }
-            Feed::Repeat(r) => run_repeat(r, ws, files, recorded, status, quit, report),
+            Feed::Repeat(r) => self.dispatch_repeat(r),
             _ => {}
         }
         // A paste changes the text as typing does: the snippet's mirrors follow it (#2359).

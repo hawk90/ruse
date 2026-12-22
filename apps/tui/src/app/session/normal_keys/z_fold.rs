@@ -3,10 +3,10 @@
 //! jumps, 'foldlevel', and delete. `zf`, `zv` and the beep fallback stay inline.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ruse_core::{BytePos, Command, OptionLevel, Workspace};
+use ruse_core::{BytePos, OptionLevel, Workspace};
 
 use crate::app::dispatch::place_cursor;
-use crate::app::session::{FrameCtx, Prefix, Session, E350};
+use crate::app::session::{FrameCtx, Prefix, Session, Step, E350};
 use crate::folds::Fold;
 
 impl Session {
@@ -40,7 +40,7 @@ impl Session {
                 {
                     let (a, b) = (line_idx.line_of(s), line_idx.line_of(e.saturating_sub(1)));
                     let (start, end) = (a.min(b), a.max(b));
-                    ed.run(Command::EnterNormal);
+                    ed.step(Step::Normal);
                     crate::folds::insert_closed_fold(fv, start, end);
                     place_cursor(&mut ed.ws, &mut ed.recorded, line_idx.nth_line_start(start));
                     ed.status.echo(format!("folded {} lines", end - start + 1));

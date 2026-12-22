@@ -5,7 +5,7 @@
 use super::{
     insert_page_key, is_ctrl, place_cursor, run_scroll, viewport, viewport_line, Command, Editing,
     Feed, FrameCtx, HScroll, HashMap, KeyCode, KeyEvent, KeyModifiers, Mode, PaneLines, PaneText,
-    Pending, Prefix, ScrollKey, Session, SplitDir, Workspace,
+    Pending, Prefix, ScrollKey, Session, SplitDir, Step, Via, Workspace,
 };
 use crate::input::ScreenMotion;
 
@@ -221,12 +221,7 @@ impl Session {
         };
         if matches!(key.code, KeyCode::Char('z' | 't' | 'b')) {
             if row != cur {
-                let (n, m) = if row > cur {
-                    (row - cur, ruse_core::Motion::Down)
-                } else {
-                    (cur - row, ruse_core::Motion::Up)
-                };
-                ed.run(Command::Move(n as u32, m));
+                ed.step(Step::Lines(row.abs_diff(cur) as u32, row > cur));
             }
         } else {
             let start = line_idx.nth_line_start(row);
@@ -322,12 +317,12 @@ impl Session {
                         after: c == 'p',
                         count: count.max(1),
                     };
-                    self.ed.run(cmd);
+                    self.dispatch_resolved(cmd, Via::Typed);
                     return true;
                 }
                 KeyCode::Char('y') if visual => {
                     let cmd = Command::VisualOp(ruse_core::VisualOp::YankTrim);
-                    self.ed.run(cmd);
+                    self.dispatch_resolved(cmd, Via::Typed);
                     return true;
                 }
                 KeyCode::Char('y') => {
@@ -430,6 +425,24 @@ impl Session {
         frame: &FrameCtx,
         focused_h: usize,
     ) -> bool {
+        let Some(cmd) = self.insert_chord(key, frame, focused_h) else {
+            return false;
+        };
+        // The engine's answer runs through the command path, as a command whose typed key is the chord.
+        if let Some(cmd) = cmd {
+            self.dispatch_resolved(cmd, Via::Plain);
+        }
+        true
+    }
+
+    /// [`Session::insert_chord_owns`]'s keys: `None` when `key` is not one, else the command the engine
+    /// answered with, if any.
+    fn insert_chord(
+        &mut self,
+        key: KeyEvent,
+        frame: &FrameCtx,
+        focused_h: usize,
+    ) -> Option<Option<Command>> {
         let Session {
             ed,
             emacs_profile,
@@ -449,25 +462,20 @@ impl Session {
         {
             // An active completion cycle owns the key first: `CTRL-E` cancels it, `CTRL-Y` accepts (#805).
             if let Some(feed) = engine.complete_end(is_ctrl(key, 'e')) {
-                if let Feed::Cmd(cmd) = feed {
-                    ed.run(cmd);
-                }
-                return true;
+                return Some(fed_cmd(feed));
             }
             let ch = ed.ws.adjacent_line_char(is_ctrl(key, 'y'));
-            if let Feed::Cmd(cmd) = engine.insert_copy_char(ch) {
-                ed.run(cmd);
-            }
-            return true;
+            return Some(fed_cmd(engine.insert_copy_char(ch)));
         }
         // `i_<PageDown>` / `i_<PageUp>` / `i_<S-Down>` / `i_<S-Up>` — page scroll from Insert, a caret jump
         // that breaks undo and restarts the `.` record like `i_<Down>` (nvim v0.12.6).
         if let (true, Some(forward)) = (vim_insert, insert_page_key(key)) {
             if engine.insert_plain_text_ctx() {
                 // The jump breaks undo first (it changes no text, so the scroll below sees the same lines).
-                ed.run(engine.insert_page_jump());
+                let jump = engine.insert_page_jump();
+                self.dispatch_resolved(jump, Via::Plain);
                 self.scroll_key(ScrollKey::Page { forward, count: 1 }, frame, focused_h);
-                return true;
+                return Some(None);
             }
         }
         // `i_CTRL-N` / `i_CTRL-P` (Insert mode) — keyword completion from the CURRENT buffer (F-003). The
@@ -493,10 +501,7 @@ impl Session {
                 let (base, cands) = ed.ws.keyword_completion();
                 engine.complete_start(base, cands, forward)
             };
-            if let Feed::Cmd(cmd) = feed {
-                ed.run(cmd);
-            }
-            return true;
+            return Some(fed_cmd(feed));
         }
         // `i_CTRL-X CTRL-L` (Insert mode) — whole-line completion from the CURRENT buffer (F-003). `CTRL-X`
         // armed the submode in the engine (`insert_ctrl_x_pending`); this `CTRL-L` resolves the candidate
@@ -507,20 +512,14 @@ impl Session {
         if vim_insert && is_ctrl(key, 'l') {
             if engine.insert_ctrl_x_pending() {
                 let (base, cands) = ed.ws.line_completion();
-                if let Feed::Cmd(cmd) = engine.complete_line_start(base, cands) {
-                    ed.run(cmd);
-                }
-                return true;
+                return Some(fed_cmd(engine.complete_line_start(base, cands)));
             }
             if engine.completion_active() && engine.insert_plain_text_ctx() {
-                if let Feed::Cmd(cmd) = engine.complete_cycle(true) {
-                    ed.run(cmd);
-                }
-                return true;
+                return Some(fed_cmd(engine.complete_cycle(true)));
             }
             // Otherwise a lone `CTRL-L` in Insert with no active completion — fall through (unbound, no-op).
         }
-        false
+        None
     }
 
     /// `H`/`M`/`L`, alone or under an operator: whether `key` was one.
@@ -571,7 +570,11 @@ impl Session {
             let fv = focused_folds(folds, ws);
             let row = viewport_line(motion, count, scrolloff, ws, frame, line_idx, fv, focused_h);
             match engine.screen_op(motion, count, row as u32 + 1) {
-                Feed::Cmd(cmd) => self.ed.run(cmd),
+                // The operator (`dH`, `yL`) runs as the typed command it stands for: over closed folds, with
+                // its report (`6 fewer lines`) and the special registers (INV-CMD-PATH).
+                Feed::Cmd(cmd) => {
+                    self.dispatch_resolved(cmd, Via::Typed);
+                }
                 // `!H` / `!L` / `!M`: the filter over the screen line opens its pre-seeded `:{range}!` line,
                 // exactly like `!{motion}` below (#800) — it was dropped, so the command was typed as text.
                 Feed::FilterMotion { count, motion } => {
@@ -654,5 +657,13 @@ fn dispatch_window(
         KeyCode::Char('q') if key.modifiers.is_empty() => *window_ex = Some("quit"),
         _ if is_ctrl(key, 'q') => *window_ex = Some("quit"),
         _ => {}
+    }
+}
+
+/// The command a [`Feed`] carries, if it is one.
+fn fed_cmd(feed: Feed) -> Option<Command> {
+    match feed {
+        Feed::Cmd(cmd) => Some(cmd),
+        _ => None,
     }
 }

@@ -1,11 +1,208 @@
-//! Running a finished command the way a typed key runs (#689): the display-only commands, the search
-//! resolution and the dispatch, and the free helpers they use. Split from `session.rs` (#1423).
+//! The command path (INV-CMD-PATH, RFC-0049 slice 7): running a finished command the way a typed key runs
+//! (#689), the display-only commands, the search resolution, the chain of rewrite steps every resolved
+//! command goes through ([`Session::dispatch_resolved`]), and the free helpers they use. Split from
+//! `session.rs` (#1423).
+//!
+//! This module is the only place a `Command` reaches the editor from the session: [`Editing::run`] is private
+//! to it, and the executors it wraps (`dispatch::run_cmd`, `run_cmd_reported`, `run_repeat`,
+//! `Workspace::apply`) are banned by clippy everywhere else (`clippy.toml`). A command takes one of three
+//! ways in, each through [`Session::dispatch_resolved`] with the [`Via`] that names its steps, or, for a
+//! step the session takes on its own (a mode change, a placement), [`Editing::step`], whose [`Step`] type
+//! admits no editing command.
 
 use super::{
     highlight, indent, line_index, regex_error_msg, search_pattern, sync_special_registers,
     Command, DocumentId, Editing, Files, FrameCtx, HashMap, InputEngine, Msg, OpenKind, Session,
     Status, Workspace, E35,
 };
+use crate::app::dispatch::{run_cmd, run_cmd_reported, run_repeat};
+
+/// How a command came to the command path (INV-CMD-PATH): it picks which of the chain's steps apply to it.
+/// The steps themselves, and their order, are [`Session::dispatch_resolved`]'s.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Via {
+    /// A command an input resolved and stands for itself: the engine's answer to a key, a key under
+    /// `keepjumps`, the palette's pick, and the operator or put an intercept resolved for the engine (`dH`,
+    /// `zp`, `zy`). Every step.
+    Typed,
+    /// One of `.`'s replayed commands (#819, #1205, #2168): the closed folds for the first only (the rest
+    /// follow from where it leaves the cursor), the special registers once, 'indentkeys' and the report.
+    /// No 'formatprg', tree rewrite, hlsearch or 'foldopen': nvim's redo re-types the keys, which here are
+    /// already the resolved commands.
+    Repeat {
+        /// The first command of the replay.
+        first: bool,
+    },
+    /// A command the engine built for a key the session resolved against the buffer, whose typed key is
+    /// not the command (`i_CTRL-E`/`i_CTRL-Y`'s char, a completion's word, the Insert page keys' undo
+    /// break), a bracketed paste's (#600), or an Emacs View-mode key's: the special registers only. nvim's
+    /// rewrites read the key typed, which is the chord or the paste, not the text it inserts.
+    Plain,
+}
+
+/// The steps of the chain a [`Via`] runs, in [`Session::dispatch_resolved`]'s order.
+#[derive(Clone, Copy)]
+struct Steps {
+    /// Over closed folds (#819).
+    folds: bool,
+    /// `gq` under 'formatprg', `=` under 'equalprg' (#617, #618).
+    prg: bool,
+    /// 'indentkeys' read before and the re-indent after (#1205, #1206), and the indenter's typeahead rule
+    /// (#1650).
+    indent: bool,
+    /// The tree-aware `=`, `o`/`O`/`<CR>` and closer (F-015).
+    tree: bool,
+    /// A search turns hlsearch on for its pattern (F-009).
+    hlsearch: bool,
+    /// The read-only special registers `"/ ": ". "% "#` refreshed before the command reads them.
+    registers: bool,
+    /// The line-count report (`3 fewer lines`, #1276).
+    report: bool,
+    /// 'foldopen' and a shift's fold opening (#1141).
+    foldopen: bool,
+}
+
+impl Via {
+    const fn steps(self) -> Steps {
+        match self {
+            Via::Typed => Steps {
+                folds: true,
+                prg: true,
+                indent: true,
+                tree: true,
+                hlsearch: true,
+                registers: true,
+                report: true,
+                foldopen: true,
+            },
+            Via::Repeat { first } => Steps {
+                folds: first,
+                prg: false,
+                indent: true,
+                tree: false,
+                hlsearch: false,
+                registers: first,
+                report: true,
+                foldopen: false,
+            },
+            Via::Plain => Steps {
+                folds: false,
+                prg: false,
+                indent: false,
+                tree: false,
+                hlsearch: false,
+                registers: true,
+                report: false,
+                foldopen: false,
+            },
+        }
+    }
+}
+
+/// A step the session takes on its own, not a command an input resolved (INV-CMD-PATH): a mode change, a
+/// cursor placement an Ex range, a scroll or a count computed, the register a snippet's landing arms, the
+/// undo steps of `:earlier`/`:later`. None of the chain's rewrites applies to it and it reads no special
+/// register, so it runs as it is ([`Editing::step`]). The type admits no editing command: an operator, a put
+/// or an insert goes through [`Session::dispatch_resolved`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Step {
+    /// `<Esc>` to Normal.
+    Normal,
+    /// `i`.
+    Insert,
+    /// `a`.
+    InsertAfter,
+    /// `A`.
+    AppendLineEnd,
+    /// `R`.
+    Replace,
+    /// `gR`.
+    VirtualReplace,
+    /// Terminal mode (F-011).
+    Terminal,
+    /// Terminal-Normal mode (F-011).
+    TerminalNormal,
+    /// Visual mode of `kind`.
+    Visual(ruse_core::SelectKind),
+    /// Select mode of `kind`.
+    Select(ruse_core::SelectKind),
+    /// Visual `o`.
+    SwapSelectionEnds,
+    /// Arm (`Some`) or drop (`None`) the register the next command uses.
+    Register(Option<char>),
+    /// `n` lines down (`true`) or up, keeping the wanted column.
+    Lines(u32, bool),
+    /// To byte `n - 1` (`{n}go`).
+    ToByte(u32),
+    /// One `g-` (`true`) or `g+` (`:earlier`, `:later`).
+    Undo(bool),
+}
+
+impl Step {
+    /// The command this step runs.
+    fn command(self) -> Command {
+        use ruse_core::Motion;
+        match self {
+            Step::Normal => Command::EnterNormal,
+            Step::Insert => Command::EnterInsert,
+            Step::InsertAfter => Command::EnterInsertAfter,
+            Step::AppendLineEnd => Command::AppendLineEnd,
+            Step::Replace => Command::EnterReplace,
+            Step::VirtualReplace => Command::EnterVirtualReplace,
+            Step::Terminal => Command::EnterTerminal,
+            Step::TerminalNormal => Command::EnterTerminalNormal,
+            Step::Visual(kind) => Command::EnterVisual { kind },
+            Step::Select(kind) => Command::EnterSelect { kind },
+            Step::SwapSelectionEnds => Command::SwapSelectionEnds,
+            Step::Register(name) => Command::SetRegister(name),
+            Step::Lines(n, true) => Command::Move(n, Motion::Down),
+            Step::Lines(n, false) => Command::Move(n, Motion::Up),
+            Step::ToByte(n) => Command::Move(n, Motion::GotoByte),
+            Step::Undo(true) => Command::UndoOlder,
+            Step::Undo(false) => Command::UndoNewer,
+        }
+    }
+}
+
+impl Editing {
+    /// Record `cmd` and apply it: the end of the command path. Private to it (INV-CMD-PATH).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: the command path's executor"
+    )]
+    fn run(&mut self, cmd: Command) {
+        run_cmd(
+            cmd,
+            &mut self.ws,
+            &self.files,
+            &mut self.recorded,
+            &mut self.status,
+            &mut self.quit,
+        );
+    }
+
+    /// [`Editing::run`] with nvim's line-count report for a `report` threshold.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: the command path's executor, with the report step"
+    )]
+    fn run_reported(&mut self, cmd: Command, report: i64) {
+        run_cmd_reported(
+            cmd,
+            &mut self.ws,
+            &self.files,
+            &mut self.recorded,
+            &mut self.status,
+            &mut self.quit,
+            report,
+        );
+    }
+
+    /// Take a [`Step`] of the session's own: run its command as it is (INV-CMD-PATH).
+    pub(super) fn step(&mut self, step: Step) {
+        self.run(step.command());
+    }
+}
 
 impl Session {
     /// Run a finished engine `Command` the way a typed key's is run (#689): the frontend-resolved ones
@@ -24,7 +221,7 @@ impl Session {
         let Some(cmd) = self.resolve_search(cmd) else {
             return;
         };
-        self.dispatch_resolved(cmd, frame);
+        self.dispatch_resolved(cmd, Via::Typed);
     }
 
     /// The commands the session answers on the status line or in an overlay, never planned: `g&`, `&`
@@ -200,9 +397,26 @@ impl Session {
         Some(cmd)
     }
 
-    /// Run a resolved command: over closed folds, through a 'formatprg'/'equalprg' filter or the tree-aware
-    /// `=`, with hlsearch and the special registers refreshed, then the 'indentkeys' fix and 'foldopen'.
-    pub(super) fn dispatch_resolved(&mut self, cmd: Command, frame: &FrameCtx) {
+    /// Run a resolved command through the chain (INV-CMD-PATH): the one way a command reaches the editor from
+    /// the session. The steps run in this order, each where `via`'s [`Steps`] has it:
+    ///
+    /// 1. over closed folds (#819): `j`/`k` count a fold as one line, an operator takes it whole, `o`/`p`
+    ///    open and put past it; before the tree rewrite, which reads the cursor line `o` opens from;
+    /// 2. 'foldopen' is decided on the command as the folds left it;
+    /// 3. `gq` under 'formatprg' / `=` under 'equalprg' filter through the program instead, and end here;
+    /// 4. 'indentkeys' read the command before it runs, and the indenter's typeahead rule is set;
+    /// 5. the tree-aware rewrite (F-015);
+    /// 6. a search turns hlsearch on for its pattern;
+    /// 7. the special registers are refreshed, so a `"/p`, `C-r :`, `".p` or `"%p` reads the live values;
+    /// 8. the command runs, with its report;
+    /// 9. the 'indentkeys' re-indent;
+    /// 10. 'foldopen' opens the fold the cursor lands in.
+    ///
+    /// The buffer is read as it is now, not as the frame saw it: an earlier command of the same key (a
+    /// paste's `a`, `.`'s first) may have changed it. `false` when step 1 failed the command (a beep) and
+    /// nothing ran.
+    pub(super) fn dispatch_resolved(&mut self, cmd: Command, via: Via) -> bool {
+        let steps = via.steps();
         let report = self.ui_opts.report;
         let Session {
             ed,
@@ -219,47 +433,135 @@ impl Session {
             ui_opts,
             ..
         } = self;
-        let snapshot = frame.doc.bytes();
-        // Tree-aware `=` (F-015): if the focused buffer has a live syntax tree, resolve the reindent
-        // Over closed folds (#819): `j`/`k` count a fold as one line, an operator takes it whole, `o`/`p`
-        // open and put past it. Before the tree-aware rewrite, which reads the cursor line `o` opens from.
-        let fv = crate::folds::for_view(folds, ed.ws.focused_view());
-        let Some(cmd) = crate::app::fold_cmds::prepare(
-            cmd,
-            &mut ed.ws,
-            fv,
-            line_idx,
-            snapshot,
-            &mut ed.recorded,
-        ) else {
-            return;
+        let doc = ed.ws.focused().doc.snapshot();
+        line_idx.refresh(ed.ws.focused().doc);
+        let snapshot = doc.bytes();
+        // 1. Over closed folds.
+        let cmd = if steps.folds {
+            let fv = crate::folds::for_view(folds, ed.ws.focused_view());
+            let Some(cmd) = crate::app::fold_cmds::prepare(
+                cmd,
+                &mut ed.ws,
+                fv,
+                line_idx,
+                snapshot,
+                &mut ed.recorded,
+            ) else {
+                return false;
+            };
+            cmd
+        } else {
+            cmd
         };
-        // 'foldopen' applies to typed keys only (nvim checks `KeyTyped`): not to a macro, `:normal` or a
+        // 2. 'foldopen' applies to typed keys only (nvim checks `KeyTyped`): not to a macro, `:normal` or a
         // `:g` of them. A shift opens the fold whatever 'foldopen' holds (`op_shift`).
         let typed = *key_typed && *normal_depth == 0;
-        let opens_fold = crate::app::fold_cmds::shift_opens_fold(&cmd)
-            || (typed && crate::app::fold_cmds::opens_fold(&cmd, &ui_opts.foldopen));
-        // `gq` under 'formatprg' / `=` under 'equalprg' filter through the program instead (#617, #618).
-        if crate::app::dispatch::run_prg_operator(
-            &cmd,
+        let opens_fold = steps.foldopen
+            && (crate::app::fold_cmds::shift_opens_fold(&cmd)
+                || (typed && crate::app::fold_cmds::opens_fold(&cmd, &ui_opts.foldopen)));
+        // 3. 'formatprg' / 'equalprg'.
+        if steps.prg
+            && crate::app::dispatch::run_prg_operator(
+                &cmd,
+                &mut ed.ws,
+                &ed.files,
+                &mut ed.recorded,
+                &mut ed.status,
+            )
+        {
+            return true;
+        }
+        // 4. 'indentkeys', read before. An indenter takes no typeahead run in Insert mode (#1650).
+        let indent_after = steps.indent.then(|| {
+            let after = crate::app::indent_keys::before(&cmd, &ed.ws, highlighters, can_cindent);
+            let indenter = crate::app::indent_keys::has_indenter(&ed.ws, highlighters);
+            ed.ws.set_indenter(indenter);
+            after
+        });
+        // 5. The tree-aware rewrite.
+        let cmd = if steps.tree {
+            resolve_tree_aware(cmd, &ed.ws, highlighters, line_idx, snapshot)
+        } else {
+            cmd
+        };
+        // 6. A completed search turns on hlsearch for that pattern (F-009 #1).
+        if steps.hlsearch {
+            if let Some(p) = search_pattern(&cmd) {
+                *search_hl = Some(p);
+            }
+        }
+        // 7. The read-only special registers `"/ ": ". "% "#` (`:help quote_/`).
+        if steps.registers {
+            sync_special_registers(
+                &mut ed.ws,
+                &mut ed.recorded,
+                engine,
+                last_ex_line,
+                &ed.files,
+                alt_file,
+            );
+        }
+        // 8. Run.
+        let searches = is_search(&cmd);
+        if steps.report {
+            ed.run_reported(cmd, report);
+        } else {
+            ed.run(cmd);
+        }
+        if searches && ruse_core::interrupt::interrupted() {
+            // CTRL-C stopped the scan (#1670): nvim gives `Interrupted` as an error (`v:errmsg`).
+            ed.status.error(INTERRUPTED);
+        }
+        // 9. Python re-indents the line its 'indentkeys' and opens leave (#1205, #1206).
+        if let Some(fix) = indent_after
+            .and_then(|after| crate::app::indent_keys::after(after, &ed.ws, highlighters))
+        {
+            ed.run(fix);
+        }
+        // 10. 'foldopen': a search, a horizontal move, a mark, undo… open the fold the cursor lands in.
+        if opens_fold {
+            if let Some(fv) = folds.get_mut(&ed.ws.focused_view()) {
+                let pane = ed.ws.focused();
+                // The core's line index: this runs after every such key (RFC-0042 R1).
+                crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
+            }
+        }
+        true
+    }
+
+    /// A counted repeat (`3.` of an insert, `5ix<Esc>`, `i_CTRL-A`; #683): the special registers, then
+    /// [`run_repeat`], which runs each command with its report and batches a plain-text unit. Part of the
+    /// command path (INV-CMD-PATH).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CMD-PATH: the command path's executor for a counted repeat"
+    )]
+    pub(super) fn dispatch_repeat(&mut self, r: crate::input::Repeat) {
+        self.sync_registers();
+        let report = self.ui_opts.report;
+        let ed = &mut self.ed;
+        run_repeat(
+            r,
             &mut ed.ws,
             &ed.files,
             &mut ed.recorded,
             &mut ed.status,
-        ) {
-            return;
-        }
-        let indent_after = crate::app::indent_keys::before(&cmd, &ed.ws, highlighters, can_cindent);
-        // An indenter takes no typeahead run in Insert mode (#1650).
-        let indenter = crate::app::indent_keys::has_indenter(&ed.ws, highlighters);
-        ed.ws.set_indenter(indenter);
-        let cmd = resolve_tree_aware(cmd, &ed.ws, highlighters, line_idx, snapshot);
-        // A completed search turns on hlsearch for that pattern (F-009 #1).
-        if let Some(p) = search_pattern(&cmd) {
-            *search_hl = Some(p);
-        }
-        // Refresh the read-only special registers `"/ ": ". "%` before dispatch so a `"/p` /
-        // `C-r :` / `".p` / `"%p` in this command reads the live values (`:help quote_/`).
+            &mut ed.quit,
+            report,
+        );
+    }
+
+    /// Refresh the read-only special registers' stored slots (`"/ ": ". "% "#`) from their sources: the
+    /// command path's step 7, and the end of every `:` line (#2271), whose commands set the last search
+    /// pattern (`:s`, `:g`, a `:/pat/` range) and the last command line.
+    pub(super) fn sync_registers(&mut self) {
+        let Session {
+            ed,
+            engine,
+            last_ex_line,
+            alt_file,
+            ..
+        } = self;
         sync_special_registers(
             &mut ed.ws,
             &mut ed.recorded,
@@ -268,24 +570,6 @@ impl Session {
             &ed.files,
             alt_file,
         );
-        let searches = is_search(&cmd);
-        ed.run_reported(cmd, report);
-        if searches && ruse_core::interrupt::interrupted() {
-            // CTRL-C stopped the scan (#1670): nvim gives `Interrupted` as an error (`v:errmsg`).
-            ed.status.error(INTERRUPTED);
-        }
-        // Python re-indents the line its 'indentkeys' and opens leave (#1205, #1206).
-        if let Some(fix) = crate::app::indent_keys::after(indent_after, &ed.ws, highlighters) {
-            ed.run(fix);
-        }
-        // 'foldopen': a search, a horizontal move, a mark, undo… open the fold the cursor lands in.
-        if opens_fold {
-            if let Some(fv) = folds.get_mut(&ed.ws.focused_view()) {
-                let pane = ed.ws.focused();
-                // The core's line index: this runs after every such key (RFC-0042 R1).
-                crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
-            }
-        }
     }
 }
 

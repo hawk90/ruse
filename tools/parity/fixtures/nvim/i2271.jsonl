@@ -1,0 +1,15 @@
+# #2271: an Ex command that searches sets the last search pattern, matched or failed (nvim stores the pattern
+# before it scans), so `"/` holds it as soon as the line has run; `:sort /pat/` does not set it, and
+# `:keeppatterns` puts it back. Each fixture puts `"/` below the last line with `:$put /`, an Ex command
+# that reads the slot with no typed command between (a typed command refreshes the slots before it runs).
+{"name": "i2271_s_fails", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:s/zzz/x/<CR>:$put /<CR>"}
+{"name": "i2271_s_matches", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:s/bar/x/<CR>:$put /<CR>"}
+{"name": "i2271_s_whole_file", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:%s/ba/x/<CR>:$put /<CR>"}
+{"name": "i2271_g_fails", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:g/zzz/d<CR>:$put /<CR>"}
+{"name": "i2271_g_matches", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:g/baz/s/z/Z/<CR>:$put /<CR>"}
+{"name": "i2271_v_matches", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:v/a/d<CR>:$put /<CR>"}
+{"name": "i2271_range_search", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:/baz/<CR>:$put /<CR>"}
+{"name": "i2271_range_search_fails", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:/zzz/<CR>:$put /<CR>"}
+{"name": "i2271_sort_pattern", "lines": ["foo bar", "baz", "abc"], "keys": "/foo<CR>:sort /./<CR>:$put /<CR>"}
+{"name": "i2271_keeppatterns", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:keeppatterns s/bar/x/<CR>:$put /<CR>"}
+{"name": "i2271_g_deletes", "lines": ["foo bar", "baz"], "keys": "/foo<CR>:g/baz/d<CR>:$put /<CR>"}

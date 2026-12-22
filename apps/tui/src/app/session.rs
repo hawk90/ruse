@@ -19,7 +19,7 @@ use ruse_core::{
 use crate::app::dispatch::{
     attach_file, dest_in_range, enter_message, is_ctrl, lines_outcome, match_count_message,
     may_quit, note_ex, open_file_into_buffer, place_cursor, quit_window, record_register_writes,
-    regex_error_msg, run_ex, run_repeat, Files, Highlighters,
+    regex_error_msg, run_ex, Files, Highlighters,
 };
 use crate::app::ex_range::ExRange;
 use crate::app::lsp_coordinator::LspCoordinator;

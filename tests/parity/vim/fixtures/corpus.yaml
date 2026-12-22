@@ -232845,6 +232845,337 @@
       }
     },
     {
+      "name": "i2271_s_fails",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:s/zzz/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "zzz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E486",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_s_matches",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:s/bar/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo x",
+          "baz",
+          "bar"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_s_whole_file",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:%s/ba/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo xr",
+          "xz",
+          "ba"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_g_fails",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:g/zzz/d<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "zzz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_g_matches",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:g/baz/s/z/Z/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baZ",
+          "z"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_v_matches",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:v/a/d<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "a"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_range_search",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:/baz/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "baz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_range_search_fails",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:/zzz/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz",
+          "zzz"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E486",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_sort_pattern",
+      "lines": [
+        "foo bar",
+        "baz",
+        "abc"
+      ],
+      "keys": "/foo<CR>:sort /./<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "baz",
+          "abc",
+          "foo bar",
+          "foo"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_keeppatterns",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:keeppatterns s/bar/x/<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo x",
+          "baz",
+          "foo"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2271_g_deletes",
+      "lines": [
+        "foo bar",
+        "baz"
+      ],
+      "keys": "/foo<CR>:g/baz/d<CR>:$put /<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "baz\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "lsp_bad_subcommand_e5800",
       "lines": [
         "a"

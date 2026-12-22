@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::Command;
 
 use super::plain;
-use crate::app::session::{FrameCtx, Session};
+use crate::app::session::{FrameCtx, Session, Via};
 
 impl Session {
     /// `read-only-mode` (`C-x C-q`): toggle `buffer-read-only`; with `view-read-only`, turning it on enters
@@ -46,9 +46,8 @@ impl Session {
             } else {
                 Command::MoveUp
             };
-            let Session { ed, .. } = s;
             for _ in 0..n {
-                ed.run(cmd.clone());
+                s.dispatch_resolved(cmd.clone(), Via::Plain);
             }
         };
         if shift_space || key.code == KeyCode::Backspace && key.modifiers.is_empty() {
@@ -65,8 +64,7 @@ impl Session {
             let cmd = Command::EmacsBufferEdge {
                 start: plain(key, '<'),
             };
-            let Session { ed, .. } = self;
-            ed.run(cmd);
+            self.dispatch_resolved(cmd, Via::Plain);
         } else if plain(key, 'q') || plain(key, 'e') || plain(key, 'E') {
             // `q` (`View-quit`) gives a buffer View mode made read-only its writability back; `e`
             // (`View-exit`) keeps it read-only; `E` (`View-exit-and-edit`) makes it writable.

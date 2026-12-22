@@ -132,7 +132,7 @@ impl NormalReport {
             | ruse_core::Command::OpToMark {
                 op: MarkOp::Yank, ..
             }
-            | ruse_core::Command::VisualOp(VisualOp::Lines(OpKind::Yank))
+            | ruse_core::Command::VisualOp(VisualOp::Lines(OpKind::Yank) | VisualOp::YankTrim)
             | ruse_core::Command::Search {
                 op: SearchOp::Yank, ..
             } => yank(),

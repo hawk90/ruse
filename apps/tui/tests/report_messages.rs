@@ -51,6 +51,33 @@ const CASES: &[(&str, Kept, Kept, Kept)] = &[
         &["3 lines yanked into \"a"],
         &[],
     ),
+    // The session's own keys run the command they stand for through the command path, report included
+    // (INV-CMD-PATH, #2502; nvim 0.13.0, 22 text rows): an operator over `H`/`M`/`L`, `zp`/`zP`, `zy`.
+    ("5GdL", &["6 fewer lines"], &["6 fewer lines"], &[]),
+    ("5GdH", &["5 fewer lines"], &["5 fewer lines"], &[]),
+    ("dM", &["5 fewer lines"], &["5 fewer lines"], &[]),
+    ("5GyL", &["6 lines yanked"], &["6 lines yanked"], &[]),
+    (
+        "y2jzp",
+        &["3 lines yanked", "3 more lines"],
+        &["3 lines yanked", "3 more lines"],
+        &[],
+    ),
+    (
+        "y2jzP",
+        &["3 lines yanked", "3 more lines"],
+        &["3 lines yanked", "3 more lines"],
+        &[],
+    ),
+    ("yjzp", &["2 lines yanked", "2 more lines"], &[], &[]),
+    ("Vjjzy", &["3 lines yanked"], &["3 lines yanked"], &[]),
+    ("3GVjzy", &["2 lines yanked"], &[], &[]),
+    (
+        "<C-v>jjlzy",
+        &["block of 3 lines yanked"],
+        &["block of 3 lines yanked"],
+        &[],
+    ),
     // Deletes and changes: lines more or fewer.
     ("dd", &["1 line less"], &[], &[]),
     ("3dd", &["3 fewer lines"], &["3 fewer lines"], &[]),

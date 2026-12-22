@@ -261,6 +261,24 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   plugin-suggested → built-in. Plugins cannot force global keys, and a plugin never installs a layer — only
   bindings into one. *Guards:* PROFILE-3/6/7.
 
+- **INV-CMD-PATH** — A resolved `Command` reaches the editor through one path, the frontend's command path,
+  which applies the rewrite steps and the side effects every path needs (the special registers, `.`'s fold
+  and indent steps) in one coded order. The choke point is `apps/tui/src/app/session/commands.rs`
+  (RFC-0049 slice 7, #2502): `Session::dispatch_resolved(cmd, via)` runs the chain's ten steps in order
+  (closed folds, 'foldopen', 'formatprg'/'equalprg', 'indentkeys', the tree rewrite, hlsearch, the special
+  registers, the run with its report, the re-indent, the fold opening), and the `Via` (`Typed`, `Repeat`,
+  `Plain`) names which of them apply; `dispatch_repeat` runs a counted repeat; `Editing::step` runs a `Step`
+  of the session's own (a mode change, a placement, `:earlier`'s undo steps), a type that admits no editing
+  command. Rung C: `Editing::run`, the one call of the executor, is private to that module (compiler), and
+  clippy bans the executors under it, `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat` and
+  `Workspace::apply` (`clippy.toml`), with `#[expect(clippy::disallowed_methods, reason = "INV-CMD-PATH:
+  …")]` on the command path's own functions in `commands.rs` and `dispatch.rs`; one canary per banned path
+  (`apps/tui/src/app/dispatch/canary.rs`) is the planted violation. Integration tests and a bench that walk
+  the core's undo with `Workspace::apply` take a file-level `allow` (`session_fuzz.rs`, `parity_compare.rs`,
+  `crates/core/benches/workspace.rs`). An Ex edit is not a `Command`: it goes through `run_ex` (RFC-0020,
+  D-061), and the end of every `:` line refreshes the special registers' slots (#2271).
+  *Guards:* CMD-1.
+
 ## Plugin & Extension
 
 - **INV-PLUGIN-NO-CORE** — *(NOT YET ENFORCED — rung P: no plugin host or extension surface exists; F-016 is

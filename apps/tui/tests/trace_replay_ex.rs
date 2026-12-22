@@ -18,7 +18,7 @@
 mod hygiene;
 use hygiene::TestFile;
 use proptest::prelude::*;
-use ruse_core::Trace;
+use ruse_core::{Command, ExCmd, Trace};
 use ruse_tui::headless::{Headless, Profile};
 
 /// `name`, not yet created, alone in a fresh scratch directory that goes with it.
@@ -193,11 +193,30 @@ fn saved_traces_of_ex_sessions_replay_to_the_live_state() {
     }
 }
 
-/// The saved file is what [`Headless::trace`] serializes, so the property test below covers it too.
+/// The saved file is what [`Headless::trace`] serializes, so the property test below covers it too. The
+/// `:trace save` line is in the trace only by what its end writes after the save: the `":` register now
+/// holding it (the end of every `:` line refreshes the special registers, #2271).
 #[test]
 fn trace_save_writes_the_session_trace() {
     let (h, saved) = session("a\nb\n", ":%s/a/c/<CR>");
-    assert_eq!(Trace::from_text(&saved), Ok(h.trace()));
+    let (saved, live) = (Trace::from_text(&saved).expect("parse"), h.trace());
+    let n = saved.commands.len();
+    assert_eq!(saved.commands, live.commands[..n]);
+    assert_eq!(
+        (saved.format_version, saved.doc_hash),
+        (live.format_version, live.doc_hash)
+    );
+    assert!(
+        matches!(
+            &live.commands[n..],
+            [Command::Ex(ExCmd::Register {
+                name: Some(':'),
+                ..
+            })]
+        ),
+        "{:?}",
+        &live.commands[n..]
+    );
 }
 
 /// `ruse --replay` on a saved trace prints the live document (the process boundary, F-022).

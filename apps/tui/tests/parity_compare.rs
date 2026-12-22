@@ -9,6 +9,11 @@
 //! The corpus is `tests/parity/vim/fixtures/corpus.yaml` — JSON-in-YAML (a subset of YAML 1.2),
 //! captured by `tools/parity/oracle.py`. Run with `-- --nocapture` to see the tally.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the undo walk reads the core's history with `Workspace::apply`, as the oracle's `:undo` walk does"
+)]
+
 #[allow(
     dead_code,
     reason = "the shared test hygiene module: this file uses only its TestDir"

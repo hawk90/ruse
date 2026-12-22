@@ -2,8 +2,8 @@
 //! without scrolling. Split from `session.rs` (#1423).
 
 use super::{
-    line_index, note_ex, place_cursor, report, window_rects, Command, ExCmd, FrameCtx, GroupKind,
-    KeyCode, KeyEvent, KeyModifiers, Mode, PaneText, Prefix, Rect, Session, Silence,
+    line_index, note_ex, place_cursor, report, window_rects, ExCmd, FrameCtx, GroupKind, KeyCode,
+    KeyEvent, KeyModifiers, Mode, PaneText, Prefix, Rect, Session, Silence, Step,
     TransactionOrigin, WinView,
 };
 #[cfg(test)]
@@ -194,7 +194,7 @@ impl Session {
         // A trailing `"x` is a finished command whose register goes unused (`:normal vl"a` stays in
         // Visual).
         if in_visual && session_idle && self.engine.drop_bare_register() {
-            self.ed.run(Command::SetRegister(None));
+            self.ed.step(Step::Register(None));
         }
         if !(in_visual && session_idle && self.engine.at_clean_boundary()) {
             self.nested_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), frame);
@@ -205,8 +205,7 @@ impl Session {
         // the other modes, but not every state a key can leave behind).
         let mode = self.ed.ws.focused().view.mode();
         if mode != Mode::Normal && !selecting(mode) {
-            let Session { .. } = self;
-            self.ed.run(Command::EnterNormal);
+            self.ed.step(Step::Normal);
         }
     }
 
@@ -262,7 +261,7 @@ impl Session {
         let at_eol = cur > start && b.get(cur).is_none_or(|&c| c == b'\n');
         let place = if at_eol { prev_char_start(b, cur) } else { cur };
         let Session { ed, .. } = self;
-        ed.run(Command::EnterNormal);
+        ed.step(Step::Normal);
         place_cursor(&mut ed.ws, &mut ed.recorded, place);
         Some(InsertReturn { line, at_eol })
     }
@@ -278,16 +277,15 @@ impl Session {
         let cur = self.ed.ws.focused().view.cursor().0.min(b.len());
         let on_last = b.get(cur).is_some_and(|&c| c != b'\n')
             && b.get(next_char_start(b, cur)).is_none_or(|&c| c == b'\n');
-        let cmd = if ret.at_eol
+        let step = if ret.at_eol
             && on_last
             && ruse_core::pos::line_of(b, ruse_core::BytePos(cur)) == ret.line
         {
-            Command::EnterInsertAfter
+            Step::InsertAfter
         } else {
-            Command::EnterInsert
+            Step::Insert
         };
-        let Session { .. } = self;
-        self.ed.run(cmd);
+        self.ed.step(step);
         self.engine.resume_insert_after_one_shot();
     }
 

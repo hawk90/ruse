@@ -8,6 +8,8 @@ mod open;
 mod quit;
 mod save;
 
+mod canary;
+
 pub(crate) use files::{last_load, next_load, BufferFile, Files, ReadOnly, E45, W10};
 pub(crate) use labels::{
     buffer_list_rows, enter_message, invalid_command_msg, match_count_message, regex_error_msg,
@@ -50,6 +52,10 @@ pub(crate) fn is_ctrl(key: KeyEvent, c: char) -> bool {
 /// After `gq` the cursor goes to the first non-blank of the last filtered line (nvim's `']`), after `=` to
 /// that of the first. `gw` never uses `'formatprg'`. A search or mark target, and a blockwise selection,
 /// keep the internal operator. Returns whether the command was handled here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the command path's 'formatprg' step ends Visual before its filter"
+)]
 pub(crate) fn run_prg_operator(
     cmd: &Command,
     ws: &mut Workspace,
@@ -157,6 +163,10 @@ pub(crate) fn run_prg_operator(
 /// Record a command and apply it to the focused window, performing any effects.
 /// [`run_cmd`] for a Normal or Visual command, typed or repeated: its line-count report follows
 /// (`3 fewer lines`, `3 lines yanked`, #1276) unless it failed or gave a message of its own.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the command path's executor, with the report"
+)]
 pub(crate) fn run_cmd_reported(
     cmd: Command,
     ws: &mut Workspace,
@@ -178,6 +188,10 @@ pub(crate) fn run_cmd_reported(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the command path's executor applies the command"
+)]
 pub(crate) fn run_cmd(
     cmd: Command,
     ws: &mut Workspace,
@@ -285,6 +299,10 @@ pub(crate) fn note_ex(ex: ExCmd, recorded: &mut Vec<Command>) {
 /// Apply a counted [`crate::input::Repeat`] one command at a time, as [`run_cmd`] runs each (#683). CTRL-C
 /// ([`ruse_core::interrupt`]) stops it between repetitions; the tail (the `<Esc>` that leaves Insert) runs
 /// anyway, so an interrupted `999999999ix<Esc>` still ends in Normal mode, as in nvim.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the command path's executor for a counted repeat"
+)]
 pub(crate) fn run_repeat(
     r: crate::input::Repeat,
     ws: &mut Workspace,
@@ -353,6 +371,10 @@ pub(crate) fn run_repeat(
 /// One repetition of a [`crate::input::Repeat`] unit, command by command. Under `typeahead` it is a batch of
 /// its own (#1650): nvim stuffs each repetition after an `<Esc>`, so a run of its chars ends with it.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CMD-PATH: the command path's executor for one repetition"
+)]
 fn run_unit(
     unit: &[Command],
     typeahead: bool,
