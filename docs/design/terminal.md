@@ -183,7 +183,8 @@ last glyph's cluster (a flag's second regional indicator, a char after a zero-wi
 selector) joins it under the same cursor rule, and the glyph is as wide as the core's one width model
 (`ruse_core::cells`, INV-WIDTH, #2503) says, the model the screen paints it with: `🏳`, a lone `🇰`, `🇰🇷` and `❤️`
 two columns, `1️⃣` one; a glyph a VS16 widens is written again two wide, on the next row when the right margin
-leaves it one column; `?25` cursor visibility; settable tab
+leaves it one column (every cell write goes through the grid's one put, which measures the glyph from its
+text and keeps a wide glyph's halves a pair, INV-CELL, #2478, #2609); `?25` cursor visibility; settable tab
 stops (`HTS`, `TBC` 0/3, `CHT`, `CBT`; every 8 columns after `RIS`; a resize keeps the stops on kept columns
 and gives new columns the default stops, as libvterm does); `DECALN` (`ESC # 8`: fill with `E`, reset the
 scroll region, home the cursor, as DEC and xterm do). Any other `ESC` with intermediates (DEC line size, S7C1T/

@@ -18,7 +18,7 @@ summary: >
   brief-side clause in R7 and a two-rater re-evaluation condition are added. Amended 2026-12-18 (#2468):
   slice 1a errata, and the INV-CHILD ban list extended (`system`, `popen`, the `exec*` and `wait*`
   families, `before_exec`). Amended 2026-12-22 (#2503, #2588): slice 8 and INV-TXN's replace hole, as
-  built.
+  built; (#2478): slice 4, INV-CELL, as built.
 audience: [maintainers, contributors, llm-agents]
 status: accepted
 related:
@@ -1113,6 +1113,75 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    a read-only buffer with Vim's E21 instead of `Buffer is read-only: #<buffer f.txt>`
    (`emacs_files.rs`). A paste into a terminal buffer, or with a picker or prompt open, still returns
    before the engine, as before.
+
+### #2478: slice 4 (INV-CELL), as built (2026-12-22)
+
+Normative where it differs from § Slices and R3.
+
+1. **The choke point.** The terminal grid's cells live in a store, `apps/tui/src/term_grid/cells.rs`, whose
+   storage (`Cells`, `GridCell`, `ScrollRow`) is private to that module; `GridCell` and `Row` are private
+   types, and `GridCell` has no `Clone` or `Default`. Every
+   cell write there goes through one of two primitives that keep the pair: `Cells::put`, the one put of a
+   glyph, and a span blank that first cuts the pairs its edges split. The put takes a `Glyph`, whose width
+   is measured from its text by the core's model (INV-WIDTH) inside the store, so no caller supplies a
+   width. It blanks the partner of each half it overwrites, writes a wide glyph with its continuation, and
+   refuses one at the last column of a screen wider than one column; a 1-column screen holds it alone.
+   Erase, ICH and DCH are store operations on the span blank. Scrolls (rotating row handles), the alternate
+   screen's switch and restore (whole screens), RIS (a fresh screen) and the scrollback's departing rows
+   (a prefix that ends at or after a continuation) move whole rows or screens; resize is the store's
+   `remap`, which blanks a glyph it cuts; DECALN puts `E` cell by cell. HT and the other tab controls write
+   no cell. The joins own their width too, as the inventory asked: a combining mark or VS16 writes the
+   joined glyph through the put.
+2. **The gate.** The rule is that no `&mut` to the storage is reachable from outside the store's module.
+   The compiler holds most of it (visibility, R3's table): a write outside the store fails to compile
+   (planted in `term_grid.rs`: `self.cells.rows = alt.cells.rows`, E0616; an in-place `text.push`, E0616; a
+   `GridCell { … }` literal, E0451 and, since the type became private, E0603), and since the cell types are private, a handout that names them does
+   too (an `IndexMut` with `Output = Row`, E0446; a `pub(super) fn` returning `&mut Vec<Row>`,
+   `private_interfaces`). What it cannot see is a handout of a public type that reaches the storage (an
+   `IndexMut` with `Output = String` into a cell's text compiles) or a field made `pub`. Round 1 of review
+   found the first scan read only return types and a literal `&mut` (an `IndexMut` plant compiled a
+   pair-breaking write with the gate green), so the cell types became private and the scan a denylist of
+   handout forms. Round 2 found that a denylist cannot be complete: a type alias of `&'a mut String`, a
+   `-> impl fmt::Write + '_`, a wrapper struct holding a `&mut String`, `Cell`/`RefCell`, `impl fmt::Write
+   for Cells`, `include!` and a macro defined outside all wrote a cell from `print` with it green. So
+   `apps/tui/tests/term_grid_cell_store.rs` holds `cells.rs` by an allowlist: its non-private declarations
+   are exactly a pinned API (`STORE_API`, token for token), whose mutating operations (`put`, `erase`,
+   `blank_row`, `scroll_up`, `scroll_down`, `insert_blanks`, `delete_cells`, `take_departing`) each return
+   an owned value and are each driven by `every_store_operation_keeps_the_pairs`; `remap` takes `&self` and
+   returns a new store. It has no trait impl; derives are `Debug`, and `Clone`/`Copy` only on `Glyph`,
+   `GlyphText` and `RowView`; no interior mutability, `static`, `mod`, `#[path]`, `macro_rules!` or macro
+   but `assert!`/`debug_assert!`/`matches!`; no `&mut`, `*mut` or `…Mut` type in any struct, enum, union or
+   type alias. `term_grid` is `#![forbid(unsafe_code)]`, so no cast turns a read handout into a write. Each
+   form has a plant, and each of the reviewer's plants fails to compile or fails the gate. Round 3 found
+   three holes of the same class. The painter's grid (`screen.rs`), C by visibility, was held only by the
+   round-1 denylist (a `pub type` alias of `&mut Content`, `impl fmt::Write for Screen` and a `&mut Cell`
+   wrapper compiled with it green), so its cells and put moved into `screen/cells.rs` under the same
+   allowlist and a pair property of its own, and `screen` forbids `unsafe`. A store body could pass a cell's
+   `&mut` text to a parent fn (`super::hook`), so each store's `use` items are pinned and no other path
+   leaves the file (`super`, `crate`, `ruse_core`, `ruse_tui`), and the painter's value types (`Cell`,
+   `Content`, `CellStyle`) have only their pinned impls in the crate. The "driven by `apply`" check matched
+   a name in a comment, so `apply` is read with comments and literals blanked and a call counts only as the
+   tokens `cells.name(`. Round 4 reopened the outbound call by path forms the first-segment rule missed
+   (`self::super::hook`, a leading `::ruse_core::`, `extern crate ruse_core as rc`), and found a pinned
+   import's name reusable in another namespace (`trait cluster_width` with a blanket impl, `fn CellStyle`)
+   and the value types' fields unpinned. So `super`, `crate`, `extern`, `ruse_core` and `ruse_tui` may not
+   appear in a store's code outside its pinned `use` items and `pub(crate)`/`pub(super)`, a leading `::` path
+   roots only at `std`, `core` or `alloc` (so no path form written from within the store file leaves it), each imported name has only its own definitions in the workspace,
+   and `Cell`, `Content` and `CellStyle` keep pinned definitions. The gate refuses a store that hands out
+   mutation or reaches outward; the pair properties are the behavioural backstop. Known limits: the bodies of
+   the imported fns (each gets no cell to write); a std trait the crate implements for a std type a store
+   holds with a crate-local parameter; and an edit outside the store that shadows an allowed macro, aliases a
+   crate (`extern crate … as`), generates items by macro, or adds a `#[path]` file outside `src`. It is
+   reviewed in that file, the pair properties catch the write, and #2621 tracks closing the cheap ones.
+3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
+   the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
+   `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
+   VS16 made `❤️` (two columns) without its continuation. Neither the restore nor VS16 at the last column
+   alone: the width the write used did not come from the text. The put now measures it, and `last_glyph`
+   keeps only the position; the join reads the glyph's width from the cells.
+4. **Evidence.** `every_store_operation_keeps_the_pairs` (`cells.rs`) drives every store operation at
+   random sizes; `hostile_output_never_panics` checks both screens (the stashed main screen too). Both ran
+   20,480 cases (`RUSE_PROPTEST_SCALE=40`).
 
 ## D-record draft
 

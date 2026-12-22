@@ -15,8 +15,13 @@
 //! Pure and terminal-free: painting and diffing are just data, unit-tested without a tty. The thin
 //! flush that turns a diff into `MoveTo`+`Print` bytes lives in `ui/render/flush.rs`.
 
+// INV-CELL: no `unsafe` reaches around the cell store's private storage.
+#![forbid(unsafe_code)]
+
 use crossterm::style::Color;
 use unicode_segmentation::UnicodeSegmentation;
+
+mod cells;
 
 /// What occupies one display cell.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -92,32 +97,24 @@ pub fn cluster_width(g: &str) -> u16 {
 // cells painted and the virtual columns counted are one rule (#1251).
 pub use ruse_core::cells::{is_control, transcribe, unprintable};
 
-/// A `cols × rows` grid of cells, row-major. Repainted each frame, then diffed against the prior one.
+/// A `cols × rows` grid of cells, row-major. Repainted each frame, then diffed against the prior one. Its
+/// cells live in a store private to `screen/cells.rs`, whose one put keeps a wide glyph's pair (INV-CELL).
 pub struct Screen {
-    cols: u16,
-    rows: u16,
-    cells: Vec<Cell>,
+    cells: cells::Cells,
 }
 
 impl Screen {
     #[must_use]
     pub fn new(cols: u16, rows: u16) -> Screen {
         Screen {
-            cols,
-            rows,
-            cells: vec![Cell::blank(); cols as usize * rows as usize],
+            cells: cells::Cells::new(cols, rows),
         }
     }
 
     /// The grid's width in cells.
     #[must_use]
     pub fn cols(&self) -> u16 {
-        self.cols
-    }
-
-    fn idx(&self, row: u16, col: u16) -> Option<usize> {
-        (row < self.rows && col < self.cols)
-            .then(|| row as usize * self.cols as usize + col as usize)
+        self.cells.cols()
     }
 
     /// Place grapheme cluster `g` at `(row, col)` with foreground `fg` and `reverse` (the editor text
@@ -154,94 +151,27 @@ impl Screen {
         self.put_clean(row, col, g, style)
     }
 
-    /// [`Screen::put_styled`] of a cluster known to hold no control char.
+    /// [`Screen::put_styled`] of a cluster known to hold no control char: the store's one put.
     fn put_clean(&mut self, row: u16, col: u16, g: &str, style: &CellStyle) -> u16 {
-        let w = cluster_width(g);
-        if w == 0 {
-            return col;
-        }
-        let Some(i) = self.idx(row, col) else {
-            return col.saturating_add(w);
-        };
-        // A wide glyph that loses one half to this cluster loses the other half too (#2054).
-        self.unpair(row, col);
-        if w == 2 {
-            self.unpair(row, col + 1);
-        }
-        if w == 2 && col + 1 >= self.cols {
-            self.cells[i] = Cell {
-                content: Content::Blank,
-                style: *style,
-            };
-            return self.cols;
-        }
-        self.cells[i] = Cell {
-            content: Content::Cluster(g.into()),
-            style: *style,
-        };
-        if w == 2 {
-            if let Some(j) = self.idx(row, col + 1) {
-                self.cells[j] = Cell {
-                    content: Content::Continuation,
-                    style: *style,
-                };
-            }
-        }
-        col + w
-    }
-
-    /// Before the cell at `(row, col)` is overwritten: if it is one half of a wide glyph, blank the other
-    /// half, keeping its style (#2054). Left alone, the other half would be a wide glyph without its
-    /// continuation (the flush would print it two cells wide over the new cell) or a continuation without
-    /// its glyph (the flush would skip it and print the rest of its run one cell early). nvim's compositor
-    /// does the same for a float cut across a double-width char (`ui_compositor.c` `compose_line`, "replace
-    /// the visible half with a space"), which is the case of ruse's popups and pickers painted over text.
-    /// (Within one grid, `grid_put_linebuf` also blanks an orphaned right half, but shows an orphaned left
-    /// half as `>`.)
-    fn unpair(&mut self, row: u16, col: u16) {
-        let Some(i) = self.idx(row, col) else {
-            return;
-        };
-        let partner = match &self.cells[i].content {
-            Content::Continuation if col > 0 => i - 1,
-            Content::Cluster(g) if cluster_width(g) == 2 => match self.idx(row, col + 1) {
-                Some(j) if self.cells[j].content == Content::Continuation => j,
-                _ => return,
-            },
-            _ => return,
-        };
-        self.cells[partner].content = Content::Blank;
+        self.cells.put(row, col, g, style)
     }
 
     /// Give the cell at `(row, col)` the background `bg`, keeping what it shows (`'cursorline'`,
     /// `'cursorcolumn'`, `'colorcolumn'`, #616). A wide glyph's two cells both take it.
     pub fn set_bg(&mut self, row: u16, col: u16, bg: Color) {
-        let Some(i) = self.idx(row, col) else {
-            return;
-        };
-        self.cells[i].style.bg = bg;
-        let wide = |c: &Cell| matches!(&c.content, Content::Cluster(g) if cluster_width(g) == 2);
-        if self.cells[i].content == Content::Continuation && col > 0 {
-            self.cells[i - 1].style.bg = bg;
-        } else if wide(&self.cells[i]) {
-            if let Some(j) = self.idx(row, col + 1) {
-                self.cells[j].style.bg = bg;
-            }
-        }
+        self.cells.set_bg(row, col, bg);
     }
 
     /// Make the cell at `(row, col)` bold (`CursorLineNr`, #616).
     pub fn set_bold(&mut self, row: u16, col: u16) {
-        if let Some(i) = self.idx(row, col) {
-            self.cells[i].style.bold = true;
-        }
+        self.cells.set_bold(row, col);
     }
 
     /// Paint a plain ASCII/short string left-to-right from `col`, one cluster per call. Convenience
     /// for the status line. Stops at the right edge.
     pub fn put_str(&mut self, row: u16, mut col: u16, s: &str, fg: Color, reverse: bool) -> u16 {
         for g in s.graphemes(true) {
-            if col >= self.cols {
+            if col >= self.cols() {
                 break;
             }
             col = self.put(row, col, g, fg, reverse);
@@ -255,10 +185,11 @@ impl Screen {
     #[must_use]
     pub fn diff(&self, prev: &Screen) -> Vec<(u16, u16, Vec<Cell>)> {
         let mut out = Vec::new();
-        let same_size = self.cols == prev.cols && self.rows == prev.rows;
-        for row in 0..self.rows {
+        let (cols, rows) = (self.cells.cols(), self.cells.rows());
+        let same_size = cols == prev.cells.cols() && rows == prev.cells.rows();
+        for row in 0..rows {
             let mut col = 0;
-            while col < self.cols {
+            while col < cols {
                 if same_size && self.cell(row, col) == prev.cell(row, col) {
                     col += 1;
                     continue;
@@ -268,8 +199,7 @@ impl Screen {
                     start -= 1;
                 }
                 let mut end = col + 1;
-                while end < self.cols && !(same_size && self.cell(row, end) == prev.cell(row, end))
-                {
+                while end < cols && !(same_size && self.cell(row, end) == prev.cell(row, end)) {
                     end += 1;
                 }
                 let run: Vec<Cell> = (start..end).map(|c| self.cell(row, c)).collect();
@@ -283,8 +213,9 @@ impl Screen {
     /// The cell at `(row, col)` (a blank if out of bounds). A read-only inspection accessor — the render
     /// diff and cross-module render tests read painted cells through it.
     pub(crate) fn cell(&self, row: u16, col: u16) -> Cell {
-        self.idx(row, col)
-            .map(|i| self.cells[i].clone())
+        self.cells
+            .get(row, col)
+            .cloned()
             .unwrap_or_else(Cell::blank)
     }
 }

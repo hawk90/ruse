@@ -107,7 +107,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   it; DEP-UNICODE-WIDTH's `allowed_layers: [core]` records the rule but no tool checks it. The core's
   virtual columns (`editor/range.rs` `cluster_cells`), the screen (`screen.rs` `cluster_width`,
   `put_styled`), the window layout, the messages, bars, menus, the `:set` listing and the palette rows
-  (`str_cells`), the terminal grid's glyphs (`term_grid.rs` `glyph_cols`, `char_cols`, clusters placed as
+  (`str_cells`), the terminal grid's glyphs (`term_grid/cells.rs` `glyph_cols`, `char_cols`, clusters placed as
   nvim's vterm places them) and the one-cell checks of `'fillchars'`, `'listchars'` and `'showbreak'`
   (`input/display_opts.rs`) all measure through `cells`. Not gated: a char or byte count used as a width
   (`format!` width, `.len()`), which no gate sees; the `:set` listing measured in bytes until review found it
@@ -116,6 +116,47 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `ruse_core::cells`; the core's virtual columns, every frontend's paint and every width a frontend
   measures use it, so what is counted and what is painted agree (#1251, #2067). *Guards:* TERMOUT-3/4/5,
   TERM-WIDTH-1.
+- **INV-CELL** — A wide glyph's two cells exist only as a pair: a glyph two columns wide in the core's width
+  model (INV-WIDTH) is followed by its continuation, and a continuation follows such a glyph, on every screen
+  and scrollback row (a 1-column terminal screen alone holds a wide glyph by itself). Gate (C, by visibility;
+  RFC-0049 slice 4, #2478): each cell grid has one put, and no `&mut` to its storage is reachable from
+  outside the put's module, so a write anywhere else does not compile. Planted in `term_grid.rs`: a write to
+  `self.cells.rows[..]` and an in-place push onto a cell's text fail with E0616, a `GridCell { … }` literal
+  with E0603 (the type is private), and an `IndexMut` handing out a `Row` with E0446.
+  - The terminal grid's store is `apps/tui/src/term_grid/cells.rs`. `Cells::put` measures a glyph from its
+    text (`Glyph`; the caller never passes a width), blanks the partner of each half it overwrites, writes a
+    wide glyph with its continuation and refuses one with no room at the last column. Erase, ICH and DCH blank
+    a span after cutting the pairs at its edges. Scrolls, the alternate screen and the scrollback's departing
+    rows move whole rows or screens, and a resize blanks a glyph it cuts. A join (a combining mark, VS16)
+    writes the joined glyph through the put. The cell types (`GridCell`, with no `Clone` or `Default`, and
+    `Row`) are private to the module, so no signature outside it can name them (E0446, or
+    `private_interfaces` under `-D warnings`); reads go through `Cells::visible`, `glyph_at` and `RowView`.
+  - The painter's store is `apps/tui/src/screen/cells.rs` (`Cells::put`, behind `Screen::put_clean`): the
+    frame's cells, private to the module, the one put that blanks an overwritten half's partner (#2054), and
+    `set_bg`/`set_bold`, which change only a style.
+  - What the compiler cannot see (what a store's own module hands out or calls, such as a `&mut String` into
+    a cell's text, a wrapper or alias holding one, interior mutability, or a call out to a parent fn) is held
+    by an allowlist, `apps/tui/tests/term_grid_cell_store.rs`, on both store files. It refuses a store that
+    hands out mutation or reaches outward; the pair properties are the behavioural backstop. Each store
+    declares exactly its pinned non-private API (parameter names aside), and each `&mut self` operation
+    returns an owned value and is called (`cells.name(`) by the `apply` of its pair property; its `use` items
+    are pinned, and `super`, `crate`, `extern`, `ruse_core` and `ruse_tui` appear nowhere else in its code
+    (but `pub(crate)`/`pub(super)`), nor a leading `::` path but to `std`, `core` or `alloc`, so no path
+    form written from within the store file reaches outside it; it has no trait
+    impl, derives only `Debug` (and `Clone`/`Copy` on `Glyph`, `GlyphText`, `RowView`), no interior
+    mutability, `static`, `mod`, `#[path]`, `macro_rules!` or macro but `assert!`/`debug_assert!`/`matches!`/
+    `vec!`, and no `&mut`, `*mut` or `…Mut` type in a struct, enum, union or type alias. Each name a store
+    imports has only its own definitions in the workspace (no twin in another namespace); the painter's value
+    types (`Cell`, `Content`, `CellStyle`) keep their pinned definitions and have only their two pinned
+    impls. `term_grid` and `screen` forbid `unsafe`. One plant per form. Known limits: the bodies of the
+    imported fns (each gets no cell to write); a std trait the crate implements for a std type a store
+    holds with a crate-local parameter; and an edit outside the store that shadows an allowed macro, aliases
+    a crate (`extern crate … as`), generates items by macro, or adds a `#[path]` file outside `src`. It is
+    reviewed in that file, the pair properties catch the write, and #2621 tracks closing the cheap ones.
+    `every_store_operation_keeps_the_pairs` (in each store) drives every store
+    operation at random, and `hostile_output_never_panics` (`term_grid.rs`) checks both terminal screens
+    after arbitrary output and resizes.
+  *Guards:* TERMOUT-3/4/5, TERM-WIDTH-1 (#782, #1734, #1785, #2054, #2609).
 - **INV-ANCHOR** — *(PARTLY ENFORCED — rung T and X for the store: `AnchorStore`
   (`crates/core/src/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
   `Document` carries every anchor through each change (`apply_change`, `:575`);
