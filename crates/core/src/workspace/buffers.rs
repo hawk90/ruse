@@ -485,7 +485,6 @@ impl Workspace {
     }
 }
 
-/// How many lines `bytes` holds, Vim's way: a final `\n` ends the last line rather than opening one.
 /// Keep every view of buffer `id` in `bytes`, its re-read text: its cursor clamped into the text and onto
 /// a char's first byte, its scroll offsets clamped too. The one re-snap of the reload paths (#2406).
 fn resnap_views(views: &mut super::Arena<ViewId, View>, id: DocumentId, bytes: &[u8]) {
@@ -495,6 +494,7 @@ fn resnap_views(views: &mut super::Arena<ViewId, View>, id: DocumentId, bytes: &
     }
 }
 
+/// How many lines `bytes` holds, Vim's way: a final `\n` ends the last line rather than opening one.
 fn line_count(bytes: &[u8]) -> usize {
     let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
     if bytes.last().is_none_or(|&b| b != b'\n') {
