@@ -132,3 +132,13 @@
 {"name": "i2518_macro_join_last_line_beeps", "lines": [":j\rx", "ab"], "keys": "\"qy$G@q"}
 {"name": "i2518_macro_join_mid_line_runs_on", "lines": [":j\rx", "ab", "cd"], "keys": "\"qy$j@q"}
 {"name": "i2518_macro_join_pair_last_line_no_beep", "lines": [":.,.j\rx", "ab"], "keys": "\"qy$G@q"}
+{"name": "i2518_g_Gd2g_", "lines": ["foo  ", "", "bar  "], "keys": "Gd2g_"}
+{"name": "i2518_g_Gc2g_X", "lines": ["foo  ", "", "bar  "], "keys": "Gc2g_X<Esc>"}
+{"name": "i2518_g_Gy2g_", "lines": ["foo  ", "", "bar  "], "keys": "Gy2g_"}
+{"name": "i2518_g_G2g_x", "lines": ["foo  ", "", "bar  "], "keys": "G2g_x"}
+{"name": "i2518_g_Gv2g_d", "lines": ["foo  ", "", "bar  "], "keys": "Gv2g_d"}
+{"name": "i2518_g_Gdg_", "lines": ["foo  ", "", "bar  "], "keys": "Gdg_"}
+{"name": "i2518_g_kd2g_", "lines": ["foo  ", "", "bar  "], "keys": "kd2g_"}
+{"name": "i2518_g_d3g_", "lines": ["foo  ", "", "bar  "], "keys": "d3g_"}
+{"name": "i2518_g_G2g_.", "lines": ["foo  ", "", "bar  "], "keys": "G2g_."}
+{"name": "i2518_g_Gd2g_x", "lines": ["foo  ", "", "bar  "], "keys": "Gd2g_x"}

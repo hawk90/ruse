@@ -337,6 +337,10 @@ pub(crate) fn fails_with(
         // `{count}_` moves `count - 1` lines down first (`nv_lineop` → `cursor_down`), bare or under an
         // operator, so a count above 1 fails on the last line (#2518).
         Motion::LineUnderscore => n > 1 && last_line(),
+        // `{count}g_` moves `count - 1` lines down first (`nv_g_underscore_cmd` → `cursor_down`), so on the last
+        // line a count above 1 fails, bare, under an operator and in Visual (#2518). `g$` ignores the failure
+        // (`nv_g_dollar_cmd`), so it has no arm.
+        Motion::LineLastNonBlank => n > 1 && last_line(),
         // `{count}%` past 100 percent has no line to go to: nvim beeps instead of clamping (#761).
         Motion::GotoPercent => count > 100,
         // `it`/`at` outside a tag pair (or a count past its nesting) cancel the operator (#1179). The `at`
@@ -904,6 +908,17 @@ mod count_edge_tests {
         assert!(!fails(b, 2, Motion::LineUnderscore, 1, true));
         assert!(!fails(b, 0, Motion::LineUnderscore, 5, true));
     }
+
+    #[test]
+    fn a_counted_g_underscore_fails_on_the_last_line() {
+        // nvim v0.13.0: `Gd2g_`, `G2g_x` fail on the last line (`nv_g_underscore_cmd` → `cursor_down`); a count
+        // of 1, or one past the end from a line above, does not.
+        let b = b"foo  \nbar  ";
+        assert!(fails(b, 6, Motion::LineLastNonBlank, 2, true));
+        assert!(fails(b, 6, Motion::LineLastNonBlank, 2, false));
+        assert!(!fails(b, 6, Motion::LineLastNonBlank, 1, true));
+        assert!(!fails(b, 0, Motion::LineLastNonBlank, 5, true));
+    }
 }
 
 #[cfg(test)]
@@ -1071,6 +1086,7 @@ mod line_pass_tests {
             | Motion::WordEndBack
             | Motion::BigWordEndBack => back_word_fails(b, cur, m, n),
             Motion::LineUnderscore => n > 1 && last_line,
+            Motion::LineLastNonBlank => n > 1 && last_line,
             Motion::WordEnd | Motion::BigWordEnd => {
                 !op && {
                     let before = if n > 1 { target(b, cur, m, n - 1) } else { cur };
