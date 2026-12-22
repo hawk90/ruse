@@ -591,6 +591,18 @@ pub(crate) fn inclusive_end(b: &[u8], last: usize) -> usize {
     }
 }
 
+/// The last character of an INCLUSIVE span `[s, e)` whose end [`inclusive_end`] gave: the empty line's NUL the
+/// span ends on, else the character before `e`. `o_v` and `o_V` read it to find where an inclusive motion
+/// stopped (`jjdvge` on `foo|||bar` keeps the empty line `ge` stopped on, #2517), and the delete promotion
+/// reads it for the span's last line. The slot past the buffer's final newline is no line.
+pub(crate) fn inclusive_last(b: &[u8], s: usize, e: usize) -> usize {
+    if e > s && e < b.len() && at_bol(b, e) && at_nul(b, e) {
+        e
+    } else {
+        prev_grapheme(b, e)
+    }
+}
+
 /// The span of `<Space>` under an operator (`'whichwrap'` `s`), and whether it is inclusive: nvim's
 /// `nv_right` counts a line's end as one step (#2517). A step that cannot move right on a line with a line
 /// below first takes the line's last char in (inclusive), the next one goes to the next line's start
@@ -684,10 +696,12 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         // inclusive end-of-word (Vim `de` / `dE`).
         Motion::WordEnd | Motion::BigWordEnd => {
             // Each step starts from the previous landing (the last char of a word), not its exclusive end, so
-            // `2de` on `foo.bar` takes `foo.` (the `.` is a word of its own).
+            // `2de` on `foo.bar` takes `foo.` (the `.` is a word of its own). Each step lands as the bare motion
+            // does ([`word_end_landing`]): ON an empty last line, whose NUL then ends the span (`$de` on
+            // `foo||` takes `o\n\n`, #2517).
             let big = m == Motion::BigWordEnd;
             let s = Steps::new(b);
-            let land = repeat_step(n, cur, |p| s.prev(word_end_in(&s, p, big)));
+            let land = repeat_step(n, cur, |p| word_end_landing(&s, word_end_in(&s, p, big)));
             (cur, inclusive_end(b, land).max(cur))
         }
         // Emacs `kill-word` (`M-d`): `[cursor, emacs_word_fwd)` — the two-class forward-word span, which

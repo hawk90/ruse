@@ -116,8 +116,8 @@ pub(crate) fn delete_promotes_linewise(
     if s >= e {
         return None;
     }
-    let last = if inclusive && motion::at_bol(b, e) && motion::at_nul(b, e) && e < b.len() {
-        e
+    let last = if inclusive {
+        motion::inclusive_last(b, s, e)
     } else {
         prev_boundary(b, e)
     };
@@ -429,7 +429,11 @@ pub(crate) fn forced_span(
             }
             // The line the motion ends on: an inclusive motion's last char, an exclusive one's end itself
             // (`dV}` takes the blank line `}` stops at; `dVw` from a line's last word stops at its end).
-            let end = if inclusive { prev_boundary(b, e0) } else { e0 };
+            let end = if inclusive {
+                motion::inclusive_last(b, s0, e0)
+            } else {
+                e0
+            };
             whole(s0, end.max(s0))
         }
         ForcedWise::Charwise => {
@@ -440,7 +444,7 @@ pub(crate) fn forced_span(
                 OpSpan::new((plain.s, plain.e, false), false)
             } else if inclusive {
                 // `dve`/`dvg_`: now exclusive — the end char is left alone.
-                exclusive_op_span(b, s0, motion::prev_grapheme(b, e0).max(s0))
+                exclusive_op_span(b, s0, motion::inclusive_last(b, s0, e0).max(s0))
             } else {
                 // `dvb`/`dvt`: now inclusive — the end char is taken too.
                 OpSpan::new(

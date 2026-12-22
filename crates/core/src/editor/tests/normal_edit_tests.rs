@@ -1929,6 +1929,45 @@ mod operator_span_tests {
             ],
         );
         assert_eq!(st.register().text(), b"o\n");
+        // The operator span lands each `e` step as the bare motion does (R2): `$de` on `foo||` reaches the
+        // empty LAST line and deletes up to its NUL, keeping its break.
+        let end = Command::Move(1, Motion::LineEnd);
+        let st = run(
+            b"foo\n\n\n",
+            &[end.clone(), Command::Delete(1, Motion::WordEnd)],
+        );
+        assert_eq!(st.bytes(), b"fo\n");
+        assert_eq!(st.register().text(), b"o\n\n");
+        // ... and `']` is on that empty line (nvim's inclusive `oap->end`).
+        let st = run(
+            b"foo\n\n\n",
+            &[
+                end,
+                Command::Yank(1, Motion::WordEnd),
+                Command::GotoChangeMarkEnd,
+            ],
+        );
+        assert_eq!(st.cursor().0, 5);
+    }
+
+    #[test]
+    fn o_v_on_an_inclusive_end_on_an_empty_line_leaves_that_line() {
+        // nvim v0.13.0: `jjdvge` on `foo|||bar` makes `ge` (ending on the empty line's NUL) exclusive: the
+        // span stops before that NUL, so only the line between goes (register `\n`), #2517.
+        let st = run(
+            b"foo\n\n\nbar\n",
+            &[
+                Command::Move(2, Motion::Down),
+                Command::OpForced {
+                    op: OpKind::Delete,
+                    count: 1,
+                    motion: Motion::WordEndBack,
+                    wise: ForcedWise::Charwise,
+                },
+            ],
+        );
+        assert_eq!(st.bytes(), b"foo\n\nbar\n");
+        assert_eq!(st.register().text(), b"\n");
     }
 
     #[test]

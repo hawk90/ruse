@@ -160,32 +160,23 @@ fn plan_search_char(
     if matches!(op, SearchOp::Move) {
         return nop(target, st.view.mode);
     }
-    let (lo, hi, adjusted) = match search_char_span(b, cur, target, offset) {
+    let span = match search_char_span(b, cur, target, offset) {
         (SearchSpan::Empty, _) => return nop(cur, st.view.mode),
         (SearchSpan::Lines { first, last }, adjusted) => {
             return plan_search_lines(st, b, cur, op, first, last, adjusted, target, hint);
         }
-        (SearchSpan::Chars { lo, hi }, adjusted) => {
+        (SearchSpan::Chars { lo, hi, inclusive }, adjusted) => {
             if let Some(span_op) = op.span_op() {
                 return plan_op_over_span(
-                    st, b, cur, span_op, lo, hi, false, adjusted, target, hint,
+                    st, b, cur, span_op, lo, hi, false, inclusive, adjusted, target, hint,
                 );
             }
-            (lo, hi, adjusted)
+            (lo, hi, inclusive, adjusted)
         }
     };
-    // An `e` offset makes the span INCLUSIVE through the landing (`:help search-offset`), which ends ON an
-    // empty line's NUL rather than past its line break ([`motion::inclusive_end`]); the delete promotion
-    // reads that end the same way (`d/^$/e` from `foo` deletes the empty line with it, linewise, #2517).
-    let inclusive = matches!(offset, SearchOffset::End(_));
-    let hi = if inclusive {
-        motion::inclusive_end(b, cur.max(target))
-    } else {
-        hi
-    };
-    if hi <= lo {
-        return nop(cur, st.view.mode);
-    }
+    // The delete promotion reads the inclusive end of an `e` offset (`d/^$/e` from `foo` deletes the empty
+    // line with it, linewise, #2517).
+    let (lo, hi, inclusive, adjusted) = span;
     let sp = OpSpan {
         s: lo,
         e: hi,
@@ -322,7 +313,7 @@ fn plan_search_object(
         | SearchOp::Format { .. }
         | SearchOp::Comment => {
             let span_op = op.span_op().expect("a span op");
-            plan_op_over_span(st, b, cur, span_op, s, e, false, false, s, hint)
+            plan_op_over_span(st, b, cur, span_op, s, e, false, false, false, s, hint)
         }
     }
 }
@@ -332,8 +323,13 @@ fn plan_search_object(
 pub(crate) enum SearchSpan {
     /// The landing is the cursor itself (`d*` on a word with no other match): an empty exclusive span.
     Empty,
-    /// The charwise span `[lo, hi)`.
-    Chars { lo: usize, hi: usize },
+    /// The charwise span `[lo, hi)`; `inclusive` for an `e` offset, whose end [`motion::inclusive_end`] gave
+    /// (on an empty line's NUL, the span ends there).
+    Chars {
+        lo: usize,
+        hi: usize,
+        inclusive: bool,
+    },
     /// Whole lines `first..=last` (the exclusive-linewise promotion).
     Lines { first: usize, last: usize },
 }
@@ -347,9 +343,16 @@ impl SearchSpan {
                 let l = crate::pos::raw::line_of(b, cur);
                 (l, l)
             }
-            SearchSpan::Chars { lo, hi } => (
+            SearchSpan::Chars { lo, hi, inclusive } => (
                 crate::pos::raw::line_of(b, lo),
-                crate::pos::raw::line_of(b, hi - 1),
+                crate::pos::raw::line_of(
+                    b,
+                    if inclusive {
+                        motion::inclusive_last(b, lo, hi)
+                    } else {
+                        hi - 1
+                    },
+                ),
             ),
             SearchSpan::Lines { first, last } => (first, last),
         }
@@ -439,13 +442,22 @@ fn search_char_span(
 ) -> (SearchSpan, bool) {
     // The span runs between the cursor and the landing whichever way the search went: a search that
     // WRAPPED past the buffer's end lands before the cursor (`Gd/foo` deletes back to `foo`, #710).
-    let (lo, mut hi) = (cur.min(target), cur.max(target));
+    let (lo, hi) = (cur.min(target), cur.max(target));
+    // An `e` offset makes the span INCLUSIVE through the landing (`:help search-offset`), which ends ON an
+    // empty line's NUL rather than past its line break ([`motion::inclusive_end`], #2517).
     if matches!(offset, SearchOffset::End(_)) {
-        hi = motion::next_grapheme(b, hi);
+        let hi = motion::inclusive_end(b, hi);
         return if hi <= lo {
             (SearchSpan::Empty, false)
         } else {
-            (SearchSpan::Chars { lo, hi }, false)
+            (
+                SearchSpan::Chars {
+                    lo,
+                    hi,
+                    inclusive: true,
+                },
+                false,
+            )
         };
     }
     if hi <= lo {
@@ -466,7 +478,14 @@ fn search_char_span(
     if hi2 <= lo2 {
         return (SearchSpan::Empty, adjusted);
     }
-    (SearchSpan::Chars { lo: lo2, hi: hi2 }, adjusted)
+    (
+        SearchSpan::Chars {
+            lo: lo2,
+            hi: hi2,
+            inclusive: false,
+        },
+        adjusted,
+    )
 }
 
 /// The keyword search `*`/`#` (`whole_word`) or `g*`/`g#` runs from the cursor: the keyword's START (Vim moves
@@ -642,7 +661,12 @@ pub(crate) fn span_lines(st: &EditorState, cmd: &Command) -> Option<(usize, usiz
             } else if lo >= hi {
                 SearchSpan::Empty.lines(b, cur)
             } else {
-                SearchSpan::Chars { lo, hi }.lines(b, cur)
+                SearchSpan::Chars {
+                    lo,
+                    hi,
+                    inclusive: false,
+                }
+                .lines(b, cur)
             };
             Some(lines)
         }
@@ -711,6 +735,7 @@ fn plan_search_lines(
             first_ls,
             last_ls,
             true,
+            false,
             end_adjusted,
             landing,
             hint,
@@ -735,6 +760,7 @@ fn plan_search_lines(
         first_ls,
         last_ls,
         true,
+        false,
         end_adjusted,
         landing,
         hint,

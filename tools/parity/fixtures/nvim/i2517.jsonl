@@ -160,3 +160,36 @@
 {"name": "i2517_d2ge_from_empty", "lines": ["foo", "", "", "bar"], "keys": "2jd2ge"}
 {"name": "i2517_dvbrace_mid", "lines": ["xfoo", "", "bar"], "keys": "ldv}"}
 {"name": "i2517_dspace_tail", "lines": ["ab", "", "cd"], "keys": "ld3<Space>"}
+{"name": "i2517_b8_dollarde", "lines": ["foo", "", ""], "keys": "$de"}
+{"name": "i2517_b8_dollardE", "lines": ["foo", "", ""], "keys": "$dE"}
+{"name": "i2517_b8_dollard2e", "lines": ["foo", "", ""], "keys": "$d2e"}
+{"name": "i2517_b8_dollard3e", "lines": ["foo", "", ""], "keys": "$d3e"}
+{"name": "i2517_b8_jye", "lines": ["foo", "", ""], "keys": "jye"}
+{"name": "i2517_b8_jceX", "lines": ["foo", "", ""], "keys": "jceX<Esc>"}
+{"name": "i2517_b8_dollarye", "lines": ["foo", "", ""], "keys": "$ye"}
+{"name": "i2517_b8_jdE", "lines": ["foo", "", ""], "keys": "jdE"}
+{"name": "i2517_b8_dollarcex", "lines": ["foo", "", ""], "keys": "$cex<Esc>"}
+{"name": "i2517_b4_jjdvge", "lines": ["foo", "", "", "bar"], "keys": "jjdvge"}
+{"name": "i2517_b4_jjdvgE", "lines": ["foo", "", "", "bar"], "keys": "jjdvgE"}
+{"name": "i2517_b4_jjyvge", "lines": ["foo", "", "", "bar"], "keys": "jjyvge"}
+{"name": "i2517_b4_jdve", "lines": ["foo", "", "", "bar"], "keys": "jdve"}
+{"name": "i2517_b4_dve", "lines": ["foo", "", "", "bar"], "keys": "dve"}
+{"name": "i2517_b8_dve", "lines": ["foo", "", ""], "keys": "$dve"}
+{"name": "i2517_b8_jdvge", "lines": ["foo", "", ""], "keys": "jjdvge"}
+{"name": "i2517_b1_gt_sl_cdollar_sl_e", "lines": ["foo", "", "bar"], "keys": "g~/^$/e<CR>"}
+{"name": "i2517_b1_gU_sl_cdollar_sl_e", "lines": ["foo", "", "bar"], "keys": "gU/^$/e<CR>"}
+{"name": "i2517_b1_jjgU_q_o_q_e", "lines": ["foo", "", "bar"], "keys": "jjgU?o?e<CR>"}
+{"name": "i2517_gt_search_e_empty_last", "lines": ["foo", "bar", ""], "keys": ">/^$/e<CR>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_filter_search_e_empty", "lines": ["b", "a", "", "c"], "keys": "!/^$/e<CR>sort<CR>"}
+{"name": "i2517_mk_y_search_e", "lines": ["foo", "bar", "", "x"], "keys": "y/^$/e<CR>']"}
+{"name": "i2517_mk_y_search_e_bt", "lines": ["foo", "bar", "", "x"], "keys": "y/^$/e<CR>`]"}
+{"name": "i2517_mk_tilde_bt", "lines": ["foo", "bar", "", "x"], "keys": "g~/^$/e<CR>`]"}
+{"name": "i2517_mk_ye_b8", "lines": ["foo", "", ""], "keys": "$ye`]"}
+{"name": "i2517_mk_yge_empty", "lines": ["foo", "", "bar"], "keys": "jyge`]"}
+{"name": "i2517_mk_gUge_empty", "lines": ["foo", "", "bar"], "keys": "jgUge`]"}
+{"name": "i2517_mk_gUe_b8", "lines": ["foo", "", ""], "keys": "$gUe`]"}
+{"name": "i2517_mk_y2dollar", "lines": ["fo", ""], "keys": "y2$`]"}
+{"name": "i2517_mk_gU2dollar", "lines": ["fo", "", ""], "keys": "gU2$`]"}
+{"name": "i2517_gt_search_e_empty_mark", "lines": ["foo", "bar", "", "x"], "keys": ">/^$/e<CR>']", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_tilde_search_e_empty_mark", "lines": ["foo", "bar", "", "x"], "keys": "g~/^$/e<CR>']"}
+{"name": "i2517_gq_search_e_empty", "lines": ["a", "b", "", "c", "d"], "keys": "gq/^$/e<CR>"}
