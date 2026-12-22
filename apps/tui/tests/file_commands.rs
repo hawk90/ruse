@@ -305,7 +305,7 @@ fn cd_out_of_a_removed_working_directory() {
 
 /// #2539: a file argument's leading `~` is the home directory, by the one `~` rule: a home with a trailing
 /// `/` is not doubled. nvim 0.13.0 (`HOME={dir}`): `:e ~/x.txt`, `:w`, `:w ~/y.txt` write `{dir}/x.txt` and
-/// `{dir}/y.txt`; `:cd ~/sub` enters `{dir}/sub`.
+/// `{dir}/y.txt`; `:cd ~/sub` enters `{dir}/sub`; `:e \~/x` edits `./~/x` (#2539 review F4).
 #[test]
 fn a_file_argument_takes_the_home_directory() {
     let dir = Scratch::new();
@@ -322,6 +322,13 @@ fn a_file_argument_takes_the_home_directory() {
     ed.keys(":cd ~/sub\r:e z.txt\riz\u{1b}:w\r");
     assert_eq!(read_written(&dir, "h/sub/z.txt", "z\n"), "z\n");
     assert!(!dir.path("~").exists(), "no directory named `~`");
+    // `\~` is a literal `~` (nvim 0.13.0: `:e \~/x` edits `~/x` under the working directory).
+    fs::create_dir(dir.path("~")).unwrap();
+    ed.keys(&format!(
+        ":cd {}\r:e \\~/lit.txt\rilit{ESC}:w\r",
+        dir.path("").display()
+    ));
+    assert_eq!(read_written(&dir, "~/lit.txt", "lit\n"), "lit\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
