@@ -291,3 +291,26 @@ fn sort_u_reports_the_lines_it_drops() {
     assert!(h.messages().is_empty());
     assert_eq!(h.text(), "a\nb\n");
 }
+
+/// `H`/`M`/`L` under an operator count a closed fold as one screen line and take it whole (the command path's
+/// fold step, INV-CMD-PATH #2502). nvim 0.13.0, 22 text rows, `a1`..`a60` with the folds `3,12` and `20,40`
+/// closed, from line 1 unless the keys move first: `(keys, message, lines left, cursor row)`.
+#[test]
+fn an_operator_over_h_m_l_takes_closed_folds_whole() {
+    let text: String = (1..=60).map(|i| format!("a{i}\n")).collect();
+    for (keys, msg, left, row) in [
+        ("dM", "40 fewer lines", 20, 1),
+        ("yM", "40 lines yanked", 60, 1),
+        ("5GdL", "49 fewer lines", 11, 3),
+        ("dL", "51 fewer lines", 9, 1),
+        ("yL", "51 lines yanked", 60, 1),
+        ("5GyL", "49 lines yanked", 60, 3),
+    ] {
+        let mut h = Headless::vim(&text);
+        h.keys(":3,12fold<CR>:20,40fold<CR>gg");
+        h.keys(keys);
+        assert_eq!(h.messages().last().map(String::as_str), Some(msg), "{keys}");
+        assert_eq!(h.text().lines().count(), left, "{keys}");
+        assert_eq!(h.cursor_row_col().0, row, "{keys}");
+    }
+}
