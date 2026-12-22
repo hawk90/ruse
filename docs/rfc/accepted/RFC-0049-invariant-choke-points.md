@@ -1036,8 +1036,10 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    and registers for its first command only, then the indent steps and the report, replacing the copy
    `repeat_fed` kept, and the fold opening nvim does for a key whoever typed it (a shift's, `op_shift`;
    entering Insert, `edit()`) but not 'foldopen'; `Plain` (an Insert chord, a paste, an Emacs View key) the
-   special registers only and no report; `Ex` (the `g-`/`g+` steps of `:earlier`/`:later`) none, the
-   Ex command applying 'foldopen' once at its end for a typed line (`u_undo_end`). It reads the live document, not the frame's snapshot, so a command after another in the same
+   special registers only and no report. The `g-`/`g+` steps of `:earlier`/`:later` take none of the
+   steps (a private `Steps::NONE`, no `Via`, so no input can run a command with none), and
+   `Session::time_travel` applies 'foldopen' once at its end for a typed line (`u_undo_end`); it takes a
+   `TimeTravel` whose fields are private to `ex_line.rs`, so only the Ex line reaches it. It reads the live document, not the frame's snapshot, so a command after another in the same
    key sees its edit. `dispatch_repeat` runs a counted repeat; `sync_registers` refreshes the slots.
 2. **The session's own steps.** A mode change or a placement is not an editing command:
    `Editing::step(Step)` runs it, and `Step` (`Normal`, `Insert`, the Visual and Select kinds, `Terminal`,
@@ -1061,7 +1063,9 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    nvim does (`report_messages.rs`). `.` on a closed fold opens it after a shift or an insert, as nvim
    does and ruse did not; a typed `:earlier`/`:later` opens it under 'foldopen' `undo`; and the fold
    opened is the one the cursor is in after the edit, the folds carried through it first (`o` just above
-   a closed fold leaves it closed). nvim 0.13.0, `tools/parity/fixtures/nvim/i2502.jsonl`.
+   a closed fold leaves it closed). An undo or redo that changes nothing (`u`, `C-r`, `g+`,
+   `:later`) opens no fold; `g-` and `:earlier` open it even at the oldest state; `U` opens none. nvim 0.13.0,
+   `tools/parity/fixtures/nvim/i2502.jsonl`.
 
 ### #2479: slice 5a, the key decisions as built (2026-12-22)
 

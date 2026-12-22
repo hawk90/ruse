@@ -267,9 +267,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (RFC-0049 slice 7, #2502): `Session::dispatch_resolved(cmd, via)` runs the chain's ten steps in order
   (closed folds, 'foldopen', 'formatprg'/'equalprg', 'indentkeys', the tree rewrite, hlsearch, the special
   registers, the run with its report, the re-indent, the fold opening), and the `Via` (`Typed`, `Repeat`,
-  `Plain`, `Ex`) names which of them apply; `dispatch_repeat` runs a counted repeat; `Editing::step` runs a
+  `Plain`) names which of them apply; `dispatch_repeat` runs a counted repeat; `Editing::step` runs a
   `Step` of the session's own (a mode change, a placement, the register armed), a type that admits no
-  command that changes the text (an undo too goes through the path: `:earlier`/`:later` as `Via::Ex`).
+  command that changes the text (an undo too goes through the path: `:earlier`/`:later` run their
+  `g-`/`g+` steps with none of the chain's steps, through `Session::time_travel`, which takes a
+  `TimeTravel` only the Ex line can build, so no key owner reaches it).
   Rung C: `Editing::run`, the one call of the executor, is private to that module (compiler), and clippy
   bans the executors under it, `dispatch::run_cmd`, `run_cmd_reported`, `run_repeat`, `Workspace::apply`
   and the core's `apply_command` (`clippy.toml`), with `#[expect(clippy::disallowed_methods, reason =
