@@ -37,6 +37,9 @@ fn normal_ctrl_h_ctrl_j_and_ctrl_n_are_motions() {
     // nvim: `<C-h>` = `h`, `<C-j>`/`<C-n>` = `j`.
     assert_eq!(edit("abc\n", "l\u{08}x"), "bc\n");
     assert_eq!(edit("ab\ncd\nef\n", "\u{0a}\u{0e}x"), "ab\ncd\nf\n");
+    // `<C-j>` keeps the column, as `j`; Enter (`+`) would go to the first non-blank. crossterm decodes the
+    // `\n` byte as Ctrl-J only while it believes raw mode is on, which the guard keeps true (#2527 review).
+    assert_eq!(edit("ab\ncd\n", "l\u{0a}x"), "ab\nc\n");
 }
 
 #[test]

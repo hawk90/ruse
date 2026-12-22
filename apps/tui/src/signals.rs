@@ -14,6 +14,10 @@
 //! [`GRACE`] after the signal, the watchdog journals every modified buffer itself, restores what it can of
 //! the terminal and re-raises.
 //!
+//! Every other signal whose default action ends the process (an `abort()`'s SIGABRT, a fault, `kill -QUIT`)
+//! runs no hook and no `Drop`: its handler ([`install_crash_restore`], #2527) hands the terminal back with
+//! async-signal-safe calls only and ends the process the way the signal would have.
+//!
 //! An external SIGTSTP (#1793) is not fatal: its handler sets a flag and wakes the loop the same way, and
 //! the loop suspends through the terminal guard ([`take_stop_request`]).
 
@@ -199,7 +203,181 @@ fn start_watchdog() {
 /// stuck thread may hold the stdout lock. After a hang-up there is no terminal to restore.
 #[cfg(unix)]
 fn restore_terminal() {
-    crate::terminal::guard::restore_raw();
+    crate::terminal::guard::restore_now();
+}
+
+/// The signals whose default action ends the process and that ruse does not end gracefully itself
+/// (INV-TERM-RESTORE, #2527): an `abort()` (a panic while panicking, a failed allocation, a stack overflow's
+/// report) raises SIGABRT; a fault raises SIGSEGV, SIGBUS, SIGILL, SIGFPE or SIGTRAP; the rest come from
+/// outside (`kill -QUIT`, `kill -USR1`, a CPU or file-size limit). None runs a hook or a `Drop`, so each
+/// would leave the terminal raw, on the alternate screen, with its modes pushed. SIGTERM, SIGHUP and SIGINT
+/// end the session gracefully ([`install`]); SIGKILL and SIGSTOP cannot be caught.
+#[cfg(unix)]
+const CRASH_SIGNALS: &[libc::c_int] = &[
+    libc::SIGABRT,
+    libc::SIGQUIT,
+    libc::SIGSEGV,
+    libc::SIGBUS,
+    libc::SIGILL,
+    libc::SIGFPE,
+    libc::SIGTRAP,
+    libc::SIGSYS,
+    libc::SIGXCPU,
+    libc::SIGXFSZ,
+    libc::SIGALRM,
+    libc::SIGUSR1,
+    libc::SIGUSR2,
+    libc::SIGVTALRM,
+    libc::SIGPROF,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    libc::SIGSTKFLT,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    libc::SIGPWR,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    libc::SIGIO,
+    #[cfg(target_vendor = "apple")]
+    libc::SIGEMT,
+];
+
+/// Each crash signal's action before [`install_crash_restore`], which [`on_crash`] puts back and runs. Set
+/// once, before any handler is installed, and only read after.
+#[cfg(unix)]
+static CRASH_PREVIOUS: std::sync::OnceLock<Vec<(libc::c_int, libc::sigaction)>> =
+    std::sync::OnceLock::new();
+
+/// A crash signal: hand the terminal back (`guard::restore_now`, async-signal-safe) only once the process is
+/// sure to end, then end it the way the signal would have.
+///
+/// - The previous action was the default: restore, put the default back and raise the signal again (blocked
+///   while this handler runs, so it is delivered as it returns, and a shell sees the signal's own status and
+///   core dump).
+/// - The previous action was a handler (std's stack-overflow handler on SIGSEGV and SIGBUS, or one a
+///   preloaded library installed): it is put back and run first, as the kernel would have run it. Only if it
+///   leaves the default action in place is the terminal restored and the signal raised again. If it returns
+///   with a handler still installed, the process goes on: the terminal stays the editor's, the restore stays
+///   armed for the real exit, and this handler is installed again (#2527 review).
+///
+/// std's stack-overflow handler prints "has overflowed its stack" on the alternate screen and aborts; the
+/// SIGABRT's `on_crash` then restores, and leaving the alternate screen clears that message (the panic log
+/// keeps no record of it either). A fault returns into the faulting instruction, which faults again under the
+/// default action. `errno` is saved on entry and put back on every return, so the interrupted code never sees
+/// a value this handler left.
+#[cfg(unix)]
+extern "C" fn on_crash(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
+    let saved = errno::get();
+    let previous = CRASH_PREVIOUS
+        .get()
+        .and_then(|all| all.iter().find(|(s, _)| *s == sig))
+        .map(|(_, a)| *a);
+    // SAFETY: `sigaction` and `raise` are async-signal-safe and take valid arguments; a previous handler is
+    // called with the arguments the kernel gave this one, as the kernel would have called it, through the
+    // signature its `SA_SIGINFO` flag names.
+    unsafe {
+        match previous {
+            None => {
+                crate::terminal::guard::restore_now();
+                libc::signal(sig, libc::SIG_DFL);
+                libc::raise(sig);
+            }
+            Some(previous) if previous.sa_sigaction == libc::SIG_DFL => {
+                crate::terminal::guard::restore_now();
+                libc::sigaction(sig, &previous, std::ptr::null_mut());
+                libc::raise(sig);
+            }
+            Some(previous) => {
+                libc::sigaction(sig, &previous, std::ptr::null_mut());
+                let handler = previous.sa_sigaction;
+                if previous.sa_flags & libc::SA_SIGINFO != 0 {
+                    let f: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
+                        std::mem::transmute(handler);
+                    f(sig, info, ctx);
+                } else {
+                    let f: extern "C" fn(libc::c_int) = std::mem::transmute(handler);
+                    f(sig);
+                }
+                let mut now: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, std::ptr::null(), &mut now) == 0
+                    && now.sa_sigaction == libc::SIG_DFL
+                {
+                    crate::terminal::guard::restore_now();
+                    libc::raise(sig);
+                } else {
+                    set_crash_handler(sig);
+                }
+            }
+        }
+    }
+    errno::set(saved);
+}
+
+/// The calling thread's `errno`, read and written in place (async-signal-safe), for [`on_crash`].
+#[cfg(unix)]
+mod errno {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn location() -> *mut libc::c_int {
+        // SAFETY: returns the calling thread's errno slot, valid for the thread's life.
+        unsafe { libc::__errno_location() }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    fn location() -> *mut libc::c_int {
+        // SAFETY: returns the calling thread's errno slot, valid for the thread's life.
+        unsafe { libc::__error() }
+    }
+
+    pub(super) fn get() -> libc::c_int {
+        // SAFETY: the calling thread's errno slot ([`location`]).
+        unsafe { *location() }
+    }
+
+    pub(super) fn set(v: libc::c_int) {
+        // SAFETY: the calling thread's errno slot ([`location`]).
+        unsafe { *location() = v }
+    }
+}
+
+/// Point `sig` at [`on_crash`] (async-signal-safe: one `sigaction`).
+#[cfg(unix)]
+fn set_crash_handler(sig: libc::c_int) {
+    // SAFETY: a zeroed sigaction is a valid starting value; the handler has the `SA_SIGINFO` signature and
+    // does only async-signal-safe work; every pointer is valid.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_crash
+            as extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void)
+            as libc::sighandler_t;
+        sa.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(sig, &sa, std::ptr::null_mut());
+    }
+}
+
+/// Hand the terminal back on every crash signal (INV-TERM-RESTORE, #2527), once per process, before the
+/// terminal is entered. A signal ignored when ruse started stays ignored. Runs on the alternate signal stack
+/// std sets up for each thread (`SA_ONSTACK`), so a stack overflow's SIGSEGV still reaches it. A no-op off
+/// unix.
+pub fn install_crash_restore() {
+    #[cfg(unix)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let mut previous = Vec::new();
+            for &sig in CRASH_SIGNALS {
+                // SAFETY: reads the current action into a valid out-struct; nothing is changed.
+                let old = unsafe {
+                    let mut old: libc::sigaction = std::mem::zeroed();
+                    (libc::sigaction(sig, std::ptr::null(), &mut old) == 0).then_some(old)
+                };
+                if let Some(old) = old.filter(|o| o.sa_sigaction != libc::SIG_IGN) {
+                    previous.push((sig, old));
+                }
+            }
+            let previous = CRASH_PREVIOUS.get_or_init(|| previous);
+            for (sig, _) in previous {
+                set_crash_handler(*sig);
+            }
+        });
+    }
 }
 
 /// Mark the process as exiting through the normal path, so the watchdog stands down. Hold the guard until
@@ -304,6 +482,13 @@ mod tests {
     /// Run `probe` alone in a fresh copy of this test binary started with SIGCHLD ignored, and require it
     /// passed.
     fn run_with_sigchld_ignored(probe: &str) {
+        run_probe(probe, true);
+    }
+
+    /// Run `probe` alone in a fresh copy of this test binary, with SIGCHLD ignored from the start when
+    /// `ignore_sigchld`, and require it passed: signal dispositions are process-wide, so a probe that changes
+    /// them runs in a process of its own.
+    fn run_probe(probe: &str, ignore_sigchld: bool) {
         let name = format!("signals::tests::{probe}");
         // Tethered (#2552): spawned directly, so the ignored SIGCHLD of the hook below survives (a shell
         // that execs the copy may reset it: dash does).
@@ -313,12 +498,14 @@ mod tests {
             .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
             .env(PROBE_ENV, probe)
             .stdin(Stdio::null());
-        // SAFETY: the hook runs in the forked child before exec and makes one async-signal-safe call.
-        unsafe {
-            command.pre_exec(|| {
-                libc::signal(libc::SIGCHLD, libc::SIG_IGN);
-                Ok(())
-            });
+        if ignore_sigchld {
+            // SAFETY: the hook runs in the forked child before exec and makes one async-signal-safe call.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
         }
         let out = crate::output_tethered(&mut command).expect("re-run the test binary");
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -425,5 +612,120 @@ mod tests {
             Some(libc::SIGTERM),
             "{status:?}"
         );
+    }
+
+    /// The handler [`super::on_crash`] as a `sighandler_t`, to compare with what `sigaction` reports.
+    fn on_crash_handler() -> libc::sighandler_t {
+        super::on_crash as extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void)
+            as libc::sighandler_t
+    }
+
+    /// The action `sig` has now.
+    fn action(sig: libc::c_int) -> libc::sigaction {
+        // SAFETY: reads the current action into a valid out-struct; nothing is changed.
+        unsafe {
+            let mut now: libc::sigaction = std::mem::zeroed();
+            assert_eq!(libc::sigaction(sig, std::ptr::null(), &mut now), 0);
+            now
+        }
+    }
+
+    /// #2527: every signal whose default action ends the process and that ruse does not end gracefully gets the
+    /// restore handler, on the alternate signal stack. The list is written out here, apart from
+    /// `CRASH_SIGNALS`, so a signal dropped from that list fails.
+    #[test]
+    fn every_crash_signal_gets_the_restore_handler() {
+        if !probing("every_crash_signal_gets_the_restore_handler") {
+            return run_probe("every_crash_signal_gets_the_restore_handler", false);
+        }
+        super::install_crash_restore();
+        let mut want = vec![
+            libc::SIGABRT,
+            libc::SIGQUIT,
+            libc::SIGSEGV,
+            libc::SIGBUS,
+            libc::SIGILL,
+            libc::SIGFPE,
+            libc::SIGTRAP,
+            libc::SIGSYS,
+            libc::SIGXCPU,
+            libc::SIGXFSZ,
+            libc::SIGALRM,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+            libc::SIGVTALRM,
+            libc::SIGPROF,
+        ];
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        want.extend([libc::SIGSTKFLT, libc::SIGPWR, libc::SIGIO]);
+        #[cfg(target_vendor = "apple")]
+        want.push(libc::SIGEMT);
+        for sig in want {
+            let now = action(sig);
+            assert_eq!(now.sa_sigaction, on_crash_handler(), "signal {sig}");
+            assert_ne!(
+                now.sa_flags & libc::SA_ONSTACK,
+                0,
+                "signal {sig} on the alternate stack"
+            );
+        }
+        // The graceful ones are not the crash handler's.
+        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT, libc::SIGTSTP] {
+            assert_ne!(action(sig).sa_sigaction, on_crash_handler(), "signal {sig}");
+        }
+    }
+
+    /// Calls of [`returning_handler`].
+    static RETURNING_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// A handler that returns, as one a preloaded library installs: it leaves its own action in place and
+    /// sets `errno`.
+    extern "C" fn returning_handler(_: libc::c_int) {
+        RETURNING_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        super::errno::set(libc::EBADF);
+    }
+
+    /// #2527 review: a crash signal whose previous handler returns does not end the process, so the terminal
+    /// stays the editor's: the previous handler runs, the restore stays armed for the real exit, the crash
+    /// handler is installed again, and the interrupted code's `errno` is unchanged. The real exit then
+    /// restores.
+    #[test]
+    fn a_returning_previous_handler_keeps_the_restore_armed() {
+        if !probing("a_returning_previous_handler_keeps_the_restore_armed") {
+            return run_probe(
+                "a_returning_previous_handler_keeps_the_restore_armed",
+                false,
+            );
+        }
+        // SAFETY: installs a plain handler that does only async-signal-safe work.
+        unsafe {
+            libc::signal(
+                libc::SIGUSR2,
+                returning_handler as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            );
+        }
+        super::install_crash_restore();
+        crate::terminal::guard::arm_for_test();
+        for n in 1..=2 {
+            super::errno::set(libc::EAGAIN);
+            // SAFETY: raises a signal at this thread; its handler is installed above.
+            unsafe {
+                libc::raise(libc::SIGUSR2);
+            }
+            assert_eq!(super::errno::get(), libc::EAGAIN, "errno kept ({n})");
+            assert_eq!(
+                RETURNING_CALLS.load(std::sync::atomic::Ordering::SeqCst),
+                n,
+                "the previous handler ran ({n})"
+            );
+            assert!(crate::terminal::guard::armed(), "still armed ({n})");
+            assert_eq!(
+                action(libc::SIGUSR2).sa_sigaction,
+                on_crash_handler(),
+                "the crash handler is installed again ({n})"
+            );
+        }
+        crate::terminal::guard::restore(false);
+        assert!(!crate::terminal::guard::armed(), "the real exit restores");
     }
 }

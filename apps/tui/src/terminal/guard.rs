@@ -1,10 +1,19 @@
 //! The terminal guard: enters raw mode + the alternate screen (pushing the capability-appropriate
 //! mode set) and restores everything on drop, even on panic (F-010 acceptance #3). A suspend (`:suspend`,
 //! CTRL-Z, #988) restores the terminal the same way, stops the process, and enters it again on SIGCONT.
+//!
+//! INV-TERM-RESTORE: the guard is the one owner of the terminal's modes. It arms one precomputed restore,
+//! and every exit path takes it by one atomic swap: the drop, a suspend, a failed enter, the panic hook, the
+//! signal watchdog ([`restore_now`]) and the crash-signal handler (`signals::install_crash_restore`, #2527),
+//! which an `abort()` reaches through its SIGABRT although it runs no hook and no `Drop`. Only SIGKILL
+//! escapes it.
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread::ThreadId;
 
-use crossterm::{cursor, queue, terminal};
+use crossterm::{queue, terminal};
 
 use crate::caps;
 use crate::terminal::capabilities::detect_capabilities;
@@ -45,6 +54,8 @@ impl TermGuard {
     }
 
     pub(crate) fn enter() -> io::Result<TermGuard> {
+        // Before raw mode: from here every crash signal hands the terminal back (#2527).
+        crate::signals::install_crash_restore();
         let paste_early = !caps::override_set(&std::env::var("RUSE_NO_PASTE").unwrap_or_default());
         let ledger = enter_with(&mut LiveTerminal, paste_early)?;
         Ok(TermGuard { ledger })
@@ -152,9 +163,52 @@ fn resume_after_raw(t: &mut impl Setup, ledger: &caps::ledger::Ledger) -> io::Re
 /// The real terminal behind [`Setup`].
 struct LiveTerminal;
 
+/// Raw mode on, the cooked mode kept for the restore (INV-TERM-RESTORE). The cooked mode is read here
+/// ([`crate::terminal::tty::fd`], the device crossterm uses) so a signal handler can put it back with one
+/// `tcsetattr`; raw mode itself is crossterm's `enable_raw_mode` (`cfmakeraw`), because crossterm's decoder
+/// reads its own raw-mode flag: with the flag off it decodes a `\n` byte as Enter instead of Ctrl-J
+/// (`event/sys/unix/parse.rs`, its issue #371), so raw mode set behind its back turned `<C-j>` into `<CR>`.
+/// The guard keeps that flag in step: on here, off in [`restore`] (`raw_mode_off`). Only a crash or the
+/// watchdog, which end the process, put the mode back without clearing it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TERM-RESTORE: the guard is the one owner of raw mode"
+)]
+fn raw_mode_on() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let fd = crate::terminal::tty::fd()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal"))?;
+        // SAFETY: a zeroed termios is a valid out-struct; `fd` is the terminal, open for the process's life.
+        let cooked = unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut t) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            t
+        };
+        terminal::enable_raw_mode()?;
+        *COOKED.lock().unwrap_or_else(PoisonError::into_inner) = Some((fd, cooked));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    terminal::enable_raw_mode()
+}
+
+/// Raw mode off through crossterm, so its raw-mode flag (which its decoder reads, [`raw_mode_on`]) is cleared
+/// and a resume can set it again. On unix the cooked mode is already back ([`hand_back`]); crossterm puts back
+/// the same mode it read.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TERM-RESTORE: the guard is the one owner of raw mode"
+)]
+fn raw_mode_off() {
+    let _ = terminal::disable_raw_mode();
+}
+
 impl Setup for LiveTerminal {
     fn raw_mode_on(&mut self) -> io::Result<()> {
-        terminal::enable_raw_mode()
+        raw_mode_on()
     }
 
     fn arm(&mut self, exit: Vec<u8>) {
@@ -191,84 +245,172 @@ impl Setup for LiveTerminal {
     }
 }
 
-/// What restoring the terminal takes, armed by [`TermGuard::enter`] and taken by the first [`restore`], so
-/// the terminal is restored exactly once: leaving the alternate screen a second time would restore the
-/// cursor saved on entry and put the shell prompt over a panic message printed after the first restore.
-struct Restore {
-    exit: Vec<u8>,
-    /// The thread that entered the terminal, whose panic ends the session.
-    thread: std::thread::ThreadId,
+/// What every exit path writes to hand the terminal back (INV-TERM-RESTORE), armed by [`TermGuard::enter`]
+/// and taken by the first restore, so the terminal is restored exactly once: leaving the alternate screen a
+/// second time would restore the cursor saved on entry and put the shell prompt over a panic message printed
+/// after the first restore. Built ahead of time, so a signal handler can hand the terminal back with
+/// async-signal-safe calls only (`write(2)` and `tcsetattr(3)`, #2527): an `abort()` runs no hook and no
+/// `Drop`, but it raises SIGABRT, whose handler (`signals::install_crash_restore`) takes it.
+struct Armed {
+    /// The pushed modes popped, then the alternate screen left and the cursor shown.
+    bytes: Vec<u8>,
+    /// The terminal's fd and its mode before raw mode, put back after the bytes.
+    #[cfg(unix)]
+    cooked: Option<(libc::c_int, libc::termios)>,
 }
 
-static RESTORE: std::sync::Mutex<Option<Restore>> = std::sync::Mutex::new(None);
+/// The one armed restore, or null. Taken by an atomic swap, so whichever exit path takes it (the guard's
+/// drop, the panic hook, a suspend, the signal watchdog or a crash handler) is its only holder.
+static ARMED: AtomicPtr<Armed> = AtomicPtr::new(std::ptr::null_mut());
 
-/// Arm (or re-arm) [`restore`] with the mode pops `exit`, for the calling thread.
-fn arm(exit: Vec<u8>) {
-    *RESTORE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Restore {
-        exit,
-        thread: std::thread::current().id(),
-    });
-}
+/// The thread that entered the terminal, whose panic ends the session.
+static OWNER: Mutex<Option<ThreadId>> = Mutex::new(None);
 
-/// [`restore`] for the signal watchdog (#897), whose main thread is stuck and may hold the stdout lock:
-/// the same bytes (the pushed modes popped, then the alternate screen left and the cursor shown) as one
-/// raw `write(2)` to fd 1. Pops focus reports, mouse and bracketed paste too, so the parent shell is not
-/// sent `CSI I` / `CSI O` or mouse reports after a fatal signal (#1220). Does nothing once restored.
+/// The terminal's fd and mode before [`LiveTerminal::raw_mode_on`] made it raw, copied into each arm.
 #[cfg(unix)]
-pub(crate) fn restore_raw() {
-    let mut slot = match RESTORE.try_lock() {
-        Ok(g) => g,
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => return,
-    };
-    let Some(r) = slot.take() else {
-        return;
-    };
-    drop(slot);
-    let mut seq = r.exit;
-    seq.extend_from_slice(b"\x1b[?1049l\x1b[?25h");
-    // SAFETY: writes a valid buffer to fd 1; a failure (no terminal after a hang-up) is ignored.
-    unsafe {
-        libc::write(1, seq.as_ptr().cast(), seq.len());
+static COOKED: Mutex<Option<(libc::c_int, libc::termios)>> = Mutex::new(None);
+
+/// What leaving the editor's screen writes after the mode pops: the alternate screen left, the cursor shown.
+const LEAVE: &[u8] = b"\x1b[?1049l\x1b[?25h";
+
+/// Arm (or re-arm) the restore with the mode pops `exit`, for the calling thread.
+fn arm(exit: Vec<u8>) {
+    let mut bytes = exit;
+    bytes.extend_from_slice(LEAVE);
+    let armed = Box::new(Armed {
+        bytes,
+        #[cfg(unix)]
+        cooked: *COOKED.lock().unwrap_or_else(PoisonError::into_inner),
+    });
+    *OWNER.lock().unwrap_or_else(PoisonError::into_inner) = Some(std::thread::current().id());
+    let old = ARMED.swap(Box::into_raw(armed), Ordering::SeqCst);
+    if !old.is_null() {
+        // SAFETY: the swap made this thread the only holder of `old`, a `Box` leaked by an earlier arm.
+        drop(unsafe { Box::from_raw(old) });
     }
-    let _ = terminal::disable_raw_mode();
+}
+
+/// Take the armed restore, if any: the caller is then its only holder.
+fn take() -> Option<*mut Armed> {
+    let p = ARMED.swap(std::ptr::null_mut(), Ordering::SeqCst);
+    (!p.is_null()).then_some(p)
+}
+
+/// Hand the terminal back: write the bytes to fd 1, then put the cooked mode back. Async-signal-safe on
+/// unix: `write(2)` and `tcsetattr(3)` only, no lock, no allocation.
+fn hand_back(a: &Armed) {
+    #[cfg(unix)]
+    {
+        let mut rest: &[u8] = &a.bytes;
+        while !rest.is_empty() {
+            // SAFETY: writes a valid buffer to fd 1; a failure (no terminal after a hang-up) ends the write.
+            let n = unsafe { libc::write(1, rest.as_ptr().cast(), rest.len()) };
+            match usize::try_from(n) {
+                Ok(n) if n > 0 => rest = &rest[n.min(rest.len())..],
+                _ if n < 0 && errno() == libc::EINTR => {}
+                _ => break,
+            }
+        }
+        if let Some((fd, t)) = &a.cooked {
+            // SAFETY: `fd` is the terminal, open for the process's life (`tty::fd`); `t` is the termios read
+            // from it before raw mode.
+            unsafe {
+                libc::tcsetattr(*fd, libc::TCSANOW, t);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let mut out = io::stdout();
+        let _ = out.write_all(&a.bytes);
+        let _ = out.flush();
+    }
+}
+
+/// The calling thread's `errno`, read the way `std::io::Error::last_os_error` reads it (async-signal-safe).
+#[cfg(unix)]
+fn errno() -> i32 {
+    io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// Restore the terminal from a signal handler or the signal watchdog (#897, #2527), whose main thread may be
+/// stuck holding the stdout lock or may never run again: the armed bytes (the pushed modes popped, then the
+/// alternate screen left and the cursor shown) as raw `write(2)`s to fd 1, then the cooked mode back. Pops
+/// focus reports, mouse and bracketed paste too, so the parent shell is not sent `CSI I` / `CSI O` or mouse
+/// reports after a fatal signal (#1220). Async-signal-safe: an atomic swap, `write(2)` and `tcsetattr(3)`; the
+/// taken record is never freed (a handler may not call `free`, and the process is ending). Does nothing once
+/// restored.
+pub(crate) fn restore_now() {
+    if let Some(p) = take() {
+        // SAFETY: `take` made this the only holder; the record stays allocated (leaked).
+        hand_back(unsafe { &*p });
+    }
 }
 
 /// Restore the terminal if it is still in the editor's modes: reset the pushed modes, leave the alternate
-/// screen, show the cursor, leave raw mode. Called by the guard's drop and by the panic hook BEFORE the
-/// panic message prints (#866), since a message printed on the alternate screen is wiped when it is left.
-/// `only_from_owner`: do nothing unless called on the thread that entered the terminal (a panic on a worker
-/// thread does not end the session, so the editor's screen must stay). Never blocks on a crash path.
+/// screen, show the cursor, leave raw mode. Called by the guard's drop, a suspend, a failed enter and the panic
+/// hook BEFORE the panic message prints (#866), since a message printed on the alternate screen is wiped when
+/// it is left. `only_from_owner`: do nothing unless called on the thread that entered the terminal (a panic on
+/// a worker thread does not end the session, so the editor's screen must stay). The frames written so far are
+/// flushed first, so the restore comes after them. Never blocks on the restore record.
 pub(crate) fn restore(only_from_owner: bool) {
-    let mut slot = match RESTORE.try_lock() {
-        Ok(g) => g,
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => return,
-    };
-    if only_from_owner
-        && slot
-            .as_ref()
-            .is_some_and(|r| r.thread != std::thread::current().id())
-    {
-        return;
+    if only_from_owner {
+        let owner = match OWNER.try_lock() {
+            Ok(g) => *g,
+            Err(std::sync::TryLockError::Poisoned(p)) => *p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        if owner.is_some_and(|t| t != std::thread::current().id()) {
+            return;
+        }
     }
-    let Some(r) = slot.take() else {
-        return;
-    };
-    drop(slot);
-    let mut out = io::stdout();
-    let _ = out.write_all(&r.exit); // pop/reset before leaving
-    let _ = queue!(out, terminal::LeaveAlternateScreen, cursor::Show);
-    let _ = out.flush();
-    let _ = terminal::disable_raw_mode();
+    let _ = io::stdout().flush();
+    if let Some(p) = take() {
+        // SAFETY: `take` made this the only holder of a `Box` leaked by `arm`.
+        let armed = unsafe { Box::from_raw(p) };
+        hand_back(&armed);
+        raw_mode_off();
+    }
+}
+
+/// Arm the restore with no pushed modes and no terminal mode, for a test that drives an exit path without a
+/// terminal (`signals` tests).
+#[cfg(test)]
+pub(crate) fn arm_for_test() {
+    arm(Vec::new());
+}
+
+/// Whether a restore is armed and not yet taken.
+#[cfg(test)]
+pub(crate) fn armed() -> bool {
+    !ARMED.load(Ordering::SeqCst).is_null()
 }
 
 impl Drop for TermGuard {
     fn drop(&mut self) {
         restore(false);
     }
+}
+
+/// One canary per INV-TERM-RESTORE path banned in `clippy.toml`: a banned path that stops resolving is only
+/// a warning to clippy and the ban would silently stop; each canary names exactly its path under an
+/// `#[expect]`, so the build fails once it no longer resolves. Nothing here is ever used.
+mod canary {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TERM-RESTORE: canary for `crossterm::terminal::enable_raw_mode`"
+    )]
+    const _: () = {
+        let _ = crossterm::terminal::enable_raw_mode;
+    };
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-TERM-RESTORE: canary for `crossterm::terminal::disable_raw_mode`"
+    )]
+    const _: () = {
+        let _ = crossterm::terminal::disable_raw_mode;
+    };
 }
 
 #[cfg(test)]

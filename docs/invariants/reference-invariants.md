@@ -374,6 +374,31 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   Inventory).)* An unsupported capability degrades (lower quality / fewer features), it does not disappear;
   capability is a confidence ledger with user override, never a bare bool, and never inferred from `TERM`
   alone. *Guards:* TERMOUT-11/15/17, TERMIN-1.
+- **INV-TERM-RESTORE** — *(PARTLY ENFORCED — rung T for the restore: the terminal guard
+  (`apps/tui/src/terminal/guard.rs`) arms one precomputed record (the pushed modes popped, the alternate screen
+  left, the cursor shown, and the cooked termios it read before raw mode), and every exit path takes it by one
+  atomic swap, so it runs exactly once: the guard's drop, a suspend, a failed enter, the panic hook
+  (`recover.rs`), the signal watchdog (`signals.rs`) and the crash-signal handler (`signals::on_crash`: SIGABRT,
+  which `abort()` raises, the faults and the other signals whose default action ends the process, #2527). The
+  crash handler restores only once the signal is sure to end the process: a previous handler that returns with
+  its own action in place leaves the restore armed and the crash handler installed again
+  (`a_returning_previous_handler_keeps_the_restore_armed`, `signals.rs`). Rung C for raw mode: `clippy.toml`
+  bans `crossterm::terminal::{enable_raw_mode, disable_raw_mode}` outside the guard, with a canary each
+  (`guard.rs`); the guard enters and leaves raw mode through them, since crossterm's decoder reads its own
+  raw-mode flag (a `\n` byte is Ctrl-J only while it is set), and `normal_ctrl_h_ctrl_j_and_ctrl_n_are_motions`
+  (`pty_chords.rs`) fails when the flag is left off. Rung E for the alternate screen and the pushed modes: only
+  the guard writes them, which nothing checks (clippy's `disallowed-types` does not see a unit struct used as a
+  value). Rung X: `Editor::assert_restored` (`apps/tui/tests/support/mod.rs`) checks the alternate screen left,
+  every set mode reset and the termios out of raw mode after SIGTERM, SIGHUP, SIGINT, SIGABRT, SIGSEGV, SIGQUIT,
+  SIGUSR1 and a real `abort()` (`pty_lifecycle.rs`) and a quit after two resumes (`pty_suspend.rs`);
+  `every_crash_signal_gets_the_restore_handler` (`signals.rs`) checks the handler on every crash signal against
+  a list of its own. Not held: SIGKILL (and the kernel's out-of-memory kill) runs nothing in the process; only a
+  process outside it could restore the terminal. The input half of the terminal's lifecycle, a partial escape
+  sequence blocking crossterm's read, is INV-WAKE's (#2525, open until RFC-0030's slice 0 lands).)* Every way
+  the process ends hands the terminal back as it was found: raw mode off, the alternate screen left, the cursor
+  shown, and every mode the editor pushed (keyboard protocol, bracketed paste, mouse, focus and resize reports)
+  popped. One owner arms and runs the restore; no other code enters or leaves those modes. *Guards:*
+  TERMIN-2/3/4, TERMIN-9/10, stability §6.
 - **INV-REMOTE-FIRST** — *(DEFERRED by [D-039] / RFC-0012 — downgraded from an active invariant to a deferred
   design commitment; ruse is a terminal modal editor first, and "remote-first from day one" is xi-editor's
   failed shape. Re-boundary trigger: ≥2 months of local dogfooding. Retained here for when it is re-earned as
@@ -552,7 +577,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
   RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Not held: crossterm
   reads the tty fd blocking, so a lone partial escape sequence (`ESC [`, `ESC O`) blocks its `read` until the
-  next byte, and a wake meanwhile waits for it (#2525).)* The event loop
+  next byte, and a wake meanwhile waits for it (#2525, open until RFC-0030's slice 0 lands: RFC-0030, accepted
+  (D-071), makes ruse own the tty reader, with the escape deadline owned by the scheduler).)* The event loop
   never blocks while there is work it must take: a wake from background work and the readiness of user input
   are each either seen before the loop waits or end its wait, and neither hides the other.
   *Guards:* SCHED-002 (user input outranks background work), INV-SCHED-1.

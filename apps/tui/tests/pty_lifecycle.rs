@@ -16,8 +16,6 @@ use std::path::Path;
 use support::{Editor, Scratch};
 
 const ESC: &str = "\u{1b}";
-const LEAVE_ALT: &str = "\u{1b}[?1049l";
-const SHOW_CURSOR: &str = "\u{1b}[?25h";
 const PROMPT: &str = "Recovery journal for";
 /// The prompt's key line, drawn after its other lines: once it shows, the whole prompt is on screen.
 const PROMPT_KEYS: &str = "[k] discard";
@@ -37,17 +35,9 @@ fn opened_without_offer(ed: &mut Editor, text: &str, what: &str) {
     assert!(!screen.contains(PROMPT), "{what}: nothing offered");
 }
 
-/// The terminal teardown is the last thing the child wrote: it left the alt screen and showed the cursor.
-/// Only after the child exited: the reader thread is drained to the end of the stream first.
+/// The terminal teardown is the last thing the child wrote ([`Editor::assert_restored`]).
 fn assert_restored(ed: &mut Editor, what: &str) {
-    ed.drain_after_exit();
-    let screen = ed.screen_bytes();
-    let leave = screen.rfind(LEAVE_ALT);
-    assert!(leave.is_some(), "{what}: leaves the alt screen");
-    assert!(
-        screen[leave.unwrap()..].contains(SHOW_CURSOR),
-        "{what}: shows the cursor after leaving the alt screen"
-    );
+    ed.assert_restored(what);
 }
 
 /// Restart in the same directory, expect the recovery offer, take it with `r`, save, quit; returns the file.
@@ -185,6 +175,34 @@ fn sigkill_after_one_edit_loses_it() {
     opened_without_offer(&mut ed, "orig", "after SIGKILL");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
+}
+
+/// #2527: a signal whose default action ends the process runs no hook and no `Drop`, so it used to leave the
+/// terminal raw, on the alternate screen, with its modes pushed. Its handler now hands the terminal back and
+/// the signal still ends the process with its own status. SIGABRT is what `abort()` raises; SIGSEGV goes
+/// through std's stack-overflow handler first; SIGQUIT and SIGUSR1 come from outside.
+#[test]
+fn a_crash_signal_restores_the_terminal() {
+    for sig in [libc::SIGABRT, libc::SIGSEGV, libc::SIGQUIT, libc::SIGUSR1] {
+        let dir = Scratch::new();
+        dir.file("f.txt", b"text\n");
+        let mut ed = Editor::start(&dir, &[f_txt()]);
+        ed.wait_for("text");
+        ed.signal(sig);
+        assert_eq!(ed.exit_status(), -sig, "signal {sig}");
+        assert_restored(&mut ed, &format!("signal {sig}"));
+    }
+}
+
+/// #2527: a real `abort()` (as a panic while panicking ends), here from the test hook that crashes a start
+/// before its first frame, with the terminal entered: the terminal is handed back.
+#[test]
+fn an_abort_restores_the_terminal() {
+    let dir = Scratch::new();
+    dir.file("f.txt", b"text\n");
+    let mut ed = Editor::start_env(&dir, &[f_txt()], &["RUSE_TEST_CRASH_BEFORE_FIRST_FRAME=1"]);
+    assert_eq!(ed.exit_status(), -libc::SIGABRT);
+    assert_restored(&mut ed, "abort");
 }
 
 /// #857 left a gap: a signal while the startup recovery prompt shows killed ruse in raw mode on the alt
