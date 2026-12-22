@@ -1415,12 +1415,16 @@ set cc=1,+2,-3
 set cc=1,,2
 set cc?
 set cf nohid
+set ch=3
 set cms=#%s
 set cms=#\ %s
 set cms=/*%s*/
 set cms=abc
 set com=abc
 set cpo+=Z
+set cpo+=n
+set cpo-=a
+set cpo-=n
 set cpo=aABceFs_
 set cpo?
 set cuc?
