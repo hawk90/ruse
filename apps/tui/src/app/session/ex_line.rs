@@ -871,8 +871,8 @@ impl Session {
                 recursive,
             } => self.ex_fold_open(range, open, recursive),
             Ex::FoldDo { range, closed, cmd } => self.ex_fold_do(range, closed, cmd, frame),
-            Ex::Earlier(n) => time_travel(true, n, ed),
-            Ex::Later(n) => time_travel(false, n, ed),
+            Ex::Earlier(n) => self.time_travel(true, n),
+            Ex::Later(n) => self.time_travel(false, n),
             Ex::Filter { range, cmd } => self.ex_filter(range, cmd),
             Ex::Shell(cmd) => self.ex_shell(cmd),
             Ex::RepeatSubstitute(spec) => self.ex_repeat_substitute(spec),
@@ -993,19 +993,4 @@ pub(super) struct ExAfter {
     trust_change: Option<bool>,
     /// `:config-reload`: read the config layers again.
     config_reload: bool,
-}
-
-/// `:earlier {n}` (`older`) / `:later {n}`: `n` steps of `g-` / `g+`, recorded and applied one by one so
-/// each lands in the trace. The walk stops at the end of the undo time line, where a step changes nothing,
-/// so a huge count costs no more steps than there are changes (#685); CTRL-C stops it too.
-pub(super) fn time_travel(older: bool, n: u32, ed: &mut Editing) {
-    for _ in 0..n {
-        let before = ed.ws.focused().doc.revision();
-        ed.step(Step::Undo(older));
-        if ed.ws.focused().doc.revision() == before || ruse_core::interrupt::breakcheck() {
-            break;
-        }
-    }
-    let dir = if older { "earlier" } else { "later" };
-    ed.status.info(format!("{n} change(s) {dir}"));
 }

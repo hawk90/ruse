@@ -326,6 +326,7 @@ $r ins.txt
 2,6y
 2,<C-v><Tab>3d
 2,=2
+20,40fold
 2;+1d
 2;+1d 2
 2;99d
@@ -407,6 +408,7 @@ $r ins.txt
 3 et
 3"x
 3,$s/^/X/
+3,12fold
 3,2
 3,2d
 3,2s/a/X/
@@ -485,6 +487,7 @@ $r ins.txt
 4,5fold
 4,5j
 4,5m1
+4,9fold
 4<
 4>
 4d
@@ -503,6 +506,7 @@ $r ins.txt
 4z=1
 5
 5,/b/d
+5,10fold
 5,6fold
 5,7d
 5,7fold
@@ -725,10 +729,12 @@ e! ++enc={name}
 e! +5,6fold
 ea 3
 earlier
+earlier 2
 earlier 3
 earlier 4000000000
 earlier 999
 earlier x
+earlier<C-v>
 edit a.txt
 edit!
 ene

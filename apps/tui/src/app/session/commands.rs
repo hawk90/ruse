@@ -26,9 +26,10 @@ pub(super) enum Via {
     /// `zp`, `zy`). Every step.
     Typed,
     /// One of `.`'s replayed commands (#819, #1205, #2168): the closed folds for the first only (the rest
-    /// follow from where it leaves the cursor), the special registers once, 'indentkeys' and the report.
+    /// follow from where it leaves the cursor), the special registers once, 'indentkeys', the report, and
+    /// the fold opening nvim does whatever typed the key (a shift's, `op_shift`; entering Insert, `edit()`).
     /// No 'formatprg', tree rewrite, hlsearch or 'foldopen': nvim's redo re-types the keys, which here are
-    /// already the resolved commands.
+    /// already the resolved commands, and 'foldopen' reads `KeyTyped`, false for them.
     Repeat {
         /// The first command of the replay.
         first: bool,
@@ -38,6 +39,10 @@ pub(super) enum Via {
     /// break), a bracketed paste's (#600), or an Emacs View-mode key's: the special registers only. nvim's
     /// rewrites read the key typed, which is the chord or the paste, not the text it inserts.
     Plain,
+    /// A command an Ex command runs for its line (`:earlier`, `:later`): the line's own end refreshes the
+    /// special registers (#2271), and 'foldopen' is the Ex command's to apply once it is done
+    /// ([`Session::time_travel`]). No step of the chain.
+    Ex,
 }
 
 /// The steps of the chain a [`Via`] runs, in [`Session::dispatch_resolved`]'s order.
@@ -58,7 +63,10 @@ struct Steps {
     registers: bool,
     /// The line-count report (`3 fewer lines`, #1276).
     report: bool,
-    /// 'foldopen' and a shift's fold opening (#1141).
+    /// The fold opening nvim does for any key, typed or not (#2502): a shift (`op_shift`) and a command that
+    /// leaves the cursor in Insert, Replace or Virtual Replace mode (`edit()`'s `foldOpenCursor`).
+    fold_opens: bool,
+    /// 'foldopen', for a typed key only (#1141; nvim checks `KeyTyped`).
     foldopen: bool,
 }
 
@@ -73,6 +81,7 @@ impl Via {
                 hlsearch: true,
                 registers: true,
                 report: true,
+                fold_opens: true,
                 foldopen: true,
             },
             Via::Repeat { first } => Steps {
@@ -83,6 +92,7 @@ impl Via {
                 hlsearch: false,
                 registers: first,
                 report: true,
+                fold_opens: true,
                 foldopen: false,
             },
             Via::Plain => Steps {
@@ -93,6 +103,18 @@ impl Via {
                 hlsearch: false,
                 registers: true,
                 report: false,
+                fold_opens: false,
+                foldopen: false,
+            },
+            Via::Ex => Steps {
+                folds: false,
+                prg: false,
+                indent: false,
+                tree: false,
+                hlsearch: false,
+                registers: false,
+                report: false,
+                fold_opens: false,
                 foldopen: false,
             },
         }
@@ -100,10 +122,10 @@ impl Via {
 }
 
 /// A step the session takes on its own, not a command an input resolved (INV-CMD-PATH): a mode change, a
-/// cursor placement an Ex range, a scroll or a count computed, the register a snippet's landing arms, the
-/// undo steps of `:earlier`/`:later`. None of the chain's rewrites applies to it and it reads no special
-/// register, so it runs as it is ([`Editing::step`]). The type admits no editing command: an operator, a put
-/// or an insert goes through [`Session::dispatch_resolved`].
+/// cursor placement an Ex range, a scroll or a count computed, the register a snippet's landing arms. None
+/// of the chain's rewrites applies to it and it reads no special register, so it runs as it is
+/// ([`Editing::step`]). The type admits no command that changes the text: an operator, a put, an insert or
+/// an undo goes through [`Session::dispatch_resolved`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Step {
     /// `<Esc>` to Normal.
@@ -134,8 +156,6 @@ pub(crate) enum Step {
     Lines(u32, bool),
     /// To byte `n - 1` (`{n}go`).
     ToByte(u32),
-    /// One `g-` (`true`) or `g+` (`:earlier`, `:later`).
-    Undo(bool),
 }
 
 impl Step {
@@ -158,8 +178,6 @@ impl Step {
             Step::Lines(n, true) => Command::Move(n, Motion::Down),
             Step::Lines(n, false) => Command::Move(n, Motion::Up),
             Step::ToByte(n) => Command::Move(n, Motion::GotoByte),
-            Step::Undo(true) => Command::UndoOlder,
-            Step::Undo(false) => Command::UndoNewer,
         }
     }
 }
@@ -453,12 +471,14 @@ impl Session {
         } else {
             cmd
         };
-        // 2. 'foldopen' applies to typed keys only (nvim checks `KeyTyped`): not to a macro, `:normal` or a
-        // `:g` of them. A shift opens the fold whatever 'foldopen' holds (`op_shift`).
+        // 2. 'foldopen' applies to typed keys only (nvim checks `KeyTyped`): not to a macro, `:normal`, a
+        // `:g` of them or `.`. A shift opens the fold whatever 'foldopen' holds and whoever typed it
+        // (`op_shift`).
         let typed = *key_typed && *normal_depth == 0;
-        let opens_fold = steps.foldopen
-            && (crate::app::fold_cmds::shift_opens_fold(&cmd)
-                || (typed && crate::app::fold_cmds::opens_fold(&cmd, &ui_opts.foldopen)));
+        let opens_fold = (steps.fold_opens && crate::app::fold_cmds::shift_opens_fold(&cmd))
+            || (steps.foldopen
+                && typed
+                && crate::app::fold_cmds::opens_fold(&cmd, &ui_opts.foldopen));
         // 3. 'formatprg' / 'equalprg'.
         if steps.prg
             && crate::app::dispatch::run_prg_operator(
@@ -503,6 +523,7 @@ impl Session {
         }
         // 8. Run.
         let searches = is_search(&cmd);
+        let revision = ed.ws.focused().doc.revision();
         if steps.report {
             ed.run_reported(cmd, report);
         } else {
@@ -518,15 +539,36 @@ impl Session {
         {
             ed.run(fix);
         }
-        // 10. 'foldopen': a search, a horizontal move, a mark, undo… open the fold the cursor lands in.
-        if opens_fold {
-            if let Some(fv) = folds.get_mut(&ed.ws.focused_view()) {
-                let pane = ed.ws.focused();
-                // The core's line index: this runs after every such key (RFC-0042 R1).
-                crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
-            }
+        // 10. 'foldopen': a search, a horizontal move, a mark, undo… open the fold the cursor lands in; so
+        // does entering Insert, typed or replayed (nvim's `edit()`, #2502).
+        let inserts = matches!(
+            ed.ws.focused().view.mode(),
+            ruse_core::Mode::Insert | ruse_core::Mode::Replace | ruse_core::Mode::VirtualReplace
+        );
+        if opens_fold || (steps.fold_opens && inserts) {
+            // Entering Insert opens the fold after the edit that entered it (`o` above a closed fold
+            // leaves it closed), so the folds are carried through that edit first. 'foldopen' keeps the
+            // folds where they stood: nvim's undo adjusts a manual fold differently from ruse's line
+            // anchors (#2502 follow-up), and the fold at the cursor's line before the carry is nvim's.
+            let carry = steps.fold_opens && inserts && ed.ws.focused().doc.revision() != revision;
+            self.open_fold_at_cursor(carry);
         }
         true
+    }
+
+    /// Open the folds holding the cursor line (step 10, `:earlier`'s 'foldopen'). With `carry`, the folds
+    /// are first carried through the edit just made ([`Session::reconcile_folds`]), so the fold opened is
+    /// the one the cursor is in now, not the one at its line number before.
+    fn open_fold_at_cursor(&mut self, carry: bool) {
+        if carry {
+            self.line_idx.refresh(self.ed.ws.focused().doc);
+            self.reconcile_folds();
+        }
+        if let Some(fv) = self.folds.get_mut(&self.ed.ws.focused_view()) {
+            let pane = self.ed.ws.focused();
+            // The core's line index: this runs after every such key (RFC-0042 R1).
+            crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
+        }
     }
 
     /// A counted repeat (`3.` of an insert, `5ix<Esc>`, `i_CTRL-A`; #683): the special registers, then
@@ -549,6 +591,32 @@ impl Session {
             &mut ed.quit,
             report,
         );
+    }
+
+    /// `:earlier {n}` (`older`) / `:later {n}`: `n` steps of `g-` / `g+`, through the command path
+    /// ([`Via::Ex`]) and recorded one by one so each lands in the trace. The walk stops at the end of the
+    /// undo time line, where a step changes nothing, so a huge count costs no more steps than there are
+    /// changes (#685); CTRL-C stops it too. Then 'foldopen' `undo` opens the fold the cursor ended in, once
+    /// and for a typed line only, as nvim's `u_undo_end` does (`KeyTyped`, #2502).
+    pub(super) fn time_travel(&mut self, older: bool, n: u32) {
+        let cmd = if older {
+            Command::UndoOlder
+        } else {
+            Command::UndoNewer
+        };
+        for _ in 0..n {
+            let before = self.ed.ws.focused().doc.revision();
+            self.dispatch_resolved(cmd.clone(), Via::Ex);
+            if self.ed.ws.focused().doc.revision() == before || ruse_core::interrupt::breakcheck() {
+                break;
+            }
+        }
+        let typed = self.key_typed && self.normal_depth == 0;
+        if typed && crate::app::fold_cmds::opens_fold(&cmd, &self.ui_opts.foldopen) {
+            self.open_fold_at_cursor(false);
+        }
+        let dir = if older { "earlier" } else { "later" };
+        self.ed.status.info(format!("{n} change(s) {dir}"));
     }
 
     /// Refresh the read-only special registers' stored slots (`"/ ": ". "% "#`) from their sources: the
