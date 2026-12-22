@@ -7,9 +7,10 @@ use super::op_marks::{
     delete_marks, inclusive_yank_marks, start_col_at, visual_op_start, with_marks, yank_mark_span,
 };
 use super::{
-    block_insert_point, block_op, block_recase, captured, edit, edit_yank, nop, one, plan_comment,
-    plan_format_lines, plan_join, plan_linewise_change, plan_paste_selection, plan_reindent,
-    plan_shift_times, recase_bytes, replace_selection_with, unchanged_over,
+    block_insert_point, block_op, block_recase, captured, delete_lone_line, edit, edit_yank, nop,
+    one, plan_comment, plan_format_lines, plan_join, plan_linewise_change, plan_paste_selection,
+    plan_reindent, plan_shift_times, recase_bytes, replace_selection_with, unchanged_line,
+    unchanged_over,
 };
 use crate::editor::{
     at_vcol, block_at, block_geom, cluster_cells, range, selection_range, vcols_at, want_col,
@@ -311,6 +312,7 @@ fn plan_selection_span(
                 .then(|| inclusive_yank_marks(&st.doc, (s, e)))
                 .flatten(),
         ),
+        OpKind::Delete if line && b == b"\n" => delete_lone_line(Mode::Normal),
         OpKind::Delete if s < e => {
             // nvim's `op_delete` marks (#1302), from the selection as it was.
             let kind = if line {
@@ -363,6 +365,9 @@ fn plan_selection_span(
         ),
         // Empty selection: just leave Visual (Change still opens Insert).
         OpKind::Change => nop(s, Mode::Insert),
+        // A charwise area on an empty line is an empty region: nvim's `op_delete` saves the line for
+        // undo and deletes nothing (#2623, as `x` there).
+        OpKind::Delete if !line => unchanged_line(st, s, s, Mode::Normal, hint, None),
         OpKind::Delete => nop(s, Mode::Normal),
     }
 }

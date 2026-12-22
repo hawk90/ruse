@@ -193,4 +193,24 @@ mod unchanged_change_tests {
         let st = run("a\n\n", 2, &[Command::Delete(1, Motion::Right)]);
         assert!(st.doc.can_undo(), "`dl` there saves the line");
     }
+
+    /// The Visual twin of #2623 (review round 2): `Vd` on `[""]` is the lone-line delete (no step, the line
+    /// in the register, `'[` on it, no `'.`); `vd` there is an empty region, which saves the line and sets
+    /// no `'[` (nvim's `op_delete` returns on `oap->empty`).
+    #[test]
+    fn a_visual_delete_on_the_lone_empty_line() {
+        let visual = |kind| [Command::EnterVisual { kind }, Command::DeleteSelection];
+        let st = run("\n", 0, &visual(SelectKind::Linewise));
+        assert_eq!(text(&st), "\n");
+        assert!(!st.doc.can_undo(), "`Vd` makes no step");
+        assert_eq!(at(&st, st.view.last_change()), None);
+        assert_eq!(at(&st, st.view.change_mark_start()), Some((0, 0)));
+        assert_eq!(st.view.registers.get(None).text(), b"\n");
+        let st = run("\n", 0, &visual(SelectKind::Charwise));
+        assert_eq!(text(&st), "\n");
+        assert!(st.doc.can_undo(), "`vd` saves the line");
+        assert!(!st.doc.is_modified());
+        assert_eq!(at(&st, st.view.last_change()), None);
+        assert_eq!(at(&st, st.view.change_mark_start()), None);
+    }
 }

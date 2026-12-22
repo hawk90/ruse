@@ -173,22 +173,7 @@ fn apply_op(
             let p = edit_yank(one(Edit::delete(BytePos(s), e - s)), s, mode, hint, reg);
             op_marks::with_marks(p, op_marks::delete_marks(&st.doc, s, e, false, s))
         }
-        // The one empty line of a buffer (`dd`, `dgg` on `[""]`): nvim deletes it and leaves the same one
-        // empty line, which it counts as no change (no undo step, no `'.`, #2623); the line still goes to
-        // the registers and `'[` `']` are on it. The emptied buffer is the same line here, so nothing is
-        // edited; `commit` sets no `'.` for a delete that leaves the lone line.
-        MarkOp::Delete if b == b"\n" => {
-            let at = MarkAt::new(0, MarkCol::Byte(0));
-            Plan {
-                set_register: Some(RegWrite::Edit(Register::linewise(b"\n".to_vec()))),
-                op_marks: Some(OpMarks {
-                    start: at,
-                    end: at,
-                    dot: at,
-                }),
-                ..nop(0, mode)
-            }
-        }
+        MarkOp::Delete if b == b"\n" => delete_lone_line(mode),
         MarkOp::Delete => {
             let reg = captured(b, s, e, true);
             // The line that ends up under the cursor, as `(its start before the delete, the bytes removed
@@ -420,6 +405,23 @@ fn empty_region(
         MarkOp::Shift { .. } | MarkOp::Reindent | MarkOp::Format { .. } | MarkOp::Comment => {
             unreachable!("the line operators take plan_op_over_span")
         }
+    }
+}
+
+/// A linewise delete of a buffer's one empty line (`dd`, `dgg`, `Vd` on `[""]`): nvim deletes it and
+/// leaves the same one empty line, which it counts as no change (no undo step, no `'.`, #2623); the line
+/// still goes to the registers and `'[` `']` are on it. The emptied buffer is the same line here, so
+/// nothing is edited; `commit` sets no `'.` for a delete that leaves the lone line.
+fn delete_lone_line(mode: Mode) -> Plan {
+    let at = MarkAt::new(0, MarkCol::Byte(0));
+    Plan {
+        set_register: Some(RegWrite::Edit(Register::linewise(b"\n".to_vec()))),
+        op_marks: Some(OpMarks {
+            start: at,
+            end: at,
+            dot: at,
+        }),
+        ..nop(0, mode)
     }
 }
 

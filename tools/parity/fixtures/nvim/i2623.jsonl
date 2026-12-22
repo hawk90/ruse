@@ -6,3 +6,12 @@
 {"name": "i2623_exd_lone_noundo", "lines": [""], "keys": ":d<CR>", "observe": ["marks", "regs"]}
 {"name": "i2623_pct_d_lone", "lines": [""], "keys": ":%d<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2623_dd_lone_x", "lines": [""], "keys": "ddix<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# The Visual twin (review round 2): `Vd` on [""] is the lone-line delete; `vd` there is an empty region (a step, no marks).
+{"name": "i2623_Vd_lone", "lines": [""], "keys": "Vd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vd_lone", "lines": [""], "keys": "vd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_Vd_lone_noundo", "lines": [""], "keys": "Vd", "observe": ["marks", "regs"]}
+{"name": "i2623_vd_lone_noundo", "lines": [""], "keys": "vd", "observe": ["marks", "regs"]}
+{"name": "i2623_vd_blank_line2", "lines": ["a", ""], "keys": "jvd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_Vx_lone", "lines": [""], "keys": "Vx", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vd_blank_mid", "lines": ["a", "", "b"], "keys": "jvd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_Vd_blank_mid", "lines": ["a", "", "b"], "keys": "jVd", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
