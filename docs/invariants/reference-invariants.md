@@ -136,16 +136,21 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
     `set_bg`/`set_bold`, which change only a style.
   - What the compiler cannot see (what a store's own module hands out or calls, such as a `&mut String` into
     a cell's text, a wrapper or alias holding one, interior mutability, or a call out to a parent fn) is held
-    by an allowlist, `apps/tui/tests/term_grid_cell_store.rs`, on both store files: each declares exactly its
-    pinned non-private API (parameter names aside), and each `&mut self` operation returns an owned value and
-    is called (`cells.name(`) by the `apply` of its pair property; its `use` items are pinned and no other
-    path starts at `super`, `crate`, `ruse_core` or `ruse_tui`; it has no trait impl, derives only `Debug` (and
-    `Clone`/`Copy` on `Glyph`, `GlyphText`, `RowView`), no interior mutability, `static`, `mod`, `#[path]`,
-    `macro_rules!` or macro but `assert!`/`debug_assert!`/`matches!`/`vec!`, and no `&mut`, `*mut` or `…Mut`
-    type in a struct, enum, union or type alias. The painter's value types (`Cell`, `Content`, `CellStyle`)
-    have only their two pinned impls in the crate. `term_grid` and `screen` forbid `unsafe`. One plant per
-    form. Known limits: a pinned import's definition, and a fn-pointer field added to a pinned value type,
-    are outside the scan. `every_store_operation_keeps_the_pairs` (in each store) drives every store
+    by an allowlist, `apps/tui/tests/term_grid_cell_store.rs`, on both store files. It refuses a store that
+    hands out mutation or reaches outward; the pair properties are the behavioural backstop. Each store
+    declares exactly its pinned non-private API (parameter names aside), and each `&mut self` operation
+    returns an owned value and is called (`cells.name(`) by the `apply` of its pair property; its `use` items
+    are pinned, and `super`, `crate`, `extern`, `ruse_core` and `ruse_tui` appear nowhere else in its code
+    (but `pub(crate)`/`pub(super)`), nor a leading `::` path but to `std`, `core` or `alloc`; it has no trait
+    impl, derives only `Debug` (and `Clone`/`Copy` on `Glyph`, `GlyphText`, `RowView`), no interior
+    mutability, `static`, `mod`, `#[path]`, `macro_rules!` or macro but `assert!`/`debug_assert!`/`matches!`/
+    `vec!`, and no `&mut`, `*mut` or `…Mut` type in a struct, enum, union or type alias. Each name a store
+    imports has only its own definitions in the workspace (no twin in another namespace); the painter's value
+    types (`Cell`, `Content`, `CellStyle`) keep their pinned definitions and have only their two pinned
+    impls. `term_grid` and `screen` forbid `unsafe`. One plant per form. Known limits: the bodies of the
+    imported fns (each gets no cell to write), and a std trait the crate implements for a std type a store
+    holds with a crate-local parameter.
+    `every_store_operation_keeps_the_pairs` (in each store) drives every store
     operation at random, and `hostile_output_never_panics` (`term_grid.rs`) checks both terminal screens
     after arbitrary output and resizes.
   *Guards:* TERMOUT-3/4/5, TERM-WIDTH-1 (#782, #1734, #1785, #2054, #2609).

@@ -1161,8 +1161,16 @@ Normative where it differs from § Slices and R3.
    leaves the file (`super`, `crate`, `ruse_core`, `ruse_tui`), and the painter's value types (`Cell`,
    `Content`, `CellStyle`) have only their pinned impls in the crate. The "driven by `apply`" check matched
    a name in a comment, so `apply` is read with comments and literals blanked and a call counts only as the
-   tokens `cells.name(`. Known limits: a pinned import's definition, and a fn-pointer field added to a
-   pinned value type, are outside the scan.
+   tokens `cells.name(`. Round 4 reopened the outbound call by path forms the first-segment rule missed
+   (`self::super::hook`, a leading `::ruse_core::`, `extern crate ruse_core as rc`), and found a pinned
+   import's name reusable in another namespace (`trait cluster_width` with a blanket impl, `fn CellStyle`)
+   and the value types' fields unpinned. So `super`, `crate`, `extern`, `ruse_core` and `ruse_tui` may not
+   appear in a store's code outside its pinned `use` items and `pub(crate)`/`pub(super)`, a leading `::` path
+   roots only at `std`, `core` or `alloc`, each imported name has only its own definitions in the workspace,
+   and `Cell`, `Content` and `CellStyle` keep pinned definitions. The gate refuses a store that hands out
+   mutation or reaches outward; the pair properties are the behavioural backstop. Known limits: the bodies of
+   the imported fns (each gets no cell to write), and a std trait the crate implements for a std type a store
+   holds with a crate-local parameter.
 3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
    the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
    `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
