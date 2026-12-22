@@ -13,9 +13,12 @@ use crate::persist;
 impl Session {
     /// `find-file` of `name`: wildcards visit every match (`find-file-wildcards`), `directory-abbrev-alist`
     /// and `find-file-visit-truename` shape the name, and past `large-file-warning-threshold` ask first
-    /// (`abort-if-file-too-large`).
+    /// (`abort-if-file-too-large`). `name` is taken as given, but for a leading `~` (`expand-file-name`):
+    /// Emacs 31.1 substitutes `$VAR`, `//` and `/~` only in a prompt's answer (`read-file-name`), so a
+    /// caller such as `find-sibling-file` visits its name as it is (round 2 G3; the prompt's handler
+    /// substitutes first).
     pub(super) fn find_file(&mut self, name: &str) {
-        let name = crate::persist::backup::expand(name.trim());
+        let name = crate::input::home_expanded(name).unwrap_or_else(|| name.to_string());
         if name.is_empty() {
             return;
         }

@@ -68,14 +68,43 @@ pub struct FileNames<'a> {
 /// [`ExpandError::EmptyFileName`] when `%` names no file, [`ExpandError::NoAlternateFile`] when there is no
 /// alternate file for `#` or no buffer `n` with a file for `#{n}`.
 pub fn expand_filename(arg: &str, names: &FileNames<'_>) -> Result<String, ExpandError> {
+    expand_specials(arg, names, false)
+}
+
+/// Expand one file-name argument (`:e :w :r :sav :sp :find :drop :file :cd`) as nvim's `expand_filename`
+/// does on Unix (round 2 G2): `%`/`#` as [`expand_filename`] (a name taken whole, its own backslashes
+/// kept: a recorded deviation, nvim 0.13.0 halves them too, `docs/parity/neovim.md`), every other backslash
+/// halved (`backslash_halve`: `\X` is `X` for any `X`, so `a\b` is `ab`,
+/// `\ ` a space, `\\` one backslash, `\~` a literal `~`), and a leading unescaped `~` or `~/` the home
+/// directory ([`home_expanded`]). `$VAR` is not expanded (#2652).
+///
+/// # Errors
+/// As [`expand_filename`].
+pub fn expand_file_arg(arg: &str, names: &FileNames<'_>) -> Result<String, ExpandError> {
+    let tilde = if arg.starts_with("~/") {
+        2
+    } else {
+        usize::from(arg == "~")
+    };
+    let body = expand_specials(&arg[tilde..], names, true)?;
+    if tilde == 0 {
+        return Ok(body);
+    }
+    let name = format!("{}{body}", &arg[..tilde]);
+    Ok(home_expanded(&name).unwrap_or(name))
+}
+
+/// [`expand_filename`], and with `halve` every other `\X` also `X` ([`expand_file_arg`]).
+fn expand_specials(arg: &str, names: &FileNames<'_>, halve: bool) -> Result<String, ExpandError> {
     let mut out = String::with_capacity(arg.len());
     let mut rest = arg;
     while let Some(c) = rest.chars().next() {
         rest = &rest[c.len_utf8()..];
         let name = match c {
-            '\\' if rest.starts_with(['%', '#']) => {
-                out.push_str(&rest[..1]);
-                rest = &rest[1..];
+            '\\' if rest.starts_with(['%', '#']) || (halve && !rest.is_empty()) => {
+                let next = rest.chars().next().map_or(0, char::len_utf8);
+                out.push_str(&rest[..next]);
+                rest = &rest[next..];
                 continue;
             }
             '%' => names.current.ok_or(ExpandError::EmptyFileName)?.to_string(),
@@ -190,6 +219,33 @@ pub(crate) fn home_relative_to(abs: &str, home: &str) -> Option<String> {
     (rest.is_empty() || rest.starts_with('/')).then(|| format!("~{rest}"))
 }
 
+/// `name` with a leading `~` (alone, or before a `/`) written as the home directory: the one `~` expansion,
+/// the inverse of [`home_relative`]. `:cd ~/x`, the `~/` of a completed file name, the Emacs file prompts
+/// (`expand-file-name`) and the directory options take it (#2539). `None` when `name` does not start with
+/// `~` there (`~x` names a user, which ruse does not look up) or there is no home directory.
+pub(crate) fn home_expanded(name: &str) -> Option<String> {
+    home_expanded_to(name, &std::env::var("HOME").ok()?)
+}
+
+/// [`home_expanded`] against the home directory `home`; none when it is empty. The home's trailing `/`s go
+/// before a `/` is put after it (`HOME=/h/u/` gives `/h/u/x` for `~/x`, as nvim's `expand('~/x')` and
+/// Emacs's `expand-file-name` give), so a home of `/` gives `/x`, and `~` alone is `/`.
+pub(crate) fn home_expanded_to(name: &str, home: &str) -> Option<String> {
+    if home.is_empty() {
+        return None;
+    }
+    let rest = name.strip_prefix('~')?;
+    if !(rest.is_empty() || rest.starts_with('/')) {
+        return None;
+    }
+    let home = home.trim_end_matches('/');
+    Some(if rest.is_empty() {
+        if home.is_empty() { "/" } else { home }.to_string()
+    } else {
+        format!("{home}{rest}")
+    })
+}
+
 /// `:.`: `abs` relative to the working directory, when it is under it.
 fn cwd_relative(abs: &str) -> Option<String> {
     let cwd = std::env::current_dir().ok()?;
@@ -227,7 +283,7 @@ fn split_extension(name: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::home_relative_to;
+    use super::{home_expanded_to, home_relative_to};
 
     /// Emacs 31.1 `abbreviate-file-name` and Vim's `:~`: the home directory itself and what is under it
     /// take `~`; a name that only shares a prefix with it does not, and no home abbreviates nothing.
@@ -247,5 +303,33 @@ mod tests {
         assert_eq!(home_relative_to("/srv/x/", "/"), None);
         assert_eq!(home_relative_to("/", "/").as_deref(), Some("~"));
         assert_eq!(home_relative_to("/", "//").as_deref(), Some("~"));
+        // A home with a trailing `/` (Emacs 31.1, `HOME=/h/ab/`: `/h/ab/x/` is `~/x/`, `/h/abc/` stays;
+        // nvim 0.13 leaves `/h/ab/x` whole there, a quirk not followed).
+        assert_eq!(
+            home_relative_to("/h/ab/x/", "/h/ab/").as_deref(),
+            Some("~/x/")
+        );
+        assert_eq!(home_relative_to("/h/abc/", "/h/ab/"), None);
+    }
+
+    /// `~` and `~/…` take the home directory; a home's trailing `/` is not doubled, a home of `/` gives a
+    /// root name, and `~x` (a user's home) or no home leaves the name. nvim 0.13 `expand()` and Emacs 31.1
+    /// `expand-file-name`: `HOME=/h/ab` and `HOME=/h/ab/` both give `/h/ab/x` and `/h/ab`; nvim with
+    /// `HOME=/` gives `/x` and `/` (Emacs `//x`, which its file functions read as `/x`).
+    #[test]
+    fn home_expanded_takes_the_home_directory() {
+        for home in ["/h/ab", "/h/ab/", "/h/ab//"] {
+            assert_eq!(home_expanded_to("~/x", home).as_deref(), Some("/h/ab/x"));
+            assert_eq!(home_expanded_to("~", home).as_deref(), Some("/h/ab"));
+            assert_eq!(home_expanded_to("~/", home).as_deref(), Some("/h/ab/"));
+        }
+        assert_eq!(home_expanded_to("~/x", "/").as_deref(), Some("/x"));
+        assert_eq!(home_expanded_to("~", "/").as_deref(), Some("/"));
+        assert_eq!(home_expanded_to("~x", "/h/ab"), None);
+        assert_eq!(home_expanded_to("x/~", "/h/ab"), None);
+        assert_eq!(home_expanded_to("~/x", ""), None);
+        // The round trip: what is expanded abbreviates back.
+        let abs = home_expanded_to("~/src/", "/h/u/").unwrap();
+        assert_eq!(home_relative_to(&abs, "/h/u/").as_deref(), Some("~/src/"));
     }
 }

@@ -45,6 +45,10 @@ fn write_trace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
     }
 }
 
+/// The error of a `:cd` in a session that may not move the process's working directory (a headless one).
+pub(crate) const CD_PINNED: &str =
+    "ruse: this session does not change the working directory (headless: it is the process's)";
+
 impl Session {
     /// `:savetrace`.
     pub(in crate::app::session) fn ex_save_trace(&mut self, p: String) {
@@ -193,20 +197,32 @@ impl Session {
         }
     }
 
-    /// The directory is expanded with the other file arguments above.
+    /// The directory is expanded with the other file arguments above. A pinned session
+    /// ([`Session::cwd_pinned`]) moves nothing: it reports [`CD_PINNED`] and records the target.
     pub(in crate::app::session) fn ex_cd(&mut self, dir: Option<String>) {
         let Session {
             ed: Editing {
                 ws, files, status, ..
             },
             prev_dir,
+            cwd_pinned,
+            refused_cd,
             ..
         } = self;
         match crate::app::ex_more::cd_target(dir.as_deref(), prev_dir.as_deref()) {
             Ok(target) => {
+                // The one owner of a pinned `:cd`: the working directory is the process's, which every
+                // other test of a test binary (or the fuzzer's process) shares, so a headless session
+                // never moves it. It reports an error, the path any key driver can take; the harness
+                // decides whether that is a test's mistake (`Headless`, #2551 merge gate).
+                if *cwd_pinned {
+                    status.error(CD_PINNED);
+                    *refused_cd = Some(target);
+                    return;
+                }
                 let shown = dir.as_deref().unwrap_or("~");
                 match crate::app::ex_more::change_dir(&target, shown, ws, files) {
-                    Ok(old) => *prev_dir = Some(old),
+                    Ok(old) => *prev_dir = old,
                     Err(e) => status.error(e.to_string()),
                 }
             }

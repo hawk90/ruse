@@ -56,6 +56,7 @@ codes! {
     E162 File,
     E172 Cmdline,
     E186 File,
+    E187 File,
     E191 Mark,
     E192 Cmdline,
     E194 Cmdline,
@@ -189,7 +190,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (133, 3, 6, 8)
+            (134, 3, 6, 8)
         );
     }
 

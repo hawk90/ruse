@@ -43,6 +43,24 @@ fn find_sibling_file_follows_the_rules() {
     quit(ed);
 }
 
+/// Round 2 G3: `find-sibling-file` visits the sibling's name as it is. Emacs 31.1 substitutes `$$`, `$VAR`,
+/// `//` and `/~` only in a prompt's answer (`(find-file-noselect "/a//b/$HOME")` visits
+/// `/a/b/$HOME`), so `p$$q.hdr` is that file, not `p$q.hdr`.
+#[test]
+fn find_sibling_file_takes_the_name_as_it_is() {
+    let dir = Scratch::new();
+    dir.file("p$$q.src", b"int main;\n");
+    dir.file("p$$q.hdr", b"extern int main;\n");
+    let mut ed = emacs(
+        &dir,
+        "p$$q.src",
+        "[emacs.find_sibling_rules]\n'\\([^/]\\+\\)\\.src$' = '\\1.hdr'\n",
+    );
+    ed.keys("\x1bxfind-sibling-file\r");
+    ed.wait_for_row("extern int main;");
+    quit(ed);
+}
+
 #[test]
 fn confirm_nonexistent_file_asks_for_a_second_return() {
     let dir = Scratch::new();

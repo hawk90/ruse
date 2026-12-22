@@ -374,8 +374,8 @@ fn parse_directory(line: &str) -> Option<Ex> {
         return None;
     }
     let arg = rest.trim_blanks();
-    // `\ ` is a space in the name, as in every file argument.
-    let dir = (!arg.is_empty()).then(|| arg.replace("\\ ", " "));
+    // Backslashes stay for the one halving of a file argument (`expand_file_arg`, round 2 G2).
+    let dir = (!arg.is_empty()).then(|| arg.to_string());
     Some(Ex::Cd(dir))
 }
 
@@ -400,7 +400,8 @@ fn parse_file(line: &str) -> Option<Ex> {
         FileCmd::Info
     } else {
         // `:file` takes the whole argument as the name, blanks included (nvim: `:file a b` names `a b`).
-        FileCmd::Rename(arg.replace("\\ ", " "))
+        // Backslashes stay for the one halving of a file argument (`expand_file_arg`, round 2 G2).
+        FileCmd::Rename(arg.to_string())
     }))
 }
 
@@ -525,7 +526,7 @@ mod tests {
         assert_eq!(parse_ex("cd"), Ex::Cd(None));
         assert_eq!(parse_ex("cd sub"), Ex::Cd(Some("sub".into())));
         assert_eq!(parse_ex("chd -"), Ex::Cd(Some("-".into())));
-        assert_eq!(parse_ex("cd! a\\ b"), Ex::Cd(Some("a b".into())));
+        assert_eq!(parse_ex("cd! a\\ b"), Ex::Cd(Some("a\\ b".into())));
         assert_eq!(parse_ex("f"), Ex::File(FileCmd::Info));
         assert_eq!(
             parse_ex("file x y"),

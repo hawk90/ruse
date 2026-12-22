@@ -817,7 +817,8 @@ mod nvim_options;
 pub(crate) mod set_cmd;
 pub(crate) use ex::blank;
 pub(crate) use ex::{
-    comment_free, delete_print_flags, home_relative, home_relative_to, reuse_last_search,
+    comment_free, delete_print_flags, home_expanded, home_expanded_to, home_relative,
+    home_relative_to, reuse_last_search,
 };
 pub(crate) use ex_cmd::{full_command_name, is_substitute_word};
 pub use ex_cmd::{strip_modifiers, ExModifiers};
@@ -825,9 +826,9 @@ pub use ex_extra::{FileCmd, PrintFlags, StartKind, ZSpec};
 // `GlobalPayload` is referenced by the non-test dispatch/run-loop (routing `:g/pat/normal` vs `d`/`s`) and
 // by the integration scenarios that drive `:g` directly, so it is part of the input surface like `Ex`.
 pub use ex::{
-    expand_bang, expand_filename, next_command, parse_ex, split_bar, BadOpt, BufTarget, EditSpec,
-    EncName, Ex, ExpandError, FileFormatOpt, FileNames, FileOpts, FoldMethod, GlobalPayload,
-    LspSub, ReadSource, SubSpec, WriteSpec, WriteTarget,
+    expand_bang, expand_file_arg, expand_filename, next_command, parse_ex, split_bar, BadOpt,
+    BufTarget, EditSpec, EncName, Ex, ExpandError, FileFormatOpt, FileNames, FileOpts, FoldMethod,
+    GlobalPayload, LspSub, ReadSource, SubSpec, WriteSpec, WriteTarget,
 };
 #[cfg(test)]
 pub(crate) use ex::{parse_substitute, GlobalSpec};

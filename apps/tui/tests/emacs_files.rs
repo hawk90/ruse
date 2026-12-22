@@ -249,6 +249,25 @@ fn write_file_asks_before_overwriting() {
     assert_eq!(read(&dir.join("old.txt")), "xone\n");
 }
 
+/// #2539 review F5: a name typed after the prefilled default directory stands on its own when it starts
+/// again with `/` or `~/` (`substitute-in-file-name`, Emacs 31.1: `/a/b//c/d` is `/c/d`, `~/w/~/x` is
+/// `~/x`), for `C-x C-f` and `C-x C-w` alike.
+#[test]
+fn a_name_typed_after_the_default_directory_starts_again() {
+    let (_dir, f) = file("one\n");
+    let dir = f.parent().unwrap().to_path_buf();
+    std::fs::write(dir.join("g.txt"), "g\n").unwrap();
+    let mut h = emacs(&f);
+    h.keys("<C-x><C-f>");
+    assert!(h.status().ends_with('/'), "{}", h.status());
+    h.keys(&format!("{}/g.txt<CR>", dir.display()));
+    assert_eq!(h.text(), "g\n", "{}", h.status());
+    h.keys("<C-x><C-w>");
+    assert!(h.status().ends_with('/'), "{}", h.status());
+    h.keys(&format!("{}/w.txt<CR>", dir.display()));
+    assert_eq!(read(&dir.join("w.txt")), "g\n");
+}
+
 /// `find-sibling-file` without a file or without rules says what Emacs says.
 #[test]
 fn find_sibling_file_errors() {

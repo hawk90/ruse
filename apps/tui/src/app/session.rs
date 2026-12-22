@@ -342,6 +342,12 @@ pub(crate) struct Session {
     alt_file: Option<crate::app::ex_more::AltFile>,
     /// The working directory before the last `:cd` (`:cd -`, #610).
     prev_dir: Option<PathBuf>,
+    /// The process's working directory is not this session's to change: a headless session runs in a
+    /// process (a test binary, the fuzzer, a bench) whose other users share it, so `:cd` moves nothing and
+    /// reports an error (`ex_cd`, #2551 merge gate).
+    pub(crate) cwd_pinned: bool,
+    /// The target of the last `:cd` a pinned session refused, for the harness to judge (`Headless`).
+    pub(crate) refused_cd: Option<PathBuf>,
     /// The `:filter` pattern of the command being run (#609).
     ex_filter: Option<(String, bool)>,
     /// A `:startinsert`/`:stopinsert` waiting for its command line to end (#609): `None` inside is
@@ -533,6 +539,8 @@ impl Session {
             silenced_error: None,
             alt_file: None,
             prev_dir: None,
+            cwd_pinned: false,
+            refused_cd: None,
             ex_filter: None,
             pending_insert: None,
             suspend: false,
@@ -564,6 +572,8 @@ mod cache_tests;
 #[cfg(test)]
 mod config_defaults_tests;
 mod ex_exec;
+#[cfg(test)]
+pub(crate) use ex_exec::CD_PINNED;
 mod ex_helpers;
 mod ex_line;
 mod frame;

@@ -268,6 +268,96 @@ fn cd_keeps_buffers_on_their_files() {
     assert_eq!(ed.exit_status(), 0);
 }
 
+/// #2551: once the working directory is removed, `:cd` to an absolute path still works and a relative one
+/// fails with nvim's error. nvim 0.13.0 (`-u NONE`, the directory removed after `:cd` into it): `:pwd` is
+/// `E187: Unknown`, `:cd sub` is `E344`, `:cd {abs}` enters it, and `:cd -` is then `E186` (the old
+/// directory could not be read, so there is none to go back to). The buffer opened before keeps its file.
+#[test]
+fn cd_out_of_a_removed_working_directory() {
+    let dir = Scratch::new();
+    fs::create_dir(dir.path("gone")).unwrap();
+    fs::create_dir(dir.path("there")).unwrap();
+    dir.file("f.txt", b"f\n");
+    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+    ed.keys(":cd gone\r");
+    ed.sync();
+    fs::remove_dir(dir.path("gone")).unwrap();
+    ed.keys_then_wait_for(":pwd\r", "E187: Unknown");
+    ed.keys_then_wait_for(":cd sub\r", "E344: Can't find directory \"sub\" in cdpath");
+    let there = fs::canonicalize(dir.path("there")).unwrap();
+    ed.keys(&format!(":cd {}\r", there.display()));
+    ed.keys_then_wait_for(":cd -\r", "E186: No previous directory");
+    ed.keys(&format!("A1{ESC}:w\r"));
+    assert_eq!(
+        read_written(&dir, "f.txt", "f1\n"),
+        "f1\n",
+        "the buffer still writes its own file"
+    );
+    ed.keys(&format!(":e g.txt\rAg{ESC}:w\r"));
+    assert_eq!(
+        read_written(&dir, "there/g.txt", "g\n"),
+        "g\n",
+        "a relative name is under the directory entered"
+    );
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// #2539: a file argument's leading `~` is the home directory, by the one `~` rule: a home with a trailing
+/// `/` is not doubled. nvim 0.13.0 (`HOME={dir}`): `:e ~/x.txt`, `:w`, `:w ~/y.txt` write `{dir}/x.txt` and
+/// `{dir}/y.txt`; `:cd ~/sub` enters `{dir}/sub`; `:e \~/x` edits `./~/x` (#2539 review F4).
+#[test]
+fn a_file_argument_takes_the_home_directory() {
+    let dir = Scratch::new();
+    fs::create_dir(dir.path("h")).unwrap();
+    fs::create_dir(dir.path("h/sub")).unwrap();
+    let home = format!(
+        "HOME={}/",
+        fs::canonicalize(dir.path("h")).unwrap().display()
+    );
+    let mut ed = Editor::start_env(&dir, &[], &[&home]);
+    ed.keys(&format!(":e ~/x.txt\rix{ESC}:w\r:w ~/y.txt\r"));
+    assert_eq!(read_written(&dir, "h/x.txt", "x\n"), "x\n");
+    assert_eq!(read_written(&dir, "h/y.txt", "x\n"), "x\n");
+    ed.keys(":cd ~/sub\r:e z.txt\riz\u{1b}:w\r");
+    assert_eq!(read_written(&dir, "h/sub/z.txt", "z\n"), "z\n");
+    assert!(!dir.path("~").exists(), "no directory named `~`");
+    // `\~` is a literal `~` (nvim 0.13.0: `:e \~/x` edits `~/x` under the working directory).
+    fs::create_dir(dir.path("~")).unwrap();
+    ed.keys(&format!(
+        ":cd {}\r:e \\~/lit.txt\rilit{ESC}:w\r",
+        dir.path("").display()
+    ));
+    assert_eq!(read_written(&dir, "~/lit.txt", "lit\n"), "lit\n");
+    // `:cd \~` enters `./~`: the argument is expanded once (round 2 G2).
+    ed.keys(&format!(":cd \\~\r:e in.txt\riin{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "~/in.txt", "in\n"), "in\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// #2539 round 2 G2: a file argument's backslashes are halved, one rule for every escape (nvim 0.13.0
+/// `backslash_halve` on Unix): `:e a\b` edits `ab`, `:w a\~b` writes `a~b`, `:e \\~/q.txt` edits
+/// `\~/q.txt`, `:e a\ b` edits `a b`, `:e \%` edits `%`.
+#[test]
+fn a_file_argument_halves_its_backslashes() {
+    let dir = Scratch::new();
+    fs::create_dir(dir.path("\\~")).unwrap();
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys(&format!(":e a\\b\ri1{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "ab", "1\n"), "1\n");
+    ed.keys(":w a\\~b\r");
+    assert_eq!(read_written(&dir, "a~b", "1\n"), "1\n");
+    ed.keys(&format!(":e \\\\~/q.txt\ri2{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "\\~/q.txt", "2\n"), "2\n");
+    ed.keys(&format!(":e a\\ b\ri3{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "a b", "3\n"), "3\n");
+    ed.keys(&format!(":e \\%\ri4{ESC}:w\r"));
+    assert_eq!(read_written(&dir, "%", "4\n"), "4\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
 /// `:keepalt` leaves the alternate file as it was (#609).
 #[test]
 fn keepalt_keeps_the_alternate_file() {

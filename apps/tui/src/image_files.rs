@@ -6,52 +6,43 @@
 //!   or a device is never opened; the open itself is non-blocking and the type is checked again on the
 //!   opened descriptor, so a swap between the check and the use cannot slip a FIFO in. Anything else
 //!   leaves the placeholder, which says why ([`ImageFault`], #839).
-//! - Each path's format, header dimensions and bytes are cached under its length and modification time.
-//!   An unchanged file costs one `stat` per frame and no open; a changed one is read again.
+//! - Each path's format, header dimensions and bytes are cached under the look ([`Look`]) that read them,
+//!   and their content hash, which is the image's version. A stat that moved reads the file again; an equal
+//!   one is trusted only once it is settled ([`Look::vouches_for`], #2548): a rewrite within the file's
+//!   modification-time tick, of the same length, leaves the stat as it was. While it is not settled the
+//!   bytes are read and hashed, and decoded again only when the hash moved. An unchanged, settled file
+//!   costs one `stat` per frame and no open.
 //! - The bytes (of a PNG, the one format sent) are kept only until the graphics pass takes them, or until
 //!   [`ImageFiles::release`]; the format and dimensions stay.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::SystemTime;
 
 use crate::cache::{CacheStats, Counters};
+use crate::persist::disk::Look;
 
 pub use crate::image_format::ImageFormat;
 
 /// The largest image file read (16 MiB), a coarse guard against a runaway file.
 pub const MAX_IMAGE_BYTES: u64 = 16 << 20;
 
-/// What a path looked like when it was last read: a change to either field reads it again.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Stamp {
-    len: u64,
-    modified: Option<SystemTime>,
-    regular: bool,
+/// The version of an image's bytes: part of the image id (#838), so a rewritten file is sent again, and a
+/// file rewritten to the same bytes is not.
+fn content_hash(bytes: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(bytes);
+    h.finish()
 }
 
-impl Stamp {
-    /// The file's version as one number, for the image id (#838): a rewritten file has another length or
-    /// modification time, so another generation.
-    fn generation(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (self.len, self.modified).hash(&mut h);
-        h.finish()
-    }
-
-    fn of(path: &Path) -> Result<Stamp, ImageFault> {
-        let meta = fs::metadata(path).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ImageFault::Missing,
-            _ => ImageFault::Unreadable,
-        })?;
-        Ok(Stamp {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-            regular: meta.is_file(),
-        })
+/// The fault a failed stat names.
+fn stat_fault(e: &io::Error) -> ImageFault {
+    match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ImageFault::Missing,
+        _ => ImageFault::Unreadable,
     }
 }
 
@@ -106,43 +97,58 @@ pub type ImageProbe = Result<ImageInfo, ImageFault>;
 
 /// One path's cached read.
 struct Entry {
-    stamp: Stamp,
+    /// The look the read was checked under: a later equal one vouches for the bytes once settled.
+    look: Look,
+    /// The hash of the bytes read ([`content_hash`]), `None` when none were (not a regular file, too large).
+    hash: Option<u64>,
     /// The format and header dimensions, or why the file is no image.
     read: Result<(ImageFormat, Option<(u32, u32)>), ImageFault>,
     /// A PNG's bytes, until they are taken or released.
     bytes: Option<Vec<u8>>,
 }
 
-/// The per-path cache of image reads (inventory row C5, query-and-snapshot.md §8): keyed by the path and
-/// the file's stamp, an entry dropped when its path can no longer be stat'ed.
-#[derive(Default)]
+/// The per-path cache of image reads (inventory row C5, query-and-snapshot.md §8): keyed by the path, the
+/// look that read it and the bytes' hash; an entry dropped when its path can no longer be stat'ed.
 pub struct ImageFiles {
     entries: HashMap<String, Entry>,
-    /// Hits: a lookup whose file is unchanged. Misses: a new or changed file, or one gone. Rebuilds: a
-    /// file opened and read (the tests count them).
+    /// Hits: a lookup whose file is unchanged (a settled equal stat, or the same bytes again). Misses: a
+    /// new or changed file, or one gone. Rebuilds: a file opened and read (the tests count them).
     counts: Counters,
+    /// When a look is taken: [`SystemTime::now`], or a test's clock (#2548: the tests prove the settled
+    /// rule by the clock they set, not by sleeping).
+    clock: fn() -> SystemTime,
+}
+
+impl Default for ImageFiles {
+    fn default() -> Self {
+        ImageFiles {
+            entries: HashMap::new(),
+            counts: Counters::default(),
+            clock: SystemTime::now,
+        }
+    }
 }
 
 impl ImageFiles {
     /// The format, pixel size and file version of the image at `path`, or why it shows none. Reads the
-    /// file only when it is new or changed.
+    /// file only when it is new or changed, or its stat is too recent to vouch for it.
     pub fn probe(&mut self, path: &str) -> ImageProbe {
         let entry = self.refresh(path)?;
         let (format, dims) = entry.read?;
         Ok(ImageInfo {
             format,
             dims,
-            generation: entry.stamp.generation(),
+            generation: entry.hash.unwrap_or_default(),
         })
     }
 
     /// The bytes of the PNG at `path`, for transmitting it, when the file is still at version
     /// `generation` (the one the frame measured; a file changed since is sent next frame under its new
-    /// id). They are handed out once; a later call reads the file again.
+    /// id). They are handed out once; a later call reads the file again, and hands it out only when its
+    /// bytes are still that version.
     pub fn take_png(&mut self, path: &str, generation: u64) -> Option<Vec<u8>> {
         let entry = self.refresh(path).ok()?;
-        if !matches!(entry.read, Ok((ImageFormat::Png, Some(_))))
-            || entry.stamp.generation() != generation
+        if !matches!(entry.read, Ok((ImageFormat::Png, Some(_)))) || entry.hash != Some(generation)
         {
             return None;
         }
@@ -151,9 +157,7 @@ impl ImageFiles {
         }
         self.counts.rebuild();
         let bytes = read_regular(Path::new(path), MAX_IMAGE_BYTES).ok()?;
-        crate::graphics::png_dimensions(&bytes)
-            .is_some()
-            .then_some(bytes)
+        (content_hash(&bytes) == generation).then_some(bytes)
     }
 
     /// Drop the bytes no transmit took this frame; the formats and dimensions stay cached.
@@ -189,42 +193,69 @@ impl ImageFiles {
         }
     }
 
-    /// The entry for `path`, read again when the file changed since the last read. A path that cannot be
-    /// stat'ed drops its entry.
+    /// The entry for `path`, read again when the file changed since the last read or its stat cannot vouch
+    /// that it did not ([`Look::vouches_for`]). A path that cannot be stat'ed drops its entry.
     fn refresh(&mut self, path: &str) -> Result<&mut Entry, ImageFault> {
-        let stamp = match Stamp::of(Path::new(path)) {
-            Ok(stamp) => stamp,
-            Err(fault) => {
+        let (look, meta) = Look::with_meta(Path::new(path), (self.clock)());
+        let meta = match meta {
+            Ok(meta) => meta,
+            Err(e) => {
                 self.counts.miss();
                 self.entries.remove(path);
-                return Err(fault);
+                return Err(stat_fault(&e));
             }
         };
-        let stale = self.entries.get(path).is_none_or(|e| e.stamp != stamp);
-        if stale {
-            self.counts.miss();
-            let (read, bytes) = if !stamp.regular {
-                (Err(ImageFault::NotRegular), None)
-            } else if stamp.len > MAX_IMAGE_BYTES {
-                (Err(ImageFault::TooLarge), None)
-            } else {
-                self.counts.rebuild();
-                match read_regular(Path::new(path), MAX_IMAGE_BYTES) {
-                    Ok(bytes) => {
-                        let read = crate::image_format::sniff(path, &bytes)
-                            .map(|f| (f, crate::image_format::dimensions(f, &bytes)))
-                            .ok_or(ImageFault::NotImage);
-                        let png = matches!(read, Ok((ImageFormat::Png, Some(_))));
-                        (read, png.then_some(bytes))
-                    }
-                    Err(e) => (Err(read_fault(&e)), None),
-                }
-            };
-            self.entries
-                .insert(path.to_string(), Entry { stamp, read, bytes });
-        } else {
+        if self
+            .entries
+            .get(path)
+            .is_some_and(|e| e.look.vouches_for(&look))
+        {
             self.counts.hit();
+            return self.entries.get_mut(path).ok_or(ImageFault::Missing);
         }
+        let got = if !meta.is_file() {
+            Err(ImageFault::NotRegular)
+        } else if meta.len() > MAX_IMAGE_BYTES {
+            Err(ImageFault::TooLarge)
+        } else {
+            self.counts.rebuild();
+            read_regular(Path::new(path), MAX_IMAGE_BYTES).map_err(|e| read_fault(&e))
+        };
+        let hash = got.as_ref().ok().map(|b| content_hash(b));
+        // The same bytes as the last read (a recent stat, or one that moved without a change): the decode
+        // stands, under the newer look.
+        if let Some(e) = self
+            .entries
+            .get_mut(path)
+            .filter(|e| hash.is_some() && e.hash == hash)
+        {
+            self.counts.hit();
+            e.look = look;
+            if matches!(e.read, Ok((ImageFormat::Png, Some(_)))) && e.bytes.is_none() {
+                e.bytes = got.ok();
+            }
+            return self.entries.get_mut(path).ok_or(ImageFault::Missing);
+        }
+        self.counts.miss();
+        let (read, bytes) = match got {
+            Ok(bytes) => {
+                let read = crate::image_format::sniff(path, &bytes)
+                    .map(|f| (f, crate::image_format::dimensions(f, &bytes)))
+                    .ok_or(ImageFault::NotImage);
+                let png = matches!(read, Ok((ImageFormat::Png, Some(_))));
+                (read, png.then_some(bytes))
+            }
+            Err(fault) => (Err(fault), None),
+        };
+        self.entries.insert(
+            path.to_string(),
+            Entry {
+                look,
+                hash,
+                read,
+                bytes,
+            },
+        );
         self.entries.get_mut(path).ok_or(ImageFault::Missing)
     }
 }
@@ -272,6 +303,7 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     impl ImageFiles {
         fn dims(&mut self, path: &str) -> Option<(u32, u32)> {
@@ -281,6 +313,32 @@ mod tests {
             let generation = self.probe(path).map_or(0, |i| i.generation);
             self.take_png(path, generation)
         }
+    }
+
+    /// A cache whose looks are taken an hour from now: every stat of a file written by the test is
+    /// settled, so an equal one vouches and the file is not read again (the open counts below).
+    fn settled() -> ImageFiles {
+        ImageFiles {
+            clock: || SystemTime::now() + std::time::Duration::from_secs(3600),
+            ..ImageFiles::default()
+        }
+    }
+
+    thread_local! {
+        /// The clock of [`at_clock`]'s caches, set by each test on its own thread.
+        static NOW: std::cell::Cell<SystemTime> = const { std::cell::Cell::new(SystemTime::UNIX_EPOCH) };
+    }
+
+    /// A cache whose looks are taken at the time the test last set with [`set_clock`].
+    fn at_clock() -> ImageFiles {
+        ImageFiles {
+            clock: || NOW.with(std::cell::Cell::get),
+            ..ImageFiles::default()
+        }
+    }
+
+    fn set_clock(t: SystemTime) {
+        NOW.with(|n| n.set(t));
     }
 
     struct Dir(crate::TestDir);
@@ -309,7 +367,7 @@ mod tests {
         let dir = Dir::new("once");
         let p = dir.path("a.png");
         fs::write(&p, png(64, 48)).unwrap();
-        let mut files = ImageFiles::default();
+        let mut files = settled();
         // Two frames: dimensions, transmit, release; then dimensions again.
         assert_eq!(files.dims(&p), Some((64, 48)));
         assert_eq!(files.take(&p), Some(png(64, 48)));
@@ -355,17 +413,87 @@ mod tests {
         assert!(files.take_png(&p, new).is_some());
     }
 
+    /// #2548: an image rewritten in place within its modification-time tick, with the same length, leaves
+    /// the stat as it was. Until the stat is settled ([`Look::vouches_for`], `RACY` after the mtime) the
+    /// bytes are compared: the new picture shows, under a new version, and the same bytes again keep the
+    /// decode (a hit). Once settled, the stat vouches and the file is not read.
+    #[test]
+    fn an_image_rewritten_within_its_mtime_tick_shows_the_new_picture() {
+        use crate::persist::disk::RACY;
+        let dir = Dir::new("racy");
+        let p = dir.path("a.png");
+        fs::write(&p, png(64, 48)).unwrap();
+        let mtime = fs::metadata(&p).unwrap().modified().unwrap();
+        let mut files = at_clock();
+        // The looks are taken within the tick's settling time: the stat cannot vouch.
+        set_clock(mtime + RACY / 2);
+        let old = files.probe(&p).unwrap();
+        assert_eq!(old.dims, Some((64, 48)));
+        // The same length, in place, the modification time put back: an equal stat.
+        let new_bytes = png(10, 20);
+        assert_eq!(new_bytes.len(), png(64, 48).len());
+        let mut w = OpenOptions::new().write(true).open(&p).unwrap();
+        std::io::Write::write_all(&mut w, &new_bytes).unwrap();
+        w.set_modified(mtime).unwrap();
+        drop(w);
+        let new = files.probe(&p).unwrap();
+        assert_eq!(new.dims, Some((10, 20)), "the new picture");
+        assert_ne!(new.generation, old.generation, "under a new version");
+        assert_eq!(
+            files.take_png(&p, old.generation),
+            None,
+            "not the old bytes"
+        );
+        assert_eq!(files.take_png(&p, new.generation), Some(new_bytes));
+        let misses = files.stats().counts.misses;
+        assert_eq!(files.probe(&p).unwrap().generation, new.generation);
+        assert_eq!(
+            files.stats().counts.misses,
+            misses,
+            "the same bytes again keep the decode"
+        );
+        // Settled: one more read, under a look taken past the settling time; then the stat vouches.
+        set_clock(mtime + RACY * 2);
+        assert_eq!(files.probe(&p).unwrap().dims, Some((10, 20)));
+        let opens = files.opens();
+        assert_eq!(files.probe(&p).unwrap().dims, Some((10, 20)));
+        assert_eq!(
+            files.opens(),
+            opens,
+            "a settled equal stat is not read again"
+        );
+    }
+
+    /// The bytes read for a transmit are handed out only as the version the frame measured: a rewrite that
+    /// even a settled stat cannot see (same length, the old modification time put back long after) sends
+    /// nothing under the old id.
+    #[test]
+    fn a_transmit_reads_only_the_version_measured() {
+        let dir = Dir::new("version");
+        let p = dir.path("a.png");
+        fs::write(&p, png(64, 48)).unwrap();
+        let mtime = fs::metadata(&p).unwrap().modified().unwrap();
+        let mut files = settled();
+        let old = files.probe(&p).unwrap().generation;
+        files.release();
+        let mut w = OpenOptions::new().write(true).open(&p).unwrap();
+        std::io::Write::write_all(&mut w, &png(10, 20)).unwrap();
+        w.set_modified(mtime).unwrap();
+        drop(w);
+        assert_eq!(files.take_png(&p, old), None);
+    }
+
     #[test]
     fn a_missing_or_non_png_file_has_no_dimensions_and_is_not_retried() {
         let dir = Dir::new("bad");
-        let mut files = ImageFiles::default();
+        let mut files = settled();
         assert_eq!(files.dims(&dir.path("none.png")), None);
         let p = dir.path("text.png");
         fs::write(&p, b"not a png").unwrap();
         assert_eq!(files.dims(&p), None);
         assert_eq!(files.take(&p), None);
         assert_eq!(files.dims(&p), None);
-        assert_eq!(files.opens(), 1, "a failed read is cached under its stamp");
+        assert_eq!(files.opens(), 1, "a failed read is cached under its look");
     }
 
     /// #839: each way an image fails has its own reason, and a non-PNG image is an image of its format

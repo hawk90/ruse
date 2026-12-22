@@ -71,7 +71,8 @@ fn drive_ruse(
         (Some(file), None) => Headless::vim_named(&text, file),
         (None, None) => Headless::vim(&text),
     };
-    let mut h = h.vanilla_search_case();
+    // Oracle-chosen and generated keys: a `:cd` is the error a pinned session reports (#2551 merge gate).
+    let mut h = h.vanilla_search_case().arbitrary_keys();
     let setup = ruse_setup(setup).unwrap_or_else(|e| panic!("setup {setup:?}: {e}"));
     if setup.no_status_line {
         h = h.with_cmdheight(0);

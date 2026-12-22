@@ -415,11 +415,14 @@ impl Session {
             alternate: alt_name.as_deref(),
             buffers: &numbered,
         };
-        let expand = |arg: &str| crate::input::expand_filename(arg, &names);
+        let special = |arg: &str| crate::input::expand_filename(arg, &names);
+        // A file argument: `%`/`#`, backslashes halved, a leading `~` the home directory (nvim's
+        // `expand_filename`; not in a shell command, which keeps `~` and `\` for the shell; #2539).
+        let expand = |arg: &str| crate::input::expand_file_arg(arg, &names);
         let expand_opt = |arg: Option<String>| arg.map(|a| expand(&a)).transpose();
         // A shell command: `%`/`#` first, then `!` → the previous command; remembered for the next `!`.
         let mut shell_cmd = |cmd: &str| -> Result<String, crate::input::ExpandError> {
-            let cmd = crate::input::expand_bang(&expand(cmd)?, last_shell.as_deref())?;
+            let cmd = crate::input::expand_bang(&special(cmd)?, last_shell.as_deref())?;
             *last_shell = Some(cmd.clone());
             Ok(cmd)
         };
@@ -466,7 +469,7 @@ impl Session {
             Ex::Filter { range, cmd } => shell_cmd(&cmd).map(|cmd| Ex::Filter { range, cmd }),
             Ex::Shell(cmd) => shell_cmd(&cmd).map(Ex::Shell),
             // `%` / `#` as in a file argument; `!` is no previous command here (nvim).
-            Ex::Terminal(Some(cmd)) => expand(&cmd).map(|c| Ex::Terminal(Some(c))),
+            Ex::Terminal(Some(cmd)) => special(&cmd).map(|c| Ex::Terminal(Some(c))),
             // `:cd -` is the previous directory, not a file name.
             Ex::Cd(Some(dir)) if dir != "-" => expand(&dir).map(|dir| Ex::Cd(Some(dir))),
             Ex::File(crate::input::FileCmd::Rename(name)) => {
@@ -640,10 +643,11 @@ impl Session {
             Ex::Print { range, flags } => self.ex_print(range, flags),
             Ex::Z(spec) => self.ex_z(spec, frame),
             Ex::LineNumber(range) => self.ex_line_number(range),
-            // `:pwd` / `:cd` (#610). Buffer files keep pointing at the same files across a `:cd`.
+            // `:pwd` / `:cd` (#610). Buffer files keep pointing at the same files across a `:cd`. A
+            // working directory that cannot be read (removed) is nvim's `E187` (#2551).
             Ex::Pwd => match std::env::current_dir() {
                 Ok(d) => status.info(d.display().to_string()),
-                Err(e) => status.error(e.to_string()),
+                Err(_) => status.error("E187: Unknown".to_string()),
             },
             _ => unreachable!("routed by execute_ex_parsed"),
         }

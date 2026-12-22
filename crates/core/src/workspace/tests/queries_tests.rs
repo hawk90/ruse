@@ -21,6 +21,16 @@ fn word_under_cursor_and_whole_word_search() {
     assert_eq!(w.word_under_cursor(), None);
     assert_eq!(Workspace::new(b"".to_vec()).word_under_cursor(), None);
 
+    // #2494: a combining mark joins the cell before it and takes its class (nvim 0.13.0 `*` on
+    // ".\u{301}abc" searches `\<abc\>`; on "a.\u{301} x" from the mark's cell, `\<x\>`).
+    let w = Workspace::new(".\u{301}abc\n".as_bytes().to_vec());
+    assert_eq!(w.word_under_cursor().as_deref(), Some("abc"));
+    let mut w = Workspace::new("a.\u{301} x\n".as_bytes().to_vec());
+    w.place_focused_cursor(BytePos(1));
+    assert_eq!(w.word_under_cursor().as_deref(), Some("x"));
+    let w = Workspace::new("a\u{301}bc x\n".as_bytes().to_vec());
+    assert_eq!(w.word_under_cursor().as_deref(), Some("a\u{301}bc"));
+
     // The whole-word pattern `*` builds skips the substring hit ("foobar") and lands on the next
     // standalone "foo".
     let mut w = Workspace::new(b"foo foobar foo\n".to_vec());
@@ -69,6 +79,31 @@ fn cword_and_cbig_word_under_cursor() {
         ),
         // Empty buffer.
         (b"", 0, None, None),
+        // #2494: a keyword is a run of ONE Vim class, as for `*` (nvim v0.13.0, `expand()`): "API를" is the
+        // keywords "API" and "를"; `<cWORD>` is the non-blank run, ended by a class-0 blank (U+3000, U+00A0).
+        ("API를 x\n".as_bytes(), 0, Some("API"), Some("API를")),
+        ("API를 x\n".as_bytes(), 3, Some("를"), Some("API를")),
+        ("를API x\n".as_bytes(), 0, Some("를"), Some("를API")),
+        ("漢字abc x\n".as_bytes(), 0, Some("漢字"), Some("漢字abc")),
+        ("+ 를API x\n".as_bytes(), 0, Some("를"), Some("+")),
+        ("ab\u{3000}cd x\n".as_bytes(), 0, Some("ab"), Some("ab")),
+        ("ab\u{a0}cd x\n".as_bytes(), 0, Some("ab"), Some("ab")),
+        (b"foo ...;\n", 4, Some("...;"), Some("...;")),
+        (b"x .+\n", 2, Some(".+"), Some(".+")),
+        // Every class-0 cell is skipped before the run, not only a space or a tab (U+3000, U+00A0).
+        ("\u{3000}...\n".as_bytes(), 0, Some("..."), Some("...")),
+        ("\u{a0}...\n".as_bytes(), 0, Some("..."), Some("...")),
+        ("\u{3000}foo\n".as_bytes(), 0, Some("foo"), Some("foo")),
+        ("x \u{3000}.. y\n".as_bytes(), 1, Some("y"), Some("..")),
+        // A combining mark is one cell with the char before it, of that char's class.
+        (
+            ".\u{301}abc\n".as_bytes(),
+            0,
+            Some("abc"),
+            Some(".\u{301}abc"),
+        ),
+        ("a.\u{301} x\n".as_bytes(), 1, Some("x"), Some("a.\u{301}")),
+        ("x .\u{301}.\n".as_bytes(), 0, Some("x"), Some("x")),
     ];
     for (line, cur, cword, cbig) in cases {
         let mut w = Workspace::new(line.to_vec());

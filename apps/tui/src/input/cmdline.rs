@@ -421,20 +421,34 @@ impl CmdLine {
         self.edited();
     }
 
-    /// `c_CTRL-W`: delete the word before the caret — trailing blanks, then one run of keyword or of
-    /// non-keyword chars (`ex_getln.c`): `:ab cd<C-w>` leaves `ab `, `:a.b<C-w>` leaves `a.`.
+    /// `c_CTRL-W`: delete the word before the caret, as nvim's `ex_getln.c` does: step back over the cells
+    /// (grapheme clusters, `mb_prevptr`) that start with an ASCII space (`ascii_isspace`), then over one run
+    /// of cells of the class of the cell reached (`mb_get_class` of its base char; core's
+    /// [`ruse_core::char_class`], #2494). A space counts in that run when the class is 0: `:a 　<C-w>`
+    /// leaves `a`. `:ab cd<C-w>` leaves `ab `, `:a.b<C-w>` `a.`, `:API를<C-w>` `API`, `:a.́<C-w>` `a`
+    /// (nvim 0.13.0).
     pub(crate) fn kill_word_before(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation;
         let end = self.byte(self.cursor);
         let head = &self.buffer[..end];
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let kept = head.trim_end_matches([' ', '\t']).len();
-        let class = head[..kept].chars().next_back().map(word);
-        let start = head[..kept]
-            .char_indices()
-            .rev()
-            .take_while(|&(_, c)| c != ' ' && c != '\t' && Some(word(c)) == class)
-            .last()
-            .map_or(kept, |(i, _)| i);
+        let cells: Vec<(usize, &str)> = head.grapheme_indices(true).collect();
+        let class = |k: usize| cells[k].1.chars().next().map_or(0, ruse_core::char_class);
+        let start = match cells.len().checked_sub(1) {
+            None => end,
+            Some(mut p) => {
+                while p > 0 && matches!(cells[p].1.as_bytes()[0], b'\t'..=b'\r' | b' ') {
+                    p -= 1;
+                }
+                let run = class(p);
+                while p > 0 && class(p) == run {
+                    p -= 1;
+                }
+                if class(p) != run {
+                    p += 1;
+                }
+                cells.get(p).map_or(end, |&(i, _)| i)
+            }
+        };
         let removed = self.buffer[start..end].chars().count();
         self.buffer.replace_range(start..end, "");
         self.cursor -= removed;
@@ -642,6 +656,39 @@ mod tests {
         assert_eq!(cl.cursor, 2);
         cl.word_right();
         assert_eq!(cl.cursor, 5);
+    }
+
+    /// #2494: `c_CTRL-W` deletes one run of one Vim class (nvim 0.13.0, `getcmdline()` after the keys):
+    /// `s/API를` leaves `s/API`, `s/漢字abc` `s/漢字`, `a😀b` `a😀` and `a😀` `a`; `a..` `a`; `foo  ` nothing.
+    #[test]
+    fn ctrl_w_deletes_one_vim_class() {
+        for (text, want) in [
+            ("s/API를", "s/API"),
+            ("s/API", "s/"),
+            ("s/漢字abc", "s/漢字"),
+            ("s/漢字", "s/"),
+            ("a😀b", "a😀"),
+            ("a😀", "a"),
+            ("a..", "a"),
+            ("x 를..", "x 를"),
+            ("é.", "é"),
+            ("foo  ", ""),
+            // Cells, of their base char's class; a space joins a class-0 run (nvim 0.13.0).
+            ("a.\u{301}", "a"),
+            ("a.\u{301}.", "a"),
+            ("ab\u{301}", ""),
+            ("a \u{3000}", "a"),
+            // A space inside the blank run does not end it (round 2 G4).
+            ("a \u{3000} \u{3000}", "a"),
+            ("a\u{3000} ", "a"),
+            ("a \u{3000}b", "a \u{3000}"),
+            ("x\u{3000}\u{3000}", "x"),
+            ("a. ", "a"),
+        ] {
+            let mut cl = line(text, text.chars().count());
+            cl.kill_word_before();
+            assert_eq!(cl.buffer, want, "{text:?}");
+        }
     }
 
     #[test]

@@ -67,6 +67,37 @@ fn bang_expands_to_the_previous_command() {
     assert_eq!(parse_ex("!!"), Ex::Shell("!".into()));
 }
 
+/// #2539 round 2 G2: a file argument halves every backslash once (nvim 0.13.0 `backslash_halve`, Unix),
+/// keeps a `%` name whole, and takes a leading unescaped `~` for the home; a shell command keeps its
+/// backslashes but for `\%` / `\#`.
+#[test]
+fn a_file_argument_halves_its_backslashes() {
+    let names = FileNames {
+        current: Some(r"d\e.txt"),
+        alternate: None,
+        buffers: &[],
+    };
+    let f = |arg: &str| expand_file_arg(arg, &names);
+    assert_eq!(f(r"a\b"), Ok("ab".into()));
+    assert_eq!(f(r"a\~b"), Ok("a~b".into()));
+    assert_eq!(f(r"\\~/q.txt"), Ok(r"\~/q.txt".into()));
+    assert_eq!(f(r"\~/x"), Ok("~/x".into()));
+    assert_eq!(f(r"a\ b"), Ok("a b".into()));
+    assert_eq!(f(r"\%"), Ok("%".into()));
+    assert_eq!(f(r"a\\b"), Ok(r"a\b".into()));
+    assert_eq!(f(r"\$HOME"), Ok("$HOME".into()));
+    assert_eq!(
+        f(r"\é"),
+        Ok("é".into()),
+        "an escape takes one char, not one byte"
+    );
+    assert_eq!(f("a\\"), Ok("a\\".into()), "a trailing backslash stays");
+    // A recorded deviation (docs/parity/neovim.md): nvim 0.13.0 halves the name too (`:w %.bak` on
+    // `d\e.txt` writes `de.txt.bak`); ruse writes the buffer's own name.
+    assert_eq!(f("%"), Ok(r"d\e.txt".into()), "a `%` name is not halved");
+    assert_eq!(expand_filename(r"a\b \%", &names), Ok(r"a\b %".into()));
+}
+
 #[test]
 fn percent_and_hash_expand_to_the_file_names() {
     let buffers = [(1, "src/a.rs".to_string()), (3, "dir/k.tar.gz".to_string())];
