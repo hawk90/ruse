@@ -18,7 +18,7 @@ use std::io::Write as _;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
-use super::{finish_reaping, inject_fault, FaultPoint, Pty, UnixPty, HANGUP};
+use super::{finish_reaping, inject_fault, FaultPoint, Pty, UnixPty};
 
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_PTY_LEAK_PROBE";
@@ -695,9 +695,33 @@ fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s() {
     run_isolated("exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe");
 }
 
+/// A hangup whose graces no load outlasts (#2508): twice the hang guard each, so a SIGTERM can come only
+/// from `finish_reaping`'s cut, and a SIGKILL only once the test ends the SIGTERM grace
+/// ([`crate::child::reap::release`]).
+const PATIENT_HANGUP: &crate::child::Escalation = &[
+    crate::child::Step {
+        signal: libc::SIGHUP,
+        grace: Duration::from_secs(120),
+    },
+    crate::child::Step {
+        signal: libc::SIGTERM,
+        grace: Duration::from_secs(120),
+    },
+    crate::child::Step {
+        signal: libc::SIGKILL,
+        grace: crate::child::KILL_GRACE,
+    },
+];
+
 /// #1910: at exit a child that ignores SIGHUP and SIGTERM gets SIGTERM at once instead of after the 2 s
-/// hangup grace, then SIGKILL 2 s later, as nvim bounds a non-PTY job: the quit waits about 2 s, not 4 s,
-/// and the child is gone when it returns.
+/// hangup grace, then SIGKILL once the SIGTERM grace ends, as nvim bounds a non-PTY job, and the child is
+/// gone when `finish_reaping` returns.
+///
+/// #2508: judged by events, not by how long the quit took. The hangup's graces are [`PATIENT_HANGUP`]'s
+/// ([`super::TEST_HANGUP`]), so the SIGTERM comes only from the exit's cut; a watcher waits for that
+/// SIGTERM in the reaper's trace, sees no SIGKILL before it and the child still running, and only then ends
+/// the SIGTERM grace. `finish_reaping` waits as long as the injected schedule asks, so it returns on the
+/// reap, not on its time limit.
 #[test]
 fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
     if !probing("exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe") {
@@ -708,37 +732,46 @@ fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
         return; // no PTY available (sandbox)
     };
     let start = Instant::now();
+    let term_seen = |e: &crate::child::reap::trace::Event| {
+        matches!(
+            e,
+            crate::child::reap::trace::Event::Signal {
+                sig: libc::SIGTERM,
+                sent: true
+            }
+        )
+    };
+    let watcher = std::thread::spawn(move || {
+        let (term, before) = crate::child::reap::trace::wait_for(pid, start, HANG_GUARD, term_seen);
+        let running = crate::child::reap::peek(pid);
+        crate::child::reap::release(pid);
+        (term.is_some(), before, running)
+    });
+    super::TEST_HANGUP.with(|t| t.set(Some(PATIENT_HANGUP)));
     drop(pty);
     finish_reaping();
-    let took = start.elapsed();
-    let term_grace = HANGUP[1].grace;
-    assert!(
-        took >= term_grace - Duration::from_millis(50),
-        "SIGKILLed after {took:?}, before the SIGTERM grace ran out"
-    );
-    // #2297: the cut is judged by when the reaper sent SIGTERM, from its trace, not by how long the whole
-    // quit took (which load stretches at every step): uncut, SIGTERM comes no sooner than the hangup grace
-    // after `Drop`. The reap is waited for by its event, bounded by the hang guard.
+    super::TEST_HANGUP.with(|t| t.set(None));
+    let gone_at_return = gone(pid);
+    let (term, before, running) = watcher.join().expect("the watcher");
     let (end, events) = crate::child::reap::trace::wait_end(pid, start, HANG_GUARD);
-    assert!(end.is_some(), "the child was never reaped: {events:?}");
-    let term = events
-        .iter()
-        .find_map(|&(at, e)| {
-            matches!(
-                e,
-                crate::child::reap::trace::Event::Signal {
-                    sig: libc::SIGTERM,
-                    sent: true
-                }
-            )
-            .then_some(at)
-        })
-        .unwrap_or_else(|| panic!("no SIGTERM was sent: {events:?}"));
     assert!(
-        term < HANGUP[0].grace,
-        "SIGTERM came {term:?} after Drop: the hangup grace was not cut ({events:?})"
+        term,
+        "no SIGTERM: the hangup grace was not cut ({events:?})"
     );
-    assert!(gone(pid), "the child outlived finish_reaping");
+    assert!(
+        !crate::child::reap::trace::sent(&before, libc::SIGKILL),
+        "SIGKILLed before the SIGTERM grace ended: {before:?}"
+    );
+    assert!(
+        matches!(running, Ok(None)),
+        "the child that ignores SIGTERM was not running at its SIGTERM ({running:?}): {events:?}"
+    );
+    assert!(end.is_some(), "the child was never reaped: {events:?}");
+    assert!(
+        crate::child::reap::trace::sent(&events, libc::SIGKILL),
+        "{events:?}"
+    );
+    assert!(gone_at_return, "the child outlived finish_reaping");
 }
 
 /// Outer half of [`exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe`].
@@ -752,11 +785,16 @@ fn exit_leaves_a_child_that_exits_on_sighup_to_sighup() {
 
 /// #1910: at exit a child that exits on SIGHUP, as shells do, still ends on the hangup alone: it never
 /// sees SIGTERM, and the quit does not wait for a SIGTERM grace.
+///
+/// #2508: the exit's cut of the hangup grace is the hang guard ([`super::TEST_EXIT_HANGUP_GRACE`]) and the
+/// hangup's graces are [`PATIENT_HANGUP`]'s, so nothing but the child's own exit on SIGHUP can end it before
+/// the guard; that no SIGTERM was sent is read from the reaper's trace, not from how long the quit took.
 #[test]
 fn exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe() {
     if !probing("exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe") {
         return;
     }
+    assert_eq!(super::EXIT_HANGUP_GRACE, Duration::from_millis(100));
     let dir = crate::TestDir::new("1910");
     let marker = dir.path("signals");
     let script = format!(
@@ -768,18 +806,26 @@ fn exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe() {
         return; // no PTY available (sandbox)
     };
     let start = Instant::now();
+    super::TEST_HANGUP.with(|t| t.set(Some(PATIENT_HANGUP)));
+    super::TEST_EXIT_HANGUP_GRACE.with(|t| t.set(Some(HANG_GUARD)));
     drop(pty);
     finish_reaping();
-    let took = start.elapsed();
+    super::TEST_EXIT_HANGUP_GRACE.with(|t| t.set(None));
+    super::TEST_HANGUP.with(|t| t.set(None));
+    let gone_at_return = gone(pid);
+    let (end, events) = crate::child::reap::trace::wait_end(pid, start, HANG_GUARD);
     let seen = std::fs::read_to_string(&marker).unwrap_or_default();
-    assert!(gone(pid), "the child outlived finish_reaping");
-    assert!(seen.contains("hup"), "the child never saw SIGHUP: {seen:?}");
     assert!(
-        !seen.contains("term"),
-        "the child was sent SIGTERM: {seen:?}"
+        gone_at_return,
+        "the child outlived finish_reaping: {events:?}"
     );
     assert!(
-        took < HANGUP[1].grace,
-        "the quit waited {took:?}, as for a SIGTERM grace"
+        matches!(end, Some((_, crate::child::reap::trace::Event::Reaped(_)))),
+        "{events:?}"
+    );
+    assert!(seen.contains("hup"), "the child never saw SIGHUP: {seen:?}");
+    assert!(
+        !seen.contains("term") && !crate::child::reap::trace::sent(&events, libc::SIGTERM),
+        "the child was sent SIGTERM: {seen:?} {events:?}"
     );
 }
