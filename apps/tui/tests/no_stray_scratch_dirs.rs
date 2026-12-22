@@ -8,11 +8,18 @@
 //!    blank, `=`, a quote or `:`, as in `"mkdir -p /tmp/x"`), unless [`ALLOWED`] names the file, with how
 //!    many such sites it holds and why (the helper itself, product code, a path string never touched on
 //!    disk). Test code is scanned too: it is where the hand-rolled dirs were.
-//! 2. **No test child outlives a killed run.** A script that ignores SIGHUP (`trap '' … HUP …`, also
-//!    `trap -- ''`, by name or number, `nohup`) is not ended by the hangup a dead test's PTY gives it, and
-//!    an endless loop (`while :`, `while true`, `until false`, its `do` on the same line or the next) on
-//!    pipes gets no hangup at all, so such a statement names `UNTIL_ORPHANED`, the wait that ends when the
-//!    process that started the script dies.
+//! 2. **No test child outlives a killed run** (#2311, #2552). A script that ignores SIGHUP (`trap '' …
+//!    HUP …`, also `trap -- ''`, by name or number, `nohup`) is not ended by the hangup a dead test's PTY
+//!    gives it, and a script on pipes gets no hangup at all, so a statement that would wait past its test
+//!    names a lifeline ([`LIFELINES`]: `UNTIL_ORPHANED`, the wait that ends when the process that started
+//!    the script or the test dies; `ALIVE`, the check a poll loop makes each round; or a `kill -0` of its
+//!    own). Such a statement holds an endless loop (`while :`, `while true`, `until false`, its `do` on the
+//!    same line or the next), a poll loop (a `while`/`until` loop that sleeps: its condition, a file or a
+//!    log line, may never come), or a long sleep (`sleep N`, `N` of [`LONG_SLEEP`] seconds or more).
+//! 3. **One builder writes the fake language servers' frames** (#2547, #2529): a string that holds both
+//!    `printf` and `Content-Length` (a frame an `sh` script writes) is in `tests/support/fake_lsp.rs`
+//!    only, which writes a reply only after its request is read and runs the same under dash, unless
+//!    [`FRAME_WRITERS`] names the file with how many and why.
 //!
 //! Every `.rs` file under the repository root is scanned, except `target/` and hidden directories (a
 //! worktree under `.claude/`), so a new crate is covered without a list; the trees this gate was written
@@ -24,10 +31,17 @@
 //! - an alias (`use std::env::temp_dir as t;` is caught at the `use`, but not a re-export from another
 //!   crate), and a path assembled from parts (`["/", "tmp"].concat()`) or after another character
 //!   (`${TMPDIR:-/tmp}` is caught by its `${TMPDIR`, a bare `-/tmp` or `,/tmp` is not);
-//! - a loop whose condition never changes but is not `:`, `true` or `false` (`while sleep 1; do`,
-//!   `while [ 1 ]; do`): whether a condition changes is the script's meaning, not its text;
-//! - a signal list built at run time, and a statement split so that its `UNTIL_ORPHANED` lands in a later
-//!   one.
+//! - a busy loop that never sleeps and whose condition never changes but is not `:`, `true` or `false`
+//!   (`while [ 1 ]; do :; done`): whether a condition changes is the script's meaning, not its text;
+//! - a wait with no loop (`read x <fifo`, `: <fifo`: a FIFO nobody opens), and a sleep whose length is a
+//!   variable;
+//! - a lifeline that is named but does not guard the wait (`kill -0` elsewhere in the statement);
+//! - a script in another file (`tests/fixtures/lsp/scripted_server.py` watches its parent and the test
+//!   itself, `watch_test`, #2599);
+//! - a signal list built at run time, and a statement split so that its lifeline lands in a later one.
+//!
+//! A statement that runs on a PTY needs no lifeline: the dead test's master hangs it up. [`HUNG_UP`] names
+//! those files with their counts.
 //!
 //! **Accepted false positives:** a string literal is read as a script whatever it is, so a message whose
 //! prose reads as one (`"then nohup it"`, `"trap '' HUP"`) is flagged; reword it. Prose with a loop word is
@@ -144,8 +158,59 @@ const TEMP_BASES: &[&str] = &[
 /// (`"mkdir -p /tmp/x"`, `"TMPDIR=/tmp"`, `"file:/tmp/x"`), not inside another path (`/a/tmp`).
 const TEMP_PATHS: &[&str] = &["/tmp", "/private/tmp", "/var/tmp"];
 
-/// The wait a script that would outlive a killed run must use (`hygiene::UNTIL_ORPHANED`).
-const UNTIL_ORPHANED: &str = "UNTIL_ORPHANED";
+/// What a statement that would outlive a killed run names: the wait `hygiene::UNTIL_ORPHANED`, the poll
+/// check `hygiene::ALIVE` (also as the builder's `{ALIVE}`), or a `kill -0` of its own.
+const LIFELINES: &[&str] = &["UNTIL_ORPHANED", "ALIVE", "kill -0"];
+
+/// The files whose flagged statements run on a PTY (a `:terminal`, `UnixPty`), with how many and why: a
+/// dead test closes the master, and the hangup ends the session's shell and its group, so these need no
+/// lifeline (#2552's class P). A count that changes fails, so a new site is judged, not waved through.
+const HUNG_UP: &[(&str, usize, &str)] = &[
+    (
+        "apps/tui/src/app/session/ex_exec/shell.rs",
+        1,
+        "the `:terminal` name test: `sleep 30` is the terminal's shell, on a PTY",
+    ),
+    (
+        "apps/tui/src/pty/lifecycle_tests.rs",
+        2,
+        "`UnixPty::spawn_detached` children, hung up when the test's master closes",
+    ),
+    (
+        "apps/tui/src/pty.rs",
+        1,
+        "a `UnixPty::spawn` child and its background `sleep`, in the PTY's group",
+    ),
+    (
+        "apps/tui/tests/pty_intercepts.rs",
+        1,
+        "an assert on the `:terminal` name: the command runs on the editor's PTY",
+    ),
+    (
+        "apps/tui/tests/pty_sched.rs",
+        1,
+        "a line typed into the editor's `:terminal`",
+    ),
+    (
+        "apps/tui/tests/pty_terminal_keys.rs",
+        2,
+        "lines typed into the editor's `:terminal`",
+    ),
+];
+
+/// The shortest `sleep` that counts as long: a killed run's child would outlive it by that much.
+const LONG_SLEEP: f64 = 10.0;
+
+/// The fake-server builder: the one file that writes frames from `sh`.
+const FRAME_BUILDER: &str = "apps/tui/tests/support/fake_lsp.rs";
+
+/// The files besides [`FRAME_BUILDER`] that may hold a frame-writing script: (path, how many such
+/// strings, why).
+const FRAME_WRITERS: &[(&str, usize, &str)] = &[(
+    "apps/tui/src/lsp/client.rs",
+    1,
+    "the lane-bound flood: a loop of computed, unsolicited frames (no reply among them)",
+)];
 
 fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -430,6 +495,21 @@ fn outlives(words: &[String]) -> bool {
                 if forever && is_loop {
                     return true;
                 }
+                // A poll: a loop of this statement that sleeps (in its condition or its body), whatever
+                // its condition.
+                let polls = words[i + 1..]
+                    .iter()
+                    .take_while(|s| bare(s) != "done")
+                    .any(|s| bare(s) == "sleep");
+                if polls {
+                    return true;
+                }
+            }
+            "sleep" => {
+                let secs = words.get(i + 1).and_then(|s| bare(s).parse::<f64>().ok());
+                if secs.is_some_and(|n| n >= LONG_SLEEP) {
+                    return true;
+                }
             }
             _ => {}
         }
@@ -437,12 +517,14 @@ fn outlives(words: &[String]) -> bool {
     false
 }
 
-/// The statements in `src` that make a script outlive a killed run and do not name [`UNTIL_ORPHANED`]:
+/// The statements in `src` that make a script outlive a killed run and name none of the [`LIFELINES`]:
 /// (first line, the statement's first line).
 fn unbounded_hup_ignorers(src: &str) -> Vec<(usize, String)> {
     statements(src)
         .into_iter()
-        .filter(|(_, stmt)| !stmt.contains(UNTIL_ORPHANED) && outlives(&shell_words(stmt)))
+        .filter(|(_, stmt)| {
+            !LIFELINES.iter().any(|l| stmt.contains(l)) && outlives(&shell_words(stmt))
+        })
         .map(|(n, stmt)| (n, stmt.trim().lines().next().unwrap_or("").to_string()))
         .collect()
 }
@@ -541,14 +623,82 @@ fn every_test_scratch_dir_comes_from_test_dir() {
 #[test]
 fn no_test_child_outlives_a_killed_run() {
     let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for (rel, text) in sources() {
-        for (line, text) in unbounded_hup_ignorers(&text) {
+        let sites = unbounded_hup_ignorers(&text);
+        if let Some((_, n, _)) = HUNG_UP.iter().find(|(p, ..)| *p == rel) {
+            seen.insert(rel.clone());
+            if sites.len() == *n {
+                continue;
+            }
             problems.push(format!(
-                "{rel}:{line}: a script that ignores SIGHUP or loops forever, without `UNTIL_ORPHANED`, \
-                 outlives a killed test run (#2311): `{text}`"
+                "{rel}: {} flagged statements, HUNG_UP says {n}: {sites:?}",
+                sites.len()
+            ));
+            continue;
+        }
+        for (line, text) in sites {
+            problems.push(format!(
+                "{rel}:{line}: a script that ignores SIGHUP, loops, polls or sleeps long, without \
+                 `UNTIL_ORPHANED` or `ALIVE`, outlives a killed test run (#2311, #2552): `{text}`"
             ));
         }
     }
+    for (p, n, _) in HUNG_UP {
+        if !seen.contains(*p) {
+            problems.push(format!(
+                "{p}: HUNG_UP says {n}, the file is gone: drop the entry"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The string literals in `src` that write a frame from `sh` (`printf` and `Content-Length` both).
+fn frame_writers(src: &str) -> Vec<usize> {
+    let (_, strings) = lex(src);
+    strings
+        .into_iter()
+        .filter(|(_, s)| s.contains("printf") && s.contains("Content-Length"))
+        .map(|(n, _)| n)
+        .collect()
+}
+
+#[test]
+fn every_fake_server_frame_comes_from_the_builder() {
+    let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeMap::new();
+    let mut builder = 0;
+    for (rel, text) in sources() {
+        let sites = frame_writers(&text);
+        if rel == FRAME_BUILDER {
+            builder = sites.len();
+            continue;
+        }
+        if sites.is_empty() {
+            continue;
+        }
+        seen.insert(rel.clone(), sites.len());
+        match FRAME_WRITERS.iter().find(|(p, ..)| *p == rel) {
+            Some((_, n, _)) if *n == sites.len() => {}
+            _ => problems.push(format!(
+                "{rel}:{sites:?}: an `sh` script writes a frame by hand: build the fake server with \
+                 `FakeServer` ({FRAME_BUILDER}), which writes a reply only after its request is read and \
+                 runs the same under dash (#2547, #2529)"
+            )),
+        }
+    }
+    for (p, n, _) in FRAME_WRITERS {
+        if !seen.contains_key(*p) {
+            problems.push(format!(
+                "{p}: FRAME_WRITERS says {n}, it has none: drop the entry"
+            ));
+        }
+    }
+    assert!(
+        builder > 0,
+        "{FRAME_BUILDER} writes no frame: update FRAME_BUILDER"
+    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -618,6 +768,13 @@ fn the_scan_finds_planted_violations() {
         "const S: &str = r#\"while true\ndo sleep 1; done\n\"#;\n",
         "    sh(\"until false; do sleep 1; done\");\n",
         "    let s = \"trap -- '' HUP; echo READY; sleep 300\";\n",
+        // #2552: a long sleep on pipes, a poll for a file or a log line, a sleep in a subshell.
+        "    sh(\"echo $$; exec sleep 300\");\n",
+        "    sh(\"printf x; sleep 30\");\n",
+        "    sh(\"(sleep 300) & exit 0\");\n",
+        "    sh(\"while [ ! -e go ]; do sleep 0.01; done; exit 3\");\n",
+        "    sh(\"until grep -q x log; do sleep 0.01; done\");\n",
+        "    sh(\"while sleep 1; do :; done\");\n",
     ] {
         assert_eq!(unbounded_hup_ignorers(script).len(), 1, "{script}");
     }
@@ -625,7 +782,9 @@ fn the_scan_finds_planted_violations() {
         "    let s = format!(\n        \"trap '' HUP; echo READY; {}\",\n        crate::UNTIL_ORPHANED\n    );\n",
         "    let s = \"trap 'exit 0' HUP; trap '' TERM; sleep 3\";\n",
         "    let s = \"trap '' TERM; sleep 3\";\n",
-        "    sh(\"while [ ! -f go ]; do sleep 1; done\");\n",
+        "    sh(\"until [ -f go ]; do kill -0 $PPID || exit 0; sleep 0.05; done\");\n",
+        "    let s = format!(\"until [ -e go ]; do {ALIVE} || exit 0; sleep 0.01; done\");\n",
+        "    sh(\"sleep 9; exec yes\");\n",
         "    while let Some(x) = it.next() {\n",
         "    while true_flag {\n",
         // Round 2: a comment after code, a block comment, prose with a loop word.
@@ -637,9 +796,24 @@ fn the_scan_finds_planted_violations() {
     }
     // The blind spots the module doc names: a fix that catches one updates the doc and moves it up.
     for script in [
-        "    sh(\"while sleep 1; do :; done\");\n",
-        "    sh(\"while [ 1 ]; do sleep 1; done\");\n",
+        "    sh(\"while [ 1 ]; do :; done\");\n",
+        "    sh(\"read x <fifo\");\n",
     ] {
         assert!(unbounded_hup_ignorers(script).is_empty(), "{script}");
+    }
+    // Rule 3: a frame written by hand is found; the builder's own and prose are not.
+    for (src, n) in [
+        (
+            "let s = \"printf 'Content-Length: 2\\\\r\\\\n\\\\r\\\\n{}'\";",
+            1,
+        ),
+        (
+            "let s = format!(\"echo; printf 'Content-Length: {}' x\", n);",
+            1,
+        ),
+        ("// printf 'Content-Length: 2'", 0),
+        ("let s = \"Content-Length: 2\";", 0),
+    ] {
+        assert_eq!(frame_writers(src).len(), n, "{src}");
     }
 }

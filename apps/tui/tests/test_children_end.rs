@@ -1,0 +1,401 @@
+//! Every child a test starts ends when its test process ends, however it ends (#2552, #2599), and the
+//! scratch dir a killed run left is swept by the next (#2553). The check runs a copy of this binary as a
+//! test that starts one child of each kind the test suites start, SIGKILLs the copy, and asserts that every
+//! child is gone within the hang guard (an event: each ends at its own next look, not after a quiet time)
+//! and that the copy's dir is swept.
+//!
+//! The kinds, each by the one mechanism of `tests/support/hygiene.rs`:
+//!
+//! - a script on pipes that waits with `UNTIL_ORPHANED` (it watches its parent);
+//! - a script behind a lingering intermediate (a shell that `wait`s for it): it watches the test named by
+//!   `RUSE_TEST_PID` as well as its parent;
+//! - fake language servers built by `FakeServer`, one that reads to its EOF and one that holds;
+//! - the Python scripted server (`watch_test`), if `python3` runs;
+//! - a copy of the test binary started `tethered` (a Rust process watches no parent of its own);
+//! - an editor on a PTY with a fake `rust-analyzer` that holds (#2599's orphan).
+//!
+//! Also here: the pieces' own checks (the sweep's rules, the builder under `dash`).
+
+#![cfg(unix)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: this test starts and signals its own children to check that they end"
+)]
+
+mod support;
+
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use support::fake_lsp::FakeServer;
+use support::hygiene::{self, TestDir, TEST_PID_ENV, UNTIL_ORPHANED};
+use support::{wait_until, Editor, Scratch, HANG_GUARD};
+
+/// Names the file the probe copy writes its children's pids to; unset, the probe does nothing.
+const PROBE_ENV: &str = "RUSE_CHILDREN_PROBE";
+
+/// Names the file the tethered inner copy writes its pid to; unset, the inner probe does nothing.
+const INNER_ENV: &str = "RUSE_CHILDREN_INNER";
+
+/// Whether no process has `pid` (`kill(pid, 0)` fails with `ESRCH`; a zombie still counts as one).
+fn gone(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only probes whether `pid` exists.
+    let failed = unsafe { libc::kill(pid, 0) } == -1;
+    failed && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// The pid in `path` once a process wrote it there.
+fn read_pid(path: &Path) -> libc::pid_t {
+    let mut pid = None;
+    let written = wait_until(HANG_GUARD, || {
+        pid = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+        pid.is_some()
+    });
+    assert!(written, "no pid in {}", path.display());
+    pid.unwrap()
+}
+
+/// A copy of this binary running the one test `name`, with `env`.
+fn copy(name: &str, env: (&str, &Path)) -> Command {
+    let mut cmd = hygiene::tethered(std::env::current_exe().expect("the test binary"));
+    cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env(env.0, env.1)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+/// Wait here until this process is killed: the probe's end. A child that is to outlive it must not
+/// depend on any work this process does.
+fn park() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// The probe: run only as the copy [`every_child_ends_when_its_test_is_killed`] starts. Starts one child
+/// of each kind, writes `kind pid` lines (and the scratch dir) to the file [`PROBE_ENV`] names once all
+/// are up, and waits to be killed. Its children are deliberately never waited for or killed.
+#[test]
+fn probe_children() {
+    let Some(out) = std::env::var_os(PROBE_ENV).map(PathBuf::from) else {
+        return;
+    };
+    let dir = Scratch::new();
+    let mut lines = vec![format!("dir {}", dir.0.display())];
+    let me = std::process::id().to_string();
+
+    // A script on pipes, parent-watching.
+    let direct = Command::new("sh")
+        .args(["-c", UNTIL_ORPHANED])
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("sh");
+    lines.push(format!("direct {}", direct.id()));
+
+    // A script behind an intermediate that lingers as long as it does: only the test pid ends it.
+    let inner = dir.path("inner.pid");
+    let outer = Command::new("sh")
+        .args(["-c", "sh -c \"$1\" inner \"$2\" & wait", "outer"])
+        .arg(format!("echo $$ > \"$1\"; {UNTIL_ORPHANED}"))
+        .arg(&inner)
+        .env(TEST_PID_ENV, &me)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("sh");
+    lines.push(format!("outer {}", outer.id()));
+    lines.push(format!("inner {}", read_pid(&inner)));
+
+    // Fake language servers: one reads to its EOF (the copy holds its stdin), one holds past it.
+    let reads = Command::new("sh")
+        .args([
+            "-c",
+            &FakeServer::logging(dir.path("in.log").display()).idle(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("sh");
+    lines.push(format!("fake-idle {}", reads.id()));
+    let holds = Command::new("sh")
+        .args(["-c", &FakeServer::new().stop_reading().hold()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("sh");
+    lines.push(format!("fake-hold {}", holds.id()));
+
+    // The Python scripted server, deaf to its stdin (`--hang-at-initialize`): only `watch_test` ends it.
+    let scripted =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
+    if let Ok(py) = Command::new("python3")
+        .arg(&scripted)
+        .arg("--hang-at-initialize")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    {
+        lines.push(format!("python {}", py.id()));
+        std::mem::forget(py);
+    }
+
+    // A tethered copy of this binary that parks: only the tether ends it.
+    let inner_copy = dir.path("copy.pid");
+    let copy = copy("probe_inner", (INNER_ENV, &inner_copy))
+        .spawn()
+        .expect("the inner copy");
+    lines.push(format!("copy {}", copy.id()));
+    read_pid(&inner_copy);
+
+    // An editor on a PTY whose fake `rust-analyzer` holds: the PTY's hangup ends the editor, and the
+    // server watches the editor and the test (#2599).
+    std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
+    let server = dir.file(
+        "bin/rust-analyzer",
+        support::fake_lsp::file(
+            &FakeServer::logging("server.log")
+                .run("echo $$ > server.pid")
+                .after("initialize")
+                .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
+                .hold(),
+        )
+        .as_bytes(),
+    );
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    dir.file("main.rs", b"fn main() {}\n");
+    let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
+    let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", dir.path("").display());
+    let ed = Editor::start_env(&dir, &[Path::new("main.rs")], &[&path, &trusted]);
+    lines.push(format!("editor {}", ed.pid()));
+    lines.push(format!("server {}", read_pid(&dir.path("server.pid"))));
+
+    let tmp = out.with_extension("tmp");
+    std::fs::write(&tmp, lines.join("\n") + "\n").expect("write the pids");
+    std::fs::rename(&tmp, &out).expect("publish the pids");
+    // Nothing of this process is dropped: the outer test kills it here.
+    std::mem::forget((dir, direct, outer, reads, holds, copy, ed));
+    park();
+}
+
+/// The tethered inner copy: writes its pid to the file [`INNER_ENV`] names and parks.
+#[test]
+fn probe_inner() {
+    let Some(out) = std::env::var_os(INNER_ENV).map(PathBuf::from) else {
+        return;
+    };
+    std::fs::write(out, std::process::id().to_string()).expect("write the pid");
+    park();
+}
+
+/// #2552, #2599, #2553: SIGKILL a test (a copy of this binary running [`probe_children`]) with every kind
+/// of test child running: each ends, and the dir it left is swept.
+#[test]
+fn every_child_ends_when_its_test_is_killed() {
+    let dir = TestDir::new("children-end");
+    let out = dir.join("pids");
+    let mut probe = copy("probe_children", (PROBE_ENV, &out))
+        .spawn()
+        .expect("the probe copy");
+    let up = wait_until(HANG_GUARD, || out.exists());
+    probe.kill().expect("SIGKILL the probe");
+    probe.wait().expect("reap the probe");
+    assert!(up, "the probe never started its children");
+
+    let text = std::fs::read_to_string(&out).expect("the pids");
+    let mut scratch = None;
+    let mut kids = Vec::new();
+    for line in text.lines() {
+        let (kind, value) = line.split_once(' ').expect("kind value");
+        if kind == "dir" {
+            scratch = Some(PathBuf::from(value));
+        } else {
+            kids.push((
+                kind.to_owned(),
+                value.parse::<libc::pid_t>().expect("a pid"),
+            ));
+        }
+    }
+    let kinds: Vec<&str> = kids.iter().map(|(k, _)| k.as_str()).collect();
+    for want in [
+        "direct",
+        "outer",
+        "inner",
+        "fake-idle",
+        "fake-hold",
+        "copy",
+        "editor",
+        "server",
+    ] {
+        assert!(kinds.contains(&want), "no {want} child: {kinds:?}");
+    }
+    wait_until(HANG_GUARD, || kids.iter().all(|(_, pid)| gone(*pid)));
+    let left: Vec<_> = kids
+        .iter()
+        .filter(|(_, pid)| !gone(*pid))
+        .cloned()
+        .collect();
+    for (_, pid) in &left {
+        // Ours: end them so a failure leaves nothing either.
+        // SAFETY: SIGKILL to a pid this test's probe started and recorded.
+        unsafe { libc::kill(*pid, libc::SIGKILL) };
+    }
+    assert!(left.is_empty(), "children outlived their test: {left:?}");
+
+    let scratch = scratch.expect("the probe's dir");
+    assert!(
+        scratch.exists(),
+        "the killed probe's dir stays until a sweep"
+    );
+    let removed = hygiene::sweep_stale(scratch.parent().expect("a base"));
+    assert!(
+        removed.contains(&scratch) && !scratch.exists(),
+        "the dead run's dir was not swept: {removed:?}"
+    );
+}
+
+/// A process that has ended and been reaped: its pid, unused until the system reuses it.
+fn dead_pid() -> u32 {
+    let mut child = Command::new("true").spawn().expect("true");
+    child.wait().expect("reap");
+    child.id()
+}
+
+/// #2553: the sweep removes a dead run's `TestDir` and nothing else: not a live run's (this process's, or
+/// pid 1's), not the product's `'shelltemp'` dir, not a link or a file of a `TestDir`'s name, and nothing a
+/// link points to.
+#[test]
+fn the_sweep_removes_only_a_dead_runs_dirs() {
+    let base = TestDir::new("sweep");
+    let dead = dead_pid();
+    let mine = std::process::id();
+    let keep = base.join("target");
+    std::fs::create_dir(&keep).unwrap();
+    std::fs::write(keep.join("f"), b"kept").unwrap();
+    let swept = base.join(format!("ruse-t-{dead}-0"));
+    std::fs::create_dir(&swept).unwrap();
+    std::fs::write(swept.join("f"), b"x").unwrap();
+    std::os::unix::fs::symlink(&keep, swept.join("link")).unwrap();
+    let kept = [
+        format!("ruse-t-{mine}-0"),
+        "ruse-t-1-0".to_owned(),
+        format!("ruse-shell-{dead}-1-2"),
+        format!("ruse-t-{dead}"),
+        format!("other-t-{dead}-0"),
+    ];
+    for name in &kept {
+        std::fs::create_dir(base.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink(&keep, base.join(format!("ruse-t-{dead}-1"))).unwrap();
+    std::fs::write(base.join(format!("ruse-t-{dead}-2")), b"a file").unwrap();
+
+    let removed = hygiene::sweep_stale(&base);
+    assert_eq!(
+        removed,
+        std::slice::from_ref(&swept),
+        "only the dead run's dir"
+    );
+    assert!(!swept.exists());
+    for name in &kept {
+        assert!(base.join(name).is_dir(), "{name} was swept");
+    }
+    assert!(base.join(format!("ruse-t-{dead}-1")).exists(), "the link");
+    assert!(base.join(format!("ruse-t-{dead}-2")).is_file(), "the file");
+    assert_eq!(
+        std::fs::read(keep.join("f")).unwrap(),
+        b"kept",
+        "a link's target"
+    );
+}
+
+#[test]
+fn a_test_dir_name_gives_its_pid() {
+    assert_eq!(hygiene::test_dir_pid("ruse-pty-123-0"), Some(123));
+    assert_eq!(hygiene::test_dir_pid("ruse-lsp-init-error-77-12"), Some(77));
+    for name in [
+        "ruse-123-0",
+        "ruse-pty-123",
+        "ruse-pty-x-0",
+        "ruse-pty-123-x",
+        "ruse-shell-123-4-56",
+        "other-pty-123-0",
+    ] {
+        assert_eq!(hygiene::test_dir_pid(name), None, "{name}");
+    }
+    // A TestDir's own name parses to this process.
+    let dir = TestDir::new("named");
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    assert_eq!(hygiene::test_dir_pid(name), Some(std::process::id()));
+}
+
+/// A frame: `Content-Length` and `body`.
+fn frame(body: &str) -> Vec<u8> {
+    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+/// #2547, #2529: a builder server answers `initialize` once it read it, under `sh` and under `dash` (Linux's
+/// `sh`: a background reader there has `/dev/null` as stdin unless the builder dups it first, and the
+/// script's last command is exec'd), and ends at its stdin's EOF. The reply is the whole output: no frame
+/// before it, after a message that is no `initialize`. That it waits for the request is the builder's own
+/// rule ([`a_reply_before_its_request_is_read_is_refused`]), not a time measured here.
+#[test]
+fn a_fake_server_answers_after_it_reads_under_every_sh() {
+    let reply = r#"{"id":1,"jsonrpc":"2.0","result":{"capabilities":{}}}"#;
+    let request = r#"{"id":1,"jsonrpc":"2.0","method":"initialize","params":{}}"#;
+    let shells: Vec<&str> = ["sh", "/bin/dash", "/usr/bin/dash"]
+        .into_iter()
+        .filter(|s| !s.starts_with('/') || Path::new(s).exists())
+        .collect();
+    for sh in shells {
+        let dir = TestDir::new("fake-sh");
+        let script = FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(reply)
+            .idle();
+        let mut server = Command::new(sh)
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the shell");
+        let mut stdout = server.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut got = Vec::new();
+            let mut buf = [0; 256];
+            while let Ok(n @ 1..) = stdout.read(&mut buf) {
+                got.extend_from_slice(&buf[..n]);
+                let _ = tx.send(got.clone());
+            }
+        });
+        let mut stdin = server.stdin.take().unwrap();
+        // Nothing yet: a notification is no `initialize`, and the server answers no other message.
+        stdin
+            .write_all(&frame(r#"{"jsonrpc":"2.0","method":"note"}"#))
+            .unwrap();
+        stdin.write_all(&frame(request)).unwrap();
+        let mut got = Vec::new();
+        let full = wait_until(HANG_GUARD, || {
+            while let Ok(g) = rx.try_recv() {
+                got = g;
+            }
+            got == frame(reply)
+        });
+        assert!(full, "{sh}: {:?}", String::from_utf8_lossy(&got));
+        let log = std::fs::read_to_string(dir.join("in.log")).unwrap();
+        assert!(log.contains("\"initialize\""), "{sh}: {log}");
+        drop(stdin);
+        let status = server.wait().expect("reap");
+        assert!(status.success(), "{sh}: ends at its EOF: {status}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "a reply is written only after its request is read")]
+fn a_reply_before_its_request_is_read_is_refused() {
+    let _ = FakeServer::new().reply(r#"{"jsonrpc":"2.0","id":1,"result":null}"#);
+}
