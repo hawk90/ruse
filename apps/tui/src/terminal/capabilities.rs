@@ -16,8 +16,7 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
         |ledger| {
             #[cfg(unix)]
             {
-                use std::io::IsTerminal;
-                if io::stdin().is_terminal() {
+                if crate::terminal::tty::stdin_is_terminal() {
                     // Best-effort; env/default belief stands on failure, and the log says so (#966).
                     match live_probe(ledger, &mut typed) {
                         Ok(true) => {}

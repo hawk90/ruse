@@ -30,6 +30,18 @@ pub(crate) fn fd() -> Option<std::os::unix::io::RawFd> {
         .map(AsRawFd::as_raw_fd)
 }
 
+/// Whether stdin is a terminal: `isatty` only, nothing read. The one sanctioned use of `std::io::stdin` in
+/// the editor besides `ruse agent`'s stdio (`clippy.toml`, INV-WAKE): the terminal's input is read only
+/// through [`fd`] (#2525, #2633).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-WAKE: asks isatty of stdin and reads nothing; the terminal is read only through tty::fd()"
+)]
+pub(crate) fn stdin_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+}
+
 /// The run-time off switch of [`open_private`]: `RUSE_TTY_REOPEN=0` (RFC-0030 § Rollback).
 const OFF_SWITCH: &str = "RUSE_TTY_REOPEN";
 
@@ -120,7 +132,7 @@ fn tty_name(fd: libc::c_int) -> Option<std::ffi::CString> {
 /// elsewhere `ptsname` names a slave only for a master.
 #[cfg(unix)]
 fn is_slave(fd: libc::c_int) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
         let mut n: libc::c_uint = 0;
         // SAFETY: `n` is a valid out-pointer for `TIOCGPTN`'s `unsigned int`.
@@ -132,16 +144,23 @@ fn is_slave(fd: libc::c_int) -> bool {
         // SAFETY: `name` is the 128-byte buffer `TIOCPTYGNAME` writes (its `_IOC` length).
         unsafe { libc::ioctl(fd, libc::TIOCPTYGNAME.into(), name.as_mut_ptr()) != 0 }
     }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "freebsd",
-        target_vendor = "apple"
-    )))]
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_vendor = "apple")))]
     {
         // SAFETY: `ptsname` takes any fd number; only its null-ness is read.
         unsafe { libc::ptsname(fd).is_null() }
     }
+}
+
+/// The canary of the `std::io::stdin` ban (`clippy.toml`, RFC-0049 R3): it names the banned path under an
+/// `#[expect]`, so the build fails once the path stops resolving and the ban would silently stop.
+mod canary {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-WAKE: canary for `std::io::stdin`"
+    )]
+    const _: () = {
+        let _ = std::io::stdin;
+    };
 }
 
 #[cfg(all(test, unix))]

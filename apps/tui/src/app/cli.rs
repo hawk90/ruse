@@ -172,7 +172,7 @@ pub fn run() -> ExitCode {
     {
         use std::io::IsTerminal;
         for (name, is_tty) in [
-            ("input", io::stdin().is_terminal()),
+            ("input", crate::terminal::tty::stdin_is_terminal()),
             ("output", io::stdout().is_terminal()),
         ] {
             if !is_tty {
@@ -235,6 +235,10 @@ pub fn run() -> ExitCode {
 /// `ruse agent` (F-017): run the headless Workspace Agent, serving the client↔agent protocol over stdio
 /// until EOF. No terminal, no UI — pure execution runtime (the piece that runs remotely in later slices).
 #[allow(clippy::print_stderr)] // headless: stderr is the correct channel (D-041).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-WAKE: `ruse agent` serves its protocol over stdio, a pipe; no terminal and no event loop"
+)]
 fn agent_serve() -> ExitCode {
     let stdin = io::stdin();
     let stdout = io::stdout();
