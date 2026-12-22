@@ -56,18 +56,22 @@ impl Session {
             self.settle_interrupt();
             return None;
         }
-        // A linewise-Visual `@{reg}` runs on each line from its column 0, clamped to the last line.
-        if let Some(line) = self.macros.next_line_run() {
-            let b = self.ed.ws.focused().doc.bytes();
-            let lines = ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-            let at = ruse_core::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0;
-            place_cursor(&mut self.ed.ws, &mut self.ed.recorded, at);
-        }
+        self.place_line_run();
         let next = self.macros.next_replay();
         if next.is_none() {
             self.end_macro_undo();
         }
         next.map(|k| (k, true))
+    }
+
+    /// A linewise-Visual `@{reg}` runs on each line from its column 0 (#2408): when the replay starts its
+    /// next line, put the cursor there ([`line_run_start`]). Both replay loops call it before a key: the
+    /// event loop's ([`Session::next_queued`]) and a `:normal`'s ([`Session::nested_key`]).
+    pub(super) fn place_line_run(&mut self) {
+        if let Some(line) = self.macros.next_line_run() {
+            let at = line_run_start(self.ed.ws.focused().doc.bytes(), line);
+            place_cursor(&mut self.ed.ws, &mut self.ed.recorded, at);
+        }
     }
 
     /// Close the undo block a macro replay opened ([`Session::macro_undo`]).
@@ -116,5 +120,37 @@ impl Session {
                 self.ed.status.info("Interrupted");
             }
         }
+    }
+}
+
+/// Where a line run's 0-based `line` starts in `b`: its column 0, clamped to the last line (a line deleted
+/// by the run's earlier lines runs on the last line, as in Vim). A final `\n` ends the last line; it does
+/// not start another.
+fn line_run_start(b: &[u8], line: usize) -> usize {
+    let lines = ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
+    ruse_core::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0
+}
+
+#[cfg(test)]
+mod line_run_tests {
+    use super::line_run_start;
+
+    #[test]
+    fn a_line_run_starts_at_column_0_clamped_to_the_last_line() {
+        assert_eq!(line_run_start(b"", 0), 0);
+        assert_eq!(line_run_start(b"", 3), 0);
+        let t = b"ab\ncd\nef\n";
+        assert_eq!(line_run_start(t, 0), 0);
+        assert_eq!(line_run_start(t, 1), 3);
+        assert_eq!(line_run_start(t, 2), 6);
+        assert_eq!(
+            line_run_start(t, 3),
+            6,
+            "past the last line: the last line, not after the final newline"
+        );
+        let u = b"ab\ncd";
+        assert_eq!(line_run_start(u, 1), 3, "a last line without a newline");
+        assert_eq!(line_run_start(u, 9), 3);
+        assert_eq!(line_run_start(b"\n\n", 5), 1, "empty lines");
     }
 }

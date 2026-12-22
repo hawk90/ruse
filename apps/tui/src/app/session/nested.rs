@@ -106,13 +106,7 @@ impl Session {
             return true;
         }
         while !self.ed.quit {
-            if let Some(line) = self.macros.next_line_run() {
-                let b = self.ed.ws.focused().doc.bytes();
-                let lines =
-                    ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-                let at = ruse_core::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0;
-                place_cursor(&mut self.ed.ws, &mut self.ed.recorded, at);
-            }
+            self.place_line_run();
             if ruse_core::interrupt::breakcheck() {
                 self.macros.flush_replay();
                 return true;
