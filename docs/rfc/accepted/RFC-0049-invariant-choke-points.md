@@ -18,7 +18,7 @@ summary: >
   brief-side clause in R7 and a two-rater re-evaluation condition are added. Amended 2026-12-18 (#2468):
   slice 1a errata, and the INV-CHILD ban list extended (`system`, `popen`, the `exec*` and `wait*`
   families, `before_exec`). Amended 2026-12-22 (#2503, #2588): slice 8 and INV-TXN's replace hole, as
-  built.
+  built; (#2478): slice 4, INV-CELL, as built.
 audience: [maintainers, contributors, llm-agents]
 status: accepted
 related:
@@ -1113,6 +1113,39 @@ Landed in one PR (one commit per issue). Normative where it differs from § Slic
    a read-only buffer with Vim's E21 instead of `Buffer is read-only: #<buffer f.txt>`
    (`emacs_files.rs`). A paste into a terminal buffer, or with a picker or prompt open, still returns
    before the engine, as before.
+
+### #2478: slice 4 (INV-CELL), as built (2026-12-22)
+
+Normative where it differs from § Slices and R3.
+
+1. **The choke point.** The terminal grid's cells live in a store, `apps/tui/src/term_grid/cells.rs`, whose
+   storage (`Cells`, `GridCell`, `ScrollRow`) is private to that module; `GridCell` is not `Clone`. Every
+   cell write there goes through one of two primitives that keep the pair: `Cells::put`, the one put of a
+   glyph, and a span blank that first cuts the pairs its edges split. The put takes a `Glyph`, whose width
+   is measured from its text by the core's model (INV-WIDTH) inside the store, so no caller supplies a
+   width. It blanks the partner of each half it overwrites, writes a wide glyph with its continuation, and
+   refuses one at the last column of a screen wider than one column; a 1-column screen holds it alone.
+   Erase, ICH and DCH are store operations on the span blank. Scrolls (rotating row handles), the alternate
+   screen's switch and restore (whole screens), RIS (a fresh screen) and the scrollback's departing rows
+   (a prefix that ends at or after a continuation) move whole rows or screens; resize is the store's
+   `remap`, which blanks a glyph it cuts; DECALN puts `E` cell by cell. HT and the other tab controls write
+   no cell. The joins own their width too, as the inventory asked: a combining mark or VS16 writes the
+   joined glyph through the put.
+2. **The gate.** The compiler (visibility, R3's table). A write outside the store fails to compile; planted
+   in `term_grid.rs`: `self.cells.rows = alt.cells.rows` (E0616), an in-place `text.push` (E0616) and a
+   `GridCell { … }` literal (E0451). What the compiler cannot hold is the store's own declaration, so
+   `apps/tui/tests/term_grid_cell_store.rs` scans it: no field of a store type is `pub` in any form, and no
+   `pub` function of the store's module returns a `&mut`, with planted leaks of each form. The scan covers
+   the painter's grid (`screen.rs`, `Screen`'s fields) as well, which was C by visibility already.
+3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
+   the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
+   `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
+   VS16 made `❤️` (two columns) without its continuation. Neither the restore nor VS16 at the last column
+   alone: the width the write used did not come from the text. The put now measures it, and `last_glyph`
+   keeps only the position; the join reads the glyph's width from the cells.
+4. **Evidence.** `every_store_operation_keeps_the_pairs` (`cells.rs`) drives every store operation at
+   random sizes; `hostile_output_never_panics` checks both screens (the stashed main screen too). Both ran
+   20,480 cases (`RUSE_PROPTEST_SCALE=40`).
 
 ## D-record draft
 
