@@ -296,6 +296,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   change the buffer through Ex (`&` as `:&&`, `ex_repeat_substitute`; `CTRL-Z` as `:stop`, `run_ex_line`; a placement
   through `place_cursor`; a completion's accepted edits through `run_ex`), since an Ex edit is not a `Command` (RFC-0020); and it may take an
   `Editing::step`, which admits no command that changes the text.
+  An intercept chooses its `Via` by review, not by type: `Act::Run(undo, Via::Plain)` compiles and stays on
+  the path (the registers step) but skips 'foldopen'.
   *Choke point and gate (rung C, RFC-0049 slices 5a-5b, #2479 #2480):* the owners live in
   `apps/tui/src/app/session/intercepts.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
   `snippet_keys.rs`; the `key-intercepts` → `command-path` edge of `forbidden_module_edges`
