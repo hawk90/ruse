@@ -38,7 +38,13 @@ pub(crate) enum InternalEvent {
     /// The progressive keyboard enhancement flags enabled by the terminal.
     KeyboardEnhancementFlags(KeyboardEnhancementFlags),
     /// Attributes and architectural class of the terminal.
-    PrimaryDeviceAttributes,
+    // RUSE P6: with the attributes (DA1 `4` is Sixel, `caps/probe.rs`).
+    PrimaryDeviceAttributes(Vec<u16>),
+    // RUSE P6: a DECRQM report, `CSI ? mode ; state $ y`.
+    ModeReport {
+        mode: u16,
+        state: u16,
+    },
 }
 
 // RUSE: raw mode is assumed (RFC-0030 R2). The reader runs only while the guard holds raw mode, so crossterm's
@@ -217,9 +223,18 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'P' => Some(Event::Key(KeyCode::F(1).into())),
         b'Q' => Some(Event::Key(KeyCode::F(2).into())),
         b'S' => Some(Event::Key(KeyCode::F(4).into())),
+        // RUSE P6: a `CSI ?` reply ends at its final byte (0x40-0x7E), whatever it is. crossterm waited for a
+        // `u` or a `c` (crossterm #1104), so a DECRQM report (`CSI ? 2004 ; 2 $ y`) swallowed the keys after it.
         b'?' => match buffer[buffer.len() - 1] {
-            b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
+            b'u' => {
+                return match parse_csi_keyboard_enhancement_flags(buffer)? {
+                    Some(flags) => Ok(Some(flags)),
+                    None => Err(could_not_parse_event_error()),
+                }
+            }
             b'c' => return parse_csi_primary_device_attributes(buffer),
+            b'y' => return parse_csi_mode_report(buffer),
+            64..=126 => return Err(could_not_parse_event_error()),
             _ => None,
         },
         b'0'..=b'9' => {
@@ -359,7 +374,28 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
     // exposed in the crossterm API so we don't need to parse the individual attributes yet.
     // See <https://vt100.net/docs/vt510-rm/DA1.html>
 
-    Ok(Some(InternalEvent::PrimaryDeviceAttributes))
+    // RUSE P6: the attributes, for the probe (an unparsable one is left out).
+    let attrs = buffer[3..buffer.len() - 1]
+        .split(|&b| b == b';')
+        .filter_map(|a| std::str::from_utf8(a).ok()?.parse().ok())
+        .collect();
+    Ok(Some(InternalEvent::PrimaryDeviceAttributes(attrs)))
+}
+
+// RUSE P6: a DECRQM report for a DEC private mode, `CSI ? mode ; state $ y` (`caps/probe.rs` asks for them).
+fn parse_csi_mode_report(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    assert!(buffer.starts_with(b"\x1B[?"));
+    let body = buffer[3..]
+        .strip_suffix(b"$y".as_slice())
+        .ok_or_else(could_not_parse_event_error)?;
+    let s = std::str::from_utf8(body).map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    let mode = next_parsed::<u16>(&mut split)?;
+    let state = next_parsed::<u16>(&mut split)?;
+    if split.next().is_some() {
+        return Err(could_not_parse_event_error());
+    }
+    Ok(Some(InternalEvent::ModeReport { mode, state }))
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {

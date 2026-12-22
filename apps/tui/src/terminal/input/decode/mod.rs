@@ -64,6 +64,31 @@ pub(crate) enum Reader {
     EmacsEditing,
 }
 
+/// A terminal's reply to a query, routed to the query's sender (the probe's sink, R5) while a query is out and
+/// dropped otherwise (P6). Never a key.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Reply {
+    /// DA1, `CSI ? attrs c`: the probe's fence, with its attributes.
+    PrimaryDeviceAttributes(Vec<u16>),
+    /// The kitty keyboard flags, `CSI ? flags u`.
+    KeyboardEnhancementFlags(crossterm::event::KeyboardEnhancementFlags),
+    /// A DECRQM report, `CSI ? mode ; state $ y`.
+    Mode { mode: u16, state: u16 },
+    /// A cursor-position report, `CSI row ; col R`, 0-based as crossterm gives it.
+    CursorPosition { col: u16, row: u16 },
+    /// A control string: DCS (`ESC P`), OSC (`ESC ]`) or APC (`ESC _`), its body without the introducer and
+    /// the terminator (ST, `ESC \`; or BEL after an OSC).
+    String { kind: StringKind, body: Vec<u8> },
+}
+
+/// Which control string a [`Reply::String`] was.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StringKind {
+    Dcs,
+    Osc,
+    Apc,
+}
+
 /// The terminal queries outstanding (decoder input, not IO): set by whoever sent them, cleared when their
 /// replies are in. A reply's shape can also be a key's (`CSI 1 ; 5 R` is a cursor report at row 1 and Ctrl-F3),
 /// so it is read as a reply only while its query is out.
@@ -82,14 +107,27 @@ pub(crate) struct Decoder {
     /// [`MAX_PASTE`] bytes of its text.
     held: Vec<u8>,
     events: VecDeque<Event>,
+    replies: VecDeque<Reply>,
     reader: Reader,
     queries: Queries,
     /// P4: the CSI sequence in progress is already invalid; its bytes are dropped through its final byte.
     skip_csi: bool,
+    /// P6: the held bytes are a control string opened while a query was out.
+    string: Option<Str>,
     /// A paste past [`MAX_PASTE`]: the text bytes dropped since, and the last bytes seen (for the end code).
     overflow: Option<Overflow>,
     max_held: usize,
     max_paste: usize,
+}
+
+/// P6: a control string being read.
+#[derive(Clone, Copy, Debug)]
+struct Str {
+    kind: StringKind,
+    /// Its body is kept: false once it passed [`MAX_HELD`], when the rest is read and dropped.
+    kept: bool,
+    /// The last byte was an `ESC`, held back: `\\` after it ends the string (ST).
+    esc: bool,
 }
 
 /// A paste that went past [`MAX_PASTE`]: its further text is dropped while the end code is watched for.
@@ -117,9 +155,11 @@ impl Decoder {
         Decoder {
             held: Vec::new(),
             events: VecDeque::new(),
+            replies: VecDeque::new(),
             reader: Reader::default(),
             queries: Queries::default(),
             skip_csi: false,
+            string: None,
             overflow: None,
             max_held,
             max_paste,
@@ -149,9 +189,16 @@ impl Decoder {
         self.events.pop_front()
     }
 
+    /// The next reply to a query, oldest first (P6).
+    pub(crate) fn pop_reply(&mut self) -> Option<Reply> {
+        self.replies.pop_front()
+    }
+
     /// What the decoder holds.
     pub(crate) fn pending(&self) -> Pending {
-        if self.skip_csi {
+        if self.string.is_some() {
+            Pending::Reply
+        } else if self.skip_csi {
             Pending::Escape
         } else if self.overflow.is_some() || self.held.starts_with(PASTE_START) {
             Pending::Paste
@@ -176,6 +223,17 @@ impl Decoder {
     pub(crate) fn expire(&mut self) {
         loop {
             if std::mem::take(&mut self.skip_csi) {
+                continue;
+            }
+            if let Some(st) = self.string.take() {
+                // P6 then P5: a string cut short is keys, as nvim forces it (`driver-csi.c:931-947`).
+                let mut held = std::mem::take(&mut self.held);
+                if st.esc {
+                    held.push(ESC);
+                }
+                if st.kept {
+                    self.resolve_escape(&held);
+                }
                 continue;
             }
             match self.pending() {
@@ -230,8 +288,31 @@ impl Decoder {
             }
             return;
         }
+        if let Some(st) = self.string {
+            self.string_byte(st, b);
+            return;
+        }
         if self.overflowing(b) {
             return;
+        }
+        // P6: while a query is out, `ESC P`, `ESC ]` and `ESC _` open a control string (a reply); otherwise they
+        // are Alt-P, Alt-] and Alt-_ at once, as crossterm reads them (the author's decision in R2).
+        if self.held == [ESC] && self.queries.any {
+            let kind = match b {
+                b'P' => Some(StringKind::Dcs),
+                b']' => Some(StringKind::Osc),
+                b'_' => Some(StringKind::Apc),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                self.held.push(b);
+                self.string = Some(Str {
+                    kind,
+                    kept: true,
+                    esc: false,
+                });
+                return;
+            }
         }
         // P4: a byte that cannot continue the held sequence starts a new one: the held bytes alone are dropped.
         if interrupts(&self.held, b) {
@@ -256,8 +337,13 @@ impl Decoder {
     /// A decoded event: an `Event` is queued; the replies crossterm keeps internal are dropped, as its
     /// `event::read` drops them.
     fn route(&mut self, ie: InternalEvent) {
+        let any = self.queries.any;
         match ie {
             InternalEvent::Event(e) => self.events.push_back(e),
+            // P6: replies go to the sink while a query is out, and are dropped otherwise.
+            InternalEvent::CursorPosition(col, row) if self.queries.cursor_position => {
+                self.replies.push_back(Reply::CursorPosition { col, row });
+            }
             // P3: with no cursor-position query out, `CSI 1 ; m R` is modified F3, the key crossterm reads as a
             // cursor report (`parse.rs:205`) and so never returns (D6).
             InternalEvent::CursorPosition(..)
@@ -269,7 +355,62 @@ impl Decoder {
                     self.events.push_back(e);
                 }
             }
-            _ => {}
+            InternalEvent::CursorPosition(..) => {}
+            InternalEvent::PrimaryDeviceAttributes(attrs) if any => {
+                self.replies
+                    .push_back(Reply::PrimaryDeviceAttributes(attrs));
+            }
+            InternalEvent::KeyboardEnhancementFlags(flags) if any => {
+                self.replies
+                    .push_back(Reply::KeyboardEnhancementFlags(flags));
+            }
+            InternalEvent::ModeReport { mode, state } if any => {
+                self.replies.push_back(Reply::Mode { mode, state });
+            }
+            InternalEvent::PrimaryDeviceAttributes(_)
+            | InternalEvent::KeyboardEnhancementFlags(_)
+            | InternalEvent::ModeReport { .. } => {}
+        }
+    }
+
+    /// P6: `b` inside a control string. ST (`ESC \\`), or BEL after an OSC, ends it; an `ESC` followed by
+    /// anything else starts a new sequence, so the string is dropped and both bytes are fed again (P4's rule).
+    fn string_byte(&mut self, mut st: Str, b: u8) {
+        if st.esc {
+            self.string = None;
+            if b == b'\\' {
+                self.end_string(st);
+            } else {
+                self.held.clear();
+                self.byte(ESC);
+                self.byte(b);
+            }
+            return;
+        }
+        if b == ESC {
+            st.esc = true;
+        } else if b == 0x07 && st.kind == StringKind::Osc {
+            self.string = None;
+            self.end_string(st);
+            return;
+        } else if st.kept {
+            self.held.push(b);
+            if self.held.len() > self.max_held {
+                self.held.clear();
+                st.kept = false;
+            }
+        }
+        self.string = Some(st);
+    }
+
+    /// P6: a whole control string: a reply while a query is out, else dropped.
+    fn end_string(&mut self, st: Str) {
+        let held = std::mem::take(&mut self.held);
+        if st.kept && self.queries.any {
+            self.replies.push_back(Reply::String {
+                kind: st.kind,
+                body: held[2..].to_vec(),
+            });
         }
     }
 

@@ -262,3 +262,138 @@ fn p5_expire_resolves_a_partial_as_keys() {
     d.feed(b"[A");
     assert_eq!(drain(&mut d), vec![plain(KeyCode::Esc), ch('['), ch('A')]);
 }
+
+/// The events and replies of `bytes` fed whole with `queries` out, then `expire()`.
+fn with_queries(bytes: &[u8], queries: Queries) -> (Vec<Event>, Vec<Reply>) {
+    let mut d = Decoder::new();
+    d.set_queries(queries);
+    d.feed(bytes);
+    d.expire();
+    (
+        drain(&mut d),
+        std::iter::from_fn(|| d.pop_reply()).collect(),
+    )
+}
+
+const NO_QUERY: Queries = Queries {
+    any: false,
+    cursor_position: false,
+};
+const A_QUERY: Queries = Queries {
+    any: true,
+    cursor_position: false,
+};
+const CPR_QUERY: Queries = Queries {
+    any: true,
+    cursor_position: true,
+};
+
+/// P6: replies go to the sink while a query is out and are dropped otherwise; never keys.
+#[test]
+fn p6_replies_are_routed_while_a_query_is_out() {
+    use crossterm::event::KeyboardEnhancementFlags as Flags;
+    let x = || vec![ch('x')];
+    let string = |kind, body: &[u8]| Reply::String {
+        kind,
+        body: body.to_vec(),
+    };
+    // (input, queries, events, replies)
+    let cases: Vec<(&[u8], Queries, Vec<Event>, Vec<Reply>)> = vec![
+        (
+            b"\x1b[?2004;2$yx",
+            A_QUERY,
+            x(),
+            vec![Reply::Mode {
+                mode: 2004,
+                state: 2,
+            }],
+        ),
+        (
+            b"\x1b[?62;4;22cx",
+            A_QUERY,
+            x(),
+            vec![Reply::PrimaryDeviceAttributes(vec![62, 4, 22])],
+        ),
+        (
+            b"\x1b[?1ux",
+            A_QUERY,
+            x(),
+            vec![Reply::KeyboardEnhancementFlags(
+                Flags::DISAMBIGUATE_ESCAPE_CODES,
+            )],
+        ),
+        (b"\x1b[?997;1nx", A_QUERY, x(), vec![]),
+        (
+            b"\x1b[12;40Rx",
+            CPR_QUERY,
+            x(),
+            vec![Reply::CursorPosition { col: 39, row: 11 }],
+        ),
+        (
+            b"\x1bP1+r544e\x1b\\x",
+            A_QUERY,
+            x(),
+            vec![string(StringKind::Dcs, b"1+r544e")],
+        ),
+        (
+            b"\x1b]11;rgb:0/0/0\x07x",
+            A_QUERY,
+            x(),
+            vec![string(StringKind::Osc, b"11;rgb:0/0/0")],
+        ),
+        (
+            b"\x1b]11;rgb:0/0/0\x1b\\x",
+            A_QUERY,
+            x(),
+            vec![string(StringKind::Osc, b"11;rgb:0/0/0")],
+        ),
+        (
+            b"\x1b_Gi=1;OK\x1b\\x",
+            A_QUERY,
+            x(),
+            vec![string(StringKind::Apc, b"Gi=1;OK")],
+        ),
+        // A string cut by a new sequence is dropped, the sequence kept.
+        (b"\x1bPab\x1b[A", A_QUERY, vec![plain(KeyCode::Up)], vec![]),
+        // A string the deadline cuts is keys, as nvim forces it.
+        (
+            b"\x1bPab",
+            A_QUERY,
+            vec![
+                key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+                ch('a'),
+                ch('b'),
+            ],
+            vec![],
+        ),
+        // No query out: replies are dropped and never swallow the keys after them; strings are Alt keys.
+        (b"\x1b[?2004;2$yx", NO_QUERY, x(), vec![]),
+        (b"\x1b[?62cx", NO_QUERY, x(), vec![]),
+        (
+            b"\x1bPx",
+            NO_QUERY,
+            vec![
+                key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+                ch('x'),
+            ],
+            vec![],
+        ),
+        (
+            b"\x1b]x",
+            NO_QUERY,
+            vec![alt(KeyCode::Char(']')), ch('x')],
+            vec![],
+        ),
+        (b"\x1b[12;40Rx", A_QUERY, x(), vec![]),
+    ];
+    let mut wrong = Vec::new();
+    for (input, q, events, replies) in &cases {
+        let got = with_queries(input, *q);
+        if got != (events.clone(), replies.clone()) {
+            wrong.push(format!("{input:?} {q:?}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // crossterm waits on after a DECRQM report for a `u` or a `c`, swallowing the keys typed after it.
+    assert_eq!(pristine_events(b"\x1b[?2004;2$yxyz"), vec![]);
+}
