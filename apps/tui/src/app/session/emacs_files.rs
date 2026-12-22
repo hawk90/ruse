@@ -327,7 +327,7 @@ impl Session {
                             });
                             self.ed.status.echo(shown);
                         } else {
-                            self.find_file(&typed);
+                            self.find_file(&name);
                         }
                     }
                     ReadFor::WriteFile => {
