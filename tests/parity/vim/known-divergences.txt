@@ -17,7 +17,6 @@ ik_js_brace_object_value # #1697: nvim's JavaScript indent script (GetJavascript
 # differs and the open issue that fixes it.
 v_dollar_D_to_eol_column # #1646: '< '> differ: nvim leaves them on line 2 after the area's lines are deleted to one line, past the buffer's end, which a byte offset cannot hold; the change marks verify
 v_gq_joins_short # #1652: '> differs: ruse's gq replaces the lines as one edit, so a mark on the joined line goes to its end, where nvim's join moves it with the text; the change marks verify
-vb_dollar_ge_y # #1649: '> differs: the block's cursor after <C-v>jj$ge is on the last word's end in nvim ([3,8]), past it in ruse ([3,9]); a Visual motion difference, not a mark one; '] follows it, the block's bottom-right
 vb_dollar_bs_y # #1649: '> differs: the block's cursor after <C-v>jj$<BS> is one left of the last char in nvim ([3,7]), on it in ruse ([3,8]); a Visual motion difference, not a mark one; '] follows it, the block's bottom-right
 
 # #1307: fixtures for how `:normal` ends that also observe marks; the mode and text verify, and each line

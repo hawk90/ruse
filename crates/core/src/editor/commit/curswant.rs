@@ -123,13 +123,17 @@ pub(super) fn update_curswant(
         // `/a<CR>:1t$<CR>"add` keeps the search's column).
         | Command::SetRegister(_) => {} // keep the sticky column
         // `$`/`<End>` and `A` (append) want the line's end.
-        Command::Move(_, Motion::LineEnd) | Command::MoveLineEnd | Command::AppendLineEnd => {
-            st.view.curswant = Want::col(MAXCOL)
-        }
-        // `{count}|` wants the column it names, not the start of the char it lands on (nvim's `nv_pipe`):
-        // `5|` onto a tab or an `<ff>` that covers column 5 keeps 5 for a following `j`/`k`.
-        Command::Move(n, Motion::Column) => {
-            st.view.curswant = Want::col((*n).max(1) as usize - 1);
+        Command::MoveLineEnd | Command::AppendLineEnd => st.view.curswant = Want::col(MAXCOL),
+        // A motion that sets the column itself keeps it (`range::motion_want`): `$` the line's end, and
+        // `{count}|` the column it names, not the start of the char it lands on (nvim's `nv_pipe`: `5|`
+        // onto a tab that covers column 5 keeps 5 for a following `j`/`k`). An operator over it does not:
+        // `do_pending_operator` sets `w_set_curswant` (`>$j` measures where `>` left the cursor, #2517).
+        Command::Move(n, m)
+            if super::super::range::motion_want(*m, *n).is_some_and(|(_, kept)| kept) =>
+        {
+            if let Some((col, _)) = super::super::range::motion_want(*m, *n) {
+                st.view.curswant = Want::col(col);
+            }
         }
         // Commands that establish a definite column: horizontal moves, the Insert-native keys, and every
         // insert-ENTRY except `A` (which is the append/MAXCOL case above) reset the wanted column — they

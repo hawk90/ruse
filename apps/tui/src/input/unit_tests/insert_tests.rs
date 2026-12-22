@@ -512,8 +512,8 @@ fn count_on_insert_esc_replays_extra_repeats_then_leaves_insert() {
 
 #[test]
 fn count_on_insert_open_below_replay_reopens_a_line_each_repeat() {
-    // `2ox<Esc>`: the extra repeat must OPEN a new line (not append to the same one), so the replay
-    // tail is `[OpenBelow, InsertChar('x'), EnterNormal]`.
+    // `2ox<Esc>`: the extra repeat must start a new line (not append to the same one): nvim stuffs a NL
+    // before the text (#2517), so the replay tail is `[InsertNewline, InsertChar('x'), EnterNormal]`.
     let mut e = InputEngine::new();
     e.feed(k('2'), Mode::Normal);
     assert_eq!(e.feed(k('o'), Mode::Normal), Feed::Cmd(Command::OpenBelow));
@@ -525,7 +525,7 @@ fn count_on_insert_open_below_replay_reopens_a_line_each_repeat() {
         e.feed(esc(), Mode::Insert),
         Feed::Repeat(Repeat {
             head: Vec::new(),
-            unit: vec![Command::OpenBelow, Command::InsertChar('x')],
+            unit: vec![Command::InsertNewline, Command::InsertChar('x')],
             times: 1,
             tail: vec![Command::EnterNormal],
         })

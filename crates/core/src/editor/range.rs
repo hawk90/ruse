@@ -104,11 +104,23 @@ fn takes_exclusive_rule_on_span(m: Motion) -> bool {
 /// whole lines instead. `2d$` on `ab|cd|ef` takes the first two lines (#747), `d2w` from the indent of
 /// `foo |  bar` takes both, while `3dw` ending mid-line stays charwise. Delete only, not Visual or a forced
 /// wise. Returns the whole-line span `[first line start, after the last line's newline)` when it applies.
-pub(crate) fn delete_promotes_linewise(b: &[u8], s: usize, e: usize) -> Option<(usize, usize)> {
+/// An `inclusive` span whose end is the start of an empty line ends ON that line, on its NUL (`d2$` onto an
+/// empty line, `de` onto an empty last line): nvim's end position is there, so the empty line is the
+/// span's last line and the tail after it is blank (#2517).
+pub(crate) fn delete_promotes_linewise(
+    b: &[u8],
+    s: usize,
+    e: usize,
+    inclusive: bool,
+) -> Option<(usize, usize)> {
     if s >= e {
         return None;
     }
-    let last = prev_boundary(b, e);
+    let last = if inclusive && motion::at_bol(b, e) && motion::at_nul(b, e) && e < b.len() {
+        e
+    } else {
+        prev_boundary(b, e)
+    };
     let ls = line_start(b, s);
     if ls == line_start(b, last) {
         return None; // a single line
@@ -177,6 +189,20 @@ pub(crate) fn op_span_full(b: &[u8], cur: usize, m: Motion, count: u32) -> OpSpa
                 }
             }
             OpSpan::new((start, end, true), false)
+        }
+        // `<Space>` counts the line's end as a step (nvim's `nv_right`): inclusive when it took a line's last
+        // char, else exclusive and reduced by the exclusive-linewise rule (`d<Space>` on an empty line
+        // deletes it, #2517).
+        Motion::WrapRight => {
+            let (s, e, inclusive) = motion::wrap_right_span(b, cur, count);
+            if inclusive {
+                OpSpan {
+                    inclusive,
+                    ..OpSpan::new((s, e, false), false)
+                }
+            } else {
+                exclusive_op_span(b, s, e)
+            }
         }
         // Paragraph objects (`dip`/`dap`) are linewise (Vim); `char_span` already returns whole lines.
         Motion::InnerParagraph | Motion::AParagraph => {
@@ -635,6 +661,22 @@ pub(crate) fn at_vcol(b: &[u8], ls: usize, vcol: usize, ts: CellRules) -> usize 
         v += w;
     }
     last
+}
+
+/// The wanted column a motion sets itself, as nvim's handler writes `w_curswant` (#2517), and whether it
+/// stays after the command (the handler leaves `w_set_curswant` false): `$`/`<End>` the line's end
+/// ([`MAXCOL`], kept), `{count}|` the column it names (kept), `g_` the line's end for the operator's
+/// placement only (`nv_g_underscore_cmd` sets `w_set_curswant`, so the column is measured after). `None`
+/// for every other motion, which leaves the column the command started with. A linewise operator's
+/// `beginline` under 'nostartofline' (`>`, `<`, `=`: `coladvance(w_curswant)`) reads this column; after
+/// an operator the column is always measured anew (`do_pending_operator` sets `w_set_curswant`).
+pub(crate) fn motion_want(m: Motion, count: u32) -> Option<(usize, bool)> {
+    match m {
+        Motion::LineEnd => Some((MAXCOL, true)),
+        Motion::Column => Some((count.max(1) as usize - 1, true)),
+        Motion::LineLastNonBlank => Some((MAXCOL, false)),
+        _ => None,
+    }
 }
 
 /// Where a vertical move lands for the wanted column `want` (`curswant`, a virtual column) on the line at

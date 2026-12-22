@@ -436,7 +436,7 @@ fn delete_quirk(b: &[u8], sp: OpSpan, object: bool) -> OpSpan {
     let (s, e, linewise) = if object {
         crate::textobj::delete_reshape(b, sp.s, sp.e)
     } else {
-        match crate::editor::range::delete_promotes_linewise(b, sp.s, sp.e) {
+        match crate::editor::range::delete_promotes_linewise(b, sp.s, sp.e, sp.inclusive) {
             Some((ls, le)) => (ls, le, true),
             None => (sp.s, sp.e, false),
         }
@@ -498,9 +498,14 @@ fn plan_op_over_span(
                 let p = plan_shift(st, line_start(b, lo), lines, !left, hint);
                 op_marks::start_col_at(p, b, cur.min(landing))
             }
-            MarkOp::Reindent => {
-                plan_reindent(st, first, last, (cur.min(landing), cur.max(landing)), hint)
-            }
+            MarkOp::Reindent => plan_reindent(
+                st,
+                first,
+                last,
+                (cur.min(landing), cur.max(landing)),
+                hint,
+                st.view.curswant.get(),
+            ),
             MarkOp::Format { keep } => {
                 let start = crate::pos::raw::nth_line_start(b, first);
                 let end = line_end(b, crate::pos::raw::nth_line_start(b, last));

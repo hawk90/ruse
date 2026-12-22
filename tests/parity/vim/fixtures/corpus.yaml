@@ -255809,6 +255809,8391 @@
       }
     },
     {
+      "name": "i2517_gt_dollar",
+      "lines": [
+        "42"
+      ],
+      "keys": ">$",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\t42"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_lt_pipe",
+      "lines": [
+        " ño"
+      ],
+      "keys": "l<|",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "ño"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_eq2_dollar",
+      "lines": [
+        "snake_case",
+        "to"
+      ],
+      "keys": "2=$",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "snake_case",
+          "to"
+        ],
+        "cursor": [
+          1,
+          9
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtgt_col",
+      "lines": [
+        "abcdef"
+      ],
+      "keys": "lll>>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtj_col",
+      "lines": [
+        "abcdef",
+        "abcdef"
+      ],
+      "keys": "lll>j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef",
+          "\tabcdef"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_eqeq_end",
+      "lines": [
+        "  abc"
+      ],
+      "keys": "$==",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abc"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtk_end",
+      "lines": [
+        "abc",
+        "abcdef"
+      ],
+      "keys": "j$>k",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabc",
+          "\tabcdef"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtl",
+      "lines": [
+        "abcdef"
+      ],
+      "keys": "l>l",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtG",
+      "lines": [
+        "abcdef",
+        "de"
+      ],
+      "keys": "ll>G",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef",
+          "\tde"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_Vgt",
+      "lines": [
+        "abcdef",
+        "x"
+      ],
+      "keys": "$Vj>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef",
+          "\tx"
+        ],
+        "cursor": [
+          1,
+          6
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtgt_dollar_j",
+      "lines": [
+        "abcdef",
+        "abcdefgh"
+      ],
+      "keys": "$>>j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef",
+          "abcdefgh"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ex_gt",
+      "lines": [
+        "abcdef"
+      ],
+      "keys": "lll:><CR>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdef"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_lt_w",
+      "lines": [
+        "\tabc def"
+      ],
+      "keys": "w<w",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abc def"
+        ],
+        "cursor": [
+          1,
+          6
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_eqip",
+      "lines": [
+        "  abc",
+        "  de"
+      ],
+      "keys": "l=ip",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abc",
+          "de"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gtgt_col_wide",
+      "lines": [
+        "abcdefgh"
+      ],
+      "keys": "5|>>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefgh"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_eq_j_dollar",
+      "lines": [
+        "  ab",
+        "   cd"
+      ],
+      "keys": "$=j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "ab",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gt_e",
+      "lines": [
+        "abc def"
+      ],
+      "keys": ">e",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabc def"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gt_dollar_after",
+      "lines": [
+        "42",
+        "abcdefgh"
+      ],
+      "keys": ">$j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\t42",
+          "abcdefgh"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_empty",
+      "lines": [
+        "bar",
+        ""
+      ],
+      "keys": "d2$",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_empty_more",
+      "lines": [
+        "bar",
+        "",
+        "x"
+      ],
+      "keys": "d2$",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d3dollar_empty",
+      "lines": [
+        "bar",
+        "baz",
+        ""
+      ],
+      "keys": "d3$",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\nbaz\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_plain",
+      "lines": [
+        "bar",
+        "baz"
+      ],
+      "keys": "d2$",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\nbaz\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_blank",
+      "lines": [
+        "bar",
+        "  "
+      ],
+      "keys": "d2$",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\n  \n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_mid",
+      "lines": [
+        "abar",
+        ""
+      ],
+      "keys": "ld2$",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2dollar_indent",
+      "lines": [
+        "  bar",
+        ""
+      ],
+      "keys": "ld2$",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "  bar\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_y2dollar_empty",
+      "lines": [
+        "bar",
+        ""
+      ],
+      "keys": "y2$",
+      "expect": {
+        "text": [
+          "bar",
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "bar\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c2dollar_empty",
+      "lines": [
+        "bar",
+        "",
+        "z"
+      ],
+      "keys": "c2$X<Esc>",
+      "expect": {
+        "text": [
+          "X",
+          "z"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bar\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d2e_blank",
+      "lines": [
+        "foo",
+        "bar  ",
+        "x"
+      ],
+      "keys": "d2e",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo\nbar  \n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_tilde_space",
+      "lines": [
+        " "
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          " "
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_tilde_paren",
+      "lines": [
+        "(",
+        "ab"
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "(",
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_tilde_end_ab",
+      "lines": [
+        "ab"
+      ],
+      "keys": "$~",
+      "expect": {
+        "text": [
+          "aB"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_tilde_count",
+      "lines": [
+        "a1"
+      ],
+      "keys": "3~",
+      "expect": {
+        "text": [
+          "A1"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_tilde_mid",
+      "lines": [
+        "1b"
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "1b"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_tilde_wide",
+      "lines": [
+        "中"
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "中"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_empty",
+      "lines": [
+        "",
+        " "
+      ],
+      "keys": "d<Space>",
+      "expect": {
+        "text": [
+          " "
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d3_space_empty",
+      "lines": [
+        "",
+        " "
+      ],
+      "keys": "d3<Space>",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n \n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gt3_space_empty",
+      "lines": [
+        "",
+        " "
+      ],
+      "keys": "3><Space>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "",
+          "\t "
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_y_space_empty",
+      "lines": [
+        "",
+        "ab"
+      ],
+      "keys": "y<Space>",
+      "expect": {
+        "text": [
+          "",
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_eol",
+      "lines": [
+        "ab",
+        "cd"
+      ],
+      "keys": "$d<Space>",
+      "expect": {
+        "text": [
+          "a",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_empty_last",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "jd<Space>",
+      "expect": {
+        "text": [
+          "x",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_empty2",
+      "lines": [
+        "",
+        "",
+        "a"
+      ],
+      "keys": "d2<Space>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_space_empty",
+      "lines": [
+        "",
+        "ab"
+      ],
+      "keys": "<Space>",
+      "expect": {
+        "text": [
+          "",
+          "ab"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_e_empty_last",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "e",
+      "expect": {
+        "text": [
+          "x",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_E_empty_last",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "E",
+      "expect": {
+        "text": [
+          "x",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_Ve_J",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "VeJ",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_e_empty_mid",
+      "lines": [
+        "x",
+        "",
+        "y"
+      ],
+      "keys": "e",
+      "expect": {
+        "text": [
+          "x",
+          "",
+          "y"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_de_empty_last",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "de",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "x\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_e2_empty_last",
+      "lines": [
+        "x",
+        "",
+        ""
+      ],
+      "keys": "2e",
+      "expect": {
+        "text": [
+          "x",
+          "",
+          ""
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ge_empty_first",
+      "lines": [
+        "",
+        "x"
+      ],
+      "keys": "jge",
+      "expect": {
+        "text": [
+          "",
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_w_empty_last",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "w",
+      "expect": {
+        "text": [
+          "x",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_e_blank_last",
+      "lines": [
+        "x",
+        "  "
+      ],
+      "keys": "e",
+      "expect": {
+        "text": [
+          "x",
+          "  "
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_O3_ai",
+      "lines": [
+        " "
+      ],
+      "keys": "3O漢<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          " 漢",
+          "",
+          " 漢",
+          "",
+          " 漢",
+          "",
+          " "
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_O_ai",
+      "lines": [
+        " "
+      ],
+      "keys": "Oa<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          " a",
+          "",
+          " "
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_o3_ai",
+      "lines": [
+        "  x"
+      ],
+      "keys": "3oa<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "  a",
+          "",
+          "  a",
+          "",
+          "  a",
+          ""
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_O2_ai_empty",
+      "lines": [
+        "  x"
+      ],
+      "keys": "2O<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "",
+          "",
+          "",
+          "",
+          "  x"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_i3_ai",
+      "lines": [
+        "  x"
+      ],
+      "keys": "A<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_O3_ai_plain",
+      "lines": [
+        "  x"
+      ],
+      "keys": "3Oa<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  a",
+          "  a",
+          "  a",
+          "  x"
+        ],
+        "cursor": [
+          3,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_O3_ai_nested",
+      "lines": [
+        "  x"
+      ],
+      "keys": "3Oa<CR>b<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  a",
+          "  b",
+          "  a",
+          "  b",
+          "  a",
+          "  b",
+          "  x"
+        ],
+        "cursor": [
+          6,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_space",
+      "lines": [
+        " "
+      ],
+      "keys": "~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          " "
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_space",
+      "lines": [
+        " "
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          " "
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_paren",
+      "lines": [
+        "(",
+        "ab"
+      ],
+      "keys": "~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "(",
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_paren",
+      "lines": [
+        "(",
+        "ab"
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "(",
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_space2",
+      "lines": [
+        "  "
+      ],
+      "keys": "~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "  "
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_space2",
+      "lines": [
+        "  "
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "  "
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_1",
+      "lines": [
+        "1"
+      ],
+      "keys": "~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_1",
+      "lines": [
+        "1"
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_a",
+      "lines": [
+        "a"
+      ],
+      "keys": "~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "A"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_a",
+      "lines": [
+        "a"
+      ],
+      "keys": "~",
+      "expect": {
+        "text": [
+          "A"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_ab_1",
+      "lines": [
+        "a1"
+      ],
+      "keys": "l~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "a1"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_ab_1",
+      "lines": [
+        "a1"
+      ],
+      "keys": "l~",
+      "expect": {
+        "text": [
+          "a1"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_space_x",
+      "lines": [
+        " "
+      ],
+      "keys": "~x",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": " ",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_space_x",
+      "lines": [
+        " "
+      ],
+      "keys": "~x",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": " ",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_tilde_count",
+      "lines": [
+        "(("
+      ],
+      "keys": "3~",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "(("
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_tilde_count",
+      "lines": [
+        "(("
+      ],
+      "keys": "3~",
+      "expect": {
+        "text": [
+          "(("
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_gtilde_l",
+      "lines": [
+        "("
+      ],
+      "keys": "g~l",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "disk": "f.txt",
+      "expect": {
+        "text": [
+          "("
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_n_gtilde_l",
+      "lines": [
+        "("
+      ],
+      "keys": "g~l",
+      "expect": {
+        "text": [
+          "("
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtgt_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "lll>>j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtj_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "lll>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtl_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "ll>lj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtpipe_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "ll>|j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gt5pipe_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "ll>5|j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_Vgt_dollar_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "$Vj>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          3,
+          11
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_Vgt_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "lllVj>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_eqeq_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "lll==j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_eqj_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "ll=jjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          3,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_eq_dollar_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "$=jjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          3,
+          11
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtdollar_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": ">$j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          11
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtgt_dollar_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "$>>j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          11
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_ltlt_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "lll<<j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtw_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "w>wj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtG_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "ll>Gk",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "\tabcdefghijkl"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtgg_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "Gll>ggj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "\tabcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtip",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "ll>ipj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "\tabcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_lt_pipe",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "5|<|j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gt_gdollar",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "l>g_j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          11
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gt_count_dollar",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "l>2$j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          12
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_ex_gt_j",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "lll:><CR>j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_gtk",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "jlll>kj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_v_gt",
+      "lines": [
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl",
+        "abcdefghijkl"
+      ],
+      "keys": "llvj>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabcdefghijkl",
+          "\tabcdefghijkl",
+          "abcdefghijkl",
+          "abcdefghijkl"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_O_cr_cr",
+      "lines": [
+        "  x"
+      ],
+      "keys": "Oa<CR><CR>b<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  a",
+          "",
+          "  b",
+          "  x"
+        ],
+        "cursor": [
+          3,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_o_cr_cr",
+      "lines": [
+        "  x"
+      ],
+      "keys": "oa<CR><CR>b<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "  a",
+          "",
+          "  b"
+        ],
+        "cursor": [
+          4,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_o3_plain",
+      "lines": [
+        "  x"
+      ],
+      "keys": "3oa<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "  a",
+          "  a",
+          "  a"
+        ],
+        "cursor": [
+          4,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_i3_cr",
+      "lines": [
+        "  x"
+      ],
+      "keys": "A<CR>a<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "  a"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_A3_cr",
+      "lines": [
+        "  x"
+      ],
+      "keys": "3A<CR>a<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "  a",
+          "",
+          "  a",
+          "",
+          "  a",
+          ""
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_i3_cr2",
+      "lines": [
+        "  x"
+      ],
+      "keys": "$3a<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "",
+          "",
+          ""
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_o2_cr_only",
+      "lines": [
+        "  x"
+      ],
+      "keys": "2o<CR><Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "",
+          "",
+          "",
+          ""
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_O3_cr_b",
+      "lines": [
+        "  x"
+      ],
+      "keys": "3O<CR>b<Esc>",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "",
+          "  b",
+          "",
+          "  b",
+          "",
+          "  b",
+          "  x"
+        ],
+        "cursor": [
+          6,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_o3_dot",
+      "lines": [
+        "  x"
+      ],
+      "keys": "oa<CR><Esc>2.",
+      "setup": "set autoindent",
+      "expect": {
+        "text": [
+          "  x",
+          "  a",
+          "",
+          "a",
+          "",
+          "a",
+          ""
+        ],
+        "cursor": [
+          7,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_ai_O3_noai",
+      "lines": [
+        " "
+      ],
+      "keys": "3O漢<CR><Esc>",
+      "expect": {
+        "text": [
+          " 漢",
+          "",
+          " 漢",
+          "",
+          " 漢",
+          "",
+          " "
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_last_char",
+      "lines": [
+        "ab",
+        "cd"
+      ],
+      "keys": "$d2<Space>",
+      "expect": {
+        "text": [
+          "a",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d3_space_last_char",
+      "lines": [
+        "ab",
+        "cd"
+      ],
+      "keys": "$d3<Space>",
+      "expect": {
+        "text": [
+          "ad"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b\nc",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_last_line",
+      "lines": [
+        "ab"
+      ],
+      "keys": "$d<Space>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_indent",
+      "lines": [
+        "  ab",
+        "cd"
+      ],
+      "keys": "$d2<Space>",
+      "expect": {
+        "text": [
+          "  a",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_c_space_empty",
+      "lines": [
+        "",
+        "ab"
+      ],
+      "keys": "c<Space>X<Esc>",
+      "expect": {
+        "text": [
+          "X",
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_d_space_count_mid",
+      "lines": [
+        "abc",
+        "de"
+      ],
+      "keys": "d5<Space>",
+      "expect": {
+        "text": [
+          "e"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "abc\nd",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_E_empty_last_count",
+      "lines": [
+        "x y",
+        ""
+      ],
+      "keys": "3E",
+      "expect": {
+        "text": [
+          "x y",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_dE_empty_last",
+      "lines": [
+        "x",
+        ""
+      ],
+      "keys": "dE",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "x\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gt_dollar_long_j",
+      "lines": [
+        "42",
+        "abcdefghijklmnop"
+      ],
+      "keys": ">$j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\t42",
+          "abcdefghijklmnop"
+        ],
+        "cursor": [
+          2,
+          9
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gt_gunder_long_j",
+      "lines": [
+        "42",
+        "abcdefghijklmnop"
+      ],
+      "keys": ">g_j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\t42",
+          "abcdefghijklmnop"
+        ],
+        "cursor": [
+          2,
+          9
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_eq_dollar_long_j",
+      "lines": [
+        "  42",
+        "abcdefghijklmnop"
+      ],
+      "keys": "=$j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "42",
+          "abcdefghijklmnop"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2517_gt_pipe_long_j",
+      "lines": [
+        "abc",
+        "abcdefghijklmnop"
+      ],
+      "keys": "l>5|j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tabc",
+          "abcdefghijklmnop"
+        ],
+        "cursor": [
+          2,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_C_dot2",
+      "lines": [
+        "abc"
+      ],
+      "keys": "C1<Esc>2.",
+      "expect": {
+        "text": [
+          "1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "abc",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_C2",
+      "lines": [
+        "abc"
+      ],
+      "keys": "2C1<Esc>",
+      "expect": {
+        "text": [
+          "abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_D_dot3",
+      "lines": [
+        "abc",
+        "def"
+      ],
+      "keys": "jD3.",
+      "expect": {
+        "text": [
+          "abc",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "def",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_D3",
+      "lines": [
+        "abc",
+        "def"
+      ],
+      "keys": "j3D",
+      "expect": {
+        "text": [
+          "abc",
+          "def"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_cc3_dot",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "3ccx<Esc>j.",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_cc_dot3",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "ccx<Esc>j3.",
+      "expect": {
+        "text": [
+          "x",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_y5_",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "5y_",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_c2_",
+      "lines": [
+        "a"
+      ],
+      "keys": "c2_x<Esc>",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d_dot5",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "d_5.",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\nc\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dd_dot5",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "dd5.",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\nc\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dd_dot5_last",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "jjdd5.",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "c\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dd5_last",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "jj5dd",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_x_dot5",
+      "lines": [
+        "abc"
+      ],
+      "keys": "x5.",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "bc",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dj_dot",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "djj.",
+      "expect": {
+        "text": [
+          "c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_eq3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$=3B",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_y2B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$y2B",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n (x",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "\n (x",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$d3B",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$3B",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_g5tildegE",
+      "lines": [
+        "ab cd"
+      ],
+      "keys": "$5g~gE",
+      "expect": {
+        "text": [
+          "AB CD"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5ge",
+      "lines": [
+        "ab cd"
+      ],
+      "keys": "$d5ge",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab cd",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_5ge",
+      "lines": [
+        "ab cd"
+      ],
+      "keys": "$5ge",
+      "expect": {
+        "text": [
+          "ab cd"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5b",
+      "lines": [
+        "ab cd"
+      ],
+      "keys": "$d5b",
+      "expect": {
+        "text": [
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab c",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5w",
+      "lines": [
+        "ab cd",
+        "ef"
+      ],
+      "keys": "d5w",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab cd\nef\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5e",
+      "lines": [
+        "ab cd",
+        "ef"
+      ],
+      "keys": "d5e",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab cd\nef\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5j",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "d5j",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\nc\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5k",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "jd5k",
+      "expect": {
+        "text": [
+          "c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_5j",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "5j",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5plus",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "d5+",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\nc\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5minus",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "jd5-",
+      "expect": {
+        "text": [
+          "c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_y5dollar",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "y5$",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "a\nb",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5braces",
+      "lines": [
+        "a",
+        "",
+        "b"
+      ],
+      "keys": "d5}",
+      "expect": {
+        "text": [
+          "a",
+          "",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d5parens",
+      "lines": [
+        "a. b. c."
+      ],
+      "keys": "d5)",
+      "expect": {
+        "text": [
+          "a. b. c."
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_J5",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "5J",
+      "expect": {
+        "text": [
+          "a b"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_J_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "jJ",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_J_dot3",
+      "lines": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "keys": "Jj3.",
+      "expect": {
+        "text": [
+          "a b",
+          "c d"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_gJ5",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "5gJ",
+      "expect": {
+        "text": [
+          "ab"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_tilde5",
+      "lines": [
+        "ab"
+      ],
+      "keys": "5~",
+      "expect": {
+        "text": [
+          "AB"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_r5",
+      "lines": [
+        "ab"
+      ],
+      "keys": "5rx",
+      "expect": {
+        "text": [
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_x5",
+      "lines": [
+        "ab"
+      ],
+      "keys": "5x",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_eq5j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "=5j",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_gt5j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ">5j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\ta",
+          "\tb"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_gt5gt_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "j5>>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2d",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2d<CR><Esc>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_3_1d",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":3,1d<CR>",
+      "expect": {
+        "text": [
+          "x",
+          "y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_2_1d",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":2,1d<CR>y",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "x\ny\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_5d",
+      "lines": [
+        "x"
+      ],
+      "keys": ":5d<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E16",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_5d",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":1,5d<CR>",
+      "expect": {
+        "text": [
+          "x",
+          "y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E16",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2y",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2y<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2s",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2s/x/y/<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2gt",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2><CR>",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2j",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2j<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2m",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2m0<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2t",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2t0<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2norm",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2norm Ay<CR>",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_2_1d_n",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":2,1d<CR>n",
+      "expect": {
+        "text": [
+          "x",
+          "y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_1j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":1,1j<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":1j<CR>",
+      "expect": {
+        "text": [
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_dollar_j",
+      "lines": [
+        " "
+      ],
+      "keys": ":$j<CR>",
+      "expect": {
+        "text": [
+          " "
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_j_last",
+      "lines": [
+        "ab "
+      ],
+      "keys": "$:j<CR>",
+      "expect": {
+        "text": [
+          "ab "
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_j_last2",
+      "lines": [
+        "a",
+        "bcd"
+      ],
+      "keys": "j$:j<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "bcd"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_2_2j",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": ":2,2j<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1j1",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": ":1j1<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1j2",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": ":1j2<CR>",
+      "expect": {
+        "text": [
+          "a b",
+          "c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1j5",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": ":1j5<CR>",
+      "expect": {
+        "text": [
+          "a b c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_3j2",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": ":3j2<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_1jbang",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":1,1j!<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_j_last_bang",
+      "lines": [
+        "ab "
+      ],
+      "keys": "$:j!<CR>",
+      "expect": {
+        "text": [
+          "ab "
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_2j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":1,2j<CR>",
+      "expect": {
+        "text": [
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_9j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":1,9j<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E16",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_2_3j_cur",
+      "lines": [
+        "a",
+        "b c",
+        "d"
+      ],
+      "keys": "j$:2,2j<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b c",
+          "d"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1j0",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":1j0<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E939",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dplus_last",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "jjd+",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dminus_first",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "d-",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2u_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "jd2_",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_u5_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "j5_",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ycr_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "jy<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_y2cr",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "jy5<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "c"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\nc\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "b\nc\n",
+          "type": "linewise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2d_y",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2d<CR>y",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E16",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2d_n",
+      "lines": [
+        "x"
+      ],
+      "keys": ":4,2d<CR>n",
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_4_2d_esc_u",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":4,2d<CR><Esc>",
+      "expect": {
+        "text": [
+          "x",
+          "y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_3_2d_y",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":3,2d<CR>y",
+      "expect": {
+        "text": [
+          "x",
+          "y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E16",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_3_2s_y",
+      "lines": [
+        "x",
+        "y"
+      ],
+      "keys": ":3,2s/x/z/<CR>y",
+      "expect": {
+        "text": [
+          "x",
+          "y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E16",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3B_x",
+      "lines": [
+        "x",
+        " (x)"
+      ],
+      "keys": "j$d3B",
+      "expect": {
+        "text": [
+          ")"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "x\n (x",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_b_start",
+      "lines": [
+        "ab"
+      ],
+      "keys": "db",
+      "expect": {
+        "text": [
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2b_start",
+      "lines": [
+        "a b"
+      ],
+      "keys": "$d2b",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a ",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3b_start",
+      "lines": [
+        "a b"
+      ],
+      "keys": "$d3b",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a ",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2B_empty1",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$d2B",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\na ",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3B_empty1",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$d3B",
+      "expect": {
+        "text": [
+          "",
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dge_start",
+      "lines": [
+        "ab"
+      ],
+      "keys": "dge",
+      "expect": {
+        "text": [
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2ge",
+      "lines": [
+        "a b"
+      ],
+      "keys": "$d2ge",
+      "expect": {
+        "text": [
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3ge_empty",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$d3ge",
+      "expect": {
+        "text": [
+          "",
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2ge_empty",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$d2ge",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\na b\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_3ge_empty",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$3ge",
+      "expect": {
+        "text": [
+          "",
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3gE_empty",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$d3gE",
+      "expect": {
+        "text": [
+          "",
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_c3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$c3Bz<Esc>",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_y3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$y3B",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_gU3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$gU3B",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3B_dot",
+      "lines": [
+        "",
+        "a b",
+        "c d"
+      ],
+      "keys": "G$dB.",
+      "expect": {
+        "text": [
+          "",
+          "a ",
+          "d"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_v3B",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$v3Bd",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n (x)",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2b_empty_lines",
+      "lines": [
+        "",
+        "",
+        "a"
+      ],
+      "keys": "Gd2b",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3b_empty_lines",
+      "lines": [
+        "",
+        "",
+        "a"
+      ],
+      "keys": "Gd3b",
+      "expect": {
+        "text": [
+          "",
+          "",
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_C_dot2_2l",
+      "lines": [
+        "abc",
+        "def"
+      ],
+      "keys": "C1<Esc>2.",
+      "expect": {
+        "text": [
+          "1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "1\ndef",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_D_dot2_last",
+      "lines": [
+        "abc"
+      ],
+      "keys": "D2.",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "abc",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_x_dot_fail",
+      "lines": [
+        "a"
+      ],
+      "keys": "x5.",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_cw_dot_fail",
+      "lines": [
+        "ab"
+      ],
+      "keys": "cwX<Esc>3.",
+      "expect": {
+        "text": [
+          "X"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "X",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_s_dot",
+      "lines": [
+        "abc"
+      ],
+      "keys": "sX<Esc>5.",
+      "expect": {
+        "text": [
+          "X"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "Xbc",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ccdot_mid",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ],
+      "keys": "ccx<Esc>j5.",
+      "expect": {
+        "text": [
+          "x",
+          "x"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\nc\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_o_dot",
+      "lines": [
+        "a"
+      ],
+      "keys": "oX<Esc>3.",
+      "expect": {
+        "text": [
+          "a",
+          "X",
+          "X",
+          "X",
+          "X"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_A_dot",
+      "lines": [
+        "a"
+      ],
+      "keys": "AX<Esc>3.",
+      "expect": {
+        "text": [
+          "aXXXX"
+        ],
+        "cursor": [
+          1,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_c3j_dot",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "cjX<Esc>.",
+      "expect": {
+        "text": [
+          "X"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\nb\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_dd_dot_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "jdd3.",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_cc_dot_last2",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "jccX<Esc>2.",
+      "expect": {
+        "text": [
+          "a",
+          "X"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "b\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_rdot",
+      "lines": [
+        "ab"
+      ],
+      "keys": "rx5.",
+      "expect": {
+        "text": [
+          "xb"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_tilde_dot",
+      "lines": [
+        "ab"
+      ],
+      "keys": "~5.",
+      "expect": {
+        "text": [
+          "AB"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_J_dot_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "J.",
+      "expect": {
+        "text": [
+          "a b"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_1j_cur",
+      "lines": [
+        "ab",
+        "b"
+      ],
+      "keys": "$:1,1j<CR>",
+      "expect": {
+        "text": [
+          "ab",
+          "b"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_2j_from1",
+      "lines": [
+        "ab c",
+        "b"
+      ],
+      "keys": "$:2j<CR>",
+      "expect": {
+        "text": [
+          "ab c",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_ex_1_2j_cur",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "j:1,2j<CR>",
+      "expect": {
+        "text": [
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d4b_empty1",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$d4b",
+      "expect": {
+        "text": [
+          "",
+          " (x)"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3b_empty1",
+      "lines": [
+        "",
+        " (x)"
+      ],
+      "keys": "j$d3b",
+      "expect": {
+        "text": [
+          ")"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "\n (x",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2ge_word",
+      "lines": [
+        "ab c"
+      ],
+      "keys": "$d2ge",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab c",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d3ge_blank",
+      "lines": [
+        " a"
+      ],
+      "keys": "$d3ge",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": " a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_3gE_empty",
+      "lines": [
+        "",
+        "a b"
+      ],
+      "keys": "j$3gE",
+      "expect": {
+        "text": [
+          "",
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2ge_wide",
+      "lines": [
+        "漢 b"
+      ],
+      "keys": "$d2ge",
+      "expect": {
+        "text": [
+          "漢 b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_2u_last",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "j2_",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2518_d2gE_punct",
+      "lines": [
+        "a.b c"
+      ],
+      "keys": "$d3gE",
+      "expect": {
+        "text": [
+          ""
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a.b c",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_y_ctrl_w_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "y<C-w>x",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_d_ctrl_w_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "d<C-w>x",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_d2_ctrl_w_x",
+      "lines": [
+        "abc"
+      ],
+      "keys": "d2<C-w>x",
+      "expect": {
+        "text": [
+          "bc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_gU_ctrl_w_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "gU<C-w>x",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_d_ctrl_w_j",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": "d<C-w>j",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_d_ctrl_w_colon",
+      "lines": [
+        "ab"
+      ],
+      "keys": "d<C-w>:s/a/X/<CR>",
+      "expect": {
+        "text": [
+          "Xb"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_d_ctrl_e_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "d<C-e>x",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_d_amp_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "d&x",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_dz_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "dzx",
+      "expect": {
+        "text": [
+          "ab"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_dZ_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "dZx",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_dm_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "dmx",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2520_dquote_x",
+      "lines": [
+        "ab"
+      ],
+      "keys": "d\"x",
+      "expect": {
+        "text": [
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_ts2",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set ts=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_ts_same",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set ts=8<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_vts",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set vts=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_nu",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set nu<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_rnu",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set rnu<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_list",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set list<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_lcs",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set lcs=tab:>-<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_lbr",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set lbr<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_sbr",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set sbr=><CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_bri",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set bri<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_dy",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set dy=uhex<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_wrap",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set nowrap<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_fdc",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set fdc=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_scl",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set scl=yes<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_keeps_sw",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set sw=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_keeps_et",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set et<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_keeps_sts",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set sts=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_keeps_tw",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set tw=5<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_keeps_query",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:set ts?<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_setlocal",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:setlocal ts=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_setglobal",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jl:setglobal ts=2<CR>kjj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_ts2_j",
+      "lines": [
+        "\tab",
+        "abcdefghij"
+      ],
+      "keys": ":set ts=2<CR>j",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "abcdefghij"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_dollar_kept",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghijklm"
+      ],
+      "keys": "$jk:set ts=2<CR>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghijklm"
+        ],
+        "cursor": [
+          3,
+          12
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_pipe",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghijklm"
+      ],
+      "keys": "5|jk:set ts=2<CR>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghijklm"
+        ],
+        "cursor": [
+          3,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_list_on_tab",
+      "lines": [
+        "\tab",
+        "x",
+        "abcdefghij"
+      ],
+      "keys": "jk:set list<CR>jj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "x",
+          "abcdefghij"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2521_list_mid",
+      "lines": [
+        "\tab",
+        "abcdefghij"
+      ],
+      "keys": "l:set list<CR>hj",
+      "setup": "set tabstop=8 shiftwidth=8 noexpandtab",
+      "expect": {
+        "text": [
+          "\tab",
+          "abcdefghij"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i2623_dd_lone_undo",
       "lines": [
         ""

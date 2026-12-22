@@ -1653,6 +1653,53 @@ mod shift_tests {
         let st = run("a\nb", &[Command::ShiftRight(2), Command::Undo]);
         assert_eq!(text(&st), "a\nb", "a single undo reverses the whole shift");
     }
+
+    /// #2517: `>`/`<`/`=` over a motion that sets the wanted column itself (`$`, `g_`, `|`) leave the cursor
+    /// at that column (nvim's `beginline` under 'nostartofline' reads `w_curswant`), and the column is
+    /// measured anew after (`do_pending_operator` sets `w_set_curswant`). Other motions use the column the
+    /// command started with. nvim v0.13.0, ts=8.
+    #[test]
+    fn a_line_operator_goes_to_the_column_its_motion_set() {
+        let shift = |motion: Motion, count: u32| Command::ShiftMotion {
+            left: false,
+            count,
+            motion,
+        };
+        let run8 = |initial: &str, cmds: &[Command]| run_indent(initial, 8, IndentStyle::Tab, cmds);
+        // `>$` on `42`: the line's end; the column after is that of the `2`, not the line's end.
+        let st = run8("42\nabcdefgh", &[shift(Motion::LineEnd, 1)]);
+        assert_eq!((text(&st).as_str(), st.cursor().0), ("\t42\nabcdefgh", 2));
+        assert_eq!(st.view.curswant(), 9);
+        // `>g_` too.
+        let st = run8("42\nabcdefghij", &[shift(Motion::LineLastNonBlank, 1)]);
+        assert_eq!(st.cursor().0, 2);
+        assert_eq!(st.view.curswant(), 9);
+        // `<|` from `ñ`: the column `|` names (0), not the one the command started at.
+        let st = run8(
+            " ño",
+            &[
+                Command::Move(1, Motion::Right),
+                Command::ShiftMotion {
+                    left: true,
+                    count: 1,
+                    motion: Motion::Column,
+                },
+            ],
+        );
+        assert_eq!((text(&st).as_str(), st.cursor().0), ("ño", 0));
+        // `2=$` ends on the line's end.
+        let st = run8(
+            "snake_case\nto",
+            &[Command::Reindent {
+                count: 2,
+                motion: Motion::LineEnd,
+            }],
+        );
+        assert_eq!(st.cursor().0, 9);
+        // `>e` keeps the column it started at.
+        let st = run8("abc def", &[shift(Motion::WordEnd, 1)]);
+        assert_eq!((text(&st).as_str(), st.cursor().0), ("\tabc def", 0));
+    }
 }
 
 #[cfg(test)]
@@ -1825,6 +1872,53 @@ mod operator_span_tests {
             apply_command(&mut st, c);
         }
         st
+    }
+
+    /// #2517: an operator's edge placement, nvim v0.13.0 (fixtures `i2517_*`).
+    #[test]
+    fn an_inclusive_end_on_an_empty_line_makes_the_delete_linewise() {
+        // `d2$` onto an empty line: nvim's end is on that line's NUL, so the delete takes both lines.
+        let st = run(b"bar\n\n", &[Command::Delete(2, Motion::LineEnd)]);
+        assert_eq!(st.register().text(), b"bar\n\n");
+        assert!(st.register().is_linewise());
+        // `de` onto an empty last line.
+        let st = run(b"x\n\n", &[Command::Delete(1, Motion::WordEnd)]);
+        assert_eq!(st.register().text(), b"x\n\n");
+        assert!(st.register().is_linewise());
+        // Not when the start is past the indent: `ld2$` stays charwise.
+        let st = run(
+            b"abar\n\n",
+            &[Command::MoveRight, Command::Delete(2, Motion::LineEnd)],
+        );
+        assert!(!st.register().is_linewise());
+    }
+
+    #[test]
+    fn space_under_an_operator_counts_the_line_end() {
+        let space = |count| Command::Delete(count, Motion::WrapRight);
+        // On a last char: one step takes it, the next the line break.
+        let st = run(b"ab\ncd\n", &[Command::MoveRight, space(2)]);
+        assert_eq!(st.bytes(), b"acd\n");
+        let st = run(b"ab\ncd\n", &[Command::MoveRight, space(1)]);
+        assert_eq!(st.bytes(), b"a\ncd\n");
+        // On the last line it takes the last char and stops.
+        let st = run(b"ab\n", &[Command::MoveRight, space(5)]);
+        assert_eq!(st.bytes(), b"a\n");
+        // From an empty line it goes to the next line's start: the empty line goes, linewise.
+        let st = run(b"\n \n", &[space(1)]);
+        assert_eq!(st.bytes(), b" \n");
+        assert!(st.register().is_linewise());
+    }
+
+    #[test]
+    fn e_stops_on_an_empty_last_line() {
+        let st = run(b"x\n\n", &[Command::Move(1, Motion::WordEnd)]);
+        assert_eq!(st.cursor().0, 2);
+        let st = run(b"x\n\n\n", &[Command::Move(2, Motion::BigWordEnd)]);
+        assert_eq!(st.cursor().0, 3);
+        // A last line with text: its last char.
+        let st = run(b"x\n  \n", &[Command::Move(1, Motion::WordEnd)]);
+        assert_eq!(st.cursor().0, 3);
     }
 
     #[test]

@@ -1,0 +1,126 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2517, one JSON object per line.
+# Where an operator or motion leaves the cursor at a line or buffer edge: > < = go to the wanted column
+# their motion set ($, g_, |) or the one they started with; d{count}$ onto an empty line is linewise;
+# <Space> under an operator counts a line's end; e/E stop on an empty last line; {count}o/O repeat
+# with a typed NL, which empties a line left holding only autoindent; ~ at a line's end (regression).
+{"name": "i2517_gt_dollar", "lines": ["42"], "keys": ">$", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_lt_pipe", "lines": [" ño"], "keys": "l<|", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_eq2_dollar", "lines": ["snake_case", "to"], "keys": "2=$", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtgt_col", "lines": ["abcdef"], "keys": "lll>>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtj_col", "lines": ["abcdef", "abcdef"], "keys": "lll>j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_eqeq_end", "lines": ["  abc"], "keys": "$==", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtk_end", "lines": ["abc", "abcdef"], "keys": "j$>k", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtl", "lines": ["abcdef"], "keys": "l>l", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtG", "lines": ["abcdef", "de"], "keys": "ll>G", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_Vgt", "lines": ["abcdef", "x"], "keys": "$Vj>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtgt_dollar_j", "lines": ["abcdef", "abcdefgh"], "keys": "$>>j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_ex_gt", "lines": ["abcdef"], "keys": "lll:><CR>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_lt_w", "lines": ["\tabc def"], "keys": "w<w", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_eqip", "lines": ["  abc", "  de"], "keys": "l=ip", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gtgt_col_wide", "lines": ["abcdefgh"], "keys": "5|>>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_eq_j_dollar", "lines": ["  ab", "   cd"], "keys": "$=j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gt_e", "lines": ["abc def"], "keys": ">e", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gt_dollar_after", "lines": ["42", "abcdefgh"], "keys": ">$j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_d2dollar_empty", "lines": ["bar", ""], "keys": "d2$"}
+{"name": "i2517_d2dollar_empty_more", "lines": ["bar", "", "x"], "keys": "d2$"}
+{"name": "i2517_d3dollar_empty", "lines": ["bar", "baz", ""], "keys": "d3$"}
+{"name": "i2517_d2dollar_plain", "lines": ["bar", "baz"], "keys": "d2$"}
+{"name": "i2517_d2dollar_blank", "lines": ["bar", "  "], "keys": "d2$"}
+{"name": "i2517_d2dollar_mid", "lines": ["abar", ""], "keys": "ld2$"}
+{"name": "i2517_d2dollar_indent", "lines": ["  bar", ""], "keys": "ld2$"}
+{"name": "i2517_y2dollar_empty", "lines": ["bar", ""], "keys": "y2$"}
+{"name": "i2517_c2dollar_empty", "lines": ["bar", "", "z"], "keys": "c2$X<Esc>"}
+{"name": "i2517_d2e_blank", "lines": ["foo", "bar  ", "x"], "keys": "d2e"}
+{"name": "i2517_tilde_space", "lines": [" "], "keys": "~"}
+{"name": "i2517_tilde_paren", "lines": ["(", "ab"], "keys": "~"}
+{"name": "i2517_tilde_end_ab", "lines": ["ab"], "keys": "$~"}
+{"name": "i2517_tilde_count", "lines": ["a1"], "keys": "3~"}
+{"name": "i2517_tilde_mid", "lines": ["1b"], "keys": "~"}
+{"name": "i2517_tilde_wide", "lines": ["中"], "keys": "~"}
+{"name": "i2517_d_space_empty", "lines": ["", " "], "keys": "d<Space>"}
+{"name": "i2517_d3_space_empty", "lines": ["", " "], "keys": "d3<Space>"}
+{"name": "i2517_gt3_space_empty", "lines": ["", " "], "keys": "3><Space>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_y_space_empty", "lines": ["", "ab"], "keys": "y<Space>"}
+{"name": "i2517_d_space_eol", "lines": ["ab", "cd"], "keys": "$d<Space>"}
+{"name": "i2517_d_space_empty_last", "lines": ["x", ""], "keys": "jd<Space>"}
+{"name": "i2517_d_space_empty2", "lines": ["", "", "a"], "keys": "d2<Space>"}
+{"name": "i2517_space_empty", "lines": ["", "ab"], "keys": "<Space>"}
+{"name": "i2517_e_empty_last", "lines": ["x", ""], "keys": "e"}
+{"name": "i2517_E_empty_last", "lines": ["x", ""], "keys": "E"}
+{"name": "i2517_Ve_J", "lines": ["x", ""], "keys": "VeJ"}
+{"name": "i2517_e_empty_mid", "lines": ["x", "", "y"], "keys": "e"}
+{"name": "i2517_de_empty_last", "lines": ["x", ""], "keys": "de"}
+{"name": "i2517_e2_empty_last", "lines": ["x", "", ""], "keys": "2e"}
+{"name": "i2517_ge_empty_first", "lines": ["", "x"], "keys": "jge"}
+{"name": "i2517_w_empty_last", "lines": ["x", ""], "keys": "w"}
+{"name": "i2517_e_blank_last", "lines": ["x", "  "], "keys": "e"}
+{"name": "i2517_O3_ai", "lines": [" "], "keys": "3O漢<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_O_ai", "lines": [" "], "keys": "Oa<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_o3_ai", "lines": ["  x"], "keys": "3oa<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_O2_ai_empty", "lines": ["  x"], "keys": "2O<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_i3_ai", "lines": ["  x"], "keys": "A<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_O3_ai_plain", "lines": ["  x"], "keys": "3Oa<Esc>", "setup": "set autoindent"}
+{"name": "i2517_O3_ai_nested", "lines": ["  x"], "keys": "3Oa<CR>b<Esc>", "setup": "set autoindent"}
+{"name": "i2517_d_tilde_space", "lines": [" "], "keys": "~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_space", "lines": [" "], "keys": "~"}
+{"name": "i2517_d_tilde_paren", "lines": ["(", "ab"], "keys": "~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_paren", "lines": ["(", "ab"], "keys": "~"}
+{"name": "i2517_d_tilde_space2", "lines": ["  "], "keys": "~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_space2", "lines": ["  "], "keys": "~"}
+{"name": "i2517_d_tilde_1", "lines": ["1"], "keys": "~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_1", "lines": ["1"], "keys": "~"}
+{"name": "i2517_d_tilde_a", "lines": ["a"], "keys": "~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_a", "lines": ["a"], "keys": "~"}
+{"name": "i2517_d_tilde_ab_1", "lines": ["a1"], "keys": "l~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_ab_1", "lines": ["a1"], "keys": "l~"}
+{"name": "i2517_d_tilde_space_x", "lines": [" "], "keys": "~x", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_space_x", "lines": [" "], "keys": "~x"}
+{"name": "i2517_d_tilde_count", "lines": ["(("], "keys": "3~", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_tilde_count", "lines": ["(("], "keys": "3~"}
+{"name": "i2517_d_gtilde_l", "lines": ["("], "keys": "g~l", "disk": "f.txt", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_n_gtilde_l", "lines": ["("], "keys": "g~l"}
+{"name": "i2517_c_gtgt_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "lll>>j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtj_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "lll>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtl_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "ll>lj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtpipe_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "ll>|j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gt5pipe_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "ll>5|j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_Vgt_dollar_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "$Vj>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_Vgt_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "lllVj>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_eqeq_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "lll==j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_eqj_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "ll=jjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_eq_dollar_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "$=jjj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtdollar_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": ">$j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtgt_dollar_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "$>>j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_ltlt_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "lll<<j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtw_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "w>wj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtG_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "ll>Gk", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtgg_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "Gll>ggj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtip", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "ll>ipj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_lt_pipe", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "5|<|j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gt_gdollar", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "l>g_j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gt_count_dollar", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "l>2$j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_ex_gt_j", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "lll:><CR>j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_gtk", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "jlll>kj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_c_v_gt", "lines": ["abcdefghijkl", "abcdefghijkl", "abcdefghijkl", "abcdefghijkl"], "keys": "llvj>jj", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_ai_O_cr_cr", "lines": ["  x"], "keys": "Oa<CR><CR>b<Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_o_cr_cr", "lines": ["  x"], "keys": "oa<CR><CR>b<Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_o3_plain", "lines": ["  x"], "keys": "3oa<Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_i3_cr", "lines": ["  x"], "keys": "A<CR>a<Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_A3_cr", "lines": ["  x"], "keys": "3A<CR>a<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_i3_cr2", "lines": ["  x"], "keys": "$3a<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_o2_cr_only", "lines": ["  x"], "keys": "2o<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_O3_cr_b", "lines": ["  x"], "keys": "3O<CR>b<Esc>", "setup": "set autoindent"}
+{"name": "i2517_ai_o3_dot", "lines": ["  x"], "keys": "oa<CR><Esc>2.", "setup": "set autoindent"}
+{"name": "i2517_ai_O3_noai", "lines": [" "], "keys": "3O漢<CR><Esc>"}
+{"name": "i2517_d_space_last_char", "lines": ["ab", "cd"], "keys": "$d2<Space>"}
+{"name": "i2517_d3_space_last_char", "lines": ["ab", "cd"], "keys": "$d3<Space>"}
+{"name": "i2517_d_space_last_line", "lines": ["ab"], "keys": "$d<Space>"}
+{"name": "i2517_d_space_indent", "lines": ["  ab", "cd"], "keys": "$d2<Space>"}
+{"name": "i2517_c_space_empty", "lines": ["", "ab"], "keys": "c<Space>X<Esc>"}
+{"name": "i2517_d_space_count_mid", "lines": ["abc", "de"], "keys": "d5<Space>"}
+{"name": "i2517_E_empty_last_count", "lines": ["x y", ""], "keys": "3E"}
+{"name": "i2517_dE_empty_last", "lines": ["x", ""], "keys": "dE"}
+{"name": "i2517_gt_dollar_long_j", "lines": ["42", "abcdefghijklmnop"], "keys": ">$j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gt_gunder_long_j", "lines": ["42", "abcdefghijklmnop"], "keys": ">g_j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_eq_dollar_long_j", "lines": ["  42", "abcdefghijklmnop"], "keys": "=$j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2517_gt_pipe_long_j", "lines": ["abc", "abcdefghijklmnop"], "keys": "l>5|j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}

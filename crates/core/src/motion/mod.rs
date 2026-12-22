@@ -510,13 +510,13 @@ fn step(b: &[u8], steps: &Steps<'_>, c: usize, m: Motion) -> usize {
         }
         Motion::WordFwd => next_word_start(steps, c, false),
         Motion::WordBack => prev_word_start(steps, c, false),
-        Motion::WordEnd => steps.prev(word_end_in(steps, c, false)), // land ON the last char
-        Motion::WordEndBack => prev_word_end(steps, c, false),       // Vim `ge`
+        Motion::WordEnd => word_end_landing(steps, word_end_in(steps, c, false)), // ON the last char
+        Motion::WordEndBack => prev_word_end(steps, c, false),                    // Vim `ge`
         Motion::EmacsWordFwd => emacs_word_fwd(b, c), // Emacs forward-word: two-class, land AFTER the word
         Motion::EmacsWordBack => emacs_word_back(b, c), // Emacs backward-word: two-class mirror
         Motion::BigWordFwd => next_word_start(steps, c, true),
         Motion::BigWordBack => prev_word_start(steps, c, true),
-        Motion::BigWordEnd => steps.prev(word_end_in(steps, c, true)),
+        Motion::BigWordEnd => word_end_landing(steps, word_end_in(steps, c, true)),
         Motion::BigWordEndBack => prev_word_end(steps, c, true), // Vim `gE`
         _ => unreachable!("`target` resolves {m:?} without stepping"),
     }
@@ -563,12 +563,64 @@ pub(crate) fn char_span(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usiz
     }
 }
 
+/// Where `e`/`E` land for the exclusive word end `e`: on the word's last char, or, with no word ahead, at
+/// the buffer's end. That is the last line's last char, or an empty last line itself: nvim's `end_word`
+/// walks onto the last line's NUL before it fails, and on an empty line that is the line (#2517).
+fn word_end_landing(steps: &Steps, e: usize) -> usize {
+    let b = steps.b;
+    if e == content_end(b) && at_bol(b, e) && at_nul(b, e) {
+        e
+    } else {
+        steps.prev(e)
+    }
+}
+
+/// The span of `<Space>` under an operator (`'whichwrap'` `s`), and whether it is inclusive: nvim's
+/// `nv_right` counts a line's end as one step (#2517). A step that cannot move right on a line with a line
+/// below first takes the line's last char in (inclusive), the next one goes to the next line's start
+/// (exclusive); from an empty line it goes there at once. On the last line the span takes its last char
+/// and stops. So `d<Space>` on a last char deletes it, `d2<Space>` there joins the next line, and
+/// `d<Space>` on an empty line ends at the next line's start (which the exclusive-linewise rule turns into
+/// deleting the empty line).
+#[must_use]
+pub(crate) fn wrap_right_span(b: &[u8], cur: usize, n: u32) -> (usize, usize, bool) {
+    let cur = cur.min(b.len());
+    let (mut p, mut inclusive) = (cur, false);
+    let empty = |p: usize| at_bol(b, p) && at_nul(b, p);
+    for _ in 0..n.max(1) {
+        // nvim's `oneright`: onto the next char, never onto the line's NUL.
+        if !at_nul(b, p) && !at_nul(b, next_grapheme(b, p)) {
+            p = next_grapheme(b, p);
+            continue;
+        }
+        if line_end(b, p) < content_end(b) {
+            if !inclusive && !empty(p) {
+                inclusive = true;
+            } else {
+                p = line_end(b, p) + 1;
+                inclusive = false;
+            }
+            continue;
+        }
+        if !empty(p) {
+            inclusive = true;
+        }
+        break;
+    }
+    let e = if inclusive { next_grapheme(b, p) } else { p };
+    (cur, e, inclusive)
+}
+
 fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usize) {
     let cur = cursor.min(b.len());
     let n = count.max(1);
     match m {
-        // forward / rightward → [cursor, target). `d<Space>` stays on the line exactly like `dl` (nvim).
-        Motion::Right | Motion::WrapRight => (cur, target(b, cur, Motion::Right, n)),
+        // forward / rightward → [cursor, target).
+        Motion::Right => (cur, target(b, cur, Motion::Right, n)),
+        Motion::WrapRight => {
+            let (s, e, _) = wrap_right_span(b, cur, n);
+            (s, e)
+        }
         Motion::EmacsCharFwd => (cur, target(b, cur, m, n)),
         // `d<BS>` counts the newline as one step, so at column 0 it joins onto the line above (nvim).
         Motion::WrapLeft => (repeat_step(n, cur, |c| prev_boundary(b, c)), cur),
