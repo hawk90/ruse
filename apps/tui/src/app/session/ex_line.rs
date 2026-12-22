@@ -871,8 +871,8 @@ impl Session {
                 recursive,
             } => self.ex_fold_open(range, open, recursive),
             Ex::FoldDo { range, closed, cmd } => self.ex_fold_do(range, closed, cmd, frame),
-            Ex::Earlier(n) => self.time_travel(true, n),
-            Ex::Later(n) => self.time_travel(false, n),
+            Ex::Earlier(n) => self.time_travel(TimeTravel { older: true, n }),
+            Ex::Later(n) => self.time_travel(TimeTravel { older: false, n }),
             Ex::Filter { range, cmd } => self.ex_filter(range, cmd),
             Ex::Shell(cmd) => self.ex_shell(cmd),
             Ex::RepeatSubstitute(spec) => self.ex_repeat_substitute(spec),
@@ -993,4 +993,24 @@ pub(super) struct ExAfter {
     trust_change: Option<bool>,
     /// `:config-reload`: read the config layers again.
     config_reload: bool,
+}
+
+/// `:earlier {n}` (`older`) or `:later {n}`, as the Ex dispatch parsed it. Its fields are private to this
+/// module, so only the Ex line builds one and [`Session::time_travel`] is reachable from it alone
+/// (INV-KEY-ROUTE, review round 2): an intercept that must walk the undo tree runs the Ex line.
+pub(super) struct TimeTravel {
+    older: bool,
+    n: u32,
+}
+
+impl TimeTravel {
+    /// `:earlier` (`true`) or `:later`.
+    pub(super) fn older(&self) -> bool {
+        self.older
+    }
+
+    /// The count of steps.
+    pub(super) fn n(&self) -> u32 {
+        self.n
+    }
 }

@@ -34,3 +34,17 @@
 {"name": "i2502_dot_o_above_fold", "lines": ["a1 w", "a2 w", "a3 w", "a4 w", "a5 w", "a6 w", "a7 w", "a8 w", "a9 w", "a10 w", "a11 w", "a12 w", "a13 w", "a14 w", "a15 w", "a16 w", "a17 w", "a18 w", "a19 w", "a20 w"], "keys": ":5,10fold<CR>ggoz<Esc>5G.<Esc>jj"}
 {"name": "i2502_u_restores_above_fold", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "4Gdd:4,9fold<CR>ujj"}
 {"name": "i2502_earlier_restores_above_fold", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "4Gdd:4,9fold<CR>:earlier<CR>jj"}
+# 'foldopen' `undo` opens the fold only for an undo that changed something: `u`, `C-r`, `g+` and `:later`
+# that find nothing to undo or redo keep it closed; `g-` and `:earlier` open it even at the oldest state
+# (round 2 of the #2502 review). `U` never opens it (`u_undoline`). The oracle's buffer load is an undo step of its own, so the oldest
+# state is `undo_at_the_oldest_state_opens_the_fold_only_for_g_minus` in `scenarios.rs`.
+{"name": "i2502_later_no_history", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7G:later<CR>", "folds": true}
+{"name": "i2502_later_at_newest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7G:later<CR>", "folds": true}
+{"name": "i2502_later_at_newest_after_redo", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu<C-r>:5,10fold<CR>7G:later<CR>", "folds": true}
+{"name": "i2502_later_count_at_newest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7G:later 3<CR>", "folds": true}
+{"name": "i2502_later_redoes", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu:5,10fold<CR>7G:later<CR>", "folds": true}
+{"name": "i2502_ctrl_r_at_newest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7G<C-r>", "folds": true}
+{"name": "i2502_g_plus_at_newest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7Gg+", "folds": true}
+{"name": "i2502_u_undoes", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7Gu", "folds": true}
+{"name": "i2502_ctrl_r_redoes", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu:5,10fold<CR>7G<C-r>", "folds": true}
+{"name": "i2502_U_line_undo", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7GU", "folds": true}

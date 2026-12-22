@@ -1577,3 +1577,27 @@ fn typed_earlier_opens_the_fold_and_a_normal_one_does_not() {
         assert_eq!(h.cursor_row_col().0, row, "{keys}");
     }
 }
+
+#[test]
+fn undo_at_the_oldest_state_opens_the_fold_only_for_g_minus() {
+    // At the oldest state (no history, or every change undone) `u` and `U` find nothing and keep the fold
+    // closed, while `g-` and `:earlier` open it (nvim 0.13.0 on a file, whose load is no undo step; the
+    // oracle's buffer load is one, #2502 review round 2). `:later` with nothing to redo keeps it closed.
+    // After `j`: line 8 when the fold opened, 11 when it stayed closed.
+    let text: String = (1..=20).map(|i| format!("a{i}\n")).collect();
+    for (keys, row) in [
+        (":5,10fold<CR>7Guj", 11),
+        ("7Gxu:5,10fold<CR>7Guj", 11),
+        (":5,10fold<CR>7GUj", 11),
+        (":5,10fold<CR>7G:later<CR>j", 11),
+        (":5,10fold<CR>7Gg-j", 8),
+        ("7Gxu:5,10fold<CR>7Gg-j", 8),
+        (":5,10fold<CR>7G:earlier<CR>j", 8),
+        ("7Gxu:5,10fold<CR>7G:earlier 3<CR>j", 8),
+    ] {
+        let mut h = Headless::vim(&text);
+        h.keys(keys);
+        assert_eq!(h.text().lines().nth(6), Some("a7"), "{keys}");
+        assert_eq!(h.cursor_row_col().0, row, "{keys}");
+    }
+}

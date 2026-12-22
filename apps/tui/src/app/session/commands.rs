@@ -39,10 +39,6 @@ pub(super) enum Via {
     /// break), a bracketed paste's (#600), or an Emacs View-mode key's: the special registers only. nvim's
     /// rewrites read the key typed, which is the chord or the paste, not the text it inserts.
     Plain,
-    /// A command an Ex command runs for its line (`:earlier`, `:later`): the line's own end refreshes the
-    /// special registers (#2271), and 'foldopen' is the Ex command's to apply once it is done
-    /// ([`Session::time_travel`]). No step of the chain.
-    Ex,
 }
 
 /// The steps of the chain a [`Via`] runs, in [`Session::dispatch_resolved`]'s order.
@@ -68,6 +64,23 @@ struct Steps {
     fold_opens: bool,
     /// 'foldopen', for a typed key only (#1141; nvim checks `KeyTyped`).
     foldopen: bool,
+}
+
+impl Steps {
+    /// None of the chain's steps: the `g-`/`g+` steps of `:earlier`/`:later` ([`Session::time_travel`]),
+    /// whose line refreshes the special registers at its end (#2271) and applies 'foldopen' once. Private to
+    /// this module, so no input can run a command with no steps (review round 2).
+    const NONE: Steps = Steps {
+        folds: false,
+        prg: false,
+        indent: false,
+        tree: false,
+        hlsearch: false,
+        registers: false,
+        report: false,
+        fold_opens: false,
+        foldopen: false,
+    };
 }
 
 impl Via {
@@ -102,17 +115,6 @@ impl Via {
                 tree: false,
                 hlsearch: false,
                 registers: true,
-                report: false,
-                fold_opens: false,
-                foldopen: false,
-            },
-            Via::Ex => Steps {
-                folds: false,
-                prg: false,
-                indent: false,
-                tree: false,
-                hlsearch: false,
-                registers: false,
                 report: false,
                 fold_opens: false,
                 foldopen: false,
@@ -434,7 +436,12 @@ impl Session {
     /// paste's `a`, `.`'s first) may have changed it. `false` when step 1 failed the command (a beep) and
     /// nothing ran.
     pub(super) fn dispatch_resolved(&mut self, cmd: Command, via: Via) -> bool {
-        let steps = via.steps();
+        self.dispatch_steps(cmd, via.steps())
+    }
+
+    /// [`Session::dispatch_resolved`] with the steps named directly: private, for the paths here that are
+    /// not an input's (`time_travel`).
+    fn dispatch_steps(&mut self, cmd: Command, steps: Steps) -> bool {
         let report = self.ui_opts.report;
         let Session {
             ed,
@@ -523,6 +530,7 @@ impl Session {
         }
         // 8. Run.
         let searches = is_search(&cmd);
+        let needs_change = undoes_nothing_keeps_folds(&cmd);
         let revision = ed.ws.focused().doc.revision();
         if steps.report {
             ed.run_reported(cmd, report);
@@ -545,12 +553,16 @@ impl Session {
             ed.ws.focused().view.mode(),
             ruse_core::Mode::Insert | ruse_core::Mode::Replace | ruse_core::Mode::VirtualReplace
         );
+        // An undo or redo that found nothing to do opens nothing (`u_undo_end` is not reached), except
+        // `g-`, which nvim's `undo_time` ends at the oldest state with the fold open (review round 2).
+        let changed = ed.ws.focused().doc.revision() != revision;
+        let opens_fold = opens_fold && (changed || !needs_change);
         if opens_fold || (steps.fold_opens && inserts) {
             // Entering Insert opens the fold after the edit that entered it (`o` above a closed fold
             // leaves it closed), so the folds are carried through that edit first. 'foldopen' keeps the
             // folds where they stood: nvim's undo adjusts a manual fold differently from ruse's line
             // anchors (#2502 follow-up), and the fold at the cursor's line before the carry is nvim's.
-            let carry = steps.fold_opens && inserts && ed.ws.focused().doc.revision() != revision;
+            let carry = steps.fold_opens && inserts && changed;
             self.open_fold_at_cursor(carry);
         }
         true
@@ -593,26 +605,34 @@ impl Session {
         );
     }
 
-    /// `:earlier {n}` (`older`) / `:later {n}`: `n` steps of `g-` / `g+`, through the command path
-    /// ([`Via::Ex`]) and recorded one by one so each lands in the trace. The walk stops at the end of the
-    /// undo time line, where a step changes nothing, so a huge count costs no more steps than there are
-    /// changes (#685); CTRL-C stops it too. Then 'foldopen' `undo` opens the fold the cursor ended in, once
-    /// and for a typed line only, as nvim's `u_undo_end` does (`KeyTyped`, #2502).
-    pub(super) fn time_travel(&mut self, older: bool, n: u32) {
+    /// `:earlier {n}` / `:later {n}`: `n` steps of `g-` / `g+`, through the command path with none of its
+    /// steps, and recorded one by one so each lands in the trace. The walk stops at the end of the undo
+    /// time line, where a step changes nothing, so a huge count costs no more steps than there are changes
+    /// (#685); CTRL-C stops it too. Then 'foldopen' `undo` opens the fold the cursor ended in, once and for
+    /// a typed line only, as nvim's `u_undo_end` does (`KeyTyped`, #2502): for `:later` only when it
+    /// redid something, for `:earlier` also at the oldest state, as for `g-`. Only the Ex dispatch builds a
+    /// [`TimeTravel`](super::ex_line::TimeTravel), so no key owner can walk the undo tree past the path (INV-KEY-ROUTE).
+    pub(super) fn time_travel(&mut self, walk: super::ex_line::TimeTravel) {
+        let (older, n) = (walk.older(), walk.n());
         let cmd = if older {
             Command::UndoOlder
         } else {
             Command::UndoNewer
         };
+        let start = self.ed.ws.focused().doc.revision();
         for _ in 0..n {
             let before = self.ed.ws.focused().doc.revision();
-            self.dispatch_resolved(cmd.clone(), Via::Ex);
+            self.dispatch_steps(cmd.clone(), Steps::NONE);
             if self.ed.ws.focused().doc.revision() == before || ruse_core::interrupt::breakcheck() {
                 break;
             }
         }
         let typed = self.key_typed && self.normal_depth == 0;
-        if typed && crate::app::fold_cmds::opens_fold(&cmd, &self.ui_opts.foldopen) {
+        let changed = self.ed.ws.focused().doc.revision() != start;
+        if typed
+            && (changed || older)
+            && crate::app::fold_cmds::opens_fold(&cmd, &self.ui_opts.foldopen)
+        {
             self.open_fold_at_cursor(false);
         }
         let dir = if older { "earlier" } else { "later" };
@@ -1019,4 +1039,10 @@ pub(super) fn writes_final_newline(files: &Files, ws: &Workspace) -> bool {
             files,
             ws.focused_buffer(),
         ))
+}
+
+/// An undo command whose 'foldopen' needs it to have changed something: `u`, `C-r` and `g+` that find
+/// nothing to undo or redo keep the fold closed in nvim, while `g-` at the oldest state opens it.
+fn undoes_nothing_keeps_folds(cmd: &Command) -> bool {
+    matches!(cmd, Command::Undo | Command::Redo | Command::UndoNewer)
 }
