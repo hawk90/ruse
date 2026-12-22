@@ -628,11 +628,11 @@ fn an_operation_the_pair_property_does_not_call_is_found() {
 #[test]
 fn the_allowlist_passes_what_a_store_may_change() {
     let src = source(&TERM_GRID);
-    let renamed = src.replace(
-        "pub(super) fn cols_at(&self, row: u16, col: u16)",
-        "pub(super) fn cols_at(&self, r: u16, c: u16)",
-    );
-    assert_ne!(renamed, src);
+    // Rename `cols_at`'s first parameter, whatever it is called now.
+    let at =
+        src.find("fn cols_at(&self, ").expect("cols_at is pinned") + "fn cols_at(&self, ".len();
+    let name = &src[at..at + src[at..].find(':').expect("a named parameter")];
+    let renamed = format!("{}renamed_{name}{}", &src[..at], &src[at + name.len()..]);
     let extra = format!(
         "{renamed}\nimpl Cells {{\n    fn helper(&self) -> u16 {{\n        0\n    }}\n}}\n"
     );
