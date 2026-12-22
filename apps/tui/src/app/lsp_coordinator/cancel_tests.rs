@@ -61,17 +61,16 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
         crate::trust::Trusted::test(true),
     );
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-    // `initialize` is request 1. The server cancels completion 2 and still answers hover 4; fd 3 keeps its
-    // stdout open once `cat` records its input, so it has not ended.
+    // `initialize` is request 1. The server cancels completion 2 and still answers hover 4, once it read
+    // the definition request (6) sent after both; it records its input and keeps its stdout open, so it
+    // has not ended.
     let cancelled = r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32800,"message":"cancelled"}}"#;
     let late = r#"{"jsonrpc":"2.0","id":4,"result":{"contents":"stale"}}"#;
-    let script = format!(
-        "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{cancelled}' '{late}'; \
-         exec 3>&1; exec cat >'{}'",
-        cancelled.len(),
-        late.len(),
-        log.display()
-    );
+    let script = crate::FakeServer::logging(log.display())
+        .after("textDocument/definition")
+        .reply(cancelled)
+        .reply(late)
+        .idle();
     let rev = ws.focused().doc.revision();
     fake_server(&mut c, &mut sched, &script, doc, rev);
     // It answers no `initialize`: taken as past it, so the requests go at once (#2366).
@@ -245,8 +244,8 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
         crate::trust::Trusted::test(true),
     );
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-    // fd 3 keeps the server's stdout open once `cat` records its input, so it has not ended.
-    let script = format!("exec 3>&1; exec cat >'{}'", log.display());
+    // The server records its input and keeps its stdout open, so it has not ended.
+    let script = crate::FakeServer::logging(log.display()).idle();
     let rev = ws.focused().doc.revision();
     fake_server(&mut c, &mut sched, &script, doc, rev);
     // It answers no `initialize`: taken as past it, so the requests go at once (#2366).

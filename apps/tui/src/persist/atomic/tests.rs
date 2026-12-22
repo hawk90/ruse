@@ -220,8 +220,8 @@ fn a_save_sweeps_only_dead_writers_temps() {
     let f = dir.join("f.txt");
     fs::write(&f, b"old").unwrap();
     let gone = crate::persist::journal::GONE_PID;
-    let mut child = std::process::Command::new("sleep")
-        .arg("30")
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", crate::UNTIL_ORPHANED])
         .spawn()
         .unwrap();
     let me = std::process::id();

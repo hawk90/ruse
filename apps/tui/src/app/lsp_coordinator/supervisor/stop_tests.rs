@@ -20,27 +20,22 @@ use crate::lsp::LspClient;
 const RA: &str = "rust-analyzer";
 
 /// After `initialize`, record what it reads to `log<pid>`, and answer `shutdown` (request 2: nothing else
-/// was asked of it) once `{d}/<cue>` exists; it ends at the EOF of its stdin, which `exit` gives it. The
-/// reader dups stdin to fd 3 first: dash (Linux's `sh`) gives a background list /dev/null as its stdin
-/// before its own redirections, so `cat <&0 &` would read nothing there, and the server would end at its
-/// reply instead of at `exit`.
+/// was asked of it) once it read it and `{d}/<cue>` exists; it ends at the EOF of its stdin, which `exit`
+/// gives it.
 fn answers_shutdown_on(cue: &str) -> String {
     let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
-    server(
-        "{}",
-        &format!(
-            "exec 3<&0; cat <&3 >\"{{d}}/log$$\" & while [ ! -e '{{d}}/{cue}' ]; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; wait",
-            reply.len()
-        ),
-    )
+    server("{}")
+        .after("shutdown")
+        .after_file(format!("{{d}}/{cue}"))
+        .reply(reply)
+        .idle()
 }
 
 /// After `initialize`, record what it reads to `log<pid>`, answer nothing, and end at the EOF of its stdin,
-/// the shell keeping its stdout open meanwhile. The `exit 0` keeps `cat` from being the script's last
-/// command: dash (Linux's `sh`) runs the last command of `sh -c` by `exec`, and `cat`'s redirection would
-/// then close the server's stdout at once, so the server would read as ended before it was stopped.
-const LOGS_UNTIL_EOF: &str = "cat >\"{d}/log$$\"; exit 0";
+/// the shell keeping its stdout open meanwhile.
+fn logs_until_eof(caps: &str) -> String {
+    server(caps).idle()
+}
 
 /// Whether the rig's `rust-analyzer` is up and answered `initialize`.
 fn ready(r: &Rig) -> bool {
@@ -202,23 +197,17 @@ fn untrust_cuts_the_server_off_in_its_pass() {
     let edit = json!({"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit",
         "params":{"edit":{"changes":changes}}})
     .to_string();
-    let frame = |body: &str| {
-        format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'",
-            body.len()
-        )
-    };
     let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
-    r.serve(&server(
-        "{}",
-        &format!(
-            "exec 3<&0; cat <&3 >\"{{d}}/log$$\" & while [ ! -e '{{d}}/cue' ]; do sleep 0.01; done; {}; {}; \
-             while [ ! -e '{{d}}/go' ]; do sleep 0.01; done; {}; wait",
-            frame(&publish),
-            frame(&edit),
-            frame(reply)
-        ),
-    ));
+    r.serve(
+        &server("{}")
+            .after_file("{d}/cue")
+            .notify(&publish)
+            .notify(&edit)
+            .after_file("{d}/go")
+            .after("shutdown")
+            .reply(reply)
+            .idle(),
+    );
     let a = r.open("a.rs");
     r.until("never ready", ready);
     let server = pid(&r);
@@ -418,7 +407,7 @@ fn a_second_stop_hurries_the_first() {
     let mut r = Rig::new("stop-hurry");
     // Records what it reads, answers nothing, ends at the EOF of its stdin (the shell keeps its stdout
     // open meanwhile).
-    r.serve(&server("{}", LOGS_UNTIL_EOF));
+    r.serve(&logs_until_eof("{}"));
     r.open("a.rs");
     r.until("never ready", ready);
     let server = pid(&r);
@@ -484,7 +473,7 @@ fn quit_finishes_a_stop_in_flight_and_the_live_servers() {
     assert_eq!(run(&mut r, LspSub::Stop, &[]).text(), "");
     hold_shutdown(None);
     // `gopls` answers nothing: its stop runs the usual grace.
-    r.serve(&server(CHANGES, LOGS_UNTIL_EOF));
+    r.serve(&logs_until_eof(CHANGES));
     r.open("main.go");
     r.until("gopls never ready", |r| {
         r.c.lsp.get("gopls").is_some_and(LspClient::ready)

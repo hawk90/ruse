@@ -178,15 +178,16 @@ fn ctrl_c_stops_a_global_normal_over_many_lines() {
     );
 }
 
-/// #855: CTRL-C ends a `:!` that would run for five minutes, and the editor takes the next keys. The sleep
-/// outlasts [`support::HANG_GUARD`], so a CTRL-C that did not end it fails rather than waiting it out.
+/// #855: CTRL-C ends a `:!` that would run for as long as the test does, and the editor takes the next
+/// keys. Its wait (`hygiene::UNTIL_ORPHANED`) outlasts [`support::HANG_GUARD`], so a CTRL-C that did not end
+/// it fails rather than waiting it out, and it ends with the test however the test ends (#2552).
 #[test]
 fn ctrl_c_cancels_a_shell_command() {
     let dir = Scratch::new();
     dir.file("f.txt", b"a\n");
     let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
     // The marker says the shell is running; the editor waits idle on it, so no CPU shows that.
-    ed.send(b":!: > started; sleep 300\r");
+    ed.send(format!(":!: > started; {}\r", support::hygiene::UNTIL_ORPHANED).as_bytes());
     assert!(
         support::wait_until(support::HANG_GUARD, || dir.path("started").exists()),
         "the shell command started"
@@ -225,8 +226,9 @@ fn interrupted_filter_keeps_partial_output(shelltemp: bool, run: &str) {
     let slow = dir.file(
         "slow.sh",
         format!(
-            "printf 'a\\nb\\n'; : > '{}'; sleep 300; echo c\n",
-            marker.display()
+            "printf 'a\\nb\\n'; : > '{}'; {}; echo c\n",
+            marker.display(),
+            support::hygiene::UNTIL_ORPHANED
         )
         .as_bytes(),
     );

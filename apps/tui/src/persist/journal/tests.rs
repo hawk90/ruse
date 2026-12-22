@@ -224,8 +224,8 @@ fn a_live_owner_makes_the_file_in_use() {
     fs::write(&file, b"disk\n").unwrap();
     // A live process other than this one: a child that waits.
     // It outlives any stall of the test, so it is alive at every check (#2297); killed below.
-    let mut child = std::process::Command::new("sleep")
-        .arg("300")
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", crate::UNTIL_ORPHANED])
         .spawn()
         .unwrap();
     let pid = child.id();

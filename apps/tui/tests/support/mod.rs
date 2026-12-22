@@ -11,6 +11,7 @@
 #![cfg(unix)]
 #![allow(dead_code)] // Each test binary uses a subset.
 
+pub mod fake_lsp;
 pub mod hygiene;
 pub use hygiene::TestDir;
 
@@ -552,6 +553,9 @@ impl Editor {
                 [b"HOME=".as_slice(), home.as_os_str().as_bytes()].concat(),
                 [b"XDG_STATE_HOME=".as_slice(), home.as_os_str().as_bytes()].concat(),
                 [b"XDG_CONFIG_HOME=".as_slice(), home.as_os_str().as_bytes()].concat(),
+                // The editor's children (language servers, `:!` shells) inherit it: their waits end with
+                // this test even if the editor lingered (`hygiene::ALIVE`, #2552).
+                format!("{}={}", hygiene::TEST_PID_ENV, std::process::id()).into_bytes(),
             ])
             .map(|e| cstring(&e))
             .collect();

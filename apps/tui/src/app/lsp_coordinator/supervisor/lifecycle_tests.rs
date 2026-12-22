@@ -17,7 +17,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::tests::{server, Rig};
+use super::tests::{server, server_picking, Rig};
 use super::ServerState;
 use crate::app::lsp_coordinator::LspCoordinator;
 use crate::app::messages::Status;
@@ -32,10 +32,6 @@ const RA: &str = "rust-analyzer";
 /// How long the probe waits for a pump thread to end before it calls the wait a hang. Only a deadline:
 /// nothing asserted depends on how fast a thread ends.
 const HANG_GUARD: Duration = Duration::from_secs(60);
-
-/// A server that answers `initialize`, then reads its stdin to EOF. `exec 3>&1` keeps its stdout open:
-/// `cat`'s own stdout is /dev/null, and a server whose stdout closes early ends its client at once.
-const LIVES: &str = "exec 3>&1; exec cat >/dev/null";
 
 /// How a round's server ends, one per teardown path.
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +67,7 @@ fn round(n: usize, how: Ending) {
     let mut r = Rig::new(&format!("lsp-leak-{n}-{how:?}"));
     match how {
         Ending::CleanExit => {
-            r.serve(&server("{}", "exit 0"));
+            r.serve(&server("{}").exit(0));
             r.open("a.rs");
             r.until("never stopped", |r| {
                 r.c.lsp.is_empty()
@@ -82,12 +78,12 @@ fn round(n: usize, how: Ending) {
             });
         }
         Ending::CrashRestart => {
-            r.serve(&server(
-                "{}",
-                &format!(
-                    "if [ -e '{{d}}/crashed' ]; then {LIVES}; fi; touch '{{d}}/crashed'; exit 3"
-                ),
-            ));
+            r.serve(
+                &server("{}")
+                    .when("[ -e '{d}/crashed' ]", |s| s.run("wait; exit 0"))
+                    .run("touch '{d}/crashed'")
+                    .exit(3),
+            );
             r.open("a.rs");
             r.until_from(
                 Instant::now(),
@@ -97,7 +93,7 @@ fn round(n: usize, how: Ending) {
             );
         }
         Ending::ManualRestart => {
-            r.serve(&server("{}", LIVES));
+            r.serve(&server("{}").idle());
             r.open("a.rs");
             r.until("never ready", ready);
             let mut status = Status::default();
@@ -105,7 +101,7 @@ fn round(n: usize, how: Ending) {
             r.until("the restart never ran", |r| r.spawns() == 2 && ready(r));
         }
         Ending::Untrust => {
-            r.serve(&server("{}", LIVES));
+            r.serve(&server("{}").idle());
             r.open("a.rs");
             r.until("never ready", ready);
             assert_eq!(r.c.revoke_trust(&mut r.sched), 1, "one server stopped");
@@ -225,7 +221,7 @@ fn a_live_server_receives_shutdown_then_exit() {
             );
         }
     };
-    let recorder = server("{}", "trap '' TERM; exec 3>&1; exec cat >'{d}/stdin'");
+    let recorder = server_picking("{}", "trap '' TERM", "{d}/stdin").idle();
     for untrust in [false, true] {
         let mut r = Rig::new(&format!("lsp-shutdown-order-{untrust}"));
         r.serve(&recorder);

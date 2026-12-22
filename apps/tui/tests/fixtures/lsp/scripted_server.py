@@ -82,7 +82,11 @@ For the repaint test (apps/tui/tests/pty_repaint.rs, INV-REPAINT, #2469):
   pending) that inserts `// pushed` above the first line of the first document opened, with no request of
   the client's in flight and no key typed. The client declines it and says so on its status line.
 
-Standard library only. Exits when stdin closes or on `exit`.
+Standard library only. Exits when stdin closes or on `exit`, and whatever it waits on, once its parent (the
+editor) or the test process (`RUSE_TEST_PID`, set by the PTY harness) is gone (`watch_test`, #2599): a
+killed test run leaves no server behind, also one that ignores `SIGTERM`, hangs, or waits for a file.
+With `--orphan-log NAME` it appends `orphaned <pid>` to the file NAME in the working directory as it ends
+so, which a test that checks the editor ended its server asserts never happened (an event, not a time).
 """
 
 import json
@@ -263,16 +267,42 @@ def write_tty(text):
 
 
 def hang():
-    """Stop reading and writing, with both pipes left open, until the parent (the editor) is gone; then
-    exit, so a test that fails before the editor ends its server leaves no process behind (the server runs
-    in its own process group, which the test's cleanup does not signal)."""
+    """Stop reading and writing, with both pipes left open, as a hung server does; `watch_test` ends it once
+    the editor or the test is gone."""
+    while True:
+        time.sleep(3600)
+
+
+def gone(pid):
+    """Whether no process has `pid` (`EPERM` is another user's live process)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def watch_test():
+    """End this process (at once, whatever thread waits) once its parent, the editor, is gone, or the test
+    process named by `RUSE_TEST_PID` is: the server runs in a process group of its own, which a killed
+    test's cleanup never signals, and a wait for a file the test never makes would otherwise last for days
+    (#2599). Polled every 50 ms on a daemon thread."""
     parent = os.getppid()
-    while os.getppid() == parent:
-        time.sleep(0.2)
-    sys.exit(0)
+    test = os.environ.get("RUSE_TEST_PID", "")
+    test = int(test) if test.isdigit() else None
+    while os.getppid() == parent and (test is None or not gone(test)):
+        time.sleep(0.05)
+    log = option("--orphan-log")
+    if log:
+        with open(log, "a") as f:
+            f.write("orphaned %d\n" % os.getpid())
+    os._exit(0)
 
 
 def main():
+    threading.Thread(target=watch_test, daemon=True).start()
     defer_first = "--defer-first" in sys.argv[1:]
     auto = "--auto" in sys.argv[1:]
     delay = RESOLVE_DELAY
@@ -414,12 +444,8 @@ def main():
             if tty_mark:
                 write_tty(tty_mark)
             if answer_shutdown_on:
-                # Exit once the editor is gone, as `hang` does: a test that fails before it creates the
-                # file must leave no server behind (its own process group escapes the test's cleanup).
-                parent = os.getppid()
+                # A test that fails before it creates the file leaves no server behind: `watch_test`.
                 while not os.path.exists(answer_shutdown_on):
-                    if os.getppid() != parent:
-                        sys.exit(0)
                     time.sleep(0.01)
             if not ignore_shutdown:
                 reply(stdout, rid, None)

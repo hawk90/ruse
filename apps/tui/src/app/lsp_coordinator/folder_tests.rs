@@ -26,25 +26,20 @@ const CHANGES_ID: &str = r#"{"textDocumentSync":1,"workspace":{"workspaceFolders
 const NO_CHANGES: &str =
     r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true}}}"#;
 
-/// The recording server's script, `{key}` left for the coordinator to fill. With `hold` it answers
-/// `initialize` only once `init.go` exists in `dir`.
+/// The recording server's script, `{key}` left for the coordinator to fill: it records its working
+/// directory and what it reads, answers `initialize` once it read it, then asks for the folders. With
+/// `hold` it answers only once `init.go` exists in `dir`.
 fn script(dir: &Path, caps: &str, hold: bool) -> String {
     let d = dir.display();
     let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{caps}}}}}"#);
     let ask = r#"{"jsonrpc":"2.0","id":"wf","method":"workspace/workspaceFolders"}"#;
-    let wait = if hold {
-        format!("while [ ! -e '{d}/init.go' ]; do sleep 0.01; done; ")
-    } else {
-        String::new()
-    };
-    format!(
-        "pwd -P > '{d}/{{key}}.pwd'; {wait}\
-         printf 'Content-Length: %s\\r\\n\\r\\n%s' {} '{reply}'; \
-         printf 'Content-Length: %s\\r\\n\\r\\n%s' {} '{ask}'; \
-         cat > '{d}/{{key}}.log'",
-        reply.len(),
-        ask.len(),
-    )
+    let mut fake = crate::FakeServer::logging(format!("{d}/{{key}}.log"))
+        .run(&format!("pwd -P > '{d}/{{key}}.pwd'"))
+        .after("initialize");
+    if hold {
+        fake = fake.after_file(format!("{d}/init.go"));
+    }
+    fake.reply(&reply).notify(ask).idle()
 }
 
 /// A coordinator whose servers are the recording script, and a workspace in `cwd`.

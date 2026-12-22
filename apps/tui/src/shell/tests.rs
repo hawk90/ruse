@@ -459,12 +459,13 @@ fn output_past_the_limit_is_cut_off_and_the_command_killed() {
 /// failure means "never", not "slow" (#2290). It is never scaled by load.
 const HANG_GUARD: Duration = Duration::from_secs(60);
 
-/// What a command that waits to be interrupted sleeps: longer than [`HANG_GUARD`], so a command whose
-/// signal was lost outlives every bound and fails the test instead of ending by itself in time. A command
-/// that exits on SIGTERM runs it in the background (`{NAP} & : > ready; wait`), so the sleep is already
-/// forked, and in the group, when the marker appears. Forked after the marker, a group SIGTERM landing
-/// during the fork could miss the new child and leave it running past the test.
-const NAP: &str = "sleep 300";
+/// What a command that waits to be interrupted runs: a wait that lasts while this test runs
+/// ([`crate::UNTIL_ORPHANED`]), so a command whose signal was lost outlives every bound and fails the test
+/// instead of ending by itself in time, and a killed run leaves none behind (#2552). A command that exits
+/// on SIGTERM runs it in the background (`{NAP} & : > ready; wait`), so the wait is already forked, and in
+/// the group, when the marker appears. Forked after the marker, a group SIGTERM landing during the fork
+/// could miss the new child and leave it running past the test.
+const NAP: &str = crate::UNTIL_ORPHANED;
 
 thread_local! {
     /// The readiness markers the interrupt hook waits for, and when the wait started.
@@ -660,7 +661,7 @@ fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
     );
     // The subshell ignores SIGTERM, says so, and execs `sleep`, which keeps the ignored disposition.
     let cmd = format!(
-        "echo $$ > '{}'; (trap '' TERM; : > '{}'; exec {NAP}) & echo $! > '{}'; : > '{}'; wait",
+        "echo $$ > '{}'; (trap '' TERM; : > '{}'; {NAP}) & echo $! > '{}'; : > '{}'; wait",
         shell.display(),
         trapped.display(),
         pidfile.display(),
@@ -864,12 +865,13 @@ fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
         dir.path("wrote"),
     );
     let cmd = format!(
-        "printf 'a\\nb\\n'; (trap '' TERM; : > '{0}'; while [ ! -e '{2}' ]; do sleep 0.01; done; \
+        "printf 'a\\nb\\n'; (trap '' TERM; : > '{0}'; while [ ! -e '{2}' ]; do {alive} || exit 0; sleep 0.01; done; \
          echo late; : > '{3}') & : > '{1}'; wait; echo c",
         trapped.display(),
         ready.display(),
         go.display(),
-        wrote.display()
+        wrote.display(),
+        alive = crate::ALIVE,
     );
     let (go_at, wrote_at) = (go.clone(), wrote.clone());
     COUNTED.with(|t| {
@@ -901,7 +903,7 @@ fn an_interrupted_filter_does_not_wait_for_a_member_that_ignores_sigterm() {
         dir.path("ready"),
     );
     let cmd = format!(
-        "echo $$ > '{}'; printf 'a\\n'; (trap '' TERM; : > '{}'; exec {NAP}) & echo $! > '{}'; : > '{}'; wait",
+        "echo $$ > '{}'; printf 'a\\n'; (trap '' TERM; : > '{}'; {NAP}) & echo $! > '{}'; : > '{}'; wait",
         shell.display(),
         trapped.display(),
         pidfile.display(),

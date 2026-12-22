@@ -305,7 +305,10 @@ mod tests {
     /// passed.
     fn run_with_sigchld_ignored(probe: &str) {
         let name = format!("signals::tests::{probe}");
-        let mut command = Command::new(std::env::current_exe().expect("test binary path"));
+        // Tethered (#2552): spawned directly, so the ignored SIGCHLD of the hook below survives (a shell
+        // that execs the copy may reset it: dash does).
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("test binary path"));
         command
             .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
             .env(PROBE_ENV, probe)
@@ -317,7 +320,7 @@ mod tests {
                 Ok(())
             });
         }
-        let out = command.output().expect("re-run the test binary");
+        let out = crate::output_tethered(&mut command).expect("re-run the test binary");
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
@@ -414,7 +417,7 @@ mod tests {
             "{got:?}"
         );
         // It outlives any stall, so only the SIGTERM can end it (#2297).
-        let (_child, pid) = spawn_sh("exec sleep 300");
+        let (_child, pid) = spawn_sh(crate::UNTIL_ORPHANED);
         let status =
             crate::child::reap::end(pid, crate::child::reap::SHELL).expect("signalled and reaped");
         assert_eq!(

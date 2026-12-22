@@ -1593,7 +1593,7 @@ mod tests {
 
         // A live (fake) server for the focused `.rs` buffer.
         let mut fake = std::process::Command::new("sh");
-        fake.args(["-c", "cat >/dev/null"]);
+        fake.args(["-c", &crate::FakeServer::new().idle()]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
@@ -1708,7 +1708,7 @@ mod tests {
         );
         let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
         let mut fake = std::process::Command::new("sh");
-        fake.args(["-c", "cat >/dev/null"]);
+        fake.args(["-c", &crate::FakeServer::new().idle()]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
         let sync = |c: &mut LspCoordinator, ws: &mut Workspace| {
@@ -1765,7 +1765,7 @@ mod tests {
         );
         let mut c = LspCoordinator::new(base.to_path_buf(), crate::trust::Trusted::test(true));
         let mut fake = std::process::Command::new("sh");
-        fake.args(["-c", "cat >/dev/null"]);
+        fake.args(["-c", &crate::FakeServer::new().idle()]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
         let sync = |c: &mut LspCoordinator, ws: &mut Workspace| {
@@ -2598,12 +2598,11 @@ mod tests {
         // Both frames are written once the server has read command 2, which caused them (#2526).
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
-        let frames = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'",
-            edit.len(),
-            reply.len()
-        );
-        let script = after_request(&dir.join("in.log"), "workspace/executeCommand", &frames);
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("workspace/executeCommand")
+            .reply(edit)
+            .reply(reply)
+            .idle();
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", &script]);
         let mut client = LspClient::spawn(fake, "file:///").expect("sh starts");
@@ -2830,7 +2829,7 @@ mod tests {
         fake_server(
             &mut c,
             &mut sched,
-            "exec 3>&1; exec cat >/dev/null",
+            &crate::FakeServer::new().idle(),
             doc,
             ws.focused().doc.revision(),
         );
@@ -3001,12 +3000,11 @@ mod tests {
         );
         // dash's `printf` (Linux CI) and macOS's both take `%s` arguments verbatim. Both frames are written
         // once the server has read the command, which caused them (#2526).
-        let frames = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'",
-            reply.len(),
-            edit.len(),
-        );
-        let script = after_request(&log, "workspace/executeCommand", &frames);
+        let script = crate::FakeServer::logging(log.display())
+            .after("workspace/executeCommand")
+            .reply(reply)
+            .reply(&edit)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -3098,14 +3096,12 @@ mod tests {
         // Once cued: the `initialize` result, then an edit, both before the server read anything else.
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
-        let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{init}' '{edit}'; \
-             exec 3>&1; exec cat >/dev/null",
-            cue.display(),
-            init.len(),
-            edit.len(),
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .after_file(cue.display())
+            .reply(init)
+            .notify(edit)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -3150,12 +3146,10 @@ mod tests {
         let dir = crate::TestDir::new("lsp-2526-unwritten");
         let cue = dir.join("cue");
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
-        let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{edit}'; exec 3>&1; exec cat >/dev/null",
-            cue.display(),
-            edit.len(),
-        );
+        let script = crate::FakeServer::new()
+            .after_file(cue.display())
+            .notify(edit)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -3208,19 +3202,13 @@ mod tests {
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
         // The client's reply to `ask`, as serde_json writes it (keys sorted).
         let reply = r#""id":2,"jsonrpc":"2.0","result""#;
-        let script = format!(
-            "while [ ! -e '{cue}' ]; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{ask}'; \
-             exec 4<&0; cat <&4 >'{log}' & \
-             while ! grep -qF '{reply}' '{log}' 2>/dev/null; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{init}' '{edit}'; \
-             wait",
-            ask.len(),
-            init.len(),
-            edit.len(),
-            cue = cue.display(),
-            log = log.display(),
-        );
+        let script = crate::FakeServer::logging(log.display())
+            .after_file(cue.display())
+            .notify(ask)
+            .after_text(reply)
+            .reply(init)
+            .notify(edit)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -3276,12 +3264,11 @@ mod tests {
         // server has read A (#2526).
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
-        let frames = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'",
-            reply.len(),
-            edit.len(),
-        );
-        let script = after_request(&dir.join("in.log"), "workspace/executeCommand", &frames);
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("workspace/executeCommand")
+            .reply(reply)
+            .reply(edit)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -3802,16 +3789,21 @@ mod tests {
             PathBuf::from("/nonexistent-ruse-tasks"),
             crate::trust::Trusted::test(true),
         );
-        // `initialize` is request 1; the hover below is request 2, answered at once. Fd 3 keeps the
-        // server's stdout open after the reply (no EOF: it still answers).
+        // The hover below is request 2 (`initialize` is 1), answered once the server read it. The server
+        // keeps its stdout open after the reply (no EOF: it still answers).
+        let dir = crate::TestDir::new("lsp-tasks");
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"TASKHOVER"}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec 3>&1; exec cat >/dev/null",
-            reply.len()
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(INIT_REPLY)
+            .after("textDocument/hover")
+            .reply(reply)
+            .idle();
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", &script]);
-        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        let mut client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        // Past `initialize` (its reply read), so the hover is written at once (#2366).
+        until_ready(&mut client);
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             doc,
@@ -3864,29 +3856,26 @@ mod tests {
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (1, 1));
     }
-    /// A fake server's `sh` script that records what it reads to `log` and runs `then` (the `printf` of its
-    /// frames) only once a request of `method` has reached it (#2526): a reply, or an edit a request
-    /// causes, is written after the server read that request, as a real server writes it, so the order
-    /// the test relies on is an event, not a race with the reader thread. The arrival watermark of #2432
-    /// tells an edit written before the request apart from one it caused. The script then runs until its
-    /// stdin closes. Its stdin goes to the background `cat` by an explicit redirection (a non-interactive
-    /// shell gives a background command `/dev/null` otherwise). dash (Linux) and macOS `sh` both run it.
-    /// The method is matched as a fixed string, quoted, so it may not hold a `'`. A wait that is never met
-    /// (the request is not sent) does not outlive the test: dropping the client ends the server's whole
-    /// process group, the waiting loop with it, and the test's own wait for the frames is bounded.
-    #[cfg(unix)]
-    pub(super) fn after_request(log: &std::path::Path, method: &str, then: &str) -> String {
-        debug_assert!(!method.contains('\''), "{method}");
-        let log = log.display();
-        format!(
-            "exec 4<&0; cat <&4 >'{log}' & while ! grep -qF '\"{method}\"' '{log}' 2>/dev/null; do sleep 0.01; done; \
-             {then}; wait"
-        )
-    }
-
     /// Start `script` under `sh` as server `rust-analyzer` for `doc`, its lanes registered with `sched`
     /// the way `sync_focused` registers a spawned server's.
     #[cfg(unix)]
+    /// The fake servers' answer to `initialize` (request 1).
+    pub(super) const INIT_REPLY: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+
+    /// Poll `client` until it read its server's answer to `initialize` (within the hang guard): from then
+    /// on a request is written at once, not held (#2366), so a test's single pass sees its reply.
+    pub(super) fn until_ready(client: &mut LspClient) {
+        let until = Instant::now() + HANG_GUARD;
+        while !client.ready() {
+            assert!(
+                Instant::now() < until,
+                "the server never answered `initialize`"
+            );
+            client.poll(Instant::now());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     pub(super) fn fake_server(
         c: &mut LspCoordinator,
         sched: &mut crate::sched::Scheduler,
@@ -4010,12 +3999,11 @@ mod tests {
             crate::trust::Trusted::test(true),
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // Reads everything, answers nothing; fd 3 keeps its stdout open (`cat >/dev/null` alone closes it,
-        // which is the server's EOF).
+        // Reads everything, answers nothing, and keeps its stdout open (an end would be the server's EOF).
         fake_server(
             &mut c,
             &mut sched,
-            "exec 3>&1; exec cat >/dev/null",
+            &crate::FakeServer::new().idle(),
             doc,
             ws.focused().doc.revision(),
         );
@@ -4097,15 +4085,15 @@ mod tests {
             crate::trust::Trusted::test(true),
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // Waits until the test has sent its hover (request 2), then exits at once, leaving behind a
-        // process that writes the reply a moment later.
+        // Waits until it read the test's hover (request 2) and the test's cue, then exits at once, leaving
+        // behind a process that writes the reply a moment later.
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"LASTWORDS"}}"#;
-        let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; \
-             (sleep 0.05; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}') & exit 0",
-            go.display(),
-            reply.len()
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(INIT_REPLY)
+            .after("textDocument/hover")
+            .after_file(go.display())
+            .reply_after_exit(reply);
         fake_server(
             &mut c,
             &mut sched,
@@ -4114,6 +4102,8 @@ mod tests {
             ws.focused().doc.revision(),
         );
         let key = "rust-analyzer";
+        // Past `initialize` (its reply read), so the hover is written at once (#2366).
+        until_ready(c.lsp.get_mut(key).unwrap());
         let hover = c.send(
             key,
             "textDocument/hover",
@@ -4150,11 +4140,12 @@ mod tests {
             crate::trust::Trusted::test(true),
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // Waits for the test's hover, then exits, leaving a process that holds its stdout and writes nothing.
-        let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; (sleep 300) & exit 0",
-            go.display()
-        );
+        // Waits for the test's hover, then exits, leaving a process that holds its stdout and writes nothing
+        // while this test runs.
+        let script = crate::FakeServer::new()
+            .after_file(go.display())
+            .run(&format!("({}) &", crate::UNTIL_ORPHANED))
+            .exit(0);
         let rev = ws.focused().doc.revision();
         fake_server(&mut c, &mut sched, &script, doc, rev);
         let key = "rust-analyzer";
@@ -4167,7 +4158,7 @@ mod tests {
         );
         assert_eq!(hover, Some(2));
         // The hover's deadline goes past any stall in this test, so only the exit grace retires it; the
-        // child `sleep 300` outlives the test and ends with the server's group when it is retired (#2297).
+        // child's wait outlives the test's waits and ends with the server's group when it is retired (#2297).
         let sent = Instant::now();
         c.pending.get_mut(&(key.to_string(), 2)).unwrap().deadline = Some(sent + 2 * HANG_GUARD);
         // While the server runs, the only timer is the hover's deadline (#2362), past any exit grace.
@@ -4226,7 +4217,7 @@ mod tests {
         fake_server(
             &mut c,
             &mut sched,
-            "exec sleep 60",
+            &crate::FakeServer::new().hold(),
             doc,
             ws.focused().doc.revision(),
         );
@@ -4311,9 +4302,9 @@ mod tests {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
         // The server records what it is sent; it ends at EOF on its stdin, so it cannot outlive the
         // test process (#2311).
-        // It keeps its stdout open on fd 3: with stdout closed the reader sees EOF at once, the client
-        // has ended, and a request is not sent (#2248) — a race Linux CI lost.
-        let script = format!("exec 3>&1; exec cat >'{}'", seen.display());
+        // It keeps its stdout open: with stdout closed the reader sees EOF at once, the client has ended,
+        // and a request is not sent (#2248) — a race Linux CI lost.
+        let script = crate::FakeServer::logging(seen.display()).idle();
         fake_server(&mut c, &mut sched, &script, doc, rev);
         // It answers no `initialize`: taken as past it, so the requests go at once (#2366).
         c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
@@ -4593,7 +4584,13 @@ mod tests {
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
-        fake_server(&mut c, &mut sched, "exit 0", doc, rev);
+        fake_server(
+            &mut c,
+            &mut sched,
+            &crate::FakeServer::new().exit(0),
+            doc,
+            rev,
+        );
         inside(&mut c, doc, &files);
         let key = "rust-analyzer";
         let until = Instant::now() + HANG_GUARD;
@@ -4650,7 +4647,13 @@ mod tests {
         let rev = ws.focused().doc.revision();
         let mut status = Status::default();
         let lines = crate::log::tests::Capture::run(|| {
-            fake_server(&mut c, &mut sched, "exit 3", doc, rev);
+            fake_server(
+                &mut c,
+                &mut sched,
+                &crate::FakeServer::new().exit(3),
+                doc,
+                rev,
+            );
             run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, _| {
                 c.lsp.is_empty()
             });
@@ -4735,7 +4738,7 @@ mod tests {
         let mut status = Status::default();
         assert_eq!(c.revoke_trust(&mut sched), 0);
         let mut server = std::process::Command::new("sh");
-        server.args(["-c", "exec cat"]);
+        server.args(["-c", &crate::FakeServer::new().idle()]);
         c.spawn_server(
             "rust-analyzer",
             server.into(),
@@ -4750,7 +4753,7 @@ mod tests {
 
     /// #773, RFC-0046 R2: a server that answers `initialize` with an error never becomes ready; it is retired
     /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin
-    /// (#2311); fd 3 keeps its stdout open, so a pass that comes late finds no silent end to report first
+    /// (#2311); it keeps its stdout open, so a pass that comes late finds no silent end to report first
     /// (#2497).
     #[cfg(unix)]
     #[test]
@@ -4763,11 +4766,12 @@ mod tests {
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
+        let dir = crate::TestDir::new("lsp-init-error");
         let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec 3>&1; exec cat >/dev/null",
-            body.len()
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(body)
+            .idle();
         fake_server(&mut c, &mut sched, &script, doc, rev);
         let mut status = Status::default();
         let until = Instant::now() + HANG_GUARD;

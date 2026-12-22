@@ -13,7 +13,7 @@
 
 #[allow(
     dead_code,
-    reason = "the shared test hygiene module: this file uses only its TestDir"
+    reason = "the shared test hygiene module: this file uses only its TestDir and UNTIL_ORPHANED"
 )]
 #[path = "support/hygiene.rs"]
 mod hygiene;
@@ -315,7 +315,12 @@ fn an_interrupted_filter_keeps_its_empty_output_and_undoes_in_one_step() {
         let mut h = Headless::vim("one\ntwo\nthree\nfour\n");
         h.keys(&format!(":set {opt}<CR>"));
         ruse_core::interrupt::set_hook(Some(once_started));
-        h.keys(&format!(":2,3!touch {}; sleep 30<CR>", marker.display()));
+        // The command waits while this test runs (#2552): only the interrupt ends it in time.
+        h.keys(&format!(
+            ":2,3!touch {}; {}<CR>",
+            marker.display(),
+            hygiene::UNTIL_ORPHANED
+        ));
         ruse_core::interrupt::set_hook(None);
         STARTED.with(|s| *s.borrow_mut() = None);
         assert!(

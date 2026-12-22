@@ -1752,7 +1752,7 @@ mod tests {
     #[test]
     fn the_exit_poll_backs_off_and_ends_with_the_grace() {
         let mut cat = Command::new("sh");
-        cat.args(["-c", "exec cat >/dev/null"]);
+        cat.args(["-c", &crate::FakeServer::new().idle()]);
         let mut c = LspClient::spawn(cat, "file:///").expect("sh starts");
         let t = Instant::now();
         assert_eq!(c.exit_poll(t), None, "no EOF seen");
@@ -1773,13 +1773,13 @@ mod tests {
         c.exited = false;
     }
 
-    /// A server that reads everything and answers nothing, and keeps its stdout open for its life: fd 3
-    /// holds it, as `exec cat >/dev/null` alone closes it, which is the server's EOF, and an ended client
-    /// sends no request (#2248). Without fd 3 a test raced the reader thread to that EOF (#2497).
+    /// A server that reads everything and answers nothing, and keeps its stdout open for its life
+    /// (`FakeServer::idle`): a closed stdout is the server's EOF, and an ended client sends no request
+    /// (#2248); a test once raced the reader thread to that EOF (#2497).
     #[cfg(unix)]
     fn silent() -> Command {
         let mut silent = Command::new("sh");
-        silent.args(["-c", "exec 3>&1; exec cat >/dev/null"]);
+        silent.args(["-c", &crate::FakeServer::new().idle()]);
         silent
     }
 
@@ -1821,7 +1821,9 @@ mod tests {
             let mut cmd = Command::new("sh");
             cmd.args([
                 "-c",
-                "env > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"; cat >/dev/null",
+                &crate::FakeServer::new()
+                    .run("env > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"")
+                    .idle(),
                 "sh",
             ])
             .arg(&out);
@@ -1884,17 +1886,21 @@ mod tests {
     /// then reads its stdin until EOF. Returns the client and the helper's pid.
     ///
     /// Neither process execs once the pid file is written: the server reads with the shell's `read`, and the
-    /// helper is a subshell blocked opening a FIFO nobody writes. macOS undoes a stop signal that reaches a
-    /// process inside `execve` once the exec completes, so a server that wrote the file and then ran
-    /// `exec cat` (or a helper still exec'ing `sleep`) could miss the caller's SIGTSTP and keep running.
+    /// helper is a subshell that waits with [`crate::UNTIL_ORPHANED`] (its naps are its children; it never
+    /// execs). macOS undoes a stop signal that reaches a process inside `execve` once the exec completes,
+    /// so a server that wrote the file and then ran `exec cat` (or a helper that exec'd `sleep`) could miss
+    /// the caller's SIGTSTP and keep running. The helper's wait ends with this test process: it was a
+    /// subshell blocked opening a FIFO nobody writes, which a killed run left blocked for good (#2552).
     #[cfg(unix)]
     fn server_with_helper(dir: &std::path::Path) -> (LspClient, libc::pid_t) {
         let pid_file = dir.join("helper.pid");
         let mut cmd = Command::new("sh");
         cmd.args([
             "-c",
-            "mkfifo \"$1.fifo\" || exit; ( : <\"$1.fifo\" ) & echo $! >\"$1\"; \
-             while read -r _; do :; done",
+            &format!(
+                "( {} ) & echo $! >\"$1\"; while read -r _; do :; done",
+                crate::UNTIL_ORPHANED
+            ),
             "sh",
         ])
         .arg(&pid_file);
@@ -2193,7 +2199,7 @@ mod tests {
     #[test]
     fn the_next_deadline_is_the_open_phases() {
         let mut keep = Command::new("sh");
-        keep.args(["-c", "exec 3>&1; trap '' TERM; exec sleep 300"]);
+        keep.args(["-c", &crate::FakeServer::new().run("trap '' TERM").hold()]);
         let mut c = LspClient::spawn(keep, "file:///").expect("sh starts");
         c.assume_ready();
         let t0 = Instant::now();
@@ -2241,7 +2247,7 @@ mod tests {
     #[test]
     fn a_caller_blocked_after_exit_does_not_keep_the_server_alive() {
         let mut keep = Command::new("sh");
-        keep.args(["-c", "exec 3>&1; trap '' TERM; exec sleep 300"]);
+        keep.args(["-c", &crate::FakeServer::new().run("trap '' TERM").hold()]);
         // Not initialized: `exit` alone is written at the first step.
         let mut c = LspClient::spawn(keep, "file:///").expect("sh starts");
         let pid = server_pid(&c.child);
@@ -2355,8 +2361,15 @@ mod tests {
         let dir = crate::TestDir::new("lsp-stop-uninit");
         let log = dir.join("stdin");
         let mut cmd = Command::new("sh");
-        cmd.args(["-c", "trap '' TERM; exec cat >\"$1\"", "sh"])
-            .arg(&log);
+        cmd.args([
+            "-c",
+            &crate::FakeServer::new()
+                .run("trap '' TERM")
+                .log_to("$1")
+                .idle(),
+            "sh",
+        ])
+        .arg(&log);
         let mut c = LspClient::spawn(cmd, "file:///").expect("sh starts");
         // The event, not a wait (#2594): the server is up once its redirect made the log. Stopped before
         // that, `sh` may be ended before it opens the file, and the log proves nothing.
@@ -2553,16 +2566,18 @@ mod tests {
 
     /// #1930: a server that answers `initialize` and then never reads its stdin does not block the editor:
     /// sending documents far larger than the pipe buffer, and dropping the client, finish. The server
-    /// outlives any [`HANG_GUARD`] (`sleep 300`, ended by the drop), so a blocking write would hang past the
-    /// guard; how fast the sends go decides nothing (#2297).
+    /// outlives any [`HANG_GUARD`] (it waits while this test runs, ended by the drop), so a blocking write
+    /// would hang past the guard; how fast the sends go decides nothing (#2297).
     #[cfg(unix)]
     #[test]
     fn a_server_that_stops_reading_never_blocks_the_editor() {
+        let dir = crate::TestDir::new("lsp-stalled");
         let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec sleep 300",
-            reply.len()
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .stop_reading()
+            .reply(reply)
+            .hold();
         let mut stalled = Command::new("sh");
         stalled.args(["-c", &script]);
         let mut c = LspClient::spawn(stalled, "file:///").expect("sh starts");
@@ -2607,7 +2622,8 @@ mod tests {
         let dir = crate::TestDir::new("lsp-in-bound");
         let done = dir.join("done");
         // Each frame is a publishDiagnostics for `file:///{i}` padded to about 16 KiB (the pad is an unknown
-        // field the client ignores): 64 frames are 1 MiB, far past the bound plus the pipe's buffer.
+        // field the client ignores): 64 frames are 1 MiB, far past the bound plus the pipe's buffer. Not a
+        // `FakeServer`: a loop of computed, unsolicited frames, no reply among them (#2547 exception).
         let script = format!(
             "pad=$(head -c {PAD} /dev/zero | tr '\\0' x); i=0; while [ $i -lt {FRAMES} ]; do \
              b='{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":\
@@ -2669,7 +2685,7 @@ mod tests {
                     .is_none()
             );
             let mut dies = Command::new("sh");
-            dies.args(["-c", "exit 3"]);
+            dies.args(["-c", &crate::FakeServer::new().exit(3)]);
             let mut c = LspClient::spawn(dies, "file:///").expect("sh starts");
             let until = std::time::Instant::now() + HANG_GUARD;
             while !c.exited && std::time::Instant::now() < until {
@@ -2680,7 +2696,7 @@ mod tests {
             assert_eq!(exit_parts(status), (3, 0));
             drop(c);
             let mut stays = Command::new("sh");
-            stays.args(["-c", "cat >/dev/null"]);
+            stays.args(["-c", &crate::FakeServer::new().idle()]);
             drop(LspClient::spawn(stays, "file:///").expect("sh starts"));
         });
         let failed = crate::log::tests::line(&lines, "lsp.spawn_failed");

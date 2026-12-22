@@ -267,7 +267,7 @@ $r ins.txt
 2,3!printf 'q\nr\ns\n'
 2,3!sort
 2,3!sort|uniq
-2,3!touch {}; sleep 30
+2,3!touch {}; {}
 2,3!tr a-z A-Z
 2,3!true
 2,3&&

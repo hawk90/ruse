@@ -421,24 +421,29 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_pass_reads_and_frees_completion_replies_on_the_pool() {
-        use crate::app::lsp_coordinator::{tests::fake_server, LspKind, HANG_GUARD};
+        use crate::app::lsp_coordinator::tests::{fake_server, until_ready, INIT_REPLY};
+        use crate::app::lsp_coordinator::{LspKind, HANG_GUARD};
         use std::time::{Duration, Instant};
         let (ws, mut c) = asked("let wi", 0);
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
         let mut sched = Scheduler::new(Mode::Wake);
-        // `initialize` is request 1; the server answers completions 2 (superseded) and 3. fd 3 keeps its
-        // stdout open once `cat` takes its input.
+        // `initialize` is request 1; the server answers completions 2 (superseded) and 3 once it read 3
+        // (its id as serde_json writes it, keys sorted), and keeps its stdout open.
+        let dir = crate::TestDir::new("lsp-parse-pool");
         let r2 = r#"{"jsonrpc":"2.0","id":2,"result":{"items":[{"label":"stale"}]}}"#;
         let r3 =
             r#"{"jsonrpc":"2.0","id":3,"result":{"items":[{"label":"width"},{"label":"fold"}]}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{r2}' '{r3}'; \
-             exec 3>&1; exec cat >/dev/null",
-            r2.len(),
-            r3.len(),
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .reply(INIT_REPLY)
+            .after_text(r#"{"id":3,"jsonrpc":"2.0","method":"textDocument/completion""#)
+            .reply(r2)
+            .reply(r3)
+            .idle();
         fake_server(&mut c, &mut sched, &script, doc, rev);
+        // Past `initialize` (its reply read), so the requests are written at once (#2366).
+        until_ready(c.lsp.get_mut("rust-analyzer").unwrap());
         let complete = |c: &mut LspCoordinator| {
             let params = json!({}).into();
             let kind = LspKind::Completion;

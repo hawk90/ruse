@@ -709,7 +709,7 @@ mod tests {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut copy = run.spawn().expect("re-run the test binary");
+        let mut copy = crate::spawn_tethered(&mut run).expect("re-run the test binary");
         let stdin = copy.stdin.take(); // held open, not written, until the copy is done
         let out = copy.wait_with_output().expect("the copy ends");
         drop(stdin);

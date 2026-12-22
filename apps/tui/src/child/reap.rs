@@ -901,11 +901,18 @@ mod tests {
         (child, pid, lines)
     }
 
-    /// Spawn `sleep 300` in process group `group` (0: a new group it leads). It sleeps past [`HANG_GUARD`],
-    /// so it cannot end by itself while a test still counts on it running (#2297); each test kills it.
+    /// `script` with `{UNTIL_ORPHANED}` replaced by that wait: a child that never ends by itself waits only
+    /// while this test runs, past [`HANG_GUARD`] but not past a killed run (#2297, #2552).
+    fn nap(script: &str) -> String {
+        script.replace("{UNTIL_ORPHANED}", crate::UNTIL_ORPHANED)
+    }
+
+    /// Spawn a wait ([`crate::UNTIL_ORPHANED`]) in process group `group` (0: a new group it leads). It waits
+    /// past [`HANG_GUARD`], so it cannot end by itself while a test still counts on it running (#2297), and
+    /// not past this test process (#2552); each test kills it.
     fn spawn_sleep(group: libc::pid_t) -> (Child, libc::pid_t) {
-        let child = Command::new("sleep")
-            .arg("300")
+        let child = Command::new("sh")
+            .args(["-c", crate::UNTIL_ORPHANED])
             .stdin(Stdio::null())
             .process_group(group)
             .spawn()
@@ -979,7 +986,7 @@ mod tests {
     /// #1774: a child that ignores SIGTERM is SIGKILLed once the grace runs out, and reaped.
     #[test]
     fn a_child_that_ignores_sigterm_is_killed_after_the_grace() {
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 300");
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let t0 = Instant::now();
         let status = end(pid, QUICK).expect("reaped");
         let took = t0.elapsed();
@@ -994,7 +1001,7 @@ mod tests {
     /// #1774: a child that never exits is ended when the wait times out, within the timeout and the grace.
     #[test]
     fn a_child_that_never_exits_is_ended_at_the_timeout() {
-        let (_child, pid) = spawn_ready("echo READY; sleep 300");
+        let (_child, pid) = spawn_ready(&nap("echo READY; {UNTIL_ORPHANED}"));
         let timeout = Duration::from_millis(100);
         let t0 = Instant::now();
         let got = wait_or_end(pid, timeout, QUICK);
@@ -1028,7 +1035,7 @@ mod tests {
     #[test]
     fn ending_a_group_kills_a_member_that_ignores_sigterm_after_the_grace() {
         let (_child, pid, lines) = spawn_lines(
-            "(trap '' TERM; echo READY; exec sleep 300) & echo $!; wait",
+            &nap("(trap '' TERM; echo READY; {UNTIL_ORPHANED}) & echo $!; wait"),
             2,
         );
         // The member's pid and its READY come in either order.
@@ -1071,7 +1078,7 @@ mod tests {
     /// #1787: a leader that ignores SIGTERM is SIGKILLed with its group, and its status says so.
     #[test]
     fn ending_a_group_whose_leader_ignores_sigterm_reports_the_kill() {
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 30");
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let status = end_group(pid, QUICK).expect("reaped");
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
         assert!(gone(pid));
@@ -1157,7 +1164,7 @@ mod tests {
         }
         // An inherited ignored SIGCHLD would make Linux reap the child by itself (#1905).
         crate::signals::reset_child_reaping();
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 300");
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let since = Instant::now();
         end_in_background(pid, PATIENT);
         let returned = Instant::now();
@@ -1204,7 +1211,7 @@ mod tests {
             return;
         }
         crate::signals::reset_child_reaping();
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let since = Instant::now();
         let mut job = end_server(pid, since + 2 * HANG_GUARD, None);
         job.hurry(since + 2 * HANG_GUARD); // a cut that changes nothing: still a message
@@ -1242,7 +1249,7 @@ mod tests {
     #[test]
     fn a_server_that_exits_in_the_watch_has_its_group_killed_and_no_sigterm() {
         let (_child, pid, lines) = spawn_lines(
-            "(trap '' TERM; echo READY; exec sleep 300) & echo $!; exit 0",
+            &nap("(trap '' TERM; echo READY; {UNTIL_ORPHANED}) & echo $!; exit 0"),
             2,
         );
         assert!(lines.iter().any(|l| l.trim() == "READY"), "{lines:?}");
@@ -1298,7 +1305,7 @@ mod tests {
     /// to its group, then SIGKILL, and is reaped.
     #[test]
     fn a_server_that_outlives_the_watch_gets_sigterm_then_sigkill() {
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let since = Instant::now();
         let job = end_server(pid, since, None);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
@@ -1324,7 +1331,7 @@ mod tests {
     /// bring the SIGTERM (then the SIGKILL and the reap) within it.
     #[test]
     fn a_hurry_moves_the_servers_first_signal_up() {
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let since = Instant::now();
         let mut job = end_server(pid, since + 2 * HANG_GUARD, None);
         job.hurry(Instant::now());
