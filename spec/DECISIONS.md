@@ -1220,6 +1220,45 @@ related:
 - Refs: [RFC-0029](../docs/rfc/accepted/RFC-0029-spec-test-links.md), D-022, D-033, D-034, RA-TEST-030,
   RA-RUSE-010, #1321, #1705, #989, #886, #884.
 
+## D-071 — ruse owns the Unix tty input reader: a private non-blocking open first, then crossterm's parser vendored with a scheduler-owned escape deadline · open
+- **Context:** #2525 (v0.2.17): crossterm 0.29's Unix reader calls a blocking `read` inside its decoder, so a
+  lone partial escape sequence (`ESC [`, `ESC O`) blocks the event loop until a byte completes an event
+  (INV-WAKE), and the key after the partial is then dropped. The same reader has no escape timeout (TUX-002),
+  drops modifyOtherKeys `CSI 27 ; m ; c ~` (#1118), the in-band resize report and modified F3, and spins on EOF.
+  Its parser is `pub(crate)` (0.29 and master). Upstream: `CSI 27` fixed on master, unreleased since 0.29.0
+  (2025-04); the read-once PR (#1225) and the EOF PR (#1067) open; a timeout abandoned by its own author (#1201).
+  Spike #1867's criteria and mitigations are taken in.
+- **Proposed:**
+  - **Slice 0 (v0.2.17, #2525, independent of this decision's boundary):** ruse reopens its terminal device
+    (`ttyname(0)`, `O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC`) onto fd 0, as libuv does for every tty (nvim
+    reads its tty through libuv); crossterm's inner read then returns `EAGAIN` instead of blocking. The shell's
+    open file description (shared with fd 1-2 and the parent) is never modified, so nothing needs restoring on
+    any exit (INV-TERM-RESTORE), SIGKILL included; `fcntl(0, O_NONBLOCK)` was probed to leak to the parent and
+    to stdout and is rejected.
+  - **Slices 1-3 (v0.2.18):** on Unix ruse reads that fd once per readiness and decodes it with crossterm
+    0.29.0's `parse.rs`, vendored (MIT) and patched: `CSI 27` (as crossterm #1182), `CSI 48 … t`, modified F3, an
+    error drops only its own bytes, `expire()` resolves a held partial as keys (as nvim's forced getkey), replies
+    routed to the probe sink. The decoder holds no clock: the escape deadline is a session timer seen by the
+    scheduler's wait (`input.ttimeoutlen` 50 / `input.ttimeout` on, as nvim 0.13.0, Vim and Native profiles; the
+    Emacs profile never times a sequence out, as Emacs 31.1; a reply in flight at least 1 s). Hang-up (EOF, EIO,
+    ENXIO) exits through the normal path. A signal pipe and a wake pipe replace the self-sent SIGWINCH. The probe
+    reads through the decoder (`caps/typeahead.rs` goes). Then `KeyEncoding::Xterm` is requested as nvim does
+    (`CSI > 4 ; 2 m`, reset in INV-TERM-RESTORE's record), except on `TERM=dumb`.
+  - The decoder emits `crossterm::event::Event`; crossterm keeps raw mode, output, size, Windows input, and the
+    whole Unix input path behind `RUSE_INPUT=crossterm` (a run-time switch, kept at least through v0.2.19).
+  - **Amends D-034:** "never hand-roll escape-parsing" does not forbid owning the terminal's input grammar on
+    Unix by a vendored, fuzzed, differential-tested decoder; the output grammar (vte) and other parsers stay
+    under the rule.
+- **Open:** slice 0 ahead of this decision; vendor (c2) vs rewrite (c1); default-on with the fallback vs opt-in
+  first; one timeout default the Emacs profile ignores vs a separate key; nvim's blind modifyOtherKeys request vs
+  XTQMODKEYS-confirmed; strings only while a query is outstanding vs always (nvim's termkey).
+- **Re-evaluate:** if crossterm releases a reader that reads once per readiness, takes a caller's deadline,
+  decodes `CSI 27` and reports EOF, or a public parser; when #958 moves the key vocabulary; when a GUI or Windows
+  input becomes a goal; when a terminal family misbehaves under modifyOtherKeys.
+- Refs: [RFC-0030](../docs/rfc/proposed/RFC-0030-own-tty-input-reader.md), D-034, D-079, D-084, D-091, RFC-0005,
+  RFC-0038, RFC-0049, F-010, TUX-002, INV-WAKE, INV-TERM-RESTORE, #2525, #1118, #1867, #2527, #2288, #772, #1117,
+  #1745, #1013, #958, #629.
+
 ## D-073 — Command-line completion extends the Ex completer; the shared engine is extracted at its second consumer · decided (design)
 - **Decision:** Completion stays in `apps/tui`. The Vim-only work (`'wildmode'`, `'wildoptions'`, the file
   options, incsearch CTRL-G/CTRL-T, `'cedit'`) extends today's Ex completer (`input/complete.rs`, #1108).

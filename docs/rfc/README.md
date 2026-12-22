@@ -43,10 +43,10 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
+| [RFC-0030](proposed/RFC-0030-own-tty-input-reader.md) | ruse owns the Unix tty input reader (#2525 loop block, escape deadline, modifyOtherKeys, in-band resize, hang-up) | D-071 | D-071 is open: independent review, then the maintainer's decision; slice 0 (#2525) may ship first | [scheduler](../design/scheduler.md), [input-engine](../design/input-engine.md), [parity/terminal](../parity/terminal.md) |
 
-RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
-RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and
-`rfc/1011-colour-depth-and-dumb-terminals` (not pushed); they are not listed until they merge.
+RFC-0031 and D-072 are reserved by an unmerged draft (colour depth and dumb terminals, #1011), on the local branch
+`rfc/1011-colour-depth-and-dumb-terminals` (not pushed); it is not listed until it merges.
 
 ## Accepted
 
