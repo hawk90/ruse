@@ -237069,6 +237069,307 @@
       }
     },
     {
+      "name": "i2494_cword_skips_ideographic_space",
+      "lines": [
+        "　... ;"
+      ],
+      "keys": ":s/\\V<C-r><C-w>/Z/<CR>",
+      "expect": {
+        "text": [
+          "　Z ;"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cbigword_skips_ideographic_space",
+      "lines": [
+        "　... x"
+      ],
+      "keys": ":s/\\V<C-r><C-a>/Z/<CR>",
+      "expect": {
+        "text": [
+          "　Z x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cword_skips_nbsp",
+      "lines": [
+        " ... ;"
+      ],
+      "keys": ":s/\\V<C-r><C-w>/Z/<CR>",
+      "expect": {
+        "text": [
+          " Z ;"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cbigword_skips_ideographic_space_to_word",
+      "lines": [
+        "　foo x"
+      ],
+      "keys": ":s/\\V<C-r><C-a>/Z/<CR>",
+      "expect": {
+        "text": [
+          "　Z x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cbigword_after_space_and_ideographic_space",
+      "lines": [
+        "x 　.. y"
+      ],
+      "keys": "l:s/\\V<C-r><C-a>/Z/<CR>",
+      "expect": {
+        "text": [
+          "x 　Z y"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cword_combining_mark_on_punct",
+      "lines": [
+        ".́abc x"
+      ],
+      "keys": ":s/\\V<C-r><C-w>/Z/<CR>",
+      "expect": {
+        "text": [
+          ".́Z x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cword_from_combined_punct",
+      "lines": [
+        "a.́ x"
+      ],
+      "keys": "l:s/\\V<C-r><C-w>/Z/<CR>",
+      "expect": {
+        "text": [
+          "a.́ Z"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_star_combining_mark_on_punct",
+      "lines": [
+        "x .́abc",
+        "abc"
+      ],
+      "keys": "2l*rZ",
+      "expect": {
+        "text": [
+          "x .́abc",
+          "Zbc"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_star_from_combined_punct",
+      "lines": [
+        "a.́ x",
+        "x"
+      ],
+      "keys": "l*rZ",
+      "expect": {
+        "text": [
+          "a.́ x",
+          "Z"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cmdline_ctrl_w_combining_mark",
+      "lines": [
+        "a.́x"
+      ],
+      "keys": ":s/a.́<C-w>/Z/<CR>",
+      "expect": {
+        "text": [
+          "Z.́x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2494_cmdline_ctrl_w_ideographic_space",
+      "lines": [
+        "a 　b"
+      ],
+      "keys": ":s/a 　<C-w>/Z/<CR>",
+      "expect": {
+        "text": [
+          "Z 　b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i2502_dot_shift",
       "lines": [
         "a1 w",

@@ -1263,6 +1263,8 @@ s/\(/x/
 s/\(/x/n
 s/\)/x/
 s/\>/-/g
+s/\V<C-r><C-a>/Z/
+s/\V<C-r><C-w>/Z/
 s/\v(ab)\zeab/-/g
 s/\v[/]/x/
 s/^/<C-r><C-r>=1+2
@@ -1281,6 +1283,8 @@ s/^/X<C-r>=<BS>Y/
 s/^/X<C-r>=nosuch
 s/^/X<C-r>={expr}
 s/^/XY/<Left><Left><C-r>=7*6
+s/a 　<C-w>/Z/
+s/a.́<C-w>/Z/
 s/a//n 2
 s/a/X/
 s/a/X/<C-v>

@@ -1,6 +1,7 @@
 # #2494: `<cword>` is the keyword under the cursor by Vim's character classes (`find_ident_at_pos`), so
 # "API를" is two keywords, "API" and "를", as for `*`; `<cWORD>` is the non-blank run. c_CTRL-W deletes one
-# run of one class before the caret, by the same classes.
+# run of one class before the caret, by the same classes. Review F1-F3: every class-0 cell (U+3000, U+00A0) is
+# skipped before the run, and a combining mark is one cell with its base char, of the base char's class.
 {"name": "i2494_cword_hangul_ascii_part", "lines": ["API를 x"], "keys": ":s/<C-r><C-w>/Z/<CR>"}
 {"name": "i2494_cword_hangul_part", "lines": ["API를 x"], "keys": "3l:s/<C-r><C-w>/Z/<CR>"}
 {"name": "i2494_cword_hangul_first", "lines": ["를API x"], "keys": ":s/<C-r><C-w>/Z/<CR>"}
@@ -11,3 +12,14 @@
 {"name": "i2494_cmdline_ctrl_w_hangul", "lines": ["API를 x"], "keys": ":s/API를<C-w>/Z/<CR>"}
 {"name": "i2494_cmdline_ctrl_w_cjk", "lines": ["漢字abc x"], "keys": ":s/漢字abc<C-w>/Z/<CR>"}
 {"name": "i2494_cmdline_ctrl_w_emoji", "lines": ["a😀b a😀 x"], "keys": ":s/a😀b<C-w>/Z/<CR>"}
+{"name": "i2494_cword_skips_ideographic_space", "lines": ["　... ;"], "keys": ":s/\\V<C-r><C-w>/Z/<CR>"}
+{"name": "i2494_cbigword_skips_ideographic_space", "lines": ["　... x"], "keys": ":s/\\V<C-r><C-a>/Z/<CR>"}
+{"name": "i2494_cword_skips_nbsp", "lines": ["\u00a0... ;"], "keys": ":s/\\V<C-r><C-w>/Z/<CR>"}
+{"name": "i2494_cbigword_skips_ideographic_space_to_word", "lines": ["　foo x"], "keys": ":s/\\V<C-r><C-a>/Z/<CR>"}
+{"name": "i2494_cbigword_after_space_and_ideographic_space", "lines": ["x 　.. y"], "keys": "l:s/\\V<C-r><C-a>/Z/<CR>"}
+{"name": "i2494_cword_combining_mark_on_punct", "lines": [".́abc x"], "keys": ":s/\\V<C-r><C-w>/Z/<CR>"}
+{"name": "i2494_cword_from_combined_punct", "lines": ["a.́ x"], "keys": "l:s/\\V<C-r><C-w>/Z/<CR>"}
+{"name": "i2494_star_combining_mark_on_punct", "lines": ["x .́abc", "abc"], "keys": "2l*rZ"}
+{"name": "i2494_star_from_combined_punct", "lines": ["a.́ x", "x"], "keys": "l*rZ"}
+{"name": "i2494_cmdline_ctrl_w_combining_mark", "lines": ["a.́x"], "keys": ":s/a.́<C-w>/Z/<CR>"}
+{"name": "i2494_cmdline_ctrl_w_ideographic_space", "lines": ["a 　b"], "keys": ":s/a 　<C-w>/Z/<CR>"}
