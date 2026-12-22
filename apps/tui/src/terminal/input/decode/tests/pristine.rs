@@ -3,6 +3,9 @@
 //! Copyright (c) 2019 Timon; MIT licence, notice in `../LICENSE`. [`Parser`] at the end is crossterm's own byte loop
 //! (`src/event/source/unix/tty.rs:216-270`), the way crossterm 0.29 feeds this parser today.
 
+// RUSE: upstream's code is kept as written; clippy lints newer than it are not applied to it.
+#![allow(clippy::io_other_error)]
+
 use std::io;
 
 use crossterm::event::{

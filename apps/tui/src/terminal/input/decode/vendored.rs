@@ -11,10 +11,14 @@
 //! - the `bracketed-paste` feature, on in ruse's build (a crossterm default feature), is unconditional;
 //! - a parsed coordinate's `- 1` is `wrapping_sub(1)`, the arithmetic of the shipped release build, so a debug
 //!   build does not panic where the shipped binary wraps (`CSI 0 ; 0 R`).
+//! - a clippy lint newer than the upstream code (`io_other_error`) is allowed, not applied.
 //!
 //! The patches of R2 that change this file are marked `RUSE P<n>:` (P1, P2, P6, P7); the rest of P3-P7 lives in
 //! the `Decoder` (`super`). The unpatched copy, the differential oracle, is `tests/pristine.rs`.
 //! Upstream fixes are ported one by one, each as its own reviewed patch (DEP-TERM-INPUT-PARSER).
+
+// RUSE: upstream's code is kept as written; clippy lints newer than it are not applied to it.
+#![allow(clippy::io_other_error)]
 
 use std::io;
 

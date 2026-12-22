@@ -298,7 +298,8 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         body: body.to_vec(),
     };
     // (input, queries, events, replies)
-    let cases: Vec<(&[u8], Queries, Vec<Event>, Vec<Reply>)> = vec![
+    type Case = (&'static [u8], Queries, Vec<Event>, Vec<Reply>);
+    let cases: Vec<Case> = vec![
         (
             b"\x1b[?2004;2$yx",
             A_QUERY,
