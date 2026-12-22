@@ -69,7 +69,7 @@ fn crossterm_events(bytes: &[u8]) -> Vec<String> {
     let child = crate::spawn_tethered(
         std::process::Command::new(exe)
             .args([
-                "terminal::input::decode::tests::smoke::smoke_child",
+                "terminal::input::decode::tests::smoke_tests::smoke_child",
                 "--exact",
                 "--test-threads=1",
                 "--nocapture",

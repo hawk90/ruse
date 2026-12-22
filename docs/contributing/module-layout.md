@@ -28,11 +28,11 @@ re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measur
 
 | # | Rule | Evidence |
 | --- | --- | --- |
-| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 64 of 80 non-test module directories; every directory added since v0.2.2 |
+| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 66 of 82 non-test module directories; every directory added since v0.2.2 |
 | L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 16 directories, listed below |
-| T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 152 files |
-| T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 36 files (2 of them T3 hubs) |
-| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 35 files beside the module, 37 under a test directory |
+| T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 154 files |
+| T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 37 files (3 of them T3 hubs) |
+| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 35 files beside the module, 42 under a test directory |
 | T4 | Every out-of-line unit-test file name is `tests.rs` or ends in `_tests.rs`. | all but 3 helper files |
 | T5 | An integration test is one file per target in `<crate>/tests/`, named for the behavior it covers; shared helpers are `tests/<name>/mod.rs`. | one target per file in each crate |
 
@@ -48,8 +48,8 @@ Measured module directories (a directory under `src/` holding `.rs` files):
 | Crate | `x.rs` + `x/` (non-test) | `x.rs` + `x/` (test-only) | `x/mod.rs` |
 | --- | --- | --- | --- |
 | `crates/core` | 14 | 2 (`editor/tests`, `workspace/tests`) | 8 |
-| `apps/tui` | 50 | 1 (`input/unit_tests`) | 8 |
-| Total | 64 | 3 | 16 |
+| `apps/tui` | 52 | 2 (`input/unit_tests`, `terminal/input/decode/tests`) | 8 |
+| Total | 66 | 4 | 16 |
 
 - All 15 module directories added in v0.2.2 use `x.rs` + `x/` (v0.2.2 review, RA-STRUCT-026). v0.2.3 added
   none; v0.2.4 added 2 (`editor/substitute`, `persist/codec`), both `x.rs` + `x/`.
@@ -85,7 +85,7 @@ common form.
 
 When the test module outgrows the file, move it to `tests.rs` in the module's directory and declare it
 with `#[cfg(test)] mod tests;`. So for `folds.rs` the file is `folds/tests.rs`, e.g.
-`persist/journal/writer/tests.rs`. Two of them (`editor/tests.rs`, `workspace/tests.rs`) are T3 hubs.
+`persist/journal/writer/tests.rs`. Three of them (`editor/tests.rs`, `workspace/tests.rs`, `terminal/input/decode/tests.rs`) are T3 hubs.
 
 ### T3: `<topic>_tests.rs`
 
@@ -104,6 +104,10 @@ module under test. Two shapes are in use:
   | `crates/core/src/editor/tests.rs` + `editor/tests/` | 14 |
   | `crates/core/src/workspace/tests.rs` + `workspace/tests/` | 9 |
   | `apps/tui/src/input/unit_tests.rs` + `input/unit_tests/` | 14 |
+  | `apps/tui/src/terminal/input/decode/tests.rs` + `decode/tests/` | 5 |
+
+  A hub may also hold a test helper that is no topic suite: `decode/tests/pristine.rs`, the unpatched parser the
+  differential test compares against.
 
   The hub for a new module is `tests.rs` + `tests/`. `input/unit_tests` is the one hub with another name.
 
