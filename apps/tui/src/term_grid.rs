@@ -12,6 +12,8 @@
 //! UTF-8 itself, so `print` receives `char`.
 
 #![cfg(unix)]
+// INV-CELL: no `unsafe` reaches around the cell store's private storage (a cast of a read handout).
+#![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
 

@@ -596,6 +596,19 @@ fn a_region_at_the_top_feeds_the_scrollback() {
     assert!(scrollback(&alt).is_empty());
 }
 
+/// A combining mark that does not widen its glyph joins it in the glyph's own pen, not the pen set since: `e`
+/// stays red after `CSI 32 m` and U+0301, and the next char takes the new pen. This is ruse's behaviour, as
+/// xterm keeps the base cell's attributes; nvim v0.13.0's vterm repaints the joined glyph in the current pen
+/// (probed 2026-12-22: `nvim__inspect_cell` gives `é` the attribute of a plain green `e`), a deviation. A glyph
+/// that widens is written anew in the current pen, as nvim does.
+#[test]
+fn combining_mark_keeps_the_base_glyphs_pen() {
+    let g = feed(1, 4, "\x1b[31me\x1b[32m\u{301}x".as_bytes());
+    let (text, style) = g.cell(0, 0).unwrap();
+    assert_eq!((text, style.fg), ("e\u{301}", Color::AnsiValue(1)));
+    assert_eq!(g.cell(0, 1).unwrap().1.fg, Color::AnsiValue(2));
+}
+
 /// REP copies take the current pen, not the pen the glyph was printed with (libvterm `putglyph`).
 #[test]
 fn rep_copies_take_the_current_pen() {
