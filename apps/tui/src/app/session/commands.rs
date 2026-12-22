@@ -158,6 +158,9 @@ pub(crate) enum Step {
     Lines(u32, bool),
     /// To byte `n - 1` (`{n}go`).
     ToByte(u32),
+    /// `p` of the armed register: `:put` of an empty one runs nvim's `do_put` too, which saves the line
+    /// for undo and marks the cursor before it reports E353 (#2513).
+    Put,
 }
 
 impl Step {
@@ -180,6 +183,11 @@ impl Step {
             Step::Lines(n, true) => Command::Move(n, Motion::Down),
             Step::Lines(n, false) => Command::Move(n, Motion::Up),
             Step::ToByte(n) => Command::Move(n, Motion::GotoByte),
+            Step::Put => Command::Paste {
+                after: true,
+                count: 1,
+                move_after: false,
+            },
         }
     }
 }

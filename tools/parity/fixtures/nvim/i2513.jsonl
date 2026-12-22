@@ -20,3 +20,6 @@
 {"name": "i2513_vp_blank", "lines": [""], "keys": "vp", "observe": ["marks", "regs"]}
 {"name": "i2513_Vjp", "lines": ["abc", "def", "g"], "keys": "Vjp", "observe": ["marks", "regs"]}
 {"name": "i2513_p_u", "lines": ["ab", "cd"], "keys": "jlpxu", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# :put of an empty register (review round 1): do_put saved the line and marked the cursor.
+{"name": "i2513_put_ex_empty", "lines": ["ab", "cd"], "keys": ":put a<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2513_put_ex_unnamed", "lines": ["ab", "cd"], "keys": "j:put<CR>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

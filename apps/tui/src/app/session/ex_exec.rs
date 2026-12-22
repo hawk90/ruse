@@ -9,7 +9,7 @@
 
 use super::{
     give_report, goto_line, lines_outcome, place_cursor, regex_error_msg, report, run_ex, to_i64,
-    Editing, ExCmd, ExOutcome, FrameCtx, Session,
+    Editing, ExCmd, ExOutcome, FrameCtx, Session, Step,
 };
 use ruse_core::{LineAddr, SubRange};
 
@@ -44,13 +44,14 @@ impl Session {
         if n > 0 {
             give_report(&mut ed.status, report::more(to_i64(n), ui_opts.report));
         } else if !matches!(reg, Some('+' | '*')) {
-            // An empty register: `E353`, with the cursor already on the addressed line (nvim's
-            // `ex_put` moves it there before it reads the register).
+            // An empty register: nvim's `ex_put` moves the cursor to the addressed line, then `do_put`
+            // saves it for undo, marks the cursor and reports `E353` (#2513): the put of nothing a `p`
+            // makes, which says E353 itself.
             if let Some(line) = target {
                 goto_line(line.max(1), ed);
             }
-            ed.status
-                .error(format!("E353: Nothing in register {}", reg.unwrap_or('"')));
+            ed.step(Step::Register(reg));
+            ed.step(Step::Put);
         } else {
             ed.status.clear();
         }
