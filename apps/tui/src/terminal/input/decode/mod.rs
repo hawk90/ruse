@@ -1,5 +1,12 @@
 //! The terminal input decoder (RFC-0030 R2): crossterm 0.29.0's parser, vendored ([`vendored`]) and patched.
-//! Pure: no clock, no IO.
+//!
+//! [`Decoder`] is pure and total: no clock, no IO, it never panics, and the partial sequence it holds is bounded
+//! ([`MAX_HELD`], [`MAX_PASTE`]). It feeds the vendored parser one byte at a time, as crossterm's own loop does,
+//! but never with crossterm's `more` flag: a partial (a lone `ESC`, `ESC [`, half a UTF-8 character) is held
+//! however the bytes were split across reads, and only [`Decoder::expire`] resolves it. The session calls that
+//! when its escape deadline passes (R3, slice 2a), so the deadline is a timer the scheduler's wait sees, never a
+//! clock in here. Because every byte is decided by the bytes before it alone, any split of the input followed by
+//! `expire()` gives the events of the whole input followed by `expire()` (the split-invariance proptest).
 
 // Staged code (RFC-0030 slice 1, #2667): only the tests and the fuzz target call it until slice 2a wires the
 // reader (precedent: `config/migrate.rs`, `sched/tasks.rs`).
@@ -9,3 +16,207 @@ pub(crate) mod vendored;
 
 #[cfg(test)]
 mod tests;
+
+use std::collections::VecDeque;
+
+use crossterm::event::Event;
+use vendored::InternalEvent;
+
+/// The most bytes a partial sequence other than a paste may hold. Past it the sequence is dropped (it is no key
+/// any terminal sends), so a stream that never completes one keeps the decoder's memory bounded.
+pub(crate) const MAX_HELD: usize = 64 << 10;
+
+/// The most bytes of text a bracketed paste may hold, as the probe's bound (`caps/probe.rs` `MAX_PASTE`, #1789):
+/// a memory bound only, far above any paste a person makes. Past it the rest of the paste text is read and
+/// dropped, the end code still closes it, and it is still one [`Event::Paste`], so none of it runs as keys.
+pub(crate) const MAX_PASTE: usize = 64 << 20;
+
+/// The bracketed-paste start and end codes.
+const PASTE_START: &[u8] = b"\x1b[200~";
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+const ESC: u8 = 0x1b;
+
+/// What the decoder holds: the kind of partial sequence waiting for more bytes (R1 `Pending`). The session arms
+/// the escape deadline for `Escape` and `Reply` (R3); `Utf8` and `Paste` have no deadline.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Pending {
+    /// Nothing: every byte fed so far has been decided.
+    None,
+    /// An escape sequence, or a lone `ESC`, that more bytes may complete.
+    Escape,
+    /// Part of a UTF-8 character.
+    Utf8,
+    /// A bracketed paste whose end code has not come.
+    Paste,
+    /// A terminal reply in flight (`CSI ? …`): no key starts this way.
+    Reply,
+}
+
+/// Which reader takes the next key (R3, told by the session with the deadline). It decides P7, an `ESC`
+/// followed by a key that is itself an escape.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Reader {
+    /// Any reader but the Emacs editing keymap: Vim, Native, and every non-editing reader under Emacs.
+    #[default]
+    Other,
+    /// The Emacs editing keymap (`feed_emacs` outside the minibuffer), where `ESC` is the meta prefix.
+    EmacsEditing,
+}
+
+/// The decoder: bytes in by [`Decoder::feed`], events out by [`Decoder::pop`].
+#[derive(Debug)]
+pub(crate) struct Decoder {
+    /// The partial sequence held: never more than [`MAX_HELD`] bytes, or a paste's start code and at most
+    /// [`MAX_PASTE`] bytes of its text.
+    held: Vec<u8>,
+    events: VecDeque<Event>,
+    reader: Reader,
+    /// A paste past [`MAX_PASTE`]: the text bytes dropped since, and the last bytes seen (for the end code).
+    overflow: Option<Overflow>,
+    max_held: usize,
+    max_paste: usize,
+}
+
+/// A paste that went past [`MAX_PASTE`]: its further text is dropped while the end code is watched for.
+#[derive(Debug, Default)]
+struct Overflow {
+    /// The last (at most `PASTE_END.len()`) bytes seen, for the end code.
+    tail: Vec<u8>,
+    /// How many bytes have been dropped.
+    dropped: usize,
+}
+
+impl Default for Decoder {
+    fn default() -> Self {
+        Decoder::with_limits(MAX_HELD, MAX_PASTE)
+    }
+}
+
+impl Decoder {
+    pub(crate) fn new() -> Self {
+        Decoder::default()
+    }
+
+    /// A decoder with other bounds, so the tests reach them with small inputs.
+    pub(crate) fn with_limits(max_held: usize, max_paste: usize) -> Self {
+        Decoder {
+            held: Vec::new(),
+            events: VecDeque::new(),
+            reader: Reader::default(),
+            overflow: None,
+            max_held,
+            max_paste,
+        }
+    }
+
+    /// The reader that takes the next key (R3): set by the session before each wait.
+    pub(crate) fn set_reader(&mut self, reader: Reader) {
+        self.reader = reader;
+    }
+
+    /// Decode `bytes`, one at a time. A sequence they leave incomplete is held for the next call or for
+    /// [`Decoder::expire`].
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.byte(b);
+        }
+    }
+
+    /// The next decoded event, oldest first.
+    pub(crate) fn pop(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    /// What the decoder holds.
+    pub(crate) fn pending(&self) -> Pending {
+        if self.overflow.is_some() || self.held.starts_with(PASTE_START) {
+            Pending::Paste
+        } else if self.held.is_empty() {
+            Pending::None
+        } else if self.held.starts_with(b"\x1b[?") {
+            Pending::Reply
+        } else if self.held[0] == ESC {
+            Pending::Escape
+        } else {
+            Pending::Utf8
+        }
+    }
+
+    /// Resolve whatever is held, as the deadline passed: afterwards [`Decoder::pending`] is `None`.
+    pub(crate) fn expire(&mut self) {
+        if self.held == [ESC] {
+            self.events
+                .push_back(Event::Key(crossterm::event::KeyCode::Esc.into()));
+        }
+        self.held.clear();
+        self.overflow = None;
+    }
+
+    /// The number of bytes held, for the bound's tests.
+    pub(crate) fn held_len(&self) -> usize {
+        self.held.len()
+    }
+
+    fn byte(&mut self, b: u8) {
+        if self.overflowing(b) {
+            return;
+        }
+        self.held.push(b);
+        match vendored::parse_event(&self.held, true) {
+            Ok(Some(ie)) => {
+                self.route(ie);
+                self.held.clear();
+            }
+            Ok(None) => self.bound(),
+            Err(_) => self.held.clear(),
+        }
+    }
+
+    /// A decoded event: an `Event` is queued; the replies crossterm keeps internal are dropped, as its
+    /// `event::read` drops them.
+    fn route(&mut self, ie: InternalEvent) {
+        if let InternalEvent::Event(e) = ie {
+            self.events.push_back(e);
+        }
+    }
+
+    /// Keep the held bytes within their bound: a paste past [`MAX_PASTE`] goes on without its text; any other
+    /// sequence past [`MAX_HELD`] is dropped.
+    fn bound(&mut self) {
+        if self.held.starts_with(PASTE_START) {
+            if self.held.len() >= PASTE_START.len() + self.max_paste {
+                let keep = PASTE_END.len().min(self.held.len());
+                self.overflow = Some(Overflow {
+                    tail: self.held[self.held.len() - keep..].to_vec(),
+                    dropped: 0,
+                });
+            }
+        } else if self.held.len() > self.max_held {
+            self.held.clear();
+        }
+    }
+
+    /// Take `b` while a paste is past its bound: it is dropped unless it ends the paste's end code, which
+    /// emits the paste. True when `b` was taken.
+    fn overflowing(&mut self, b: u8) -> bool {
+        let Some(over) = self.overflow.as_mut() else {
+            return false;
+        };
+        over.tail.push(b);
+        if over.tail.len() > PASTE_END.len() {
+            over.tail.remove(0);
+        }
+        over.dropped += 1;
+        if over.tail == PASTE_END {
+            // The end code may have begun in the kept text: those bytes are not text.
+            let in_text = PASTE_END.len().saturating_sub(over.dropped);
+            let end = self.held.len() - in_text;
+            let text = String::from_utf8_lossy(&self.held[PASTE_START.len()..end]).into_owned();
+            self.events.push_back(Event::Paste(text));
+            self.held.clear();
+            self.overflow = None;
+        }
+        true
+    }
+}
