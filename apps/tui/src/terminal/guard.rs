@@ -163,41 +163,47 @@ fn resume_after_raw(t: &mut impl Setup, ledger: &caps::ledger::Ledger) -> io::Re
 /// The real terminal behind [`Setup`].
 struct LiveTerminal;
 
-/// Raw mode on, the cooked mode kept for the restore (INV-TERM-RESTORE): `cfmakeraw` on the terminal's fd
-/// ([`crate::terminal::tty::fd`]), as crossterm's `enable_raw_mode` does, but with the cooked mode held here, so
-/// every exit path, a signal handler's included, puts back the mode it read.
-#[cfg(unix)]
-fn raw_mode_on() -> io::Result<()> {
-    let fd = crate::terminal::tty::fd()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal"))?;
-    // SAFETY: a zeroed termios is a valid out-struct; `fd` is the terminal, open for the process's life.
-    let cooked = unsafe {
-        let mut t: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(fd, &mut t) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        t
-    };
-    let mut raw = cooked;
-    // SAFETY: `raw` is a valid termios; `fd` as above.
-    unsafe {
-        libc::cfmakeraw(&mut raw);
-        if libc::tcsetattr(fd, libc::TCSANOW, &raw) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    *COOKED.lock().unwrap_or_else(PoisonError::into_inner) = Some((fd, cooked));
-    Ok(())
-}
-
-/// Raw mode on off Unix: crossterm's, which keeps the cooked mode itself.
-#[cfg(not(unix))]
+/// Raw mode on, the cooked mode kept for the restore (INV-TERM-RESTORE). The cooked mode is read here
+/// ([`crate::terminal::tty::fd`], the device crossterm uses) so a signal handler can put it back with one
+/// `tcsetattr`; raw mode itself is crossterm's `enable_raw_mode` (`cfmakeraw`), because crossterm's decoder
+/// reads its own raw-mode flag: with the flag off it decodes a `\n` byte as Enter instead of Ctrl-J
+/// (`event/sys/unix/parse.rs`, its issue #371), so raw mode set behind its back turned `<C-j>` into `<CR>`.
+/// The guard keeps that flag in step: on here, off in [`restore`] (`raw_mode_off`). Only a crash or the
+/// watchdog, which end the process, put the mode back without clearing it.
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-TERM-RESTORE: the guard is the one owner of raw mode"
 )]
 fn raw_mode_on() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let fd = crate::terminal::tty::fd()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal"))?;
+        // SAFETY: a zeroed termios is a valid out-struct; `fd` is the terminal, open for the process's life.
+        let cooked = unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut t) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            t
+        };
+        terminal::enable_raw_mode()?;
+        *COOKED.lock().unwrap_or_else(PoisonError::into_inner) = Some((fd, cooked));
+        Ok(())
+    }
+    #[cfg(not(unix))]
     terminal::enable_raw_mode()
+}
+
+/// Raw mode off through crossterm, so its raw-mode flag (which its decoder reads, [`raw_mode_on`]) is cleared
+/// and a resume can set it again. On unix the cooked mode is already back ([`hand_back`]); crossterm puts back
+/// the same mode it read.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-TERM-RESTORE: the guard is the one owner of raw mode"
+)]
+fn raw_mode_off() {
+    let _ = terminal::disable_raw_mode();
 }
 
 impl Setup for LiveTerminal {
@@ -318,18 +324,7 @@ fn hand_back(a: &Armed) {
         let mut out = io::stdout();
         let _ = out.write_all(&a.bytes);
         let _ = out.flush();
-        raw_mode_off();
     }
-}
-
-/// Raw mode off off Unix: crossterm's, which kept the cooked mode.
-#[cfg(not(unix))]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-TERM-RESTORE: the guard is the one owner of raw mode"
-)]
-fn raw_mode_off() {
-    let _ = terminal::disable_raw_mode();
 }
 
 /// The calling thread's `errno`, read the way `std::io::Error::last_os_error` reads it (async-signal-safe).
@@ -374,6 +369,7 @@ pub(crate) fn restore(only_from_owner: bool) {
         // SAFETY: `take` made this the only holder of a `Box` leaked by `arm`.
         let armed = unsafe { Box::from_raw(p) };
         hand_back(&armed);
+        raw_mode_off();
     }
 }
 

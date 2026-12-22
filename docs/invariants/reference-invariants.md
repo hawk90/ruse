@@ -381,8 +381,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`recover.rs`), the signal watchdog (`signals.rs`) and the crash-signal handler (`signals::on_crash`:
   SIGABRT, which `abort()` raises, the faults and the other signals whose default action ends the process,
   #2527). Rung C for raw mode: `clippy.toml` bans `crossterm::terminal::{enable_raw_mode, disable_raw_mode}`
-  outside the guard, with a canary each (`guard.rs`). Rung E for the alternate screen and the pushed modes:
-  only the guard writes them, which nothing checks (clippy's `disallowed-types` does not see a unit struct
+  outside the guard, with a canary each (`guard.rs`); the guard enters and leaves raw mode through them, since
+  crossterm's decoder reads its own raw-mode flag (a `\n` byte is Ctrl-J only while it is set), and
+  `normal_ctrl_h_ctrl_j_and_ctrl_n_are_motions` (`pty_chords.rs`) fails when the flag is left off. Rung E for
+  the alternate screen and the pushed modes: only the guard writes them, which nothing checks (clippy's `disallowed-types` does not see a unit struct
   used as a value). Rung X: `assert_restored` (`apps/tui/tests/pty_lifecycle.rs`) checks the alternate screen
   left, every set mode reset and the termios out of raw mode after SIGTERM, SIGHUP, SIGINT, SIGABRT, SIGSEGV,
   SIGQUIT, SIGUSR1 and a real `abort()`. Not held: SIGKILL (and the kernel's out-of-memory kill) runs nothing
