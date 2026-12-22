@@ -35,3 +35,16 @@
 {"name": "i2623_cv_c_x_lone", "lines": [""], "keys": "<C-v>cx<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2623_c_cv_lone", "lines": [""], "keys": "c<C-v>l<Esc>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
 {"name": "i2623_cv_c_lone_u", "lines": [""], "keys": "<C-v>c<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+# Review round 4: u and CTRL-R of an empty change go to where its operator saved the lines (uh_cursor), the block's top-left.
+{"name": "i2623_cv_jc_typed_u", "lines": ["", ""], "keys": "<C-v>jcXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_typed_u_redo", "lines": ["", ""], "keys": "<C-v>jcXY<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_typed_u", "lines": [""], "keys": "<C-v>cXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_c_typed_u_redo", "lines": [""], "keys": "<C-v>cXY<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_mixed_u", "lines": ["", "ab", ""], "keys": "<C-v>jjcXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_mixed_u_redo", "lines": ["", "ab", ""], "keys": "<C-v>jjcXY<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_blank_mid_u", "lines": ["a", "", "", "b"], "keys": "j<C-v>jcXY<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_typed_u", "lines": ["a", ""], "keys": "jvcX<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_vc_typed_u_redo", "lines": ["a", ""], "keys": "jvcX<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_c0_typed_u", "lines": ["a", ""], "keys": "jc0X<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_c0_typed_u_redo", "lines": ["a", ""], "keys": "jc0X<Esc>u<C-r>", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}
+{"name": "i2623_cv_jc_esc_u", "lines": ["", ""], "keys": "<C-v>jc<Esc>u", "observe": ["marks", "regs"], "setup": "let &undolevels = &undolevels"}

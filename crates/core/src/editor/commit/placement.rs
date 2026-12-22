@@ -43,22 +43,27 @@ pub(super) fn change_start(
     anchor: Option<usize>,
     edits: &EditList,
 ) -> usize {
+    // A selection operator starts at the selection's start, whether or not it edits: an operator that
+    // changes nothing still saved its lines with the cursor there (`<C-v>jc` on empty rows, #2623). A
+    // linewise one starts at column 0 of its top line unless the cursor is the top end (nvim 0.12.6:
+    // `jlVj>u` -> col 0, `jjlVk>u` -> col 1).
+    match (mode.selection(), anchor) {
+        (Some(SelectKind::Linewise), Some(a)) if a < cursor => return line_start(b, a),
+        (Some(SelectKind::Linewise), _) => return cursor,
+        (Some(SelectKind::Charwise), Some(a)) => return a.min(cursor),
+        (Some(SelectKind::Blockwise), Some(a)) => {
+            let (top, bottom) = (a.min(cursor), a.max(cursor));
+            let col =
+                col_of(b, line_start(b, top), top).min(col_of(b, line_start(b, bottom), bottom));
+            return at_col(b, line_start(b, top), col);
+        }
+        _ => {}
+    }
     let Some(first) = edits.edits().first() else {
         return cursor;
     };
     let pos = first.pos.0;
     match (mode.selection(), anchor) {
-        // A selection operator starts at the selection's start; a linewise one at column 0 of its top line
-        // unless the cursor is the top end (nvim 0.12.6: `jlVj>u` -> col 0, `jjlVk>u` -> col 1).
-        (Some(SelectKind::Linewise), Some(a)) if a < cursor => line_start(b, a),
-        (Some(SelectKind::Linewise), _) => cursor,
-        (Some(SelectKind::Charwise), Some(a)) => a.min(cursor),
-        (Some(SelectKind::Blockwise), Some(a)) => {
-            let (top, bottom) = (a.min(cursor), a.max(cursor));
-            let col =
-                col_of(b, line_start(b, top), top).min(col_of(b, line_start(b, bottom), bottom));
-            at_col(b, line_start(b, top), col)
-        }
         (Some(_), None) => pos.min(cursor),
         // A text-entry session starts where the caret was when its first change landed.
         _ if is_text_entry(mode) => cursor,

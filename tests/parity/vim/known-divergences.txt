@@ -218,3 +218,5 @@ i2623_cv_jd_two_blank # #2640: a block delete over empty rows writes nvim's bloc
 i2623_cv_jdollar_d_two_blank # #2640: a block delete over empty rows writes nvim's blockwise register of the empty rows; ruse writes none
 i2623_vc_blank_mid # #2642: '. after a Visual c that takes a line break is a line high (op_delete's changed_lines line)
 i2623_vc_two_blank # #2642: '. after a Visual c that takes a line break is a line high (op_delete's changed_lines line)
+i2623_cv_jc_mixed_u # #2647: a block change's undo entry spans only its edited lines; nvim's u_save spans the block's rows, so '. and '] differ after u
+i2623_cv_jc_mixed_u_redo # #2647: a block change's undo entry spans only its edited lines; nvim's u_save spans the block's rows, so '] differs after CTRL-R

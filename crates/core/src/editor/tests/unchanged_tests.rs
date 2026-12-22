@@ -259,4 +259,29 @@ mod unchanged_change_tests {
             assert_eq!(st.mode(), Mode::Insert);
         }
     }
+
+    /// `u` and `CTRL-R` of a block change over empty rows go back to the block's top-left (review round 4):
+    /// the change that saved the rows began there (nvim's `uh_cursor`, set at `op_delete`'s `u_save` after
+    /// the operator moved the cursor to the block's start), although it edited nothing.
+    #[test]
+    fn undo_of_an_empty_block_change_returns_to_its_top_left() {
+        let change = [
+            Command::EnterVisual {
+                kind: SelectKind::Blockwise,
+            },
+            Command::MoveDown,
+            Command::BlockInsert(BlockInsertKind::Change),
+            Command::InsertChar('X'),
+            Command::InsertChar('Y'),
+            Command::EnterNormal,
+        ];
+        let mut st = run("\n\n", 0, &change);
+        assert_eq!(text(&st), "XY\nXY\n");
+        apply_command(&mut st, &Command::Undo);
+        assert_eq!(text(&st), "\n\n");
+        assert_eq!(at(&st, Some(BytePos(st.view.cursor))), Some((0, 0)));
+        apply_command(&mut st, &Command::Redo);
+        assert_eq!(text(&st), "XY\nXY\n");
+        assert_eq!(at(&st, Some(BytePos(st.view.cursor))), Some((0, 0)));
+    }
 }
