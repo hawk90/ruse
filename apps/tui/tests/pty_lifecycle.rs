@@ -16,8 +16,6 @@ use std::path::Path;
 use support::{Editor, Scratch};
 
 const ESC: &str = "\u{1b}";
-const LEAVE_ALT: &str = "\u{1b}[?1049l";
-const SHOW_CURSOR: &str = "\u{1b}[?25h";
 const PROMPT: &str = "Recovery journal for";
 /// The prompt's key line, drawn after its other lines: once it shows, the whole prompt is on screen.
 const PROMPT_KEYS: &str = "[k] discard";
@@ -37,50 +35,9 @@ fn opened_without_offer(ed: &mut Editor, text: &str, what: &str) {
     assert!(!screen.contains(PROMPT), "{what}: nothing offered");
 }
 
-/// The terminal teardown is the last thing the child wrote: it left the alt screen and showed the cursor,
-/// every DEC private mode it set is reset after it was last set, and the terminal is out of raw mode
-/// (INV-TERM-RESTORE). Only after the child exited: the reader thread is drained to the end of the stream
-/// first.
+/// The terminal teardown is the last thing the child wrote ([`Editor::assert_restored`]).
 fn assert_restored(ed: &mut Editor, what: &str) {
-    ed.drain_after_exit();
-    let screen = ed.screen_bytes();
-    let leave = screen.rfind(LEAVE_ALT);
-    assert!(leave.is_some(), "{what}: leaves the alt screen");
-    assert!(
-        screen[leave.unwrap()..].contains(SHOW_CURSOR),
-        "{what}: shows the cursor after leaving the alt screen"
-    );
-    for mode in set_modes(&screen) {
-        let set = screen.rfind(&format!("{ESC}[?{mode}h")).unwrap();
-        assert!(
-            screen[set..].contains(&format!("{ESC}[?{mode}l")),
-            "{what}: mode {mode} is reset after it was last set"
-        );
-    }
-    let t = ed.left_termios();
-    assert_ne!(
-        t.c_lflag & (libc::ICANON | libc::ECHO | libc::ISIG),
-        0,
-        "{what}: the terminal is out of raw mode"
-    );
-}
-
-/// The DEC private modes `out` sets (`CSI ? n h`), other than the alternate screen and the cursor, which
-/// [`assert_restored`] checks in their order.
-fn set_modes(out: &str) -> Vec<String> {
-    let mut modes = Vec::new();
-    for part in out.split("\u{1b}[?").skip(1) {
-        let n: String = part.chars().take_while(char::is_ascii_digit).collect();
-        if !n.is_empty()
-            && part[n.len()..].starts_with('h')
-            && n != "1049"
-            && n != "25"
-            && !modes.contains(&n)
-        {
-            modes.push(n);
-        }
-    }
-    modes
+    ed.assert_restored(what);
 }
 
 /// Restart in the same directory, expect the recovery offer, take it with `r`, save, quit; returns the file.

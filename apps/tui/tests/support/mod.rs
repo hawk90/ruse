@@ -605,6 +605,48 @@ impl Editor {
         }
     }
 
+    /// The terminal teardown is the last thing the editor wrote (INV-TERM-RESTORE): it left the alternate
+    /// screen and showed the cursor, every DEC private mode it set is reset after it was last set, and the
+    /// terminal is cooked again (canonical input, echo and signal keys all on, as the PTY started). Only after
+    /// the editor exited: the reader thread is drained to the end of the stream first.
+    pub fn assert_restored(&mut self, what: &str) {
+        const LEAVE_ALT: &str = "\u{1b}[?1049l";
+        const SHOW_CURSOR: &str = "\u{1b}[?25h";
+        self.drain_after_exit();
+        let screen = self.screen_bytes();
+        let leave = screen.rfind(LEAVE_ALT);
+        assert!(leave.is_some(), "{what}: leaves the alt screen");
+        assert!(
+            screen[leave.unwrap()..].contains(SHOW_CURSOR),
+            "{what}: shows the cursor after leaving the alt screen"
+        );
+        let mut modes: Vec<String> = Vec::new();
+        for part in screen.split("\u{1b}[?").skip(1) {
+            let n: String = part.chars().take_while(char::is_ascii_digit).collect();
+            if !n.is_empty()
+                && part[n.len()..].starts_with('h')
+                && n != "1049"
+                && n != "25"
+                && !modes.contains(&n)
+            {
+                modes.push(n);
+            }
+        }
+        for mode in modes {
+            let set = screen.rfind(&format!("\u{1b}[?{mode}h")).unwrap();
+            assert!(
+                screen[set..].contains(&format!("\u{1b}[?{mode}l")),
+                "{what}: mode {mode} is reset after it was last set"
+            );
+        }
+        let cooked = libc::ICANON | libc::ECHO | libc::ISIG;
+        assert_eq!(
+            self.left_termios().c_lflag & cooked,
+            cooked,
+            "{what}: the terminal is cooked again"
+        );
+    }
+
     /// The termios the editor left on its terminal, read through the master: unlike [`Editor::slave_termios`]
     /// it opens no slave, which macOS resets to the default (cooked) mode on its first open after the
     /// editor's last close, so it still shows the mode after the editor exited. Linux and macOS both answer

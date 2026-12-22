@@ -115,6 +115,8 @@ fn ctrl_z_stops_with_the_terminal_restored_and_sigcont_enters_it_again() {
     ed.wait_for_after(mark, ENTER_ALT);
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
+    // The quit after two resumes still hands the terminal back: the restore was armed again on each resume.
+    ed.assert_restored("quit after a resume");
 }
 
 /// A group the kernel does not let stop (the harness's ruse leads its own session, an orphaned group):

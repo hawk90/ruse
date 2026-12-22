@@ -373,6 +373,19 @@ pub(crate) fn restore(only_from_owner: bool) {
     }
 }
 
+/// Arm the restore with no pushed modes and no terminal mode, for a test that drives an exit path without a
+/// terminal (`signals` tests).
+#[cfg(test)]
+pub(crate) fn arm_for_test() {
+    arm(Vec::new());
+}
+
+/// Whether a restore is armed and not yet taken.
+#[cfg(test)]
+pub(crate) fn armed() -> bool {
+    !ARMED.load(Ordering::SeqCst).is_null()
+}
+
 impl Drop for TermGuard {
     fn drop(&mut self) {
         restore(false);
