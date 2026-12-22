@@ -572,6 +572,7 @@ mod cache_tests;
 #[cfg(test)]
 mod config_defaults_tests;
 mod ex_exec;
+#[cfg(test)]
 pub(crate) use ex_exec::CD_PINNED;
 mod ex_helpers;
 mod ex_line;
