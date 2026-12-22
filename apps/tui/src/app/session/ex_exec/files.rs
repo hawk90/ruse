@@ -200,10 +200,20 @@ impl Session {
                 ws, files, status, ..
             },
             prev_dir,
+            cwd_pinned,
             ..
         } = self;
         match crate::app::ex_more::cd_target(dir.as_deref(), prev_dir.as_deref()) {
             Ok(target) => {
+                // The working directory is the process's: in a test binary every other test shares it,
+                // and one that spawns a shell or reads a relative path meanwhile runs in the wrong (or a
+                // removed) directory. A `:cd` is tested on the PTY `Editor`, a process of its own.
+                assert!(
+                    !*cwd_pinned,
+                    "a headless session would move the test process's working directory (`:cd {}`): \
+                     test `:cd` on the PTY `Editor` (tests/support), which runs its own process",
+                    target.display()
+                );
                 let shown = dir.as_deref().unwrap_or("~");
                 match crate::app::ex_more::change_dir(&target, shown, ws, files) {
                     Ok(old) => *prev_dir = old,

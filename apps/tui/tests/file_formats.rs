@@ -235,17 +235,8 @@ fn a_forced_read_format_keeps_the_files_final_line_break() {
 /// nothing leaves the buffer emptied (it writes nothing), and one `u` goes back to it.
 #[test]
 fn the_emptied_buffer_keeps_its_line_for_commands_that_add_lines() {
-    // `:cd` moves this process's working directory. Each case's directory is removed when the case ends,
-    // so the next case's `:cd` leaves a removed working directory, as nvim does (#2551).
-    /// Moves the process back to where it was when dropped, also when an assert unwinds, so the other
-    /// tests of this binary do not run in a removed directory.
-    struct Back(std::path::PathBuf);
-    impl Drop for Back {
-        fn drop(&mut self) {
-            let _ = std::env::set_current_dir(&self.0);
-        }
-    }
-    let _back = Back(std::env::current_dir().expect("the working directory"));
+    // `:r` names the other file by its full path: a `:cd` here would move the working directory of the
+    // whole test process, which the other tests of this binary share (a headless `:cd` panics, #2551).
     for (keys, want) in [
         ("ggdGo", &b"\n\n"[..]),
         ("ggdGO", b"\n\n"),
@@ -278,9 +269,7 @@ fn the_emptied_buffer_keeps_its_line_for_commands_that_add_lines() {
         let f = scratch("e.txt", b"a\nb\n");
         std::fs::write(f.with_file_name("OTHER"), b"r1\nr2\n").unwrap();
         let mut h = vim(&f);
-        h.keys(":cd ");
-        h.keys(&format!("{}<CR>", f.parent().unwrap().display()));
-        h.keys(keys);
+        h.keys(&keys.replace("OTHER", &f.with_file_name("OTHER").display().to_string()));
         h.keys("<Esc>:w!<CR>");
         assert_eq!(read(&f), want, "{keys}");
     }

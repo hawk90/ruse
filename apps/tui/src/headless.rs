@@ -15,6 +15,8 @@
 //! - The crash-rescue store and the recovery journal are not touched (they are process-global).
 //! - The system clipboard is not installed; `"+`/`"*` stay a no-op.
 //! - Language servers never start: the workspace is untrusted.
+//! - The working directory is the process's, which every test of the binary shares: a `:cd` that would
+//!   change it panics (`Session::cwd_pinned`); `:cd` is tested on the PTY `Editor` (`tests/support`).
 //!
 //! Keys are written in Vim notation ([`parse_keys`]) and decoded the way crossterm decodes a legacy
 //! terminal's bytes, so a test sees the key events a real terminal delivers (`<C-\>` arrives as
@@ -188,6 +190,7 @@ impl Headless {
             trusted: None,
             rescue: false,
         });
+        s.cwd_pinned = true;
         let frame = Headless::settle(&mut s, cols, rows);
         Headless {
             s,
@@ -916,6 +919,17 @@ mod tests {
 
     fn k(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, mods)
+    }
+
+    /// #2551 merge gate: a headless `:cd` would move the working directory every test of the binary shares,
+    /// so it panics before it moves anything (the target does not exist, so a session without the pin
+    /// fails to enter it and moves nothing either). `:cd -` with no previous directory is still E186.
+    #[test]
+    #[should_panic(expected = "would move the test process's working directory")]
+    fn a_headless_cd_panics_before_it_moves_the_process() {
+        let mut h = Headless::vim("a\n");
+        assert_eq!(h.keys(":cd -<CR>").status(), "E186: No previous directory");
+        h.keys(":cd /nonexistent-ruse-cwd-pin<CR>");
     }
 
     /// #778: `:diagnostics` lists where the stored diagnostics stand after the edits made since the

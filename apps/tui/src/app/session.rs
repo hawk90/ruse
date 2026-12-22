@@ -342,6 +342,9 @@ pub(crate) struct Session {
     alt_file: Option<crate::app::ex_more::AltFile>,
     /// The working directory before the last `:cd` (`:cd -`, #610).
     prev_dir: Option<PathBuf>,
+    /// The process's working directory is not this session's to change: the headless harness runs in a
+    /// test binary whose other tests share it, so a `:cd` that would move it panics (#2551 merge gate).
+    pub(crate) cwd_pinned: bool,
     /// The `:filter` pattern of the command being run (#609).
     ex_filter: Option<(String, bool)>,
     /// A `:startinsert`/`:stopinsert` waiting for its command line to end (#609): `None` inside is
@@ -533,6 +536,7 @@ impl Session {
             silenced_error: None,
             alt_file: None,
             prev_dir: None,
+            cwd_pinned: false,
             ex_filter: None,
             pending_insert: None,
             suspend: false,
