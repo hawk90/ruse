@@ -87,3 +87,19 @@ fn a_repeat_whose_command_fails_types_nothing_after_it() {
     // A count that fits still repeats the text.
     assert_eq!(after_on("a\nb\nc\n", "ccx<Esc>j2."), "x\nx\n");
 }
+
+#[test]
+fn a_join_on_the_last_line_beeps_and_ends_the_macro() {
+    // nvim v0.13.0 (#2518): `:j` with one address on the last line joins nothing and beeps, and the
+    // beep flushes the rest of the macro, so its `x` is never typed. Two equal addresses (`:.,.j`)
+    // join nothing without a beep, so the `x` runs.
+    let after_on = |text: &str, keys: &str| {
+        let mut h = Headless::vim(text);
+        h.keys(keys);
+        h.text()
+    };
+    assert_eq!(after_on(":j\rx\nab\n", "\"qy$G@q"), ":j\rx\nab\n");
+    assert_eq!(after_on(":.,.j\rx\nab\n", "\"qy$G@q"), ":.,.j\rx\nb\n");
+    // Off the last line the join runs and so does the `x`.
+    assert_eq!(after_on(":j\rx\nab\ncd\n", "\"qy$j@q"), ":j\rx\nb cd\n");
+}

@@ -129,3 +129,6 @@
 {"name": "i2518_d2ge_wide", "lines": ["漢 b"], "keys": "$d2ge"}
 {"name": "i2518_2u_last", "lines": ["a", "b"], "keys": "j2_"}
 {"name": "i2518_d2gE_punct", "lines": ["a.b c"], "keys": "$d3gE"}
+{"name": "i2518_macro_join_last_line_beeps", "lines": [":j\rx", "ab"], "keys": "\"qy$G@q"}
+{"name": "i2518_macro_join_mid_line_runs_on", "lines": [":j\rx", "ab", "cd"], "keys": "\"qy$j@q"}
+{"name": "i2518_macro_join_pair_last_line_no_beep", "lines": [":.,.j\rx", "ab"], "keys": "\"qy$G@q"}
