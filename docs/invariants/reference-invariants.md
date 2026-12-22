@@ -393,8 +393,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   SIGUSR1 and a real `abort()` (`pty_lifecycle.rs`) and a quit after two resumes (`pty_suspend.rs`);
   `every_crash_signal_gets_the_restore_handler` (`signals.rs`) checks the handler on every crash signal against
   a list of its own. Not held: SIGKILL (and the kernel's out-of-memory kill) runs nothing in the process; only a
-  process outside it could restore the terminal. The input half of the terminal's lifecycle, a partial escape
-  sequence blocking crossterm's read, is INV-WAKE's (#2525, open until RFC-0030's slice 0 lands).)* Every way
+  process outside it could restore the terminal. The editor's input fd is its own open of the terminal
+  (`terminal::tty::open_private`, RFC-0030 slice 0, #2525): its `O_NONBLOCK` dies with the process, and the
+  shell's open is never modified, so the record has nothing to hold for it, SIGKILL included
+  (`the_shells_terminal_stays_blocking_after_the_editor_ends`, `pty_tty_reopen.rs`).)* Every way
   the process ends hands the terminal back as it was found: raw mode off, the alternate screen left, the cursor
   shown, and every mode the editor pushed (keyboard protocol, bracketed paste, mouse, focus and resize reports)
   popped. One owner arms and runs the restore; no other code enters or leaves those modes. *Guards:*
@@ -575,10 +577,15 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   wake and a key into one wait through a debug-build hook (`RUSE_DEBUG_COLLIDE_DIR`,
   `app/session/event_loop.rs:814`) and fails on the mio source; `a_key_right_behind_a_sigwinch_is_read`
   (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
-  RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Not held: crossterm
-  reads the tty fd blocking, so a lone partial escape sequence (`ESC [`, `ESC O`) blocks its `read` until the
-  next byte, and a wake meanwhile waits for it (#2525, open until RFC-0030's slice 0 lands: RFC-0030, accepted
-  (D-071), makes ruse own the tty reader, with the escape deadline owned by the scheduler).)* The event loop
+  RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Rung X for the
+  read: no read of the terminal blocks once the bytes in hand are consumed. Before raw mode the guard puts a
+  private `O_NONBLOCK` open of the terminal device on fd 0 (`terminal::tty::open_private`, libuv's
+  `uv_tty_init` rule, RFC-0030 slice 0, #2525), so crossterm's inner read returns `EAGAIN` and its loop goes
+  back to its wait; `a_partial_escape_sequence_does_not_block_a_resize` (`apps/tui/tests/pty_tty_reopen.rs`)
+  fails without it. `RUSE_TTY_REOPEN=0`, or a failed reopen (logged `degrade terminal tty_reopen`), leaves the
+  shell's blocking open on fd 0, as before. Not held: a partial holds its key, not the loop: with no escape
+  deadline it waits for its next byte and the key after it can be lost (#2627, RFC-0030 slice 2a, D-071).)*
+  The event loop
   never blocks while there is work it must take: a wake from background work and the readiness of user input
   are each either seen before the loop waits or end its wait, and neither hides the other.
   *Guards:* SCHED-002 (user input outranks background work), INV-SCHED-1.
