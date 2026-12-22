@@ -19,7 +19,8 @@
 //!   property;
 //! - its `use` items are exactly its pinned imports, and nowhere else in its code do `super`, `crate`,
 //!   `extern`, `ruse_core` or `ruse_tui` appear (but in `pub(crate)` and `pub(super)`), nor a leading `::`
-//!   path to anything but `std`, `core` or `alloc`, so a body cannot pass a cell to code outside the file;
+//!   path to anything but `std`, `core` or `alloc`, so a body cannot pass a cell to code outside the file
+//!   by any path form written from within the store file;
 //! - no `impl Trait for …`; derives are `Debug`, and `Clone`/`Copy` only on the listed value types;
 //! - no interior mutability (`Cell`, `RefCell`, `UnsafeCell`, `OnceCell`, `OnceLock`, `LazyCell`,
 //!   `LazyLock`, `Mutex`, `RwLock`, `Atomic*`), no `static`, `mod`, `#[path]` or `macro_rules!`, and no
@@ -32,9 +33,12 @@
 //! included, and have no impl in the crate but the pinned two in `screen.rs`.
 //!
 //! Known limits: the bodies of the imported fns (`cluster_width`, `char_cells`, `Cell::blank`) are outside
-//! the scan (each takes a `&str`, a `char` or nothing, so it gets no cell to write); and a std trait the
-//! crate implements for a std type a store holds (`String`, `Vec`) with a crate-local type parameter is
-//! reachable by a method call the store's own body would have to make.
+//! the scan (each takes a `&str`, a `char` or nothing, so it gets no cell to write); a std trait the crate
+//! implements for a std type a store holds (`String`, `Vec`) with a crate-local type parameter is reachable
+//! by a method call the store's own body would have to make; and an edit outside the store that shadows an
+//! allowed macro, aliases a crate (`extern crate … as`), generates items by macro, or adds a `#[path]` file
+//! outside `src`. It is reviewed in that file, the pair properties catch the write, and #2621 tracks closing
+//! the cheap ones.
 //!
 //! Comments and literals are blanked first; test code is blanked except where the pair property is read.
 

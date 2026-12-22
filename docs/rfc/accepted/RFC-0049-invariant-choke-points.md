@@ -1166,11 +1166,13 @@ Normative where it differs from § Slices and R3.
    import's name reusable in another namespace (`trait cluster_width` with a blanket impl, `fn CellStyle`)
    and the value types' fields unpinned. So `super`, `crate`, `extern`, `ruse_core` and `ruse_tui` may not
    appear in a store's code outside its pinned `use` items and `pub(crate)`/`pub(super)`, a leading `::` path
-   roots only at `std`, `core` or `alloc`, each imported name has only its own definitions in the workspace,
+   roots only at `std`, `core` or `alloc` (so no path form written from within the store file leaves it), each imported name has only its own definitions in the workspace,
    and `Cell`, `Content` and `CellStyle` keep pinned definitions. The gate refuses a store that hands out
    mutation or reaches outward; the pair properties are the behavioural backstop. Known limits: the bodies of
-   the imported fns (each gets no cell to write), and a std trait the crate implements for a std type a store
-   holds with a crate-local parameter.
+   the imported fns (each gets no cell to write); a std trait the crate implements for a std type a store
+   holds with a crate-local parameter; and an edit outside the store that shadows an allowed macro, aliases a
+   crate (`extern crate … as`), generates items by macro, or adds a `#[path]` file outside `src`. It is
+   reviewed in that file, the pair properties catch the write, and #2621 tracks closing the cheap ones.
 3. **The defect it closed (#2609).** A join pushed the mark onto the cell's text in place and decided from
    the width `last_glyph` remembered whether the glyph grew. Leaving the alternate screen kept
    `last_glyph`'s `(0, 0, 2)` from a wide glyph written there, over the main screen's one-column `❤`, so a
