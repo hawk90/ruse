@@ -188,7 +188,8 @@ impl TestDir {
         panic!("no test dir for {tag:?}: {}", failed.join("; "));
     }
 
-    /// The bases to try in turn: [`BASE_ENV`] alone when set, else `/tmp` then the OS temp dir.
+    /// The bases to try in turn: [`BASE_ENV`] alone when set, else `/tmp` then the OS temp dir, when that is
+    /// absolute ([`fallback_base`]).
     fn bases() -> Vec<PathBuf> {
         if let Some(b) = std::env::var_os(BASE_ENV) {
             return vec![Self::override_base(b)];
@@ -197,7 +198,7 @@ impl TestDir {
         if cfg!(unix) {
             out.push(PathBuf::from(UNIX_BASE));
         }
-        out.push(std::env::temp_dir());
+        out.extend(fallback_base(std::env::temp_dir()));
         out
     }
 
@@ -288,6 +289,14 @@ impl TestDir {
 
     #[cfg(not(unix))]
     fn make_writable(_: &Path) {}
+}
+
+/// The OS temp dir `dir` (`std::env::temp_dir()`) as a base, only when it is absolute (#2559):
+/// `temp_dir` returns `TMPDIR` as it is, and a relative one names a different dir in a test that changes
+/// its working directory, and its drop and the sweep would remove the wrong one ([`TestDir::override_base`]
+/// refuses one for the same reason; here it is skipped, as `/tmp` comes first).
+pub fn fallback_base(dir: PathBuf) -> Option<PathBuf> {
+    dir.is_absolute().then_some(dir)
 }
 
 /// The pid in a [`TestDir`]'s name `ruse-{tag}-{pid}-{n}`, if `name` is one (`tag` non-empty; `pid` and

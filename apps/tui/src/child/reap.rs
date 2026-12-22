@@ -357,6 +357,16 @@ pub(crate) fn hurry_background(signal: libc::c_int, floor: Duration) {
     reaper::hurry(signal, floor);
 }
 
+/// End now the grace running for `pid` on the reaper thread: a held group leader's group is SIGKILLed, a
+/// child in its escalation moves to its next step, as if that grace had run out. A test seam (#2508): a
+/// test hands a child off with a grace no load outlasts ([`super::Step`] of `HANG_GUARD`), checks what was
+/// done to it before the grace ended (an event: the trace), then ends the grace itself. A pid the reaper
+/// does not hold is ignored.
+#[cfg(test)]
+pub(crate) fn release(pid: libc::pid_t) {
+    reaper::release(pid);
+}
+
 /// Wait (at most `limit`) for every child handed to the reaper to be reaped or given up on. Called once
 /// at exit, so no child outlives the editor (#1775).
 pub(crate) fn finish_background(limit: Duration) {
@@ -581,6 +591,32 @@ pub(crate) mod trace {
         since: Instant,
         limit: Duration,
     ) -> (Option<(Instant, Event)>, Trace) {
+        wait_for(pid, since, limit, |e| {
+            matches!(e, Event::Reaped(_) | Event::GaveUp)
+        })
+    }
+
+    /// Whether `trace` holds a sent `sig`.
+    pub(crate) fn sent(trace: &Trace, sig: libc::c_int) -> bool {
+        trace
+            .iter()
+            .any(|&(_, e)| matches!(e, Event::Signal { sig: s, sent: true } if s == sig))
+    }
+
+    /// The events for `pid` so far, at or after `since` (no wait).
+    pub(crate) fn so_far(pid: libc::pid_t, since: Instant) -> Trace {
+        wait_for(pid, since, Duration::ZERO, |_| false).1
+    }
+
+    /// Wait (at most `limit`) for the first event for `pid` at or after `since` that `want` picks (#2508:
+    /// a sent signal, say). Returns it (`None` when `limit` ran out first) and every event for `pid` since
+    /// `since`.
+    pub(crate) fn wait_for(
+        pid: libc::pid_t,
+        since: Instant,
+        limit: Duration,
+        want: impl Fn(&Event) -> bool,
+    ) -> (Option<(Instant, Event)>, Trace) {
         let deadline = Instant::now() + limit;
         let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
@@ -589,10 +625,7 @@ pub(crate) mod trace {
                 .filter(|(p, at, _)| *p == pid && *at >= since)
                 .map(|&(_, at, e)| (at, e))
                 .collect();
-            let end = mine
-                .iter()
-                .copied()
-                .find(|(_, e)| matches!(e, Event::Reaped(_) | Event::GaveUp));
+            let end = mine.iter().copied().find(|(_, e)| want(e));
             let left = deadline.saturating_duration_since(Instant::now());
             if end.is_some() || left.is_zero() {
                 let trace = mine.into_iter().map(|(at, e)| (at - since, e)).collect();
@@ -642,6 +675,9 @@ mod reaper {
         Server(ServerEnd),
         /// Cut server job `id`'s watch to end no later than this (not a job: never counted).
         Hurry(u64, Instant),
+        /// End the running grace of child `pid` now (`super::release`; not a job: never counted).
+        #[cfg(test)]
+        Release(libc::pid_t),
     }
 
     /// The reaper's inbox, or `None` when its thread could not be started.
@@ -688,6 +724,14 @@ mod reaper {
     pub(super) fn hurry_server(id: u64, until: Instant) {
         if let Some(Some(tx)) = INBOX.get() {
             let _ = tx.send(Msg::Hurry(id, until));
+        }
+    }
+
+    /// End child `pid`'s running grace (see `super::release`). Not a job: `PENDING` is untouched.
+    #[cfg(test)]
+    pub(super) fn release(pid: libc::pid_t) {
+        if let Some(Some(tx)) = INBOX.get() {
+            let _ = tx.send(Msg::Release(pid));
         }
     }
 
@@ -770,6 +814,14 @@ mod reaper {
                         .iter_mut()
                         .filter(|s| s.id == id)
                         .for_each(|s| s.cut(until));
+                }
+                #[cfg(test)]
+                Ok(Msg::Release(pid)) => {
+                    let now = Instant::now();
+                    children
+                        .iter_mut()
+                        .filter(|c| c.pid == pid)
+                        .for_each(|c| c.deadline = c.deadline.min(now));
                 }
                 Ok(Msg::Child(job)) => children.push(Child {
                     pid: job.pid,
@@ -1028,10 +1080,10 @@ mod tests {
     /// reaped after that.
     ///
     /// #2290: the member says `READY` once its trap is set, and the leader keeps SIGTERM's default action,
-    /// so the kernel ends it without it having to be scheduled (a trap of its own could miss the grace
-    /// under load). What the clock used to judge is judged by the trace's events: the cancel returned
-    /// before the group's SIGKILL, and that SIGKILL came no sooner than the grace after the SIGTERM. The
-    /// grace is the product's own ([`SHELL`], 2 s), so the test thread has that long to see the leader exit.
+    /// so the kernel ends it without it having to be scheduled. #2508: the grace is [`PATIENT`]'s (the hang
+    /// guard), so no load runs it out: when the cancel returns, the trace shows no SIGKILL and the member
+    /// runs (the cancel did not wait out the grace, and the reaper holds the group until the grace ends);
+    /// the test then ends the grace itself ([`release`]), and the group's SIGKILL follows.
     #[test]
     fn ending_a_group_kills_a_member_that_ignores_sigterm_after_the_grace() {
         let (_child, pid, lines) = spawn_lines(
@@ -1046,8 +1098,10 @@ mod tests {
             .and_then(|l| l.trim().parse().ok())
             .unwrap_or_else(|| panic!("the member's pid: {lines:?}"));
         let since = Instant::now();
-        let status = end_group(pid, SHELL).expect("the leader exited");
-        let returned = Instant::now();
+        let status = end_group(pid, PATIENT).expect("the leader exited");
+        let at_return = trace::so_far(pid, since);
+        let ran = !gone(member);
+        release(pid);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
         // Killed, the member is a zombie until its new parent (init) reaps it.
         let until = Instant::now() + HANG_GUARD;
@@ -1061,16 +1115,15 @@ mod tests {
         }
         // The leader's own status (its SIGTERM), not the group's SIGKILL.
         assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
-        assert!(end.is_some(), "the leader was never reaped: {events:?}");
-        let (term, kill) = (
-            signal_at(&events, libc::SIGTERM),
-            signal_at(&events, libc::SIGKILL),
-        );
-        assert!(returned < since + kill, "waited out the grace: {events:?}");
-        // The grace is the contract: load can only lengthen it, so the lower bound is strict.
         assert!(
-            kill - term >= SHELL[0].grace,
-            "killed before the grace ran out: {events:?}"
+            !trace::sent(&at_return, libc::SIGKILL),
+            "the group was SIGKILLed before the grace ended: {at_return:?}"
+        );
+        assert!(ran, "the member did not run through the grace");
+        assert!(end.is_some(), "the leader was never reaped: {events:?}");
+        assert!(
+            signal_at(&events, libc::SIGTERM) < signal_at(&events, libc::SIGKILL),
+            "{events:?}"
         );
         assert!(!alive, "the member that ignores SIGTERM survived");
     }

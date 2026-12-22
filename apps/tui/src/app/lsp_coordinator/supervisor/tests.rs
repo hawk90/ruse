@@ -817,11 +817,74 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
 /// RFC-0046 test 6: a server that crashes on every start is spawned five times, on the backoff's clock,
 /// then fails: one `lsp.server_crashed` and one `lsp.server_disabled` are shown, nothing starts it an
 /// hour later, by focus or by a load, and a hover says how to restart it.
+///
+/// #2531: the first server dies only once its document was opened to it (the test cues it after it saw the
+/// open); every later one finds the cue and dies at once, before or after its `didOpen` as the machine
+/// runs. Either order gives the same answer ([`a_server_that_dies_before_its_document_is_opened_fails_the_same`]
+/// pins the other one).
 #[test]
 fn a_server_that_always_crashes_fails_after_five_spawns() {
     let mut r = Rig::new("lsp-always-crashes");
-    r.serve(&spawned().exit(3));
+    r.serve(&spawned().after_file("{d}/crash").exit(3));
     let a = r.open("a.rs");
+    assert!(
+        r.c.lsp_docs.contains_key(&a),
+        "the document is opened to the first server"
+    );
+    r.touch("crash");
+    five_crashes_fail_the_kind(&mut r, a);
+}
+
+/// #2531: a server that dies before its document is opened to it (each start returns only once its reader
+/// saw the EOF, [`crate::lsp::client::await_eof_at_start`]: an event, not a delay) fails the kind as one
+/// that dies after: `K` says the kind is disabled and how to restart it, not "no language server" with a
+/// fall-through to `'keywordprg'`.
+#[test]
+fn a_server_that_dies_before_its_document_is_opened_fails_the_same() {
+    let mut r = Rig::new("lsp-dies-unopened");
+    r.serve(&spawned().exit(3));
+    crate::lsp::client::await_eof_at_start(true);
+    let a = r.open("a.rs");
+    assert!(
+        !r.c.lsp_docs.contains_key(&a),
+        "the server was dead before the open"
+    );
+    five_crashes_fail_the_kind(&mut r, a);
+    crate::lsp::client::await_eof_at_start(false);
+    assert!(
+        !r.c.lsp_docs.contains_key(&a),
+        "no server took the document"
+    );
+}
+
+/// #2531 (review): a server that closed its stdout before its document was opened to it, and has not
+/// exited, stays a client until its silent end is retired ([`crate::lsp::client::EXIT_GRACE`] after the
+/// EOF). In that window `K` is answered by the client's own reason, not "no language server" with a
+/// fall-through to `'keywordprg'`. The window is held by the clock: the open's pass took its `now` before
+/// the start saw the EOF ([`crate::lsp::client::await_eof_at_start`]), and no later pass runs.
+#[test]
+fn a_server_whose_output_ended_before_the_open_answers_before_it_is_retired() {
+    let mut r = Rig::new("lsp-eof-unopened");
+    r.serve(&spawned().run("exec >&-").after_file("{d}/never").exit(0));
+    crate::lsp::client::await_eof_at_start(true);
+    let a = r.open("a.rs");
+    crate::lsp::client::await_eof_at_start(false);
+    assert!(
+        !r.c.lsp_docs.contains_key(&a),
+        "the server's output ended before the open"
+    );
+    let client = r.c.lsp.get(RA).expect("the client is not retired yet");
+    assert!(!client.answers(), "its output ended");
+    let said = r.hover();
+    assert!(
+        said.contains("language server exited"),
+        "K answers by the client's reason: {said:?}"
+    );
+}
+
+/// Drive the always-crashing kind of [`Rig::serve`] (document `a` focused) to `Failed`, then check what
+/// [`a_server_that_always_crashes_fails_after_five_spawns`] claims.
+fn five_crashes_fail_the_kind(r: &mut Rig, a: DocumentId) {
     let t = r.until_from(
         Instant::now(),
         Duration::from_secs(20),
@@ -1027,7 +1090,7 @@ fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     r.c.fake_program = Some(program.clone());
-    r.open("a.rs");
+    let a = r.open("a.rs");
     r.until("never started", |r| r.spawns() == 1);
     std::fs::remove_file(&program).unwrap();
     r.touch("go");
@@ -1053,6 +1116,27 @@ fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
             .filter(|m| m.contains("failed to start"))
             .count(),
         1
+    );
+    // #2531 (review): a kind whose spawn failed has no answer of its own: `K` on a buffer never opened to
+    // a server of it falls through to `'keywordprg'`.
+    assert!(r.c.lsp_docs.contains_key(&a), "the first server held `a`");
+    let b = r.open("b.rs");
+    assert!(
+        matches!(
+            r.c.supervised[RA].state,
+            ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED
+        ),
+        "opening `b` spawned nothing"
+    );
+    assert!(!r.c.lsp_docs.contains_key(&b), "no server holds `b`");
+    assert_eq!(r.c.focused_server(&r.ws, &r.files), None);
+    let bytes = r.ws.focused().doc.bytes().to_vec();
+    let k = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('K'));
+    let mut status = Status::default();
+    assert!(
+        !r.c.on_normal_key(k, true, &r.ws, &r.files, &bytes, &mut status),
+        "K falls through: {:?}",
+        status.text()
     );
 }
 

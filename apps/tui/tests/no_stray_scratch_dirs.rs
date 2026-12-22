@@ -4,17 +4,18 @@
 //! 1. **Every test scratch directory is a `TestDir`** (fresh, short, removed on drop). No Rust source in
 //!    the repository names a temp base by hand ([`TEMP_BASES`]: `temp_dir`, `CARGO_TARGET_TMPDIR`, the
 //!    `"TMPDIR"`, `"TMP"` and `"TEMP"` variables, `$TMPDIR` and `${TMPDIR` in a script, `mktemp`; and
-//!    [`TEMP_PATHS`]: `/tmp`, `/private/tmp` or `/var/tmp` in a string literal, at its start or after a
-//!    blank, `=`, a quote or `:`, as in `"mkdir -p /tmp/x"`), unless [`ALLOWED`] names the file, with how
+//!    [`TEMP_PATHS`]: `/tmp`, `/private/tmp` or `/var/tmp` in a string literal, not inside another path
+//!    or name and not the start of a longer one, as in `"mkdir -p /tmp/x"` or `">/tmp/err"`, not in
+//!    `"/a/tmp"` or `"/tmpfs"`), unless [`ALLOWED`] names the file, with how
 //!    many such sites it holds and why (the helper itself, product code, a path string never touched on
 //!    disk). Test code is scanned too: it is where the hand-rolled dirs were.
 //! 2. **No test child outlives a killed run** (#2311, #2552). A script that ignores SIGHUP (`trap '' …
-//!    HUP …`, also `trap -- ''`, by name or number, `nohup`) is not ended by the hangup a dead test's PTY
+//!    HUP …`, also `trap -- ''`, by name in any case or number, `nohup`) is not ended by the hangup a dead test's PTY
 //!    gives it, and a script on pipes gets no hangup at all, so a statement that would wait past its test
 //!    names a lifeline ([`LIFELINES`]: `UNTIL_ORPHANED`, the wait that ends when the process that started
 //!    the script or the test dies; `ALIVE`, the check a poll loop makes each round; or a `kill -0` of its
-//!    own). Such a statement holds an endless loop (`while :`, `while true`, `until false`, its `do` on the
-//!    same line or the next), a poll loop (a `while`/`until` loop that sleeps: its condition, a file or a
+//!    own). Such a statement holds an endless loop (`while :`, `while true`, `until false`, also in a
+//!    subshell, `while (true)`, its `do` on the same line or the next, in a multi-line string too), a poll loop (a `while`/`until` loop that sleeps: its condition, a file or a
 //!    log line, may never come), or a long sleep (`sleep N`, `N` of [`LONG_SLEEP`] seconds or more).
 //! 3. **One builder writes the fake language servers' frames** (#2547, #2529): a string that holds both
 //!    `printf` and `Content-Length` (a frame an `sh` script writes) is in `tests/support/fake_lsp.rs`
@@ -29,8 +30,9 @@
 //!
 //! **Blind spots** (the scan reads text, it does not resolve names or run shell):
 //! - an alias (`use std::env::temp_dir as t;` is caught at the `use`, but not a re-export from another
-//!   crate), and a path assembled from parts (`["/", "tmp"].concat()`) or after another character
-//!   (`${TMPDIR:-/tmp}` is caught by its `${TMPDIR`, a bare `-/tmp` or `,/tmp` is not);
+//!   crate), and a path assembled from parts (`["/", "tmp"].concat()`);
+//! - a doc comment: comments are blanked, doc comments too, so a doctest that names a temp base or runs a
+//!   script is not scanned (none of the crates here runs doctests that spawn children; #2559);
 //! - a busy loop that never sleeps and whose condition never changes but is not `:`, `true` or `false`
 //!   (`while [ 1 ]; do :; done`): whether a condition changes is the script's meaning, not its text;
 //! - a wait with no loop (`read x <fifo`, `: <fifo`: a FIFO nobody opens), and a sleep whose length is a
@@ -81,7 +83,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "apps/tui/src/persist/backup.rs",
-        9,
+        8,
         "product: nvim's `'backupskip'` default (`/tmp`, `/private/tmp`, `$TMPDIR`, `$TMP`, `$TEMP`); its \
          tests' glob patterns are strings",
     ),
@@ -225,9 +227,22 @@ fn is_ident(c: char) -> bool {
 /// kept so line numbers hold; a `//` inside a string is no comment), and its string literals, plain and
 /// raw: (line, content with escapes undone). A char literal (`'"'`) opens no string.
 fn lex(src: &str) -> (String, Vec<(usize, String)>) {
+    let (code, strings, _) = lex_lines(src);
+    (code, strings)
+}
+
+/// [`lex`], with the lines whose end lies inside a string literal (a script's line in a multi-line string).
+fn lex_lines(
+    src: &str,
+) -> (
+    String,
+    Vec<(usize, String)>,
+    std::collections::BTreeSet<usize>,
+) {
     let s: Vec<char> = src.chars().collect();
     let mut code = String::with_capacity(src.len());
     let mut strings = Vec::new();
+    let mut open = std::collections::BTreeSet::new();
     let mut line = 1;
     let mut i = 0;
     let at = |i: usize| s.get(i).copied();
@@ -270,6 +285,7 @@ fn lex(src: &str) -> (String, Vec<(usize, String)>) {
             while i < s.len() && s[i] != '"' {
                 code.push(s[i]);
                 if s[i] == '\n' {
+                    open.insert(line);
                     line += 1;
                 }
                 if s[i] == '\\' && i + 1 < s.len() {
@@ -280,10 +296,12 @@ fn lex(src: &str) -> (String, Vec<(usize, String)>) {
                         'n' => content.push('\n'),
                         't' => content.push('\t'),
                         '\n' => {
+                            open.insert(line);
                             line += 1;
                             content.push(' ');
                             while i < s.len() && s[i].is_whitespace() {
                                 if s[i] == '\n' {
+                                    open.insert(line);
                                     line += 1;
                                 }
                                 code.push(s[i]);
@@ -319,6 +337,7 @@ fn lex(src: &str) -> (String, Vec<(usize, String)>) {
             let mut content = String::new();
             while i < s.len() && !closes(i) {
                 if s[i] == '\n' {
+                    open.insert(line);
                     line += 1;
                 }
                 content.push(s[i]);
@@ -352,7 +371,7 @@ fn lex(src: &str) -> (String, Vec<(usize, String)>) {
             i += 1;
         }
     }
-    (code, strings)
+    (code, strings, open)
 }
 
 /// How many times `pat` occurs in `line` as a whole name: an identifier pattern must not run on into one.
@@ -367,14 +386,18 @@ fn occurrences(line: &str, pat: &str) -> usize {
         .count()
 }
 
-/// How many times `pat` starts a path in `s`: at its start or after a blank, `=`, a quote or `:`.
+/// How many times `pat` names a temp base in `s` (#2559): not inside another path or name (the char before
+/// is none of a letter, a digit, `_`, `/` or `.`: `/a/tmp`, `x.tmp` and `http://x/tmp` are not, `>/tmp/x`,
+/// `2>/tmp/err` and `${TMPDIR:-/tmp}` are), and not the start of a longer name (the char after is none of a
+/// letter, a digit, `_`, `-` or `.`: `/tmpfs` is not).
 fn path_occurrences(s: &str, pat: &str) -> usize {
+    let name = |c: char| c.is_ascii_alphanumeric() || c == '_';
     s.match_indices(pat)
         .filter(|(i, _)| {
-            s[..*i]
-                .chars()
-                .next_back()
-                .is_none_or(|c| c.is_whitespace() || matches!(c, '=' | '"' | '\'' | ':'))
+            let before = s[..*i].chars().next_back();
+            let after = s[i + pat.len()..].chars().next();
+            !before.is_some_and(|c| name(c) || matches!(c, '/' | '.'))
+                && !after.is_some_and(|c| name(c) || matches!(c, '-' | '.'))
         })
         .count()
 }
@@ -403,20 +426,21 @@ fn temp_bases(src: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// `src`'s statements: (first line, the text). A statement ends at a line that ends in `;`, `{` or `}`;
-/// a line inside a string that does is a false split, which can only make the gate stricter.
+/// `src`'s statements: (first line, the text). A statement ends at a line that ends in `;`, `{` or `}`,
+/// unless that line's end lies inside a string literal: a script's `while true;` line, its `do` on the
+/// next, is one statement (#2559).
 fn statements(src: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut start = 1;
-    let (code, _) = lex(src);
+    let (code, _, open) = lex_lines(src);
     for (n, line) in code.lines().enumerate() {
         if cur.is_empty() {
             start = n + 1;
         }
         cur.push_str(line);
         cur.push('\n');
-        if line.trim_end().ends_with([';', '{', '}']) {
+        if line.trim_end().ends_with([';', '{', '}']) && !open.contains(&(n + 1)) {
             out.push((start, std::mem::take(&mut cur)));
         }
     }
@@ -490,10 +514,11 @@ fn outlives(words: &[String]) -> bool {
                 let a = i + 1 + usize::from(words.get(i + 1).is_some_and(|s| s == "--"));
                 let action = words.get(a).map(String::as_str);
                 if matches!(action, Some("''" | "\"\"")) {
-                    let hup = words[a + 1..]
-                        .iter()
-                        .take_while(|s| !ends(s))
-                        .any(|s| matches!(bare(s).as_str(), "HUP" | "SIGHUP" | "1"));
+                    let hup = words[a + 1..].iter().take_while(|s| !ends(s)).any(|s| {
+                        // sh and bash take a signal name in any case (`trap '' hup`, #2559).
+                        let sig = bare(s).to_ascii_uppercase();
+                        matches!(sig.as_str(), "HUP" | "SIGHUP" | "1")
+                    });
                     if hup {
                         return true;
                     }
@@ -501,17 +526,23 @@ fn outlives(words: &[String]) -> bool {
             }
             "nohup" => return true,
             "while" | "until" => {
-                let cond = words.get(i + 1).map(|s| bare(s));
+                let next = |k: usize| words.get(i + k).map(|s| bare(s));
+                // A condition in a subshell (`while (true); do`, #2559) is the word inside its parens.
+                let (cond, after) =
+                    if next(1).as_deref() == Some("(") && next(3).as_deref() == Some(")") {
+                        (next(2), 4)
+                    } else {
+                        (next(1), 2)
+                    };
                 let forever = matches!(
                     (w.as_str(), cond.as_deref()),
                     ("while", Some(":" | "true")) | ("until", Some("false"))
                 );
                 // The loop's `do` follows (after a `;` or a line end), or the statement ends: prose
                 // in a message (`"retry while true; then give up"`) has no `do`.
-                let next = |k: usize| words.get(i + k).map(|s| bare(s));
-                let is_loop = match next(2).as_deref() {
+                let is_loop = match next(after).as_deref() {
                     None | Some("do") => true,
-                    Some(";") => next(3).as_deref() == Some("do"),
+                    Some(";") => next(after + 1).as_deref() == Some("do"),
                     _ => false,
                 };
                 if forever && is_loop {
@@ -762,6 +793,15 @@ fn the_scan_finds_planted_violations() {
         ("sh(\"cd ${TMPDIR}/x\");", 1),
         ("let p = \"/a/tmp/b\";", 0),
         ("let u = \"http://x/tmp\";", 0),
+        // #2559: a redirection, a default after `:-`, a list item; not a longer name or a file's suffix.
+        ("sh(\"echo x >/tmp/x\");", 1),
+        ("sh(\"cmd 2>/tmp/err\");", 1),
+        ("sh(\"cd ${D:-/tmp}\");", 1),
+        ("let v = \"a,/tmp\";", 1),
+        ("let f = \"/tmpfs\";", 0),
+        ("let f = \"/tmp-x/y\";", 0),
+        ("let f = \"a.tmp\";", 0),
+        ("let f = \"/var/tmp2\";", 0),
         // Comments go first, wherever they are; a `//` or quote inside a literal is no comment.
         ("let c = '\"'; // std::env::temp_dir()", 0),
         (
@@ -810,6 +850,12 @@ fn the_scan_finds_planted_violations() {
         "    sh(\"sleep 5m\");\n",
         "    ed.keys(\"exec sleep 600\\r\");\n",
         "    let c = Command::new(\"sleep\")\n        .args([\"30\"])\n        .spawn();\n",
+        // #2559: a signal name in lower case, a condition in a subshell, a raw string's `do` on the line
+        // after a `;`.
+        "    let s = \"trap '' hup; exec cat\";\n",
+        "    sh(\"while (true); do sleep 1; done\");\n",
+        "const S: &str = r#\"while true;\ndo\n  : ;\ndone\n\"#;\n",
+        "    let s = \"until (false)\n do :; done\";\n",
     ] {
         assert_eq!(unbounded_hup_ignorers(script).len(), 1, "{script}");
     }

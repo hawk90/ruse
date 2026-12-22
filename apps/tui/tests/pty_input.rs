@@ -27,6 +27,19 @@ fn vim(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
     run(&[], start, chunks, b":wq\r")
 }
 
+/// [`vim`] on an editor that says when it read each ESC ([`Editor::start_proving_splits`], #2510), so a
+/// chunk after an ESC reaches it in a read of its own on Linux too; with whether that is proven here.
+fn vim_split(start: &[u8], chunks: &[&[u8]]) -> (Vec<u8>, bool) {
+    let dir = Scratch::new();
+    let file = dir.file("f.txt", start);
+    let mut ed = Editor::start_proving_splits(&dir, &[Path::new("f.txt")], &[]);
+    let proven = ed.splits_proven();
+    ed.raw_chunks(chunks);
+    ed.raw_chunks(&[b":wq\r"]);
+    assert_eq!(ed.exit_status(), 0, "exits cleanly after {chunks:?}");
+    (std::fs::read(&file).unwrap(), proven)
+}
+
 /// `C-x C-s` then `C-x C-c`.
 const EMACS_SAVE_QUIT: &[u8] = b"\x18\x13\x18\x03";
 
@@ -282,12 +295,14 @@ fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     // key timeout lands this becomes `aPPbc\n`.
     //
     // The harness writes the rest only once the editor has read the ESC (`raw_chunks`). Where that is
-    // proven (`SPLIT_IS_PROVEN`, macOS) there is one outcome whatever the load (#2001, #1946, #2297). On
-    // Linux the pty's flip buffer can still merge the two writes into one read, and then the whole paste is
-    // read at once and the result is already nvim's `aPPbc\n`: both are allowed there, nothing else.
-    let got = vim(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]);
+    // proven there is one outcome whatever the load (#2001, #1946, #2297): in a debug build on every
+    // platform, by the editor's own note that it read the ESC alone (#2510), else on macOS by the slave's
+    // queue. In a release build on Linux the pty's flip buffer can still merge the two writes into one
+    // read, and then the whole paste is read at once and the result is already nvim's `aPPbc\n`: both are
+    // allowed there, nothing else.
+    let (got, proven) = vim_split(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]);
     let got = String::from_utf8_lossy(&got);
-    if support::SPLIT_IS_PROVEN {
+    if proven {
         assert_eq!(
             got, "Abc\n",
             "a paste start cut after its ESC gives the known gap"

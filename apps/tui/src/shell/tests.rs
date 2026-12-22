@@ -546,30 +546,34 @@ fn pid_in(file: &std::path::Path) -> libc::pid_t {
         .expect("a pid")
 }
 
-/// Whether the cancel of the shell `shell` returned (at `returned`) before its group's SIGKILL at the end
-/// of the grace. The cancel returns once the shell exits and leaves that SIGKILL to the reaper thread
-/// (#1787), so a cancel that waited out the grace would come after it. Judged by the order of the
-/// recorded events, not by a clock that load stretches (#2290); `since` is before the shell started.
-fn returned_before_the_kill(shell: libc::pid_t, since: Instant, returned: Instant) -> bool {
+/// Run `cancel` (a `:!` or a filter that gets interrupted) with [`LONG_STOP`] as its stop, whose
+/// `SIGTERM` grace no load outlasts; then, of the shell whose pid the command wrote to `shell`, whether its
+/// group was not yet SIGKILLed when the cancel returned, and only then end the grace
+/// ([`crate::child::reap::release`]) and wait for the group's SIGKILL and the shell's reap (#2508). The
+/// cancel returns once the shell exits and leaves that SIGKILL to the reaper thread at the end of the grace
+/// (#1787): a cancel that waited out the grace would return after it (the hang guard), a reaper that did not
+/// hold the group would SIGKILL it before the release. Judged by the recorded events, not a clock.
+fn cancelled_before_the_kill<T>(shell: &std::path::Path, cancel: impl FnOnce() -> T) -> (T, bool) {
+    let since = Instant::now();
+    STOP_ESCALATION.with(|e| e.set(Some(LONG_STOP)));
+    let got = cancel();
+    STOP_ESCALATION.with(|e| e.set(None));
+    let shell = pid_in(shell);
+    let at_return = crate::child::reap::trace::so_far(shell, since);
+    crate::child::reap::release(shell);
     let (end, events) = crate::child::reap::trace::wait_end(shell, since, HANG_GUARD);
     assert!(
         end.is_some(),
         "the shell {shell} was never reaped: {events:?}"
     );
-    let kill = events
-        .iter()
-        .find_map(|&(at, e)| {
-            matches!(
-                e,
-                crate::child::reap::trace::Event::Signal {
-                    sig: libc::SIGKILL,
-                    sent: true
-                }
-            )
-            .then_some(since + at)
-        })
-        .unwrap_or_else(|| panic!("the group was never SIGKILLed: {events:?}"));
-    returned < kill
+    assert!(
+        crate::child::reap::trace::sent(&events, libc::SIGKILL),
+        "the group was never SIGKILLed: {events:?}"
+    );
+    (
+        got,
+        !crate::child::reap::trace::sent(&at_return, libc::SIGKILL),
+    )
 }
 
 /// #855: CTRL-C (the interrupt checkpoint) ends a running command at once: the shell's whole process
@@ -598,23 +602,21 @@ fn an_interrupt_kills_the_running_command_and_its_group() {
 fn an_interrupt_lets_the_command_clean_up_on_sigterm() {
     let dir = crate::TestDir::new("shell-1748");
     let (cleaned, shell, ready) = (dir.path("cleaned"), dir.path("shell"), dir.path("ready"));
-    // The grace is the product's 2 s, so the trap must run within it even under load: it forks nothing
-    // (a builtin redirect, not `rm`), and the shell waits in `wait`, which a trapped signal ends at once,
-    // not behind a foreground `sleep` it would first have to reap (#2290).
+    // The grace is the hang guard (#2508), so no load keeps the trap from running within it; the shell
+    // waits in `wait`, which a trapped signal ends at once, not behind a foreground `sleep` (#2290).
     let cmd = format!(
         "trap 'echo done > \"{0}\"; exit 0' TERM; echo $$ > '{1}'; {NAP} & : > '{2}'; wait",
         cleaned.display(),
         shell.display(),
         ready.display()
     );
-    let since = Instant::now();
-    let (got, _) = interrupted(&[&ready], || capture(&SH, &cmd));
-    let returned = Instant::now();
+    let ((got, _), early) =
+        cancelled_before_the_kill(&shell, || interrupted(&[&ready], || capture(&SH, &cmd)));
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     // The file is there only if the trap ran: a SIGKILL would have left none.
     assert!(cleaned.exists(), "the SIGTERM trap never cleaned up");
     assert!(
-        returned_before_the_kill(pid_in(&shell), since, returned),
+        early,
         "the trap ran within the grace, so the cancel does not wait for the SIGKILL"
     );
 }
@@ -667,12 +669,11 @@ fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
         pidfile.display(),
         ready.display()
     );
-    let since = Instant::now();
-    let (got, _) = interrupted(&[&trapped, &ready], || capture(&SH, &cmd));
-    let returned = Instant::now();
+    let ((got, _), early) = cancelled_before_the_kill(&shell, || {
+        interrupted(&[&trapped, &ready], || capture(&SH, &cmd))
+    });
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     let pid = pid_in(&pidfile);
-    let early = returned_before_the_kill(pid_in(&shell), since, returned);
     let alive = !gone(pid);
     if alive {
         // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
@@ -909,10 +910,9 @@ fn an_interrupted_filter_does_not_wait_for_a_member_that_ignores_sigterm() {
         pidfile.display(),
         ready.display()
     );
-    let since = Instant::now();
-    let (out, _) = interrupted_taken(&[&trapped, &ready], || filter(&SH, &cmd, b"one\n"));
-    let returned = Instant::now();
-    let early = returned_before_the_kill(pid_in(&shell), since, returned);
+    let ((out, _), early) = cancelled_before_the_kill(&shell, || {
+        interrupted_taken(&[&trapped, &ready], || filter(&SH, &cmd, b"one\n"))
+    });
     let pid = pid_in(&pidfile);
     if !gone(pid) {
         // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.

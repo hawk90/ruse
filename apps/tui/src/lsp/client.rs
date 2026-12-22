@@ -235,7 +235,21 @@ impl LspClient {
         client.init_id = client.next_id;
         let params = initialize_params(root_uri, client.folders.as_deref());
         let _ = client.request("initialize", Opaque(params));
+        #[cfg(test)]
+        if START_AWAITS_EOF.with(std::cell::Cell::get) {
+            client.await_eof_for_test();
+        }
         Some(client)
+    }
+
+    /// Block until the reader saw the server's EOF, under a hang guard: the [`await_eof_at_start`] seam.
+    #[cfg(test)]
+    fn await_eof_for_test(&self) {
+        let until = Instant::now() + Duration::from_secs(60);
+        while !self.eof() {
+            assert!(Instant::now() < until, "the server's stdout never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Queue `msg` for the writer thread; never blocks on the server. Whether it was queued: once the
@@ -1646,6 +1660,16 @@ thread_local! {
     /// A shutdown grace for the stops begun on this thread, in place of [`shutdown_grace`]'s: a test seam,
     /// so a test holds a stop on its server's reply (an event), free of the machine's load (#2297).
     static SHUTDOWN_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    /// Set by [`await_eof_at_start`].
+    static START_AWAITS_EOF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Have every client started on this thread (`on`) return from its start only once its reader saw the
+/// server's EOF, after `initialize` was queued: a test seam (#2531), so a server that dies at once is dead
+/// before anything after its start (the coordinator's `didOpen`) runs, by an event, not by a delay.
+#[cfg(test)]
+pub(crate) fn await_eof_at_start(on: bool) {
+    START_AWAITS_EOF.with(|w| w.set(on));
 }
 
 /// Give the stops begun on this thread the shutdown grace `grace` (`None`: the usual one): a test holds a
@@ -2053,8 +2077,10 @@ mod tests {
         let mut clients: Vec<LspClient> = dirs.iter().map(|d| scripted(d, &[])).collect();
         let start = Instant::now();
         stop_flushed(&mut clients, HANG_GUARD);
+        // The grace is the hang guard: a stop that waited it out cannot end under it, so this holds
+        // however the machine stalls, and only the replies can have ended the wait (#2509).
         assert!(
-            start.elapsed() < HANG_GUARD / 2,
+            start.elapsed() < HANG_GUARD,
             "the replies ended the wait: {:?}",
             start.elapsed()
         );
@@ -2913,7 +2939,7 @@ mod tests {
 
     // End-to-end against a REAL rust-analyzer (not run in CI). Verifies the whole pipeline: spawn → handshake
     // → didOpen → publishDiagnostics (parsed), a hover, a formatting, AND a rename request-response.
-    // Run: `cargo test -p ruse-tui --lib -- --ignored live_diagnostics_hover_format_and_rename`. Requires
+    // Run: `cargo test -p ruse-tui --lib -- --ignored live_lsp_pipeline`. Requires
     // `rustup component add rust-analyzer`.
     #[test]
     #[ignore = "spawns a real rust-analyzer; run with --ignored; quarantined in tests/quarantine.yaml (#911)"]
@@ -2944,27 +2970,78 @@ mod tests {
             LspClient::spawn(PCommand::new("rust-analyzer"), &root_uri).expect("spawn RA");
         assert!(open(&mut client, &file_uri, src));
 
-        let (
-            mut got_diag,
-            mut got_hover,
-            mut got_fmt,
-            mut got_rename,
-            mut got_completion,
-            mut got_refs,
-            mut got_actions,
-        ) = (false, false, false, false, false, false, false);
-        let mut hover_id: Option<i64> = None;
-        let mut fmt_id: Option<i64> = None;
-        let mut rename_id: Option<i64> = None;
-        let mut completion_id: Option<i64> = None;
-        let mut refs_id: Option<i64> = None;
-        let mut action_id: Option<i64> = None;
-        let mut last_hover = Instant::now();
-        let mut last_fmt = Instant::now();
-        let mut last_rename = Instant::now();
-        let mut last_completion = Instant::now();
-        let mut last_refs = Instant::now();
-        let mut last_action = Instant::now();
+        // #2509: each request goes once diagnostics flow (the server is ready), and goes again only when
+        // its own reply came back without what it asks for (rust-analyzer answers `null` or an error while it
+        // still indexes): the reply is the event that re-sends it, never a timer, so a re-send can never
+        // overwrite an id whose reply is still on its way. The loop's bound is a hang guard.
+        type Send = fn(&mut LspClient, &str) -> Option<i64>;
+        type Usable = fn(&crate::lsp::protocol::Opaque) -> bool;
+        struct Probe {
+            what: &'static str,
+            send: Send,
+            usable: Usable,
+            id: Option<i64>,
+            got: bool,
+        }
+        let probe = |what, send: Send, usable: Usable| Probe {
+            what,
+            send,
+            usable,
+            id: None,
+            got: false,
+        };
+        let mut probes = [
+            // Hover on `x` (line 1 col 4).
+            probe(
+                "hover response",
+                |c, u| c.request("textDocument/hover", position_params(u, 1, 4)),
+                |r| parse_hover(r).is_some(),
+            ),
+            probe(
+                "formatting edits",
+                |c, u| c.request("textDocument/formatting", formatting_params(u, 4, true)),
+                |r| parse_text_edits(r).is_some_and(|e| !e.is_empty()),
+            ),
+            // Renaming `x` → `y` rewrites its binding (line 1) and its use (line 2): ≥2 edits, one file.
+            probe(
+                "rename WorkspaceEdit",
+                |c, u| c.request("textDocument/rename", rename_params(u, 1, 4, "y")),
+                |r| {
+                    let edits = parse_workspace_edit(r).into_iter().map(|c| match c {
+                        crate::lsp::protocol::Change::Text((_, e)) => e.len(),
+                        _ => 0,
+                    });
+                    edits.sum::<usize>() >= 2
+                },
+            ),
+            // #1014: with `snippetSupport` advertised, the reply carries snippet items. Completion at the
+            // start of the `let _=x;` expression (line 2 col 6) → many candidates.
+            probe(
+                "snippet completion item",
+                |c, u| {
+                    let invoked = crate::lsp::protocol::Trigger::Invoked;
+                    c.request(
+                        "textDocument/completion",
+                        completion_params(u, 2, 6, invoked),
+                    )
+                },
+                |r| parse_completion(r.clone()).iter().any(|i| i.snippet),
+            ),
+            // References to `x` (line 1 col 4): its binding + use → ≥1 location.
+            probe(
+                "references",
+                |c, u| c.request("textDocument/references", references_params(u, 1, 4, true)),
+                |r| !parse_locations(r).is_empty(),
+            ),
+            // #1014: with `codeActionLiteralSupport` advertised, RA offers actionable code actions at the
+            // type-error line (empty diagnostics context: its cursor-position assists).
+            probe(
+                "actionable code action",
+                |c, u| c.request("textDocument/codeAction", code_action_params(u, 1, 4, &[])),
+                |r| !parse_code_actions(r).is_empty(),
+            ),
+        ];
+        let mut got_diag = false;
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(120) {
             let polled = client.poll(Instant::now());
@@ -2974,107 +3051,31 @@ mod tests {
                 }
             }
             for (id, result) in &polled.responses {
-                if Some(*id) == hover_id && parse_hover(result).is_some() {
-                    got_hover = true;
-                }
-                if Some(*id) == fmt_id && parse_text_edits(result).is_some_and(|e| !e.is_empty()) {
-                    got_fmt = true;
-                }
-                // Renaming `x` → `y` rewrites its binding (line 1) and its use (line 2): ≥2 edits, one file.
-                if Some(*id) == rename_id {
-                    let we = parse_workspace_edit(result);
-                    let edits = we.iter().map(|c| match c {
-                        crate::lsp::protocol::Change::Text((_, e)) => e.len(),
-                        _ => 0,
-                    });
-                    if edits.sum::<usize>() >= 2 {
-                        got_rename = true;
-                    }
-                }
-                // #1014: with `snippetSupport` advertised, the reply carries snippet items.
-                if Some(*id) == completion_id
-                    && parse_completion(result.clone()).iter().any(|i| i.snippet)
-                {
-                    got_completion = true;
-                }
-                if Some(*id) == refs_id && !parse_locations(result).is_empty() {
-                    got_refs = true;
-                }
-                // #1014: with `codeActionLiteralSupport` advertised, RA offers actionable code actions here.
-                if Some(*id) == action_id && !parse_code_actions(result).is_empty() {
-                    got_actions = true;
+                for p in probes.iter_mut().filter(|p| p.id == Some(*id)) {
+                    p.got = (p.usable)(result);
+                    p.id = None; // answered: usable, or to be asked again
                 }
             }
-            // Once diagnostics flow the server is ready; (re)send hover on `x` (line 1 col 4), a format, and a
-            // rename of `x` at the same position.
-            if got_diag && !got_hover && last_hover.elapsed() > Duration::from_secs(2) {
-                hover_id = client.request("textDocument/hover", position_params(&file_uri, 1, 4));
-                last_hover = Instant::now();
+            for (id, _) in &polled.errors {
+                probes
+                    .iter_mut()
+                    .filter(|p| p.id == Some(*id))
+                    .for_each(|p| p.id = None);
             }
-            if got_diag && !got_fmt && last_fmt.elapsed() > Duration::from_secs(2) {
-                fmt_id = client.request(
-                    "textDocument/formatting",
-                    formatting_params(&file_uri, 4, true),
-                );
-                last_fmt = Instant::now();
+            if got_diag {
+                for p in probes.iter_mut().filter(|p| !p.got && p.id.is_none()) {
+                    p.id = (p.send)(&mut client, &file_uri);
+                }
             }
-            if got_diag && !got_rename && last_rename.elapsed() > Duration::from_secs(2) {
-                rename_id =
-                    client.request("textDocument/rename", rename_params(&file_uri, 1, 4, "y"));
-                last_rename = Instant::now();
-            }
-            // Completion at the start of the `let _=x;` expression (line 2 col 6) → many candidates.
-            if got_diag && !got_completion && last_completion.elapsed() > Duration::from_secs(2) {
-                completion_id = client.request(
-                    "textDocument/completion",
-                    completion_params(&file_uri, 2, 6, crate::lsp::protocol::Trigger::Invoked),
-                );
-                last_completion = Instant::now();
-            }
-            // References to `x` (line 1 col 4): its binding + use → ≥1 location.
-            if got_diag && !got_refs && last_refs.elapsed() > Duration::from_secs(2) {
-                refs_id = client.request(
-                    "textDocument/references",
-                    references_params(&file_uri, 1, 4, true),
-                );
-                last_refs = Instant::now();
-            }
-            // Code action at the type-error line (empty diagnostics context: RA's cursor-position assists).
-            if got_diag && !got_actions && last_action.elapsed() > Duration::from_secs(2) {
-                action_id = client.request(
-                    "textDocument/codeAction",
-                    code_action_params(&file_uri, 1, 4, &[]),
-                );
-                last_action = Instant::now();
-            }
-            if got_diag
-                && got_hover
-                && got_fmt
-                && got_rename
-                && got_completion
-                && got_refs
-                && got_actions
-            {
+            if got_diag && probes.iter().all(|p| p.got) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(got_diag, "no diagnostics arrived from rust-analyzer");
-        assert!(got_hover, "no hover response arrived from rust-analyzer");
-        assert!(got_fmt, "no formatting edits arrived from rust-analyzer");
-        assert!(
-            got_rename,
-            "no rename WorkspaceEdit arrived from rust-analyzer"
-        );
-        assert!(
-            got_completion,
-            "no snippet completion item arrived from rust-analyzer"
-        );
-        assert!(got_refs, "no references arrived from rust-analyzer");
-        assert!(
-            got_actions,
-            "no actionable code action arrived from rust-analyzer"
-        );
+        for p in &probes {
+            assert!(p.got, "no {} arrived from rust-analyzer", p.what);
+        }
     }
 }

@@ -251,6 +251,27 @@ impl LspCoordinator {
         }
     }
 
+    /// Whether a request to kind `key` about a buffer whose document was never opened to it is answered
+    /// without a server reply (RFC-0046 R5): its client is present but no longer answers (it ended or
+    /// stopped reading, and is not yet retired: [`crate::lsp::client::LspClient::silent_reason`]), or it has no client and its
+    /// supervised state is the answer ([`LspCoordinator::unanswered`]): it ran and crashed (`Recovering`,
+    /// or `Failed` after [`FAIL_AT`] crashes), was stopped, or was disabled. A kind that never ran (no
+    /// state, or a spawn that failed) has no answer of its own: the buffer has no language server. Whether
+    /// a document was opened to its last client does not matter (#2531): a server that died before the
+    /// `didOpen` is answered as one that died after it, also while its end is still being retired.
+    pub(super) fn answers_by_state(&self, key: &str) -> bool {
+        if let Some(client) = self.lsp.get(key) {
+            return !client.answers();
+        }
+        match self.supervised.get(key).map(|s| s.state) {
+            Some(ServerState::Recovering { .. } | ServerState::Stopped | ServerState::Disabled) => {
+                true
+            }
+            Some(ServerState::Failed { code }) => code == crate::codes::LSP_SERVER_DISABLED,
+            Some(ServerState::Starting | ServerState::Ready { .. }) | None => false,
+        }
+    }
+
     /// Why a request to kind `key` that has no client to answer it was not sent (RFC-0046 R5): the reason
     /// by the kind's state.
     pub(super) fn unanswered(&self, key: &str) -> String {

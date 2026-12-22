@@ -399,6 +399,15 @@ fn the_sweep_removes_only_a_dead_runs_dirs() {
 }
 
 #[test]
+fn a_relative_temp_dir_is_no_base() {
+    // #2559: `std::env::temp_dir()` returns a relative `TMPDIR` unchanged (`TMPDIR=rel`).
+    assert_eq!(hygiene::fallback_base(PathBuf::from("rel")), None);
+    assert_eq!(hygiene::fallback_base(PathBuf::from("./rel/x")), None);
+    let abs = PathBuf::from("/var/folders/x/T");
+    assert_eq!(hygiene::fallback_base(abs.clone()), Some(abs));
+}
+
+#[test]
 fn a_test_dir_name_gives_its_pid() {
     assert_eq!(hygiene::test_dir_pid("ruse-pty-123-0"), Some(123));
     assert_eq!(hygiene::test_dir_pid("ruse-lsp-init-error-77-12"), Some(77));
@@ -520,11 +529,12 @@ fn a_fake_server_answers_after_it_reads_under_every_sh() {
         let status = talk(sh, &built(&dir), &[request], None, &frame(reply));
         assert!(status.success(), "{sh}: the branch's end: {status}");
 
-        // reply_after_exit: the server exits, its reply follows.
+        // reply_after_exit: the server exits, its reply follows on the cue.
+        let cue = dir.join("cue3");
         let script = FakeServer::logging(dir.join("in3.log").display())
             .after("initialize")
-            .reply_after_exit(reply);
-        let status = talk(sh, &script, &[request], None, &frame(reply));
+            .reply_after_exit(reply, cue.display());
+        let status = talk(sh, &script, &[request], Some(&cue), &frame(reply));
         assert!(status.success(), "{sh}: {status}");
     }
 }
