@@ -173,13 +173,18 @@ const HUNG_UP: &[(&str, usize, &str)] = &[
     ),
     (
         "apps/tui/src/pty/lifecycle_tests.rs",
-        2,
+        6,
         "`UnixPty::spawn_detached` children, hung up when the test's master closes",
     ),
     (
         "apps/tui/src/pty.rs",
         1,
         "a `UnixPty::spawn` child and its background `sleep`, in the PTY's group",
+    ),
+    (
+        "apps/tui/src/term_buffer.rs",
+        2,
+        "`Terminal::spawn_detached` children on a PTY, hung up when the test's master closes",
     ),
     (
         "apps/tui/tests/pty_intercepts.rs",
@@ -422,7 +427,9 @@ fn statements(src: &str) -> Vec<(usize, String)> {
 }
 
 /// The shell words of a statement's text: string escapes, raw-string fences and `\` line continuations
-/// undone, split at blanks and at `;`, `&`, `|`, `(`, `)`, quotes kept in a word (`''` stays a word).
+/// undone, split at blanks and at `;`, `&`, `|`, `(`, `)` (each a word of its own) and at `[`, `]`, `{`,
+/// `}`, `,` (dropped: the Rust around a script, `.args(["-c", "sleep 600"])`, and a shell group's braces),
+/// quotes kept in a word (`''` stays a word).
 fn shell_words(stmt: &str) -> Vec<String> {
     let text = stmt
         .replace("\\\n", " ")
@@ -434,11 +441,13 @@ fn shell_words(stmt: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut w = String::new();
     for c in text.chars() {
-        if c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')') {
+        if c.is_whitespace()
+            || matches!(c, ';' | '&' | '|' | '(' | ')' | '[' | ']' | '{' | '}' | ',')
+        {
             if !w.is_empty() {
                 words.push(std::mem::take(&mut w));
             }
-            if !c.is_whitespace() {
+            if matches!(c, ';' | '&' | '|' | '(' | ')') {
                 words.push(c.to_string());
             }
         } else {
@@ -506,7 +515,12 @@ fn outlives(words: &[String]) -> bool {
                 }
             }
             "sleep" => {
-                let secs = words.get(i + 1).and_then(|s| bare(s).parse::<f64>().ok());
+                // Its length is the next word, past the parens and the `.arg` of a Rust
+                // `Command::new("sleep").arg("600")`.
+                let secs = words[i + 1..]
+                    .iter()
+                    .find(|s| !matches!(s.as_str(), "(" | ")" | ".arg" | ".args"))
+                    .and_then(|s| bare(s).parse::<f64>().ok());
                 if secs.is_some_and(|n| n >= LONG_SLEEP) {
                     return true;
                 }
@@ -775,6 +789,11 @@ fn the_scan_finds_planted_violations() {
         "    sh(\"while [ ! -e go ]; do sleep 0.01; done; exit 3\");\n",
         "    sh(\"until grep -q x log; do sleep 0.01; done\");\n",
         "    sh(\"while sleep 1; do :; done\");\n",
+        // Round 1 review: the forms the tokenizer missed.
+        "    cmd.args([\"-c\", \"sleep 600\"]);\n",
+        "    let s = [\"/bin/sh\", \"-c\", \"echo READY; sleep 100\"];\n",
+        "    Command::new(\"sleep\").arg(\"600\").spawn();\n",
+        "    let c = Command::new(\"sleep\")\n        .args([\"30\"])\n        .spawn();\n",
     ] {
         assert_eq!(unbounded_hup_ignorers(script).len(), 1, "{script}");
     }
