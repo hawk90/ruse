@@ -792,14 +792,14 @@ mod tests {
         let env = |home: &'static str| {
             move |n: &str| (n == "HOME").then(|| std::ffi::OsString::from(home))
         };
-        for home in ["/tmp/ab", "/tmp/ab/"] {
-            assert_eq!(expand_in("~/x", env(home)), "/tmp/ab/x", "{home}");
-            assert_eq!(expand_in("~", env(home)), "/tmp/ab", "{home}");
-            assert_eq!(expand_in("~/$HOME", env(home)), format!("/tmp/ab/{home}"));
+        for home in ["/h/ab", "/h/ab/"] {
+            assert_eq!(expand_in("~/x", env(home)), "/h/ab/x", "{home}");
+            assert_eq!(expand_in("~", env(home)), "/h/ab", "{home}");
+            assert_eq!(expand_in("~/$HOME", env(home)), format!("/h/ab/{home}"));
         }
         assert_eq!(expand_in("~/x", env("/")), "/x");
-        assert_eq!(expand_in("~x/y", env("/tmp/ab")), "~x/y");
-        assert_eq!(expand_in("a/~/x", env("/tmp/ab")), "a/~/x");
+        assert_eq!(expand_in("~x/y", env("/h/ab")), "~x/y");
+        assert_eq!(expand_in("a/~/x", env("/h/ab")), "a/~/x");
         assert_eq!(expand_in("~/x", |_| None), "~/x");
     }
 

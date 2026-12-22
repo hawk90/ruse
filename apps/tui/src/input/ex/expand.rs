@@ -274,30 +274,30 @@ mod tests {
         assert_eq!(home_relative_to("/srv/x/", "/"), None);
         assert_eq!(home_relative_to("/", "/").as_deref(), Some("~"));
         assert_eq!(home_relative_to("/", "//").as_deref(), Some("~"));
-        // A home with a trailing `/` (Emacs 31.1, `HOME=/tmp/ab/`: `/tmp/ab/x/` is `~/x/`, `/tmp/abc/` stays;
-        // nvim 0.13 leaves `/tmp/ab/x` whole there, a quirk not followed).
+        // A home with a trailing `/` (Emacs 31.1, `HOME=/h/ab/`: `/h/ab/x/` is `~/x/`, `/h/abc/` stays;
+        // nvim 0.13 leaves `/h/ab/x` whole there, a quirk not followed).
         assert_eq!(
-            home_relative_to("/tmp/ab/x/", "/tmp/ab/").as_deref(),
+            home_relative_to("/h/ab/x/", "/h/ab/").as_deref(),
             Some("~/x/")
         );
-        assert_eq!(home_relative_to("/tmp/abc/", "/tmp/ab/"), None);
+        assert_eq!(home_relative_to("/h/abc/", "/h/ab/"), None);
     }
 
     /// `~` and `~/…` take the home directory; a home's trailing `/` is not doubled, a home of `/` gives a
     /// root name, and `~x` (a user's home) or no home leaves the name. nvim 0.13 `expand()` and Emacs 31.1
-    /// `expand-file-name`: `HOME=/tmp/ab` and `HOME=/tmp/ab/` both give `/tmp/ab/x` and `/tmp/ab`; nvim with
+    /// `expand-file-name`: `HOME=/h/ab` and `HOME=/h/ab/` both give `/h/ab/x` and `/h/ab`; nvim with
     /// `HOME=/` gives `/x` and `/` (Emacs `//x`, which its file functions read as `/x`).
     #[test]
     fn home_expanded_takes_the_home_directory() {
-        for home in ["/tmp/ab", "/tmp/ab/", "/tmp/ab//"] {
-            assert_eq!(home_expanded_to("~/x", home).as_deref(), Some("/tmp/ab/x"));
-            assert_eq!(home_expanded_to("~", home).as_deref(), Some("/tmp/ab"));
-            assert_eq!(home_expanded_to("~/", home).as_deref(), Some("/tmp/ab/"));
+        for home in ["/h/ab", "/h/ab/", "/h/ab//"] {
+            assert_eq!(home_expanded_to("~/x", home).as_deref(), Some("/h/ab/x"));
+            assert_eq!(home_expanded_to("~", home).as_deref(), Some("/h/ab"));
+            assert_eq!(home_expanded_to("~/", home).as_deref(), Some("/h/ab/"));
         }
         assert_eq!(home_expanded_to("~/x", "/").as_deref(), Some("/x"));
         assert_eq!(home_expanded_to("~", "/").as_deref(), Some("/"));
-        assert_eq!(home_expanded_to("~x", "/tmp/ab"), None);
-        assert_eq!(home_expanded_to("x/~", "/tmp/ab"), None);
+        assert_eq!(home_expanded_to("~x", "/h/ab"), None);
+        assert_eq!(home_expanded_to("x/~", "/h/ab"), None);
         assert_eq!(home_expanded_to("~/x", ""), None);
         // The round trip: what is expanded abbreviates back.
         let abs = home_expanded_to("~/src/", "/h/u/").unwrap();
