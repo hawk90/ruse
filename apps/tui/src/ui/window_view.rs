@@ -38,6 +38,8 @@ pub(crate) struct DisplayGlobals {
     pub sidescroll: i64,
     pub sidescrolloff: i64,
     pub scrolljump: i64,
+    /// The chrome the session's profile draws (#2571): set once, at startup, from the profile.
+    pub chrome: crate::ui::chrome_policy::Chrome,
 }
 
 impl Default for DisplayGlobals {
@@ -51,6 +53,7 @@ impl Default for DisplayGlobals {
             sidescroll: 1,
             sidescrolloff: 0,
             scrolljump: 1,
+            chrome: crate::ui::chrome_policy::Chrome::VIM,
         }
     }
 }
@@ -71,6 +74,8 @@ pub(crate) enum LastLine {
     Lastline,
     /// As much as fits, the last row `@@@` (`truncate`).
     Truncate,
+    /// As much as fits, unmarked: the Emacs profile, whatever `'display'` says (#2571).
+    Plain,
 }
 
 /// One window's display for a frame: its options resolved and its geometry.
@@ -118,6 +123,9 @@ pub(crate) struct WinView {
     pub fold_w: usize,
     /// `'smoothscroll'`.
     pub smoothscroll: bool,
+    /// A window that starts inside its top line (`skip`) marks its first row (`<<<`, `'listchars'`
+    /// `precedes`): the profile's chrome says (#2571).
+    pub skip_marker: bool,
 }
 
 /// nvim's `number_width`: the digits of the largest number shown, at least `'numberwidth'` - 1.
@@ -193,6 +201,13 @@ impl WinView {
         };
         let display = &g.display;
         let has = |f: &str| display.split(',').any(|x| x == f);
+        // The profile's chrome (#2571) decides the markers and the filler nvim draws by default.
+        let chrome = g.chrome;
+        let mut fill = parse_fillchars(fcs).unwrap_or_default();
+        if !chrome.eob_filler {
+            fill.eob = ' ';
+        }
+
         WinView {
             wrap: o.wrap,
             linebreak: o.linebreak,
@@ -208,7 +223,9 @@ impl WinView {
             }),
             uhex: has("uhex"),
             tabstop: view.tabs(),
-            lastline: if has("truncate") {
+            lastline: if !chrome.lastline_marker {
+                LastLine::Plain
+            } else if has("truncate") {
                 LastLine::Truncate
             } else if has("lastline") {
                 LastLine::Lastline
@@ -231,7 +248,7 @@ impl WinView {
             leftcol: view.leftcol(),
             skip: 0,
             cursor: None,
-            fill: parse_fillchars(fcs).unwrap_or_default(),
+            fill,
             cursorline: o
                 .cursorline
                 .then(|| parse_culopt(&o.cursorlineopt).ok())
@@ -241,6 +258,7 @@ impl WinView {
             foldcolumn,
             fold_w,
             smoothscroll: o.smoothscroll,
+            skip_marker: chrome.skip_marker,
         }
     }
 
@@ -288,6 +306,7 @@ impl WinView {
             foldcolumn: FoldColumn::Fixed(0),
             fold_w: 0,
             smoothscroll: false,
+            skip_marker: true,
         }
     }
 

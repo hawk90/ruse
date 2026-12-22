@@ -263,7 +263,8 @@ pub(crate) fn paint_window(
 /// any `'showbreak'` (the `lcs_prec_todo` case of `win_line`); else, with no `'showbreak'`, `<<<` goes over the row's first three
 /// cells, after the line number's digits under `'number'` + `'relativenumber'` (`123<<<xt`).
 fn paint_skip_marker(cur: &mut screen::Screen, rect: Rect, g: &WinGeom<'_>, win: &WinView) {
-    if win.skip == 0 || !win.wrap {
+    // The profile's chrome may leave it out (the Emacs profile, #2571).
+    if win.skip == 0 || !win.wrap || !win.skip_marker {
         return;
     }
     if let Some(ch) = win.list.as_ref().and_then(|lc| lc.precedes) {
@@ -420,12 +421,13 @@ fn paint_text_line(
     if partial {
         let last = srow + (shown - 1) as u16;
         match win.lastline {
+            LastLine::Plain => {}
             LastLine::Lastline => {
                 for k in 0..3.min(tw) {
                     cur.put(last, g.x1 - 1 - k as u16, &g.lastline, DIM, false);
                 }
             }
-            _ => {
+            LastLine::AtRows | LastLine::Truncate => {
                 for k in 0..3.min(tw) {
                     cur.put(last, g.tx + k as u16, &g.lastline, DIM, false);
                 }
