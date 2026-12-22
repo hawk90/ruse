@@ -56,6 +56,7 @@ codes! {
     E162 File,
     E172 Cmdline,
     E186 File,
+    E187 File,
     E191 Mark,
     E192 Cmdline,
     E194 Cmdline,

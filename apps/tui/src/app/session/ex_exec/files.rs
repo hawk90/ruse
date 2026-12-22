@@ -206,7 +206,7 @@ impl Session {
             Ok(target) => {
                 let shown = dir.as_deref().unwrap_or("~");
                 match crate::app::ex_more::change_dir(&target, shown, ws, files) {
-                    Ok(old) => *prev_dir = Some(old),
+                    Ok(old) => *prev_dir = old,
                     Err(e) => status.error(e.to_string()),
                 }
             }

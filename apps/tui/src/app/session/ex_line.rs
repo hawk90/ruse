@@ -640,10 +640,11 @@ impl Session {
             Ex::Print { range, flags } => self.ex_print(range, flags),
             Ex::Z(spec) => self.ex_z(spec, frame),
             Ex::LineNumber(range) => self.ex_line_number(range),
-            // `:pwd` / `:cd` (#610). Buffer files keep pointing at the same files across a `:cd`.
+            // `:pwd` / `:cd` (#610). Buffer files keep pointing at the same files across a `:cd`. A
+            // working directory that cannot be read (removed) is nvim's `E187` (#2551).
             Ex::Pwd => match std::env::current_dir() {
                 Ok(d) => status.info(d.display().to_string()),
-                Err(e) => status.error(e.to_string()),
+                Err(_) => status.error("E187: Unknown".to_string()),
             },
             _ => unreachable!("routed by execute_ex_parsed"),
         }

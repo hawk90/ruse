@@ -134,8 +134,6 @@ pub(crate) enum CdError {
     NoPrevious,
     /// The directory cannot be entered (`E344`); the name as typed.
     NotFound(String),
-    /// The working directory itself cannot be read.
-    Cwd(String),
 }
 
 impl std::fmt::Display for CdError {
@@ -143,7 +141,6 @@ impl std::fmt::Display for CdError {
         match self {
             CdError::NoPrevious => f.write_str("E186: No previous directory"),
             CdError::NotFound(d) => write!(f, "E344: Can't find directory \"{d}\" in cdpath"),
-            CdError::Cwd(e) => write!(f, "E: cannot read the working directory: {e}"),
         }
     }
 }
@@ -172,7 +169,13 @@ pub(crate) fn cd_target(arg: Option<&str>, prev: Option<&Path>) -> Result<PathBu
 
 /// Change the working directory to `target` (#610) and keep every buffer's file pointing at the same file:
 /// a path is made absolute against the old directory, then written relative to the new one when it lies
-/// under it (as nvim shows names). Returns the old directory.
+/// under it (as nvim shows names). Returns the old directory, `None` when it could not be read.
+///
+/// The old directory is read, never required (#2551): an absolute `target` is entered without it, and a
+/// relative one is resolved by the system against the process's directory, as nvim's `vim_chdir` does
+/// (with the directory removed, `..` still enters its parent, `sub` fails with `E344`). Without it,
+/// `:cd -` has no previous directory (nvim sets `prev_dir` to NULL, `E186`), and a buffer whose path is
+/// relative keeps that path: what it was relative to is gone.
 ///
 /// # Errors
 /// [`CdError::NotFound`] when the directory cannot be entered.
@@ -181,17 +184,17 @@ pub(crate) fn change_dir(
     shown: &str,
     ws: &mut Workspace,
     files: &mut Files,
-) -> Result<PathBuf, CdError> {
-    let old = std::env::current_dir().map_err(|e| CdError::Cwd(e.to_string()))?;
+) -> Result<Option<PathBuf>, CdError> {
+    let old = std::env::current_dir().ok();
     std::env::set_current_dir(target).map_err(|_| CdError::NotFound(shown.to_string()))?;
     let new = std::env::current_dir().unwrap_or_else(|_| target.to_path_buf());
     let focused = ws.focused_buffer();
     let mut renamed: Vec<(DocumentId, String)> = Vec::new();
     for (id, bf) in files.iter_mut() {
-        let abs = if bf.path.is_absolute() {
-            bf.path.clone()
-        } else {
-            old.join(&bf.path)
+        let abs = match &old {
+            _ if bf.path.is_absolute() => bf.path.clone(),
+            Some(old) => old.join(&bf.path),
+            None => continue,
         };
         let rel = abs
             .strip_prefix(&new)
