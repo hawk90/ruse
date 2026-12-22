@@ -111,6 +111,38 @@ impl PaneIndexes {
         self.map.get(&doc).filter(|ix| ix.is_at(doc, rev))
     }
 
+    /// The line index a frame holds for buffer `doc` at revision `rev` (#2409): the focused buffer's own
+    /// (`focused`: its id and index), else the one [`PaneIndexes::refresh`] took at `rev`. `None` when
+    /// neither: the caller builds one ([`PaneIndexes::or_build`]) or does without, and says which.
+    #[must_use]
+    pub fn known<'a>(
+        &'a self,
+        focused: (DocumentId, &'a LineIndex),
+        doc: DocumentId,
+        rev: Revision,
+    ) -> Option<&'a LineIndex> {
+        if doc == focused.0 {
+            Some(focused.1)
+        } else {
+            self.get(doc, rev)
+        }
+    }
+
+    /// [`PaneIndexes::known`], else an index built now from `text`, buffer `doc`'s Document.
+    #[must_use]
+    pub fn or_build<'a>(
+        &'a self,
+        focused: (DocumentId, &'a LineIndex),
+        doc: DocumentId,
+        rev: Revision,
+        text: &Document,
+    ) -> std::borrow::Cow<'a, LineIndex> {
+        self.known(focused, doc, rev).map_or_else(
+            || std::borrow::Cow::Owned(LineIndex::of(text)),
+            std::borrow::Cow::Borrowed,
+        )
+    }
+
     /// Drop the indexes of the buffers no longer shown.
     pub fn retain(&mut self, mut shown: impl FnMut(DocumentId) -> bool) {
         self.map.retain(|d, _| shown(*d));
@@ -220,5 +252,45 @@ mod tests {
         let second = ruse_core::Workspace::new("").add_buffer("x\n", None);
         idx.refresh(&Document::new(second, "x\n"));
         assert_eq!((idx.line_count(), idx.builds()), (2, 2));
+    }
+
+    /// #2409: the one choice of a pane's index. The focused buffer reads the focused index whatever the
+    /// revision; another buffer reads its pane index only at the revision that index took; otherwise
+    /// `known` has none and `or_build` builds one from the Document.
+    #[test]
+    fn a_pane_reads_the_focused_then_the_cached_index_else_builds() {
+        let focused_id = DocumentId::FIRST;
+        let focused = LineIndex::of_text(b"f\n");
+        let other = ruse_core::Workspace::new("").add_buffer("a\nb\nc\n", None);
+        let doc = Document::new(other, "a\nb\nc\n");
+        let mut panes = PaneIndexes::default();
+        let f = (focused_id, &focused);
+        // Nothing cached: none known, one built from the Document.
+        assert!(panes.known(f, other, doc.revision()).is_none());
+        let built = panes.or_build(f, other, doc.revision(), &doc);
+        assert!(matches!(built, std::borrow::Cow::Owned(_)));
+        assert_eq!(built.line_count(), 4);
+        // Cached at its revision: that one, borrowed.
+        panes.refresh(&doc);
+        let cached = panes.known(f, other, doc.revision()).expect("cached");
+        assert!(std::ptr::eq(
+            cached,
+            panes.get(other, doc.revision()).unwrap()
+        ));
+        assert!(matches!(
+            panes.or_build(f, other, doc.revision(), &doc),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        // At another revision the cache does not answer.
+        let later = Revision(doc.revision().0 + 1);
+        assert!(panes.known(f, other, later).is_none());
+        // The focused buffer: the focused index, at any revision, even with a pane index held for it.
+        panes.refresh(&Document::new(focused_id, "g\nh\n"));
+        for rev in [Revision(0), later] {
+            assert!(std::ptr::eq(
+                panes.known(f, focused_id, rev).unwrap(),
+                &focused
+            ));
+        }
     }
 }

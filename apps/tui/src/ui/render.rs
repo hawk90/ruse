@@ -514,11 +514,7 @@ fn doc_paints<'a>(input: &FrameInput<'a>) -> Vec<DocPaint<'a>> {
                 .find(|&i| panes.get(i).and_then(|p| p.doc) == Some(k))
                 .map(|i| ws.pane(i).doc);
             let rev = shown.map_or(ruse_core::Revision(0), ruse_core::Document::revision);
-            let idx = if d.doc == focus.view.doc() {
-                Some(line_idx)
-            } else {
-                pane_idx.get(d.doc, rev)
-            };
+            let idx = pane_idx.known((focus.view.doc(), line_idx), d.doc, rev);
             DocPaint::new(d, shown, idx, conceal_on)
         })
         .collect()

@@ -80,11 +80,7 @@ impl Session {
             };
             // The buffer's line index at its current revision: refreshed for the focused buffer and, by
             // `refresh_pane_indexes`, for the others.
-            let idx = if buf == focus_buf {
-                &*line_idx
-            } else if let Some(ix) = pane_idx.get(buf, revision) {
-                ix
-            } else {
+            let Some(idx) = pane_idx.known((focus_buf, &*line_idx), buf, revision) else {
                 continue;
             };
             if method == crate::input::FoldMethod::Indent {
@@ -390,13 +386,9 @@ fn place_window(
     pane_idx: &line_index::PaneIndexes,
     ui_opts: &crate::app::set_exec::UiOptions,
 ) -> (WinView, usize, usize, usize) {
-    let idx = if p.view.doc() == focus_buf {
-        line_idx
-    } else {
-        pane_idx
-            .get(p.view.doc(), p.doc.revision())
-            .unwrap_or(line_idx)
-    };
+    let idx = pane_idx
+        .known((focus_buf, line_idx), p.view.doc(), p.doc.revision())
+        .unwrap_or(line_idx);
     let text = PaneText {
         bytes: p.doc.bytes(),
         idx,
