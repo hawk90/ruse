@@ -36,8 +36,7 @@
 {"name": "i2502_earlier_restores_above_fold", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "4Gdd:4,9fold<CR>:earlier<CR>jj"}
 # 'foldopen' `undo` opens the fold only for an undo that changed something: `u`, `C-r`, `g+` and `:later`
 # that find nothing to undo or redo keep it closed; `g-` and `:earlier` open it even at the oldest state
-# (round 2 of the #2502 review). `U` never opens it (`u_undoline`). The oracle's buffer load is an undo step of its own, so the oldest
-# state is `undo_at_the_oldest_state_opens_the_fold_only_for_g_minus` in `scenarios.rs`.
+# (round 2 of the #2502 review). `U` never opens it (`u_undoline`).
 {"name": "i2502_later_no_history", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7G:later<CR>", "folds": true}
 {"name": "i2502_later_at_newest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7G:later<CR>", "folds": true}
 {"name": "i2502_later_at_newest_after_redo", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu<C-r>:5,10fold<CR>7G:later<CR>", "folds": true}
@@ -48,3 +47,16 @@
 {"name": "i2502_u_undoes", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7Gu", "folds": true}
 {"name": "i2502_ctrl_r_redoes", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu:5,10fold<CR>7G<C-r>", "folds": true}
 {"name": "i2502_U_line_undo", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7GU", "folds": true}
+# The oldest and newest states, on a file (`disk`, #2187): `:edit` makes the load no undo step, as a set of
+# the buffer's lines would be. `u`, `U`, `:later`, `C-r` and `g+` keep the fold closed; `g-`, `:earlier` and
+# `:earlier 3` open it (review round 3).
+{"name": "i2502_u_no_history", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7Gu", "disk": "f.txt", "folds": true}
+{"name": "i2502_u_at_oldest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu:5,10fold<CR>7Gu", "disk": "f.txt", "folds": true}
+{"name": "i2502_U_no_history", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7GU", "disk": "f.txt", "folds": true}
+{"name": "i2502_g_minus_no_history", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7Gg-", "disk": "f.txt", "folds": true}
+{"name": "i2502_g_minus_at_oldest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu:5,10fold<CR>7Gg-", "disk": "f.txt", "folds": true}
+{"name": "i2502_earlier_no_history", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7G:earlier<CR>", "disk": "f.txt", "folds": true}
+{"name": "i2502_earlier_3_at_oldest", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gxu:5,10fold<CR>7G:earlier 3<CR>", "disk": "f.txt", "folds": true}
+{"name": "i2502_later_no_history_disk", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": ":5,10fold<CR>7G:later<CR>", "disk": "f.txt", "folds": true}
+{"name": "i2502_ctrl_r_at_newest_disk", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7G<C-r>", "disk": "f.txt", "folds": true}
+{"name": "i2502_g_plus_at_newest_disk", "lines": ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"], "keys": "7Gx:5,10fold<CR>7Gg+", "disk": "f.txt", "folds": true}
