@@ -105,6 +105,10 @@ holds, or it holds only below C; the registry names the rung and the gate.
   INV-STATUS *not yet enforced*: the Health Registry is deferred, D-040)
 - Capabilities/features degrade, they do not disappear. (INV-CAP-DEGRADE *partly*: the ledger is typed,
   its use is not gated)
+- Every way the process ends hands the terminal back (raw mode off, alternate screen left, pushed modes
+  popped). (INV-TERM-RESTORE *partly*: one restore record in the terminal guard, taken by every exit path, an
+  abort's and a crash signal's included (#2527); raw mode gated by clippy, the alternate screen by convention;
+  SIGKILL is out of reach)
 - Contracts are independent of implementation types; evolution is additive; Stable needs ≥2 independent users.
   (INV-CONTRACT-FIRST *partly* and INV-ADDITIVE *partly*: tests for the journal format only, review
   otherwise; INV-PROMOTION *not yet enforced*: no API has a Stable tier yet)
