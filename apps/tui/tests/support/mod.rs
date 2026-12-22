@@ -1151,11 +1151,48 @@ impl Editor {
         self.settle();
     }
 
-    /// Write `bytes` as one chunk and wait until the editor has read it ([`Editor::wait_input_taken`]; on
-    /// Linux a best effort, [`SPLIT_IS_PROVEN`]), without settling: for a partial escape sequence that must
-    /// be in the editor's hands before what the test does next (#2525).
+    /// Write `bytes` as one chunk and wait until the editor has read it, without settling: for a partial
+    /// escape sequence that must be in the editor's hands before what the test does next (#2525), which
+    /// decodes to no event, so the debug input log cannot show it. On macOS the empty slave queue proves the
+    /// read ([`Editor::wait_input_taken`]). On Linux it does not (the flip buffer, [`SPLIT_IS_PROVEN`]), so
+    /// the harness also waits until the editor's `rchar` (`/proc/<pid>/io`: bytes its `read` calls returned)
+    /// has grown by `bytes.len()`: an event, and exact while the editor reads nothing else, as an idle editor
+    /// with no language server or terminal does not.
     pub fn send_read(&mut self, bytes: &[u8]) {
+        let before = self.rchar();
+        assert!(
+            before.is_some() || !cfg!(target_os = "linux"),
+            "/proc/{}/io is unreadable: the read cannot be proven",
+            self.pid
+        );
         self.write_chunk(bytes, true, true);
+        if let Some(before) = before {
+            let want = before + bytes.len() as u64;
+            let start = Instant::now();
+            while self.rchar().is_some_and(|now| now < want) {
+                if !self.is_running() {
+                    return;
+                }
+                if start.elapsed() >= HANG_GUARD {
+                    panic!(
+                        "{}",
+                        self.report("ruse never read the chunk (rchar)", start)
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    /// The editor's `rchar` on Linux (`/proc/<pid>/io`); `None` elsewhere or when it cannot be read.
+    fn rchar(&self) -> Option<u64> {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let io = std::fs::read_to_string(format!("/proc/{}/io", self.pid)).ok()?;
+        io.lines()
+            .find_map(|l| l.strip_prefix("rchar:"))
+            .and_then(|v| v.trim().parse().ok())
     }
 
     /// Resize the terminal from the outside, as a terminal window does: `TIOCSWINSZ` on the master, which
