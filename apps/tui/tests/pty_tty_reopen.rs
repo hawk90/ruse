@@ -42,7 +42,7 @@ fn a_partial_escape_sequence_does_not_block_a_resize() {
 #[test]
 fn the_shells_terminal_stays_blocking_after_the_editor_ends() {
     const REPORT_WAIT: Duration = HANG_GUARD;
-    for kill in [false, true] {
+    for kill in [true, false] {
         let what = if kill { "SIGKILL" } else { ":q" };
         let dir = Scratch::new();
         dir.file("a.txt", b"one\n");
