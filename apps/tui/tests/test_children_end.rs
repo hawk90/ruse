@@ -163,6 +163,25 @@ fn probe_children() {
     {
         lines.push(format!("python {}", py.id()));
         std::mem::forget(py);
+        // The same behind a lingering intermediate (a shell that waits for it, its stdin held): its
+        // parent lives on, so only the test pid (`RUSE_TEST_PID`, #2599's claim for the shims) ends it.
+        let py_pid = dir.path("python.pid");
+        let py_outer = Command::new("sh")
+            .args([
+                "-c",
+                "exec 4<&0; python3 \"$1\" --hang-at-initialize <&4 & echo $! > \"$2\"; wait",
+                "outer",
+            ])
+            .arg(&scripted)
+            .arg(&py_pid)
+            .env(TEST_PID_ENV, &me)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        lines.push(format!("python-outer {}", py_outer.id()));
+        lines.push(format!("python-behind {}", read_pid(&py_pid)));
+        std::mem::forget(py_outer);
     }
 
     // A tethered copy of this binary that parks: only the tether ends it.
@@ -215,6 +234,29 @@ fn probe_inner() {
     };
     std::fs::write(out, std::process::id().to_string()).expect("write the pid");
     park();
+}
+
+/// #2552: a tethered copy that ends first is not killed, and its watcher ends with it: no watcher is left
+/// behind by a test run whose copies all ended.
+#[test]
+fn a_watcher_ends_with_its_copy() {
+    let mut copy = Command::new("sh")
+        .args(["-c", "read x || :"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("sh");
+    let watcher = libc::pid_t::try_from(hygiene::tether(copy.id())).expect("a pid");
+    assert!(!gone(watcher), "the watcher runs while the copy does");
+    drop(copy.stdin.take());
+    let status = copy.wait().expect("reap the copy");
+    assert!(
+        status.success(),
+        "the copy ended by itself, not killed: {status}"
+    );
+    assert!(
+        wait_until(HANG_GUARD, || gone(watcher)),
+        "the watcher outlived its copy"
+    );
 }
 
 /// #2552, #2599, #2553: SIGKILL a test (a copy of this binary running [`probe_children`]) with every kind

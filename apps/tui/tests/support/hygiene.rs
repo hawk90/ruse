@@ -40,55 +40,73 @@ pub const UNTIL_ORPHANED: &str =
     "while { kill -0 $PPID && kill -0 ${RUSE_TEST_PID:-$PPID}; } 2>/dev/null; do sleep 0.05; done";
 
 /// The `sh -c` script of [`tether`], run as `sh -c WATCHER sh <test pid> <copy pid>`: a watcher, started in
-/// the background so the shell that starts it exits at once, waits while the test (`$1`) and the copy
-/// (`$2`) live; once one is gone, if the test is gone and the copy still lives, it SIGKILLs the copy. A copy
-/// that ended first is not killed: a pid reused since is someone else's. The watcher is no child of the
-/// copy (a probe that counts its children sees none) and holds none of its pipes (its stdio is closed).
+/// the background so the shell that starts it exits at once (printing the watcher's pid), waits while the
+/// test (`$1`) and the copy (`$2`) live; once one is gone, if the test is gone and the copy still lives, it
+/// SIGKILLs the copy. A copy that ended first is not killed (a pid reused since is someone else's), and the
+/// watcher exits with it. The watcher is no child of the copy (a probe that counts its children sees none)
+/// and holds none of its pipes (its stdio is closed).
 const WATCHER: &str =
     "( while { kill -0 \"$1\" && kill -0 \"$2\"; } 2>/dev/null; do sleep 0.05; done; \
      kill -0 \"$1\" 2>/dev/null || { kill -0 \"$2\" 2>/dev/null && kill -KILL \"$2\"; } ) \
-     </dev/null >/dev/null 2>&1 &";
+     </dev/null >/dev/null 2>&1 & echo $!";
 
 /// The shell [`tether`] runs its watcher with: `/bin/sh`, or the one this names (a test that checks the
 /// watcher under `dash` on a host whose `sh` is another).
 pub const TETHER_SH_ENV: &str = "RUSE_TETHER_SH";
 
-/// Start a watcher that SIGKILLs the process `copy` (a copy of the test binary a test re-runs: a Rust
-/// process cannot watch its parent without its own code) when this test process dies (#2552). The copy is
-/// spawned directly, not through a shell, so it keeps what its `Command` gave it: a `pre_exec`'s signal
-/// dispositions survive (a shell that execs it may reset them: dash catches SIGCHLD, so its `exec` gives
-/// the copy SIG_DFL). The copy's own children follow the same rule, so they end with it.
+/// Start the watcher of `copy`: its pid, or why it did not start.
 #[cfg(unix)]
 #[allow(
     clippy::disallowed_methods,
     reason = "INV-CHILD: a watcher of a test's own copy of the test binary"
 )]
-pub fn tether(copy: u32) {
+fn start_watcher(copy: u32) -> Result<u32, String> {
     let sh = std::env::var_os(TETHER_SH_ENV).unwrap_or_else(|| "/bin/sh".into());
-    let status = std::process::Command::new(sh)
+    let out = std::process::Command::new(&sh)
         .args(["-c", WATCHER, "sh"])
         .arg(std::process::id().to_string())
         .arg(copy.to_string())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()
-        .expect("start the tether's watcher");
-    assert!(
-        status.success(),
-        "the tether's watcher did not start: {status}"
-    );
+        .output()
+        .map_err(|e| format!("{}: {e}", sh.to_string_lossy()))?;
+    let pid = String::from_utf8_lossy(&out.stdout).trim().parse().ok();
+    match pid {
+        Some(pid) if out.status.success() => Ok(pid),
+        _ => Err(format!(
+            "{}: {} ({:?})",
+            sh.to_string_lossy(),
+            out.status,
+            String::from_utf8_lossy(&out.stdout)
+        )),
+    }
 }
 
-/// Spawn `cmd` (a copy of the test binary) and [`tether`] it.
+/// Start a watcher that SIGKILLs the process `copy` (a copy of the test binary a test re-runs: a Rust
+/// process cannot watch its parent without its own code) when this test process dies (#2552), and return
+/// the watcher's pid. The copy is spawned directly, not through a shell, so it keeps what its `Command`
+/// gave it: a `pre_exec`'s signal dispositions survive (a shell that execs it may reset them: dash catches
+/// SIGCHLD, so its `exec` gives the copy SIG_DFL). The copy's own children follow the same rule, so they
+/// end with it.
+#[cfg(unix)]
+pub fn tether(copy: u32) -> u32 {
+    start_watcher(copy).unwrap_or_else(|e| panic!("the tether's watcher did not start: {e}"))
+}
+
+/// Spawn `cmd` (a copy of the test binary) and [`tether`] it. If the watcher does not start, the copy is
+/// killed and reaped before the panic, so it is not left running untethered.
 #[cfg(unix)]
 #[allow(
     clippy::disallowed_methods,
     reason = "INV-CHILD: a test's own copy of the test binary, tethered to the test"
 )]
 pub fn spawn_tethered(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
-    let child = cmd.spawn()?;
-    tether(child.id());
+    let mut child = cmd.spawn()?;
+    if let Err(e) = start_watcher(child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("the tether's watcher did not start (the copy was ended): {e}");
+    }
     Ok(child)
 }
 
