@@ -1239,13 +1239,14 @@ related:
     to stdout and is rejected.
   - **Slices 1-3 (v0.2.18):** on Unix ruse reads that fd once per readiness and decodes it with crossterm
     0.29.0's `parse.rs`, vendored (MIT) and patched: `CSI 27` (as crossterm #1182), `CSI 48 … t`, modified F3, an
-    error drops only its own bytes, `ESC ESC` keeps its second byte, `expire()` resolves a held partial as keys (as nvim's forced getkey), replies
+    error drops only its own bytes, `ESC` + an escaped key is Alt + that key (termkey's rule), `expire()` resolves a held partial as keys (as nvim's forced getkey), replies
     routed to the probe sink. The decoder holds no clock: the escape deadline is a session timer seen by the
     scheduler's wait (`input.ttimeoutlen` 50 / `input.ttimeout` on, as nvim 0.13.0, restarted at each read that leaves a
-    partial; at least 1 s for a reply in flight, any partial under kitty, and a prefix of a paste, mouse or focus
-    marker). The profile sets `input.escape_hold`: under Emacs a partial waits without a deadline only while the
-    keymap reads a key sequence (Emacs 31.1's `read-key-sequence`); prompts and pickers that take a bare Esc get
-    the deadline (its `read-event`). Hang-up (EOF, EIO,
+    partial; at least 1 s for a reply in flight, any partial under kitty, and a prefix of a paste or mouse marker).
+    The profile sets `input.escape_hold`: under Emacs a partial waits without a deadline only while the editing
+    keymap (`feed_emacs`, outside the minibuffer) reads a key sequence, as Emacs 31.1's `read-key-sequence`; the
+    `M-x` minibuffer, prompts, pickers and `:terminal` mode get the deadline, a deliberate deviation from Emacs
+    (which holds a lone ESC in `y-or-n-p`, `read-char-choice` and the minibuffer): Esc cancels where ruse binds it. Hang-up (EOF, EIO,
     ENXIO) exits through the normal path. A signal pipe and a wake pipe replace the self-sent SIGWINCH. The probe
     reads through the decoder (`caps/typeahead.rs` goes). Then `KeyEncoding::Xterm` is requested as nvim does
     (`CSI > 4 ; 2 m`, reset in INV-TERM-RESTORE's record), except on `TERM=dumb`.
