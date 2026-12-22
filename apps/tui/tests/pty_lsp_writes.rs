@@ -11,22 +11,28 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use support::fake_lsp::FakeServer;
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
-/// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request), then
-/// never reads stdin again.
-const FAKE_SERVER: &str = r#"#!/bin/sh
-echo $$ > server.pid
-reply='{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
-printf 'Content-Length: %s\r\n\r\n%s' "${#reply}" "$reply"
-exec sleep 300
-"#;
+/// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request) once it
+/// read it, then never reads stdin again, and ends only when the editor ends it or the test is gone
+/// (`FakeServer::outlive_parent`: it was `sleep 300`, which a killed run left behind, #2552).
+fn fake_server() -> String {
+    support::fake_lsp::file(
+        &FakeServer::logging("in.log")
+            .run("echo $$ > server.pid")
+            .after("initialize")
+            .stop_reading()
+            .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
+            .outlive_parent(),
+    )
+}
 
 #[test]
 fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
     let dir = Scratch::new();
     std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
-    let server = dir.file("bin/rust-analyzer", FAKE_SERVER.as_bytes());
+    let server = dir.file("bin/rust-analyzer", fake_server().as_bytes());
     std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     // 2 MiB: every didOpen/didChange is far larger than a pipe buffer.
     let line = "// the quick brown fox jumps over the lazy dog\n";
@@ -70,7 +76,7 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
         .trim()
         .parse()
         .expect("a pid");
-    // The server sleeps longer than the guard, so it is gone only if the editor ended it.
+    // The server waits while the test runs, so it is gone only if the editor ended it.
     // SAFETY: signal 0 only probes whether the pid exists.
     let gone = wait_until(HANG_GUARD, || unsafe { libc::kill(pid, 0) != 0 });
     assert!(gone, "the server was ended with the editor");

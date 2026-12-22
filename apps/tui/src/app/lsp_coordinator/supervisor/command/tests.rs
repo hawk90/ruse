@@ -21,7 +21,7 @@ fn run(r: &mut Rig, sub: LspSub, n: &[&str]) -> Status {
 /// A rig whose servers run until their stdin closes, with `a.rs` open to a ready one.
 fn running(name: &str) -> (Rig, ruse_core::DocumentId) {
     let mut r = Rig::new(name);
-    r.serve(&server(CHANGES, "cat > \"{d}/log$$\""));
+    r.serve(&server(CHANGES).idle());
     let a = r.open("a.rs");
     r.until("never ready", |r| {
         r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
@@ -82,7 +82,7 @@ fn lsp_stop_of_two_hung_servers_shares_one_grace() {
     let mut r = Rig::new("lsp-stop-two");
     // Reads stdin to its end and answers nothing: `shutdown` is never answered; `exit` and the closed
     // stdin end it.
-    r.serve(&server(CHANGES, "cat >/dev/null"));
+    r.serve(&server(CHANGES).idle());
     r.open("a.rs");
     r.open("main.go");
     r.until("never ready", |r| {
@@ -118,7 +118,7 @@ fn lsp_stop_of_two_hung_servers_shares_one_grace() {
 #[test]
 fn lsp_enable_untrusted_says_so() {
     let mut r = Rig::new("lsp-enable-untrusted");
-    r.serve(&server(CHANGES, "cat >/dev/null"));
+    r.serve(&server(CHANGES).idle());
     run(&mut r, LspSub::Disable, &["gopls"]);
     r.c.revoke_trust(&mut r.sched);
     assert_eq!(r.c.supervised["gopls"].state, ServerState::Disabled);
@@ -180,7 +180,7 @@ fn lsp_disable_keeps_the_server_off_until_enable() {
 #[test]
 fn lsp_disable_and_enable_by_name() {
     let mut r = Rig::new("lsp-disable-name");
-    r.serve(&server(CHANGES, "cat >/dev/null"));
+    r.serve(&server(CHANGES).idle());
     let shown = run(&mut r, LspSub::Disable, &["gopls", "nope", "x*"]);
     assert_eq!(
         shown.text(),

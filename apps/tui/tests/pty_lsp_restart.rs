@@ -11,6 +11,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use support::fake_lsp::FakeServer;
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 #[test]
@@ -19,20 +20,19 @@ fn a_server_that_crashes_once_is_restarted_and_answers_a_hover() {
     dir.file("a.rs", b"fn main() {}\n");
     let scripted =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
-    // The first start answers `initialize` and exits with code 3; the second is the scripted server,
-    // which answers a hover with `HOVERMARK`.
-    let shim = format!(
-        r#"#!/bin/sh
-if [ -e crashed ]; then
-    echo $$ > second.pid
-    exec python3 '{}'
-fi
-touch crashed
-reply='{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{{}}}}}}'
-printf 'Content-Length: %s\r\n\r\n%s' "${{#reply}}" "$reply"
-exit 3
-"#,
-        scripted.display()
+    // The first start answers `initialize` once it read it and exits with code 3; the second is the
+    // scripted server, which answers a hover with `HOVERMARK`.
+    let shim = support::fake_lsp::file(
+        &FakeServer::new()
+            .when("[ -e crashed ]", |s| {
+                s.run("echo $$ > second.pid")
+                    .run(&format!("exec python3 '{}'", scripted.display()))
+            })
+            .run("touch crashed")
+            .log_to("first.log")
+            .after("initialize")
+            .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
+            .exit(3),
     );
     std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
     let server = dir.file("bin/rust-analyzer", shim.as_bytes());

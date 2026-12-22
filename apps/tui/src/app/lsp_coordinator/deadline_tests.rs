@@ -247,8 +247,8 @@ mod wire {
             crate::trust::Trusted::test(true),
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // fd 3 keeps the server's stdout open once `cat` records its input, so it has not ended.
-        let script = format!("exec 3>&1; exec cat >'{}'", log.display());
+        // The server records its input and keeps its stdout open, so it has not ended.
+        let script = crate::FakeServer::logging(log.display()).idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -319,12 +319,11 @@ mod wire {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
         let cue = dir.join("cue");
-        let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{init}'; exec 3>&1; exec cat >/dev/null",
-            cue.display(),
-            init.len(),
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .after("initialize")
+            .after_file(cue.display())
+            .reply(init)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -371,13 +370,11 @@ mod wire {
         );
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
-        let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; \
-             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{init}'; exec 3>&1; exec cat >'{}'",
-            cue.display(),
-            init.len(),
-            log.display()
-        );
+        let script = crate::FakeServer::logging(log.display())
+            .after("initialize")
+            .after_file(cue.display())
+            .reply(init)
+            .idle();
         let queued = |c: &LspCoordinator| {
             let begun = Instant::now();
             while c.queued(KEY).map(|q| q.0) != Some(init.len()) {
@@ -465,11 +462,9 @@ mod wire {
         // One notification queued and never read here: the lane holds a message throughout.
         let note =
             r#"{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":4,"message":"x"}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{note}'; exec 3>&1; exec cat >'{}'",
-            note.len(),
-            dir.join("in.log").display()
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .notify(note)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,
@@ -525,11 +520,9 @@ mod wire {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let note =
             r#"{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":4,"message":"x"}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{note}'; exec 3>&1; exec cat >'{}'",
-            note.len(),
-            dir.join("in.log").display()
-        );
+        let script = crate::FakeServer::logging(dir.join("in.log").display())
+            .notify(note)
+            .idle();
         fake_server(
             &mut c,
             &mut sched,

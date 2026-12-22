@@ -36,31 +36,28 @@ struct Script {
     stall: bool,
 }
 
-/// Start the recording server in `dir`, logging to `log` there. `cat` is not `exec`'d: the shell keeps the
-/// server's stdout open, so the client does not see it end.
+/// Start the recording server in `dir`, logging to `log` there: it answers `initialize` once it read it,
+/// and keeps its stdout open, so the client does not see it end. With `stall`, it stops reading before it
+/// answers (the client writes nothing until the reply) and reads on only once `read.go` exists.
 fn server(dir: &Path, log: &str, s: Script) -> LspClient {
     let reply = format!(
         r#"{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{{"textDocumentSync":{}}}}}}}"#,
         s.sync
     );
-    let wait = |file: &str| format!("while [ ! -e {file} ]; do sleep 0.01; done; ");
-    let script = format!(
-        "cd \"$1\" || exit; {hold}printf 'Content-Length: %s\\r\\n\\r\\n%s' {len} '{reply}'; \
-         {stall}cat > {log}",
-        hold = if s.hold_init {
-            wait("init.go")
-        } else {
-            String::new()
-        },
-        stall = if s.stall {
-            wait("read.go")
-        } else {
-            String::new()
-        },
-        len = reply.len(),
-    );
+    let mut fake = crate::FakeServer::logging(dir.join(log).display()).after("initialize");
+    if s.hold_init {
+        fake = fake.after_file(dir.join("init.go").display());
+    }
+    if s.stall {
+        fake = fake
+            .stop_reading()
+            .reply(&reply)
+            .after_file(dir.join("read.go").display());
+    } else {
+        fake = fake.reply(&reply);
+    }
     let mut cmd = std::process::Command::new("sh");
-    cmd.args(["-c", &script, "sh"]).arg(dir);
+    cmd.args(["-c", &fake.idle()]);
     LspClient::spawn(cmd, "file:///").expect("sh starts")
 }
 
@@ -733,7 +730,7 @@ fn a_client_that_cannot_answer_is_given_nothing_and_a_new_one_is_opened() {
 
     // An ended client, never opened to: no didOpen is built either.
     let mut ended = std::process::Command::new("sh");
-    ended.args(["-c", "exit 0"]);
+    ended.args(["-c", &crate::FakeServer::new().exit(0)]);
     r.c.lsp
         .insert(KEY.into(), LspClient::spawn(ended, "file:///").unwrap());
     let until = Instant::now() + HANG_GUARD;

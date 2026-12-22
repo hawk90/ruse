@@ -15,6 +15,7 @@ use super::{Crash, ServerState, Supervised};
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::sched::{LaneKey, Mode, Scheduler, Step};
+use crate::FakeServer;
 
 const RA: &str = "rust-analyzer";
 
@@ -60,17 +61,13 @@ fn rig(name: &str) -> (LspCoordinator, Workspace, Scheduler) {
     )
 }
 
-/// A `publishDiagnostics` frame for the fake server's document, with one error, printed by `sh`.
+/// A `publishDiagnostics` for the fake server's document, with one error.
 fn publish() -> String {
-    let body = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+    json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
         "uri":"file:///nonexistent-ruse-exit/a.rs","diagnostics":[{"range":{
             "start":{"line":0,"character":0},"end":{"line":0,"character":2}},
             "severity":1,"message":"boom"}]}})
-    .to_string();
-    format!(
-        "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'",
-        body.len()
-    )
+    .to_string()
 }
 
 /// RFC-0046 test 4 (and the reap of test 3): a server killed with requests and a command window in flight
@@ -81,13 +78,7 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
     let (mut c, mut ws, mut sched) = rig("survivors");
     let doc = ws.focused_buffer();
     let rev = ws.focused().doc.revision();
-    fake_server(
-        &mut c,
-        &mut sched,
-        "exec 3>&1; exec cat >/dev/null",
-        doc,
-        rev,
-    );
+    fake_server(&mut c, &mut sched, &FakeServer::new().idle(), doc, rev);
     let hover = c.send(
         RA,
         "textDocument/hover",
@@ -140,10 +131,11 @@ fn a_crashed_servers_diagnostics_stored_stashed_or_converting_go() {
     let dir = crate::TestDir::new("lsp-crash-diags");
     let go = dir.join("go");
     let p = publish();
-    let script = format!(
-        "{p}; while [ ! -e '{}' ]; do sleep 0.01; done; {p}; exit 3",
-        go.display()
-    );
+    let script = FakeServer::new()
+        .notify(&p)
+        .after_file(go.display())
+        .notify(&p)
+        .exit(3);
     fake_server(&mut c, &mut sched, &script, doc, rev);
     let mut status = Status::default();
     let files = Files::new();
@@ -184,10 +176,10 @@ fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
         let rev = ws.focused().doc.revision();
         let dir = crate::TestDir::new("lsp-eof-exit");
         let go = dir.join("go");
-        let script = format!(
-            "exec >&-; while [ ! -e '{}' ]; do sleep 0.01; done; exit {code}",
-            go.display()
-        );
+        let script = FakeServer::new()
+            .run("exec >&-")
+            .after_file(go.display())
+            .exit(code);
         fake_server(&mut c, &mut sched, &script, doc, rev);
         let pid = libc::pid_t::try_from(c.lsp[RA].pid()).expect("a pid");
         wait(|| c.lsp[RA].ended(), "the EOF was never seen");
@@ -237,7 +229,7 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
     fake_server(
         &mut c,
         &mut sched,
-        "exec >&-; exec cat >/dev/null",
+        &FakeServer::new().run("exec >&-").idle(),
         doc,
         rev,
     );
@@ -638,37 +630,37 @@ impl Rig {
     }
 }
 
-/// A `sh` server that records its pid in `spawns`, answers `initialize` with `caps`, then runs `rest`.
-pub(super) fn server(caps: &str, rest: &str) -> String {
+/// A `sh` server (the one builder, `crate::FakeServer`) that records its pid in `{d}/spawns`.
+pub(super) fn spawned() -> FakeServer {
+    FakeServer::new().run("echo $$ >> '{d}/spawns'")
+}
+
+/// A [`spawned`] server that runs `pick` (a statement that may set `$log`), records what it reads to `log`
+/// (`{d}` the rig's dir, `$$` its pid), and answers `initialize` with `caps` once it read it.
+pub(super) fn server_picking(caps: &str, pick: &str, log: &str) -> FakeServer {
     let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{caps}}}}}"#);
-    format!(
-        "echo $$ >> '{{d}}/spawns'; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; {rest}",
-        reply.len()
-    )
+    let mut s = spawned();
+    if !pick.is_empty() {
+        s = s.run(pick);
+    }
+    s.log_to(log).after("initialize").reply(&reply)
+}
+
+/// A [`spawned`] server that records what it reads to `{d}/log<pid>` and answers `initialize` with `caps`
+/// once it read it.
+pub(super) fn server(caps: &str) -> FakeServer {
+    server_picking(caps, "", "{d}/log$$")
 }
 
 /// A server that takes folder changes and full text.
 pub(super) const CHANGES: &str = r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}}"#;
 
-/// `message` as one frame, printed by `sh`.
-fn frame(message: &serde_json::Value) -> String {
-    let body = message.to_string();
-    format!(
-        "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'",
-        body.len()
-    )
-}
-
-/// A `publishDiagnostics` for `uri` with one error, printed by `sh`.
+/// A `publishDiagnostics` for `uri` with one error.
 fn publish_for(uri: &str) -> String {
-    let body = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+    json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
         "uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":0},
         "end":{"line":0,"character":2}},"severity":1,"message":"boom"}]}})
-    .to_string();
-    format!(
-        "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'",
-        body.len()
-    )
+    .to_string()
 }
 
 /// RFC-0046 tests 3 and 4: a server that crashes once is restarted on the next pass. Its in-flight request
@@ -682,18 +674,26 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     let mut r = Rig::new("lsp-restart");
     let a_path = r.cwd.join("two/src/a.rs");
     let b_path = r.cwd.join("one/src/b.rs");
-    // The first server publishes for `a.rs` on cue, then crashes on cue; the second records what it reads.
-    // The second dups stdin to fd 3 first: dash (Linux's `sh`) gives a background list /dev/null as its
-    // stdin before its own redirections, so `cat <&0 &` would read nothing there.
-    let rest = format!(
-        "if [ -e '{{d}}/crashed' ]; then exec 3<&0; cat <&3 > '{{d}}/second.log' & \
-         while [ ! -e '{{d}}/hovered' ]; do sleep 0.01; done; {}; wait; exit 0; fi; touch '{{d}}/crashed'; \
-         while [ ! -e '{{d}}/pub' ]; do sleep 0.01; done; {}; \
-         while [ ! -e '{{d}}/go' ]; do sleep 0.01; done; exit 3",
-        frame(&json!({"jsonrpc":"2.0","id":2,"result":{"contents":"HOVERMARK"}})),
-        publish_for(&crate::lsp::path_to_uri(&a_path))
-    );
-    r.serve(&server(CHANGES, &rest));
+    // The first server publishes for `a.rs` on cue, then crashes on cue; the second records what it reads
+    // to `second.log` and answers the hover once it read it and the test's cue.
+    let hover = json!({"jsonrpc":"2.0","id":2,"result":{"contents":"HOVERMARK"}}).to_string();
+    let fake = server_picking(
+        CHANGES,
+        "log='{d}/first.log'; if [ -e '{d}/crashed' ]; then log='{d}/second.log'; fi",
+        "$log",
+    )
+    .when("[ -e '{d}/crashed' ]", |s| {
+        s.after("textDocument/hover")
+            .after_file("{d}/hovered")
+            .reply(&hover)
+            .run("wait; exit 0")
+    })
+    .run("touch '{d}/crashed'")
+    .after_file("{d}/pub")
+    .notify(&publish_for(&crate::lsp::path_to_uri(&a_path)))
+    .after_file("{d}/go")
+    .exit(3);
+    r.serve(&fake);
     for krate in ["one", "two"] {
         std::fs::create_dir_all(r.cwd.join(krate)).unwrap();
         std::fs::write(
@@ -820,7 +820,7 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
 #[test]
 fn a_server_that_always_crashes_fails_after_five_spawns() {
     let mut r = Rig::new("lsp-always-crashes");
-    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    r.serve(&spawned().exit(3));
     let a = r.open("a.rs");
     let t = r.until_from(
         Instant::now(),
@@ -861,10 +861,13 @@ fn a_server_that_always_crashes_fails_after_five_spawns() {
 fn an_initialize_error_is_a_crash_shown_once_a_run() {
     let mut r = Rig::new("lsp-init-error");
     let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
-    r.serve(&format!(
-        "echo $$ >> '{{d}}/spawns'; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; cat >/dev/null",
-        body.len()
-    ));
+    r.serve(
+        &spawned()
+            .log_to("{d}/log$$")
+            .after("initialize")
+            .reply(body)
+            .idle(),
+    );
     r.open("a.rs");
     r.until_from(
         Instant::now(),
@@ -898,11 +901,12 @@ fn an_initialize_error_is_a_crash_shown_once_a_run() {
 #[test]
 fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     let mut r = Rig::new("lsp-malformed");
-    r.serve(&server(
-        "{}",
-        "while [ ! -e '{d}/cue' ]; do sleep 0.01; done; printf 'Content-Length: abc\\r\\n\\r\\n'; \
-         exec cat >/dev/null",
-    ));
+    r.serve(
+        &server("{}")
+            .after_file("{d}/cue")
+            .bad_frame("Content-Length: abc\\r\\n\\r\\n")
+            .idle(),
+    );
     let a = r.open("a.rs");
     r.until("never ready", |r| {
         r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
@@ -970,11 +974,17 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
 #[test]
 fn a_cleanly_stopped_server_starts_again_on_a_load_only() {
     let mut r = Rig::new("lsp-stopped");
-    r.serve(&server(
-        CHANGES,
-        "if [ -e '{d}/stopped' ]; then cat > '{d}/second.log'; exit 0; fi; touch '{d}/stopped'; \
-         while [ ! -e '{d}/go' ]; do sleep 0.01; done; exit 0",
-    ));
+    r.serve(
+        &server_picking(
+            CHANGES,
+            "log='{d}/first.log'; if [ -e '{d}/stopped' ]; then log='{d}/second.log'; fi",
+            "$log",
+        )
+        .when("[ -e '{d}/stopped' ]", |s| s.run("wait; exit 0"))
+        .run("touch '{d}/stopped'")
+        .after_file("{d}/go")
+        .exit(0),
+    );
     let a = r.open("a.rs");
     let b = r.open("b.rs");
     r.touch("go");
@@ -1011,11 +1021,8 @@ fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
     let program = r.cwd.join("rust-analyzer");
     std::fs::write(
         &program,
-        format!(
-            "#!/bin/sh\n{}\n",
-            server("{}", "while [ ! -e '{d}/go' ]; do sleep 0.01; done; exit 3")
-        )
-        .replace("{d}", &r.cwd.display().to_string()),
+        format!("#!/bin/sh\n{}\n", server("{}").after_file("{d}/go").exit(3))
+            .replace("{d}", &r.cwd.display().to_string()),
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1054,7 +1061,7 @@ fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
 #[test]
 fn untrust_during_a_backoff_cancels_the_restart() {
     let mut r = Rig::new("lsp-untrust-backoff");
-    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    r.serve(&spawned().exit(3));
     r.open("a.rs");
     r.until("never crashed", |r| {
         matches!(r.c.supervised[RA].state, ServerState::Recovering { .. })
@@ -1066,7 +1073,7 @@ fn untrust_during_a_backoff_cancels_the_restart() {
     assert_eq!(r.spawns(), spawns, "no spawn while untrusted");
     let mut status = Status::default();
     r.c.grant_trust(&mut status);
-    r.serve(&server("{}", "cat >/dev/null"));
+    r.serve(&server("{}").idle());
     r.until("the next focus never spawned", |r| r.spawns() == spawns + 1);
     assert_eq!(r.c.supervised[RA].crashes, 0);
     assert!(matches!(
@@ -1081,7 +1088,7 @@ fn untrust_during_a_backoff_cancels_the_restart() {
 fn a_server_started_after_trust_is_not_hung() {
     let mut r = Rig::new("lsp-2362-trust-hung");
     // fd 3 keeps its stdout open: a closed one is an EOF, ended as silent after the grace (#2497).
-    r.serve("echo $$ >> '{d}/spawns'; exec 3>&1; exec cat >/dev/null");
+    r.serve(&spawned().idle());
     r.open("a.rs");
     r.until("never spawned", |r| r.spawns() == 1);
     r.c.hung.insert(RA.to_string());
@@ -1097,7 +1104,7 @@ fn a_server_started_after_trust_is_not_hung() {
 #[test]
 fn lsp_restart_re_enables_a_failed_kind() {
     let mut r = Rig::new("lsp-restart-failed");
-    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    r.serve(&spawned().exit(3));
     let a = r.open("a.rs");
     let t = r.until_from(
         Instant::now(),
@@ -1108,7 +1115,7 @@ fn lsp_restart_re_enables_a_failed_kind() {
     assert_eq!(r.spawns(), 5);
     // The last crash's stop is done (a restart waits for it, RFC-0050).
     r.c.settle_stops(&mut r.sched);
-    r.serve(&server("{}", "cat >/dev/null"));
+    r.serve(&server("{}").idle());
     let mut status = Status::default();
     r.c.restart_cmd(
         &[RA.to_string()],
@@ -1139,11 +1146,16 @@ fn lsp_restart_re_enables_a_failed_kind() {
 #[test]
 fn lsp_restart_replaces_a_live_server_quietly() {
     let mut r = Rig::new("lsp-restart-live");
-    r.serve(&server(
-        CHANGES,
-        "if [ -e '{d}/first' ]; then cat > '{d}/second.log'; exit 0; fi; touch '{d}/first'; \
-         cat >/dev/null",
-    ));
+    r.serve(
+        &server_picking(
+            CHANGES,
+            "log='{d}/first.log'; if [ -e '{d}/first' ]; then log='{d}/second.log'; fi",
+            "$log",
+        )
+        .when("[ -e '{d}/first' ]", |s| s.run("wait; exit 0"))
+        .run("touch '{d}/first'")
+        .idle(),
+    );
     let a = r.open("a.rs");
     r.until("never ready", |r| {
         r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
@@ -1190,7 +1202,7 @@ fn lsp_restart_replaces_a_live_server_quietly() {
 #[test]
 fn lsp_restart_during_a_backoff_spawns_once() {
     let mut r = Rig::new("lsp-restart-backoff");
-    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    r.serve(&spawned().exit(3));
     r.open("a.rs");
     let t = Instant::now();
     // Two crashes: the next start waits 1 s past the second.
@@ -1203,7 +1215,7 @@ fn lsp_restart_during_a_backoff_spawns_once() {
     assert_eq!(r.spawns(), 2);
     // The last crash's stop is done (a restart waits for it, RFC-0050).
     r.c.settle_stops(&mut r.sched);
-    r.serve(&server("{}", "cat >/dev/null"));
+    r.serve(&server("{}").idle());
     let mut status = Status::default();
     r.c.restart_cmd(
         &[RA.to_string()],
@@ -1230,7 +1242,7 @@ fn lsp_restart_during_a_backoff_spawns_once() {
 #[test]
 fn lsp_restart_errors_give_their_codes() {
     let mut r = Rig::new("lsp-restart-errors");
-    r.serve(&server("{}", "cat >/dev/null"));
+    r.serve(&server("{}").idle());
     r.open("a.rs");
     let mut status = Status::default();
     r.c.restart_cmd(
@@ -1304,10 +1316,7 @@ fn the_pass_that_settles_a_crash_drops_its_stashed_and_converting_publishes() {
     let rev = ws.focused().doc.revision();
     let dir = crate::TestDir::new("lsp-settle-diags");
     let go = dir.join("go");
-    let script = format!(
-        "while [ ! -e '{}' ]; do sleep 0.01; done; exit 3",
-        go.display()
-    );
+    let script = FakeServer::new().after_file(go.display()).exit(3);
     fake_server(&mut c, &mut sched, &script, doc, rev);
     std::fs::write(&go, b"").expect("write");
     wait(
@@ -1353,10 +1362,7 @@ fn a_crash_clears_the_diagnostics_of_documents_opened_to_an_earlier_client() {
     let rev = ws.focused().doc.revision();
     let dir = crate::TestDir::new("lsp-gen-diags");
     let go = dir.join("go");
-    let script = format!(
-        "while [ ! -e '{}' ]; do sleep 0.01; done; exit 3",
-        go.display()
-    );
+    let script = FakeServer::new().after_file(go.display()).exit(3);
     fake_server(&mut c, &mut sched, &script, doc, rev);
     c.lsp_docs.get_mut(&doc).expect("opened").client_gen += 100;
     let diag = crate::lsp::Diag {
@@ -1379,7 +1385,7 @@ fn a_crash_clears_the_diagnostics_of_documents_opened_to_an_earlier_client() {
 #[test]
 fn a_retired_servers_waiting_edits_are_dropped() {
     let mut r = Rig::new("lsp-restart-edits");
-    r.serve(&server("{}", "cat >/dev/null"));
+    r.serve(&server("{}").idle());
     r.open("a.rs");
     r.until("never ready", |r| {
         r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
@@ -1415,14 +1421,19 @@ fn a_library_document_restarts_no_server() {
     r.c.inject_libraries(crate::lsp::libraries::Libraries::from_vars(|k| {
         (k == "CARGO_HOME").then(|| cargo.clone())
     }));
-    // The first server crashes on cue (or after about 300 s on its own, past any stall before the cue:
-    // #2297; dropping its client ends it sooner); the second records what it reads.
-    r.serve(&server(
-        CHANGES,
-        "if [ -e '{d}/crashed' ]; then exec 3<&0; cat <&3 > '{d}/second.log'; exit 0; fi; \
-         touch '{d}/crashed'; i=0; while [ ! -e '{d}/go' ] && [ $i -lt 30000 ]; do sleep 0.01; \
-         i=$((i+1)); done; exit 3",
-    ));
+    // The first server crashes on cue (or when this test ends: dropping its client ends it sooner); the
+    // second records what it reads.
+    r.serve(
+        &server_picking(
+            CHANGES,
+            "log='{d}/first.log'; if [ -e '{d}/crashed' ]; then log='{d}/second.log'; fi",
+            "$log",
+        )
+        .when("[ -e '{d}/crashed' ]", |s| s.run("wait; exit 0"))
+        .run("touch '{d}/crashed'")
+        .after_file("{d}/go")
+        .exit(3),
+    );
     let main = r.open("src/main.rs");
     r.until("the first server never became ready", |r| {
         r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)

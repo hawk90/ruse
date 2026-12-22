@@ -22,6 +22,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
+use support::fake_lsp::FakeServer;
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 const ESC: &str = "\u{1b}";
@@ -395,24 +396,26 @@ fn a_silent_crash_restarts_once_its_leader_is_killed_with_no_key() {
     dir.file("a.rs", b"fn main() {}\n");
     let server =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
-    // The first start answers `initialize`, closes its stdout and runs on, deaf to SIGTERM, until the
-    // editor is gone; the second is the scripted server.
-    let shim = format!(
-        r#"#!/bin/sh
-echo "start $$" >> starts
-if [ -e crashed ]; then
-    exec python3 '{}' --ready-file opened2 --method-log methods2
-fi
-touch crashed
-reply='{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{{}}}}}}'
-printf 'Content-Length: %s\r\n\r\n%s' "${{#reply}}" "$reply"
-touch opened1
-exec >&-
-trap '' TERM
-editor=$PPID
-while kill -0 "$editor" 2>/dev/null; do sleep 0.05; done
-"#,
-        server.display()
+    // The first start answers `initialize` once it read it, closes its stdout and runs on, deaf to
+    // SIGTERM, until the editor (or the test) is gone; the second is the scripted server.
+    let shim = support::fake_lsp::file(
+        &FakeServer::new()
+            .run("echo \"start $$\" >> starts")
+            .when("[ -e crashed ]", |s| {
+                s.run(&format!(
+                    "exec python3 '{}' --ready-file opened2 --method-log methods2",
+                    server.display()
+                ))
+            })
+            .run("touch crashed")
+            .log_to("first.log")
+            .after("initialize")
+            .stop_reading()
+            .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
+            .run("touch opened1")
+            .run("exec >&-")
+            .run("trap '' TERM")
+            .hold(),
     );
     // No idle disk check: only the stop's own wake or look may bring the pass.
     let (dir, mut ed) = shim_start(dir, &shim, &["RUSE_DEBUG_DISK_IDLE_MS=600000"]);

@@ -16,6 +16,7 @@ mod support;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
+use support::fake_lsp::FakeServer;
 use support::{Editor, Scratch};
 
 /// How many passes the editor's main loop has made, as it last wrote them to `file` (0 before the first).
@@ -265,35 +266,38 @@ fn keys_paint_while_a_terminal_floods() {
     assert_eq!(ed.exit_within(support::HANG_GUARD), Some(0));
 }
 
-/// A fake `rust-analyzer` (RFC-0038 slice 2): copies its stdin to `stdin.log`, answers `initialize` (the
-/// client's first request, id 1), then once the file `go` exists publishes one error for `main.rs` in its
-/// working directory (the editor's), and stays idle. It waits for `go` only while the editor that started
-/// it lives: on pipes, no hangup reaches it, so a killed run (or a removed scratch, where `go` never comes)
-/// left it looping for days (#2311).
-const FAKE_SERVER: &str = r#"#!/bin/sh
-# fd 3: dash gives an asynchronous command /dev/null as stdin, before its own redirections.
-exec 3<&0
-cat <&3 >stdin.log &
-send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
-send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
-until [ -f go ]; do kill -0 $PPID 2>/dev/null || exit 0; sleep 0.05; done
-uri="file://$(pwd -P)/main.rs"
-send '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"'"$uri"'","diagnostics":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":2}},"severity":1,"message":"boom"}]}}'
-wait
-"#;
+/// A fake `rust-analyzer` (RFC-0038 slice 2) for the scratch whose canonical path is `root`: copies its
+/// stdin to `stdin.log`, answers `initialize` (the client's first request, id 1) once it read it, then once
+/// the file `go` exists publishes one error for `root/main.rs`, and stays idle. Its waits end with the
+/// editor or the test (`FakeServer`): on pipes no hangup reaches it, so a killed run (or a removed scratch,
+/// where `go` never comes) left it looping for days (#2311, #2599).
+fn fake_server(root: &Path) -> String {
+    let uri = format!("file://{}/main.rs", root.display());
+    let publish = format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":2}}}},"severity":1,"message":"boom"}}]}}}}"#
+    );
+    support::fake_lsp::file(
+        &FakeServer::logging("stdin.log")
+            .after("initialize")
+            .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
+            .after_file("go")
+            .notify(&publish)
+            .idle(),
+    )
+}
 
-/// Start ruse on `main.rs` in a trusted scratch workspace whose `rust-analyzer` is [`FAKE_SERVER`], with
+/// Start ruse on `main.rs` in a trusted scratch workspace whose `rust-analyzer` is [`fake_server`], with
 /// `env`, counting its passes in `passes.txt`; returned once the handshake is done (the server has the
 /// `didOpen`, which the client sends only after it read the `initialize` reply).
 fn with_server(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
-    let server = dir.file("bin/rust-analyzer", FAKE_SERVER.as_bytes());
+    let root = std::fs::canonicalize(dir.path("")).expect("scratch root");
+    let server = dir.file("bin/rust-analyzer", fake_server(&root).as_bytes());
     std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     dir.file("main.rs", b"fn main() {}\n");
     let file = dir.path("passes.txt");
     let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
-    let root = std::fs::canonicalize(dir.path("")).expect("scratch root");
     let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
     let pass_env = format!("RUSE_DEBUG_PASS_FILE={}", file.display());
     let env: Vec<&str> = env
@@ -585,13 +589,15 @@ fn a_key_right_behind_a_sigwinch_is_read() {
             ed.signal(libc::SIGWINCH);
             ed.send(c.to_string().as_bytes());
             typed.push(c);
-            if !support::wait_until(Duration::from_secs(5), || shown(&ed, &typed)) {
+            // A hang guard, not a latency bound (#2297): a key stuck behind a SIGWINCH waits for
+            // ever, so only a stuck key reaches it; load cannot.
+            if !support::wait_until(support::HANG_GUARD, || shown(&ed, &typed)) {
                 // Stuck, not slow: one more byte brings it out at once.
                 ed.send(b"!");
-                let later = support::wait_until(Duration::from_secs(5), || shown(&ed, &typed));
+                let later = support::wait_until(support::HANG_GUARD, || shown(&ed, &typed));
                 panic!(
-                    "line {line}, key {}: `{c}` was not read behind a SIGWINCH for 5 s; one more \
-                     byte read it: {later}",
+                    "line {line}, key {}: `{c}` was not read behind a SIGWINCH within the hang guard; \
+                     one more byte read it: {later}",
                     typed.len()
                 );
             }
