@@ -17,7 +17,7 @@ summary: >
   `Event`s. crossterm keeps raw mode, output, Windows, and a run-time rollback switch (`RUSE_INPUT=crossterm`)
   that v0.2.19 removes. The maintainer decided Q1-Q5 on 2026-12-22: every slice but the last in v0.2.17.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../../spec/DECISIONS.md
   - ../../../spec/PRD.yaml
@@ -36,13 +36,13 @@ related:
 
 # RFC-0030: ruse owns the Unix tty input reader
 
-- **Status:** proposed (D-071 open until this RFC is accepted). The maintainer decided its five questions on
-  2026-12-22 (§ Decisions); the text below follows them.
+- **Status:** accepted 2026-12-22 by the maintainer, Q1-Q5 decided (§ Decisions), after five independent review
+  rounds (READY at round 5; see the "Changes since review round" sections).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-11-29 (draft, `35ee1924`, against `e306c1be`). **Revised:** 2026-12-22, against
   `84ed977f`, for #2525. The revision adds the premise, the measured options, the criteria, the side effects
   and the rollback that spike #1867 asked for, and replaces the decoder's construction (vendor, not rewrite).
-- **Decision link:** D-071 (open). Amends how D-034's "never hand-roll escape-parsing" applies to terminal
+- **Decision link:** D-071 (decided 2026-12-22). Amends how D-034's "never hand-roll escape-parsing" applies to terminal
   input.
 
 <!-- Hard-to-reverse: it moves the tty input boundary from a dependency into ruse, and it amends a D-034
@@ -564,7 +564,7 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
   ```yaml
   input.ttimeoutlen:  { type: int,  default: 50,   min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-013], desc: "Vim ttimeoutlen/ttm, Vim and Native profiles (the Emacs profile uses emacs.read_key_delay and emacs.escape_sequence_timeout): milliseconds a partial terminal key sequence waits after its last byte before it is read as keys. 50 as nvim; nvim's -1 (use 'timeoutlen') is not supported until #629. Unix; at least 1000 ms for a reply in flight, any partial under the kitty encoding, and a prefix of a paste or mouse marker (RFC-0030 R3). Runtime-set via :set ttm." }
   input.ttimeout:     { type: bool, default: true,         scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-003, F-013], desc: "Vim ttimeout, Vim and Native profiles (the Emacs profile uses emacs.*): whether a partial terminal key sequence waits input.ttimeoutlen; off resolves it at once (nvim's meaning). ON as nvim. Unix. Runtime-set via :set ttimeout." }
-  emacs.read_key_delay: { type: int, default: 10, min: 0, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], max: 10000, desc: "Emacs read-key-delay, Emacs profile only: milliseconds a lone ESC waits after it before it is read as Esc, in every reader but the editing keymap (the M-x minibuffer, prompts, pickers, --More--, :terminal), which take a bare Esc as a cancel as read-key's callers do. 10 as Emacs (0.01 s; milliseconds because the schema has no float). A partial of two or more bytes (ESC [, ESC O, a longer CSI or SS3 prefix) waits at least 50 ms there, so a split arrow key never cancels a picker. Unix; at least 1000 ms for a reply in flight, any partial under the kitty encoding, and a prefix of a paste or mouse marker (RFC-0030 R3)." }
+  emacs.read_key_delay: { type: int, default: 10, min: 0, max: 10000, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], desc: "Emacs read-key-delay, Emacs profile only: milliseconds a lone ESC waits after it before it is read as Esc, in every reader but the editing keymap (the M-x minibuffer, prompts, pickers, --More--, :terminal), which take a bare Esc as a cancel as read-key's callers do. 10 as Emacs (0.01 s; milliseconds because the schema has no float). A partial of two or more bytes (ESC [, ESC O, a longer CSI or SS3 prefix) waits at least 50 ms there, so a split arrow key never cancels a picker. Unix; at least 1000 ms for a reply in flight, any partial under the kitty encoding, and a prefix of a paste or mouse marker (RFC-0030 R3)." }
   emacs.escape_sequence_timeout: { type: int, default: -1, min: -1, max: 10000, scope: user, merge: replace, security_locked: false, derives_from: [F-010, F-012], desc: "No Emacs counterpart (ruse's own key; Emacs's read-key-sequence has no such wait), Emacs profile only: milliseconds a partial terminal key sequence waits after its last byte while the editing keymap reads a key sequence outside the minibuffer; -1 is nil, the default: no timeout, the partial waits for its tail as in Emacs (ESC stays the meta prefix). Unix (RFC-0030 R3)." }
   ```
 - **`spec/PRD.yaml` F-010** (slice 2a): acceptance `F-010.AC5`: "A partial escape sequence never blocks the event
@@ -627,7 +627,8 @@ Slice 4 stays in v0.2.19, one milestone after the reader ships default-on.
 2. Move #1118 and #2627 to v0.2.17.
 3. Close #1867 (its V2 and V3 are done here; the decision is D-071).
 4. Edit the v0.2.18 milestone description, which still says the tty-reader decision is made there.
-5. Move this RFC to `accepted/`, mark D-071 decided and apply the D-034 amendment (Proposed records).
+5. Move this RFC to `accepted/`, mark D-071 decided and apply the D-034 amendment (Proposed records); done in the
+   acceptance PR. Actions 1-4 are the coordinator's, on GitHub.
 
 ### Tests
 
@@ -796,7 +797,7 @@ Measured above: (a1), (a2), (b), (c1), (c2), (d) termina / termwiz / vt-push-par
 ## Decisions (user, 2026-12-22)
 
 The maintainer decided the five open questions on 2026-12-22, on one principle: every choice is the root fix, not
-an interim. D-071 stays open (proposed) until this RFC is accepted; these decisions are what it will record.
+an interim, and accepted the RFC the same day; D-071 records these decisions.
 
 1. **Milestone: every slice in v0.2.17 but slice 4.** Slices 0, 1, 2a, 2b and 3 ship in v0.2.17, the root-cause
    milestone; #2525, #2627 and #1118 close there. The new config keys follow from the defect fix and are recorded
@@ -826,8 +827,8 @@ No question is left open for the maintainer.
 
 ## Proposed records
 
-- **D-071** (open) is in `spec/DECISIONS.md` with this RFC.
-- **D-034 amendment** (applied when D-071 is decided), appended to D-034:
+- **D-071** (decided 2026-12-22) is in `spec/DECISIONS.md`.
+- **D-034 amendment** (applied to D-034 on acceptance, 2026-12-22):
   "**Amended by D-071:** 'never hand-roll escape-parsing' does not forbid owning the terminal's *input* grammar on
   Unix, where no vetted crate exposes a parser that meets ruse's input rules (INV-WAKE, the per-profile escape
   deadline) at an acceptable D-034 cost (termwiz does, with 34 required dependencies). ruse's input decoder is
@@ -861,7 +862,7 @@ No question is left open for the maintainer.
 
 ## Changes since review round 2 (2026-12-22, NOT READY; `input.escape_hold` and the records verified)
 
-1. The `M-x` minibuffer gets the deadline (the reviewer's decision, option a); under Emacs no deadline applies only
+1. The `M-x` minibuffer gets the deadline (the reviewer's recommendation, option a); under Emacs no deadline applies only
    while the key goes to `feed_emacs` outside the minibuffer. R3, the Guide, C2, F-010.AC5, Fit and D-071 updated.
 2. The deadline in the minibuffer, prompts and pickers is described as ruse's deliberate deviation (Emacs holds a
    lone ESC there; only raw `read-event`/`read-key` take it at once). Summary, Fit, Guide, C2, D-071.
@@ -911,7 +912,7 @@ No question is left open for the maintainer.
 
 1. `emacs.read_key_delay` (10 ms) applies only to a lone `ESC`; a partial of two or more bytes waits at least 50 ms
    in the non-editing readers under Emacs, so a split arrow key never cancels a picker and self-inserts `[B`
-   (the reviewer's decision). R3, Summary, the key's desc, F-010.AC5, Side effects, and a slice 2a picker test.
+   (the reviewer's recommendation). R3, Summary, the key's desc, F-010.AC5, Side effects, and a slice 2a picker test.
 2. Slices 2a and 3 are `feat` PRs admitted by the recorded freeze exception (the freeze is "no `feat` work until
    v0.2.17 ships", `docs/reviews/2026-12-21-v0.2.16.md:227`), not relabelled `fix`.
 3. Acceptance actions listed (Slices, D-071): the v0.2.17 exception line, #1118 and #2627 to v0.2.17, #1867 closed,

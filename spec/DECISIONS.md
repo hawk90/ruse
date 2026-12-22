@@ -341,6 +341,13 @@ related:
   boundaries, use vetted crates for solved problems.
 - **Re-evaluate:** per dependency at review; promote CI dependency-gate (Cargo.lock report, banned-in-core,
   license, advisory, unsafe/size deltas).
+- **Amended 2026-12-22 (RFC-0030 accepted, D-071).** 'Never hand-roll escape-parsing' does not forbid owning the
+  terminal's *input* grammar on Unix, where no vetted crate exposes a parser that meets ruse's input rules
+  (INV-WAKE, the per-profile escape deadline) at an acceptable D-034 cost (termwiz does, with 34 required
+  dependencies). ruse's input decoder is crossterm 0.29.0's parser, vendored under its licence and patched, kept
+  total, property-tested on every PR and fuzzed weekly, and differential-tested against the pristine vendored copy
+  on a recorded corpus with every difference in a declared input class. The output grammar (vte, DEP-TERM-PARSER)
+  and every other escape parser stay under the rule.
 - Refs: [delivery-and-dependencies.md](../docs/design/delivery-and-dependencies.md), INV-CONTRACT-FIRST, INV-PLUGIN-NO-CORE.
 
 ## D-035 — Documentation strategy: repo docs over Wiki; Discussions for Q&A · decided
@@ -1220,7 +1227,7 @@ related:
 - Refs: [RFC-0029](../docs/rfc/accepted/RFC-0029-spec-test-links.md), D-022, D-033, D-034, RA-TEST-030,
   RA-RUSE-010, #1321, #1705, #989, #886, #884.
 
-## D-071 — ruse owns the Unix tty input reader: a private non-blocking open first, then crossterm's parser vendored with a scheduler-owned escape deadline · open
+## D-071 — ruse owns the Unix tty input reader: a private non-blocking open first, then crossterm's parser vendored with a scheduler-owned escape deadline · decided
 - **Context:** #2525 (v0.2.17): crossterm 0.29's Unix reader calls a blocking `read` inside its decoder, so a
   lone partial escape sequence (`ESC [`, `ESC O`) blocks the event loop until a byte completes an event
   (INV-WAKE), and the key after the partial is then dropped (#2627). The same reader has no escape timeout (TUX-002),
@@ -1228,7 +1235,7 @@ related:
   Its parser is `pub(crate)` (0.29 and master). Upstream: `CSI 27` fixed on master, unreleased since 0.29.0
   (2025-04); the read-once PR (#1225) and the EOF PR (#1067) open; a timeout abandoned by its own author (#1201).
   Spike #1867's criteria and mitigations are taken in.
-- **Proposed:**
+- **Decision (accepted by the maintainer 2026-12-22, Q1-Q5 decided; RFC-0030 READY after five independent review rounds):**
   - **Slice 0 (v0.2.17, #2525, independent of this decision's boundary):** ruse reopens its terminal device
     (`ttyname(0)`, `O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC`) onto fd 0, as libuv's `uv_tty_init` does (nvim
     does not: on Unix it sets `O_NONBLOCK` on the shared fd 0 and restores it on stop and suspend, which leaks on
@@ -1262,19 +1269,19 @@ related:
     Unix, where no vetted crate exposes a parser that meets these rules at an acceptable D-034 cost, by
     crossterm 0.29.0's parser vendored and patched, property-tested, fuzzed and differential-tested against its
     pristine copy; the output grammar (vte) and other parsers stay under the rule.
-- **Decided by the maintainer (2026-12-22; recorded here when the RFC is accepted):** slices 0-3 in v0.2.17,
+- **The maintainer's decisions (2026-12-22):** slices 0-3 in v0.2.17,
   slice 4 in v0.2.19, slice 0 after the #2527 PR; vendor (c2), not a rewrite (c1); default-on, the fallback a
   rollback switch only; profile-scoped deadline keys, no global `input.escape_hold`; nvim's blind
   modifyOtherKeys request (E1), not XTQMODKEYS-confirmed. Strings only while a query is outstanding, and mouse
-  routing left to #1839, are the author's technical calls. Open: only the RFC's acceptance.
+  routing left to #1839, are the author's technical calls.
 - **Acceptance actions:** a line in the v0.2.17 milestone description recording the freeze exception; #1118 and
   #2627 moved to v0.2.17; #1867 closed; the v0.2.18 description no longer says the tty-reader decision is made
-  there; the D-034 amendment applied.
+  there; the D-034 amendment applied (done with the acceptance, below D-034).
 - **Re-evaluate:** if crossterm releases a reader that reads once per readiness, takes a caller's deadline,
   decodes `CSI 27` and reports EOF, or a public parser; when #958 moves the key vocabulary; when a GUI or Windows
   input becomes a goal; when a terminal family misbehaves under modifyOtherKeys; at each crossterm release, and
   on any crossterm advisory, a manual check of its parser fixes and advisories against the vendored copy.
-- Refs: [RFC-0030](../docs/rfc/proposed/RFC-0030-own-tty-input-reader.md), D-034, D-079, D-084, D-091, RFC-0005,
+- Refs: [RFC-0030](../docs/rfc/accepted/RFC-0030-own-tty-input-reader.md), D-034, D-079, D-084, D-091, RFC-0005,
   RFC-0038, RFC-0049, F-010, TUX-002, INV-WAKE, INV-TERM-RESTORE, #2525, #2627, #1118, #1867, #2527, #2288, #772, #1117,
   #1745, #1013, #958, #629.
 
