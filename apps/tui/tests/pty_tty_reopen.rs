@@ -12,7 +12,7 @@ mod support;
 use std::path::Path;
 use std::time::Duration;
 
-use support::{Editor, Scratch, HANG_GUARD};
+use support::{Editor, Scratch, HANG_GUARD, NO_IDLE_READ};
 
 /// After `i` and a lone partial escape sequence, a resize repaints: the loop is back in its wait, not in a
 /// read blocked on the byte that would complete the partial. Each partial runs in its own editor, since
@@ -24,7 +24,9 @@ fn a_partial_escape_sequence_does_not_block_a_resize() {
     for partial in [&b"\x1b["[..], b"\x1bO"] {
         let dir = Scratch::new();
         dir.file("f.txt", b"one\n");
-        let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+        // Nothing but the terminal is read while the partial goes in, so `send_read`'s `rchar` proof holds
+        // on Linux: no idle disk check (the one reader an idle editor runs by itself).
+        let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[NO_IDLE_READ]);
         ed.keys("i");
         ed.wait_for("INSERT");
         ed.send_read(partial);

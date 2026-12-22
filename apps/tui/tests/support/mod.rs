@@ -303,6 +303,10 @@ pub const SPLIT_IS_PROVEN: bool = !cfg!(target_os = "linux");
 /// what it still holds: a best effort, not a proof (the 40 ms the harness used before #2297).
 const LINUX_SPLIT_GAP: Duration = Duration::from_millis(40);
 
+/// Moves the idle disk check, the one reader an idle editor runs by itself, past [`HANG_GUARD`] (debug
+/// builds only, `debug_env::duration`), for [`Editor::send_read`]'s `rchar` proof on Linux.
+pub const NO_IDLE_READ: &str = "RUSE_DEBUG_DISK_IDLE_MS=3600000";
+
 /// `ptsname` returns a static buffer: one caller at a time.
 static PTSNAME: Mutex<()> = Mutex::new(());
 
@@ -1156,8 +1160,14 @@ impl Editor {
     /// decodes to no event, so the debug input log cannot show it. On macOS the empty slave queue proves the
     /// read ([`Editor::wait_input_taken`]). On Linux it does not (the flip buffer, [`SPLIT_IS_PROVEN`]), so
     /// the harness also waits until the editor's `rchar` (`/proc/<pid>/io`: bytes its `read` calls returned)
-    /// has grown by `bytes.len()`: an event, and exact while the editor reads nothing else, as an idle editor
-    /// with no language server or terminal does not.
+    /// has grown by `bytes.len()`: an event. `rchar` counts every read of the whole process, so it is exact
+    /// only while the editor reads nothing else. The caller must pin that: no language server, no
+    /// `:terminal`, an unmodified buffer (no journal write, no auto-save), and the idle disk check (which
+    /// re-reads the files and the config after `journal::IDLE`, 4 s without input) moved past the test with
+    /// `RUSE_DEBUG_DISK_IDLE_MS` ([`NO_IDLE_READ`]; a debug build's override: the release-profile suite
+    /// ignores it, and there the proof holds for the first 4 s idle). The message timer and the paint read
+    /// nothing. Should anything else read first, the
+    /// test can only pass without exercising what it tests, never fail falsely.
     pub fn send_read(&mut self, bytes: &[u8]) {
         let before = self.rchar();
         assert!(
