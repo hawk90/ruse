@@ -303,6 +303,10 @@ pub const SPLIT_IS_PROVEN: bool = !cfg!(target_os = "linux");
 /// what it still holds: a best effort, not a proof (the 40 ms the harness used before #2297).
 const LINUX_SPLIT_GAP: Duration = Duration::from_millis(40);
 
+/// Moves the idle disk check, the one reader an idle editor runs by itself, past [`HANG_GUARD`] (debug
+/// builds only, `debug_env::duration`), for [`Editor::send_read`]'s `rchar` proof on Linux.
+pub const NO_IDLE_READ: &str = "RUSE_DEBUG_DISK_IDLE_MS=3600000";
+
 /// `ptsname` returns a static buffer: one caller at a time.
 static PTSNAME: Mutex<()> = Mutex::new(());
 
@@ -355,6 +359,21 @@ impl Job {
         matches!(self.report.read(&mut byte), Ok(1)).then_some(byte[0])
     }
 
+    /// Whether the shell's fd 0 is still blocking once `ruse` has ended, as the leader sees it on its own fd 0
+    /// (the open of the terminal it shares with `ruse`'s fd 1 and 2, as a login shell does): the leader's
+    /// last report, `b'B'` blocking or `b'N'` `O_NONBLOCK`, after any stop reports. `None` on a timeout of
+    /// `limit` per report.
+    pub fn shell_fd0_blocking(&mut self, limit: Duration) -> Option<bool> {
+        loop {
+            match self.next_report(limit)? {
+                b'S' => continue,
+                b'B' => return Some(true),
+                b'N' => return Some(false),
+                other => panic!("unexpected job report {other:?}"),
+            }
+        }
+    }
+
     /// Send `sig` to the job's process group, as a shell's `fg` sends SIGCONT. Only while the leader has
     /// not reported the job's end, so the group cannot have been reused.
     pub fn signal_group(&self, sig: libc::c_int) {
@@ -367,7 +386,9 @@ impl Job {
 
 /// The forkpty child of [`Editor::start_job`]: a minimal job-control shell. It forks `ruse` into its own
 /// process group, makes that the terminal's foreground group, writes `ruse`'s pid to `report`, then reports
-/// `S` for each stop and exits with `ruse`'s status (128 + the signal if it was killed).
+/// `S` for each stop and, once `ruse` has ended, `B` or `N` for whether its own fd 0 is blocking or
+/// `O_NONBLOCK` ([`Job::shell_fd0_blocking`], #2525), and exits with `ruse`'s status (128 + the signal if it
+/// was killed).
 ///
 /// # Safety
 ///
@@ -407,7 +428,15 @@ unsafe fn job_shell(
         }
         if libc::WIFSTOPPED(st) {
             libc::write(report, b"S".as_ptr().cast(), 1);
-        } else if libc::WIFEXITED(st) {
+            continue;
+        }
+        let blocking = libc::fcntl(0, libc::F_GETFL) & libc::O_NONBLOCK == 0;
+        libc::write(
+            report,
+            if blocking { b"B" } else { b"N" }.as_ptr().cast(),
+            1,
+        );
+        if libc::WIFEXITED(st) {
             libc::_exit(libc::WEXITSTATUS(st));
         } else {
             libc::_exit(128 + libc::WTERMSIG(st));
@@ -1124,6 +1153,71 @@ impl Editor {
             self.write_chunk(chunk, i + 1 < chunks.len(), true);
         }
         self.settle();
+    }
+
+    /// Write `bytes` as one chunk and wait until the editor has read it, without settling: for a partial
+    /// escape sequence that must be in the editor's hands before what the test does next (#2525), which
+    /// decodes to no event, so the debug input log cannot show it. On macOS the empty slave queue proves the
+    /// read ([`Editor::wait_input_taken`]). On Linux it does not (the flip buffer, [`SPLIT_IS_PROVEN`]), so
+    /// the harness also waits until the editor's `rchar` (`/proc/<pid>/io`: bytes its `read` calls returned)
+    /// has grown by `bytes.len()`: an event. `rchar` counts every read of the whole process, so it is exact
+    /// only while the editor reads nothing else. The caller must pin that: no language server, no
+    /// `:terminal`, an unmodified buffer (no journal write, no auto-save), and the idle disk check (which
+    /// re-reads the files and the config after `journal::IDLE`, 4 s without input) moved past the test with
+    /// `RUSE_DEBUG_DISK_IDLE_MS` ([`NO_IDLE_READ`]; a debug build's override: the release-profile suite
+    /// ignores it, and there the proof holds for the first 4 s idle). The message timer and the paint read
+    /// nothing. Should anything else read first, the
+    /// test can only pass without exercising what it tests, never fail falsely.
+    pub fn send_read(&mut self, bytes: &[u8]) {
+        let before = self.rchar();
+        assert!(
+            before.is_some() || !cfg!(target_os = "linux"),
+            "/proc/{}/io is unreadable: the read cannot be proven",
+            self.pid
+        );
+        self.write_chunk(bytes, true, true);
+        if let Some(before) = before {
+            let want = before + bytes.len() as u64;
+            let start = Instant::now();
+            while self.rchar().is_some_and(|now| now < want) {
+                if !self.is_running() {
+                    return;
+                }
+                if start.elapsed() >= HANG_GUARD {
+                    panic!(
+                        "{}",
+                        self.report("ruse never read the chunk (rchar)", start)
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    /// The editor's `rchar` on Linux (`/proc/<pid>/io`); `None` elsewhere or when it cannot be read.
+    fn rchar(&self) -> Option<u64> {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let io = std::fs::read_to_string(format!("/proc/{}/io", self.pid)).ok()?;
+        io.lines()
+            .find_map(|l| l.strip_prefix("rchar:"))
+            .and_then(|v| v.trim().parse().ok())
+    }
+
+    /// Resize the terminal from the outside, as a terminal window does: `TIOCSWINSZ` on the master, which
+    /// sends `SIGWINCH` to the editor's foreground process group.
+    pub fn resize(&self, rows: u16, cols: u16) {
+        use std::os::unix::io::AsRawFd;
+        let size = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads.
+        let got = unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) };
+        assert_eq!(got, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
     }
 
     /// Write `bytes` to the child's terminal and return at once, without settling: for input that must

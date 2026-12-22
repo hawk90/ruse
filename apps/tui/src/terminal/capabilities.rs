@@ -16,8 +16,7 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
         |ledger| {
             #[cfg(unix)]
             {
-                use std::io::IsTerminal;
-                if io::stdin().is_terminal() {
+                if crate::terminal::tty::stdin_is_terminal() {
                     // Best-effort; env/default belief stands on failure, and the log says so (#966).
                     match live_probe(ledger, &mut typed) {
                         Ok(true) => {}
@@ -113,7 +112,10 @@ trait ProbeSource {
     ) -> io::Result<Option<usize>>;
 }
 
-/// The live tty: `poll(2)` on stdin, then one `read`.
+/// The live tty: `poll(2)` on the terminal's fd ([`crate::terminal::tty::fd`], the editor's private
+/// non-blocking open after `tty::open_private`, #2525), then one `read(2)` of it. Not `std::io::Stdin`,
+/// whose buffer could keep bytes that `poll` and crossterm never see. `EAGAIN` (readiness with nothing left
+/// to read) is "nothing yet", as a timeout is.
 #[cfg(unix)]
 struct StdinSource;
 
@@ -124,13 +126,12 @@ impl ProbeSource for StdinSource {
         timeout: std::time::Duration,
         buf: &mut [u8],
     ) -> io::Result<Option<usize>> {
-        use std::io::Read;
-        use std::os::unix::io::AsRawFd;
-
+        let fd = crate::terminal::tty::fd()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no terminal"))?;
         // Rounded up, so a sub-millisecond remainder still waits instead of spinning on a zero timeout.
         let ms = i32::try_from(timeout.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
         let mut pfd = libc::pollfd {
-            fd: io::stdin().as_raw_fd(),
+            fd,
             events: libc::POLLIN,
             revents: 0,
         };
@@ -147,7 +148,23 @@ impl ProbeSource for StdinSource {
         if ready == 0 {
             return Ok(None);
         }
-        io::stdin().read(buf).map(Some)
+        read_ready(fd, buf)
+    }
+}
+
+/// One `read(2)` of `fd` into `buf` after a readiness: `Ok(Some(n))` (0 at end of input), `Ok(None)` when it
+/// would block (`EAGAIN`: the non-blocking fd had nothing after all) or a signal interrupted it.
+#[cfg(unix)]
+fn read_ready(fd: libc::c_int, buf: &mut [u8]) -> io::Result<Option<usize>> {
+    // SAFETY: `buf` is a writable buffer of the length given; `read` writes at most that many bytes.
+    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+    if n >= 0 {
+        return Ok(Some(n.unsigned_abs()));
+    }
+    let err = io::Error::last_os_error();
+    match err.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(None),
+        _ => Err(err),
     }
 }
 
@@ -599,5 +616,28 @@ mod tests {
     fn term_program_hints_without_term() {
         let l = no_reply(&[("TERM_PROGRAM", "kitty")]);
         assert_eq!(l.key_encoding(), KeyEncoding::Kitty);
+    }
+
+    /// The probe's read of the non-blocking tty (#2525): `EAGAIN` is "nothing yet", not an error that would
+    /// end the probe; bytes and the end of input read as before.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_read_takes_would_block_as_nothing_yet() {
+        use std::io::Write as _;
+        use std::os::unix::io::AsRawFd;
+        let (reader, mut writer) = std::io::pipe().expect("pipe");
+        let fd = reader.as_raw_fd();
+        // SAFETY: `fcntl` on this test's own pipe fd.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            assert_eq!(libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK), 0);
+        }
+        let mut buf = [0u8; 8];
+        assert_eq!(read_ready(fd, &mut buf).unwrap(), None, "EAGAIN");
+        writer.write_all(b"\x1b[").unwrap();
+        assert_eq!(read_ready(fd, &mut buf).unwrap(), Some(2));
+        drop(writer);
+        assert_eq!(read_ready(fd, &mut buf).unwrap(), Some(0), "end of input");
+        assert!(read_ready(-1, &mut buf).is_err(), "EBADF stays an error");
     }
 }

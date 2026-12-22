@@ -69,6 +69,11 @@ disallowed-methods = [
     # crossterm's level-triggered source with a zero timeout (that source then looks at nothing).
     { path = "crossterm::event::poll", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
     { path = "crossterm::event::read", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
+    # INV-WAKE (#2525, #2633): the editor's terminal input is read only through `terminal::tty::fd()`, its private
+    # non-blocking open, never through `std::io::Stdin` (a blocking read, and a buffer `poll` cannot see). The
+    # sites that only ask `is_terminal` or serve `ruse agent` over stdio carry the `#[expect]`; one canary in
+    # `terminal/tty.rs`.
+    { path = "std::io::stdin", reason = "INV-WAKE: the terminal is read only through tty::fd() (#2525, #2633)" },
     # INV-TERM-RESTORE (#2527): the terminal guard (`apps/tui/src/terminal/guard.rs`) is the one owner of raw mode
     # and the alternate screen, so the restore it arms covers every mode it set, on every exit path. One canary
     # per path in `guard.rs`.

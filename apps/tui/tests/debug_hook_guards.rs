@@ -61,6 +61,13 @@ const SELF: &str = "apps/tui/tests/debug_hook_guards.rs";
 /// entry whose test no longer uses a hook unguarded fails too.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "apps/tui/tests/pty_tty_reopen.rs",
+        "a_partial_escape_sequence_does_not_block_a_resize",
+        "`RUSE_DEBUG_DISK_IDLE_MS` keeps the idle look's reads out of the Linux `rchar` proof that the partial \
+         was read (#2525); in release that proof holds for the first 4 s idle, and a read it misses can only \
+         make the test pass without exercising the bug, never fail",
+    ),
+    (
         "apps/tui/tests/pty_config_safe.rs",
         "a_changed_user_config_reloads_and_a_broken_one_keeps_the_last",
         "`RUSE_DEBUG_DISK_IDLE_MS` only keeps the idle look from finding the change first; in release the \
