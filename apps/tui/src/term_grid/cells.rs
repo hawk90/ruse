@@ -20,6 +20,7 @@
 //! those or move whole rows, which carry their pairs with them.
 
 use crate::screen::CellStyle;
+use ruse_core::cells::{char_cells, cluster_width};
 
 /// Combining marks kept per cell; further marks are dropped (#780). xterm keeps 2 by default (up to 10 with
 /// `combiningChars`); 8 covers stacked diacritics and Hebrew points with cantillation and still bounds a cell.
@@ -83,7 +84,7 @@ type Row = Vec<GridCell>;
 /// a cluster (`utf_ClusterInfo_len().cells`): `🏳`, a lone `🇰`, `🇰🇷` and `❤️` two, `1️⃣` and `é` one, a
 /// lone mark one. The screen paints it with the same model, so the two agree on every glyph.
 fn glyph_cols(text: &str) -> u16 {
-    if ruse_core::cells::cluster_width(text) >= 2 {
+    if cluster_width(text) >= 2 {
         2
     } else {
         1
@@ -93,7 +94,7 @@ fn glyph_cols(text: &str) -> u16 {
 /// The columns a lone char takes as a glyph: [`glyph_cols`] of the one-char cluster, which for one char is its
 /// [`ruse_core::cells::char_cells`] (a mark alone is one column, as libvterm counts it).
 fn char_cols(c: char) -> u16 {
-    if ruse_core::cells::char_cells(c) >= 2 {
+    if char_cells(c) >= 2 {
         2
     } else {
         1
