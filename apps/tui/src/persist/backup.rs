@@ -550,11 +550,11 @@ fn substitute_in(s: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> S
 /// `/` after a `/`, or a `~` after a `/` that ends the name or comes before a `/`.
 fn embedded_root(s: &str) -> &str {
     let b = s.as_bytes();
-    let starts = (1..b.len()).filter(|&p| {
+    let last = (1..b.len()).rev().find(|&p| {
         b[p - 1] == b'/'
             && (b[p] == b'/' || (b[p] == b'~' && b.get(p + 1).is_none_or(|&c| c == b'/')))
     });
-    starts.last().map_or(s, |p| &s[p..])
+    last.map_or(s, |p| &s[p..])
 }
 
 /// A leading `~` or `~/` written as the home directory `var("HOME")` ([`crate::input::home_expanded_to`]),

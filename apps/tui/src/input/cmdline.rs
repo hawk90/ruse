@@ -432,7 +432,7 @@ impl CmdLine {
         let end = self.byte(self.cursor);
         let head = &self.buffer[..end];
         let cells: Vec<(usize, &str)> = head.grapheme_indices(true).collect();
-        let class = |k: usize| ruse_core::char_class(cells[k].1.chars().next().unwrap_or(' '));
+        let class = |k: usize| cells[k].1.chars().next().map_or(0, ruse_core::char_class);
         let start = match cells.len().checked_sub(1) {
             None => end,
             Some(mut p) => {
