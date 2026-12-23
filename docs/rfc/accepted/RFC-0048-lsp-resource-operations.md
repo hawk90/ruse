@@ -576,7 +576,8 @@ Decided by the maintainer on 2026-12-19 (option C of the #2418 memo). It amends 
   the first I/O failure with no rollback.
 - Together that is `textOnlyTransactional`, which R7 now advertises. `failedChange` is the index the server sent
   (B4: entries are no longer dropped at parse), so the deviation recorded under Trade-offs is retired.
-- Undo is unchanged: one `Lsp` undo step per entry in its own buffer, none across buffers (R5).
+- Undo: one `Lsp` undo step in each buffer the edit changes, none across buffers (R5). *(Amended 2026-12-23,
+  #2561, D-093: this said one step per entry; one edit's entries for one buffer are one step, as in nvim.)*
 
 ## D-record draft
 

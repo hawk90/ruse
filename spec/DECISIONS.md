@@ -2630,7 +2630,8 @@ related:
   records one sync for the focused buffer, so a replay groups the same. Evidence: nvim v0.13.0
   (`vim.lsp.util.apply_workspace_edit`, headless) applies an edit in one main-loop wake, and two entries for
   one file, also interleaved with another file's, take one `undotree()` step (probed 2026-12-23).
-- **Amends:** D-090's capability bullet; RFC-0048 R1, R7 and Q1, and its recorded deviation.
+- **Amends:** D-090's capability bullet; RFC-0048 R1, R7 and Q1, and its recorded deviation; RFC-0048's
+  "Amendment: text-only edits apply whole" section, its undo bullet (#2561).
 - **Re-evaluate if:** a server is seen to send an edit with an entry ruse must decline as a habit; a
   cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the
   agent).
