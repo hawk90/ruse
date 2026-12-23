@@ -2,7 +2,6 @@
 
 use super::{ExCmd, ExOutcome, MAX_SHIFT_LEVELS};
 use crate::editor::{EditorState, LineAddr, SubRange};
-use crate::pos::BytePos;
 
 fn lines(first: usize, last: usize) -> SubRange {
     SubRange::Lines(first, last)
@@ -195,16 +194,16 @@ impl EditorState {
     fn apply_ex_state(&mut self, ex: &ExCmd) -> ExOutcome {
         match ex {
             ExCmd::Set(opt) => self.set_option(opt.clone()),
+            // A placement lands as a settle does ([`View::settle_cursor`]): on a cluster's head under the
+            // on-char caret, as nvim's `cursor()`, `nvim_win_set_cursor` and `show_document` do (#2519).
             ExCmd::Place(at) => {
-                let b = self.doc.bytes();
-                let at = crate::motion::snap(b, at.0.min(b.len()));
-                self.view.set_cursor(BytePos(at));
+                self.view.set_cursor(*at);
+                self.view.settle_cursor(self.doc.bytes());
             }
             ExCmd::Jump(at) => {
-                let b = self.doc.bytes();
-                let at = crate::motion::snap(b, at.0.min(b.len()));
                 self.view.push_jump(self.view.cursor);
-                self.view.set_cursor(BytePos(at));
+                self.view.set_cursor(*at);
+                self.view.settle_cursor(self.doc.bytes());
                 self.view.curswant = self.wanted_col();
             }
             ExCmd::Want(col) => self.view.curswant = super::super::Want::col(*col),

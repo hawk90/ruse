@@ -1383,6 +1383,15 @@ mod cluster_step_tests {
         assert_eq!(st.cursor().0, 1);
     }
 
+    /// `set_cursor` (the placement seam of tests, fixtures and a goto) lands on a cluster's head, as nvim's
+    /// `cursor(1,3)` on "xéa" (decomposed) gives [1,1].
+    #[test]
+    fn set_cursor_lands_on_a_cluster_head() {
+        let mut st = EditorState::new("xe\u{301}a".as_bytes().to_vec());
+        st.set_cursor(BytePos(2));
+        assert_eq!(st.cursor().0, 1);
+    }
+
     /// Under the between-chars caret (Emacs) `forward-char` and `backward-char` step one code point, as
     /// Emacs 31.1 does and `delete-char` already deletes; the on-char caret (Vim) steps a cluster.
     #[test]

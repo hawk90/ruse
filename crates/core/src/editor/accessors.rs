@@ -4,7 +4,6 @@
 //! `View` fields as before.
 
 use super::{planner, Want, WantKind};
-use crate::motion::snap;
 use crate::{
     BytePos, CaretGravity, Command, EditorOption, EditorState, IndentStyle, Mode, Register,
     RegisterStore,
@@ -202,8 +201,9 @@ impl EditorState {
         // Clamp to the buffer and snap to a char boundary: `set_cursor` is a public seam (tests, a
         // future goto/mouse), so an out-of-range or mid-codepoint `pos` must not leave the cursor where
         // a later `col_of`/slice would panic. Vim never overshoots, so this is a no-op on valid input.
-        let pos = snap(b, pos.min(b.len()));
+        // Under the on-char caret it lands on a cluster's head, as nvim's `cursor()` does (#2519).
         self.view.cursor = pos;
+        self.view.settle_cursor(b);
         self.view.curswant = self.wanted_col();
     }
 

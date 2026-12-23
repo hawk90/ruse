@@ -527,3 +527,34 @@ fn a_reload_settles_the_cursor_on_a_cluster_head() {
     w.reload_focused_undoable("ae\u{301}\n".as_bytes().to_vec());
     assert_eq!(w.focused().view.cursor().0, 1);
 }
+
+/// #2519: an edit through one window settles the other window's cursor as its own (`reclaim`): on
+/// "e<Tab>◌́a" a mark after a control is a character of its own; with the other cursor on it, `x` on the
+/// tab joins it to the `e`, and that cursor goes to the head of "é", not onto the mark.
+#[test]
+fn an_edit_in_one_window_settles_the_other_windows_cursor_on_a_cluster_head() {
+    let mut w = Workspace::new("e\t\u{301}a\n".as_bytes().to_vec());
+    w.split(SplitDir::Horizontal);
+    w.apply(&Command::Move(2, Motion::Right));
+    assert_eq!(w.focused().view.cursor().0, 2);
+    w.focus_next();
+    w.place_focused_cursor(BytePos(1));
+    w.apply(&Command::DeleteUnder(1));
+    assert_eq!(w.focused().doc.bytes(), "e\u{301}a\n".as_bytes());
+    w.focus_next();
+    assert_eq!(w.focused().view.cursor().0, 0);
+}
+
+/// #2519: a placement (an LSP location, a picked diagnostic) lands on a cluster's head, as nvim's
+/// `nvim_win_set_cursor` and `show_document` do: byte 2 of "xéa" (decomposed) is [1,1].
+#[test]
+fn a_placement_lands_on_a_cluster_head() {
+    let mut w = Workspace::new("xe\u{301}a\n".as_bytes().to_vec());
+    w.place_focused_cursor(BytePos(2));
+    assert_eq!(w.focused().view.cursor().0, 1);
+    w.apply(&Command::Ex(crate::ExCmd::Jump(BytePos(2))));
+    assert_eq!(w.focused().view.cursor().0, 1);
+    w.place_focused_cursor(BytePos(0));
+    w.apply(&Command::Ex(crate::ExCmd::Place(BytePos(2))));
+    assert_eq!(w.focused().view.cursor().0, 1);
+}
