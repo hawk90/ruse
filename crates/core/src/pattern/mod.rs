@@ -114,6 +114,9 @@ pub struct Match {
     pub end: BytePos,
 }
 
+/// A pattern [`Regex::compile`] compiled recently: its source, options and answer.
+type Compiled = (String, Options, Result<Regex, RegexError>);
+
 /// A compiled Vim-dialect pattern (C-REGEX). Holds the wrapped engine and the empty capture groups that
 /// mark each `\zs` / `\ze` in the pattern.
 #[derive(Clone, Debug)]
@@ -178,7 +181,7 @@ impl Regex {
         // asks for the same pattern. Lowering reads nothing but the pattern and `opts`.
         const KEPT: usize = 16;
         thread_local! {
-            static RECENT: std::cell::RefCell<std::collections::VecDeque<(String, Options, Result<Regex, RegexError>)>> =
+            static RECENT: std::cell::RefCell<std::collections::VecDeque<Compiled>> =
                 const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
         }
         if let Some(hit) = RECENT.with_borrow_mut(|r| {

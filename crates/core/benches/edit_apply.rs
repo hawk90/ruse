@@ -96,12 +96,12 @@ fn bench_apply_many(c: &mut Criterion) {
     g.bench_function("1000_edits", |b| {
         b.iter(|| {
             round += 1;
-            let ch = if round % 2 == 0 { b"x" } else { b"y" };
+            let ch = if round.is_multiple_of(2) { b"x" } else { b"y" };
             let mut edits: Vec<Edit> = (0..1_000)
                 .map(|i| Edit::replace(ruse_core::BytePos(i * 34 * line + 4), 1, ch.to_vec()))
                 .collect();
             let end = 1_000 * 34 * line + 4;
-            edits.push(if round % 2 == 0 {
+            edits.push(if round.is_multiple_of(2) {
                 Edit::insert(ruse_core::BytePos(end), vec![b'z'; 4096])
             } else {
                 Edit::delete(ruse_core::BytePos(end), 4096.min(doc.len() - end))

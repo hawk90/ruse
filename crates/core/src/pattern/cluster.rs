@@ -208,7 +208,7 @@ fn bounded(class: &str) -> bool {
     let mut it = class.chars().peekable();
     let mut last: Option<u32> = None;
     let mut range = false;
-    let ok = |n: u32| n < SMALL || n >= ESC_FIRST;
+    let ok = |n: u32| !(SMALL..ESC_FIRST).contains(&n);
     while let Some(ch) = it.next() {
         let n = match ch {
             '[' => {
