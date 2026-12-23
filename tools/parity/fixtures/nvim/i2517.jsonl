@@ -213,3 +213,4 @@
 {"name": "i2517_cells_D_empty", "lines": ["foo", "", "bar"], "keys": "jD"}
 {"name": "i2517_cells_ydollar_empty_marks", "lines": ["foo", "", "bar"], "keys": "jy$`]"}
 {"name": "i2517_cells_dvbrace_empty", "lines": ["foo", "", "bar"], "keys": "dv}"}
+{"name": "i2517_cells_gUe_empty_last_marks", "lines": ["foo", ""], "keys": "$gUe`]"}

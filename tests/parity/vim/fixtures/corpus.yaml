@@ -262156,6 +262156,35 @@
       }
     },
     {
+      "name": "i2517_cells_gUe_empty_last_marks",
+      "lines": [
+        "foo",
+        ""
+      ],
+      "keys": "$gUe`]",
+      "expect": {
+        "text": [
+          "foO",
+          ""
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i2518_C_dot2",
       "lines": [
         "abc"

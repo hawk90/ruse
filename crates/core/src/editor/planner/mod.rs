@@ -307,15 +307,21 @@ fn apply_op(
             }
             // A linewise span's final newline recases to itself: the edit stops before it, so the change
             // stays on its lines and `U` keeps the line (nvim's `op_tilde` saves it with `u_save`, #2516).
-            let keep = usize::from(linewise && b[e - 1] == b'\n' && recased.last() == Some(&b'\n'));
+            // So does an inclusive span's final NUL cell (`$gUe` onto an empty last line), whose `']` stays on
+            // that empty line, nvim's inclusive `oap->end` (#2517).
+            let te = sp.text_end(b);
+            let keep = usize::from(
+                (linewise || te < e) && b[e - 1] == b'\n' && recased.last() == Some(&b'\n'),
+            );
             let mut recased = recased;
             recased.truncate(recased.len() - keep);
-            edit(
+            let p = edit(
                 one(Edit::replace(BytePos(s), e - keep - s, recased)),
                 at,
                 mode,
                 hint,
-            )
+            );
+            op_marks::with_marks(p, op_marks::nul_end_marks(&st.doc, s, e, te))
         }
         MarkOp::Shift { .. } | MarkOp::Reindent | MarkOp::Format { .. } | MarkOp::Comment => {
             unreachable!("the line operators take plan_op_over_span")
