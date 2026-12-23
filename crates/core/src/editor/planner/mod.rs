@@ -152,6 +152,15 @@ fn apply_op(
         failed,
         inclusive,
     } = sp;
+    // The text a delete, change or yank takes stops before an inclusive span's last cell when that is an
+    // empty line's NUL ([`OpSpan::text_end`], #2517); `cells` is the span's real end, which its marks read.
+    // A case operator recases the cells (the NUL's `\n` recases to itself).
+    let cells = e;
+    let e = if matches!(op, MarkOp::Case(_)) {
+        e
+    } else {
+        sp.text_end(b)
+    };
     let mode = st.view.mode;
     let rest = if linewise { cur.min(landing) } else { s };
     // An empty charwise region still runs the operator (nvim calls `op_*` with `oap->empty`, #2515).
@@ -247,10 +256,8 @@ fn apply_op(
             // An exclusive span pulled back to its line's end from a landing past it (`yw` on a line's last
             // word, the exclusive-linewise rule) is inclusive too, as nvim's `do_pending_operator` makes it.
             let pulled_back = adjusted || (b.get(e) == Some(&b'\n') && landing > e);
-            // An inclusive span ending on an empty line's NUL ends its `']` on that line (#2517).
-            let nul_end = (inclusive && !linewise)
-                .then(|| op_marks::nul_end_marks(&st.doc, (s, e)))
-                .flatten();
+            // An inclusive span whose last cell is an empty line's NUL ends its `']` on that line (#2517).
+            let nul_end = op_marks::nul_end_marks(&st.doc, s, cells, e);
             let inclusive = !linewise && (e > cur.max(landing) || pulled_back);
             op_marks::with_marks(
                 p,
@@ -264,12 +271,7 @@ fn apply_op(
         // Recase the span; an all-non-letter span is just a cursor move (Vim). Invalid UTF-8 bytes are kept.
         MarkOp::Case(case) => {
             let recased = recase_bytes(&b[s..e], case);
-            // An inclusive span ending on an empty line's NUL ends its `']` on that line (#2517).
-            let last = if inclusive && !linewise {
-                motion::inclusive_last(b, s, e)
-            } else {
-                prev_grapheme(b, e)
-            };
+            let last = prev_grapheme(b, e);
             // The resting point after the edit: its offset inside the span shifts with the recased prefix.
             let at = if rest > s && rest <= e {
                 s + recase_bytes(&b[s..rest], case).len()
@@ -308,17 +310,11 @@ fn apply_op(
             let keep = usize::from(linewise && b[e - 1] == b'\n' && recased.last() == Some(&b'\n'));
             let mut recased = recased;
             recased.truncate(recased.len() - keep);
-            let p = edit(
+            edit(
                 one(Edit::replace(BytePos(s), e - keep - s, recased)),
                 at,
                 mode,
                 hint,
-            );
-            op_marks::with_marks(
-                p,
-                (inclusive && !linewise)
-                    .then(|| op_marks::nul_end_marks(&st.doc, (s, e)))
-                    .flatten(),
             )
         }
         MarkOp::Shift { .. } | MarkOp::Reindent | MarkOp::Format { .. } | MarkOp::Comment => {
@@ -454,7 +450,7 @@ fn delete_quirk(b: &[u8], sp: OpSpan, object: bool) -> OpSpan {
     let (s, e, linewise) = if object {
         crate::textobj::delete_reshape(b, sp.s, sp.e)
     } else {
-        match crate::editor::range::delete_promotes_linewise(b, sp.s, sp.e, sp.inclusive) {
+        match crate::editor::range::delete_promotes_linewise(b, sp.s, sp.e) {
             Some((ls, le)) => (ls, le, true),
             None => (sp.s, sp.e, false),
         }
@@ -470,7 +466,7 @@ fn delete_quirk(b: &[u8], sp: OpSpan, object: bool) -> OpSpan {
 /// Apply a span operator over `[lo, hi)` — the cursor..mark span of [`Command::OpToMark`], and the case /
 /// shift / reindent / format forms of a search ([`SearchOp::span_op`]) and of `gn` (#800). `linewise` widens
 /// the span to the whole lines of `lo` and `hi` (the `'` mark form, a line-offset search); otherwise it is
-/// charwise-EXCLUSIVE (or `inclusive`, an `e` search offset whose end may be an empty line's NUL), so for the line operators an end resting at column 0 of the far line does NOT pull that
+/// charwise-EXCLUSIVE (or `inclusive`, an `e` search offset, whose text ends at [`OpSpan::text_end`]), so for the line operators an end resting at column 0 of the far line does NOT pull that
 /// line in (Vim's exclusive-motion rule — the same reduction `ShiftMotion`/`Reindent` apply to a motion).
 /// `end_adjusted` says the exclusive-linewise rule moved the span's end (nvim's `oap->end_adjusted`): `gq`
 /// then leaves the cursor on the line BELOW the formatted block (#1071). `landing` is where the motion left
@@ -506,14 +502,9 @@ fn plan_op_over_span(
             let line = crate::pos::raw::line_of(b, cur);
             (line, line)
         } else {
-            let last = if inclusive {
-                motion::inclusive_last(b, lo, hi)
-            } else {
-                hi - 1
-            };
             (
                 crate::pos::raw::line_of(b, lo),
-                crate::pos::raw::line_of(b, last),
+                crate::pos::raw::line_of(b, hi - 1),
             )
         };
         return match op {

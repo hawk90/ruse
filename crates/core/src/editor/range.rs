@@ -44,8 +44,10 @@ pub(crate) struct OpSpan {
     /// The motion failed (`dj` on the last line, `3dd` there): the operator is a no-op, and `c` stays in
     /// Normal.
     pub(crate) failed: bool,
-    /// The charwise motion is inclusive ([`motion_inclusive`]): an empty span then sits on a line's end
-    /// (`d$` on an empty line), which nvim's `oap->empty` does not count as an empty region (#2515).
+    /// The charwise motion is inclusive ([`motion_inclusive`]): the span ends past its last CELL, which on an
+    /// empty line is that line's NUL (its `\n`). Every reader of lines, marks or emptiness reads `[s, e)` as
+    /// it is; the text an operator takes ends at [`OpSpan::text_end`], so `d$` on an empty line takes no text
+    /// but is no empty region for nvim's `oap->empty` (#2515, #2517).
     pub(crate) inclusive: bool,
 }
 
@@ -58,6 +60,16 @@ impl OpSpan {
             adjusted,
             failed: false,
             inclusive: false,
+        }
+    }
+
+    /// Where the TEXT this span takes ends: before an inclusive span's last cell when that cell is an empty
+    /// line's NUL ([`motion::text_end`]), else `e`.
+    pub(crate) fn text_end(&self, b: &[u8]) -> usize {
+        if self.inclusive && !self.linewise {
+            motion::text_end(b, self.s, self.e)
+        } else {
+            self.e
         }
     }
 
@@ -104,23 +116,14 @@ fn takes_exclusive_rule_on_span(m: Motion) -> bool {
 /// whole lines instead. `2d$` on `ab|cd|ef` takes the first two lines (#747), `d2w` from the indent of
 /// `foo |  bar` takes both, while `3dw` ending mid-line stays charwise. Delete only, not Visual or a forced
 /// wise. Returns the whole-line span `[first line start, after the last line's newline)` when it applies.
-/// An `inclusive` span whose end is the start of an empty line ends ON that line, on its NUL (`d2$` onto an
-/// empty line, `de` onto an empty last line): nvim's end position is there, so the empty line is the
-/// span's last line and the tail after it is blank (#2517).
-pub(crate) fn delete_promotes_linewise(
-    b: &[u8],
-    s: usize,
-    e: usize,
-    inclusive: bool,
-) -> Option<(usize, usize)> {
+/// The span's last line is its last cell's: an inclusive span onto an empty line ends past that line's NUL
+/// cell (`d2$` onto an empty line, `de` onto an empty last line), so the empty line is the last line and the
+/// tail after it is blank (#2517).
+pub(crate) fn delete_promotes_linewise(b: &[u8], s: usize, e: usize) -> Option<(usize, usize)> {
     if s >= e {
         return None;
     }
-    let last = if inclusive {
-        motion::inclusive_last(b, s, e)
-    } else {
-        prev_boundary(b, e)
-    };
+    let last = prev_boundary(b, e);
     let ls = line_start(b, s);
     if ls == line_start(b, last) {
         return None; // a single line
@@ -236,7 +239,11 @@ pub(crate) fn op_span_full(b: &[u8], cur: usize, m: Motion, count: u32) -> OpSpa
         // column 0 deletes the line above, `dw` on an empty line deletes that line, #746); every other
         // motion keeps its charwise span.
         _ => {
-            let (s, e) = motion::char_span(b, cur, m, count);
+            let (s, e) = if motion_inclusive(m) {
+                motion::inclusive_char_span(b, cur, m, count)
+            } else {
+                motion::char_span(b, cur, m, count)
+            };
             if takes_exclusive_rule_on_span(m) {
                 exclusive_op_span(b, s, e)
             } else {
@@ -411,7 +418,11 @@ pub(crate) fn forced_span(
     }
     let landing = op_landing(b, cur, m, count, curswant, ts, false);
     // A charwise motion's own span and whether it is inclusive (its end char is operated on).
-    let (s0, e0) = motion::char_span(b, cur, m, count);
+    let (s0, e0) = if motion_inclusive(m) {
+        motion::inclusive_char_span(b, cur, m, count)
+    } else {
+        motion::char_span(b, cur, m, count)
+    };
     let inclusive = motion_inclusive(m) || e0 > cur.max(motion::target(b, cur, m, count));
     match wise {
         ForcedWise::Linewise => {
@@ -429,11 +440,7 @@ pub(crate) fn forced_span(
             }
             // The line the motion ends on: an inclusive motion's last char, an exclusive one's end itself
             // (`dV}` takes the blank line `}` stops at; `dVw` from a line's last word stops at its end).
-            let end = if inclusive {
-                motion::inclusive_last(b, s0, e0)
-            } else {
-                e0
-            };
+            let end = if inclusive { prev_boundary(b, e0) } else { e0 };
             whole(s0, end.max(s0))
         }
         ForcedWise::Charwise => {
@@ -444,13 +451,17 @@ pub(crate) fn forced_span(
                 OpSpan::new((plain.s, plain.e, false), false)
             } else if inclusive {
                 // `dve`/`dvg_`: now exclusive — the end char is left alone.
-                exclusive_op_span(b, s0, motion::inclusive_last(b, s0, e0).max(s0))
+                exclusive_op_span(b, s0, motion::prev_grapheme(b, e0).max(s0))
             } else {
-                // `dvb`/`dvt`: now inclusive — the end char is taken too.
-                OpSpan::new(
-                    (s0, motion::inclusive_end(b, e0).min(b.len()), false),
-                    false,
-                )
+                // `dvb`/`dvt`: now inclusive — the end char is taken too; an empty line's NUL cell (`dv}`
+                // onto an empty line) adds no text ([`OpSpan::text_end`], #2517).
+                OpSpan {
+                    inclusive: true,
+                    ..OpSpan::new(
+                        (s0, motion::next_grapheme(b, e0).min(b.len()), false),
+                        false,
+                    )
+                }
             }
         }
         // Blockwise force never reaches here — the `OpForced` arm routes it to `block_op` (a rectangle is

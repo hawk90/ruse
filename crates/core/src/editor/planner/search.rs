@@ -323,8 +323,8 @@ fn plan_search_object(
 pub(crate) enum SearchSpan {
     /// The landing is the cursor itself (`d*` on a word with no other match): an empty exclusive span.
     Empty,
-    /// The charwise span `[lo, hi)`; `inclusive` for an `e` offset, whose end [`motion::inclusive_end`] gave
-    /// (on an empty line's NUL, the span ends there).
+    /// The charwise span `[lo, hi)` of cells; `inclusive` for an `e` offset, whose text then ends at
+    /// [`OpSpan::text_end`].
     Chars {
         lo: usize,
         hi: usize,
@@ -343,16 +343,9 @@ impl SearchSpan {
                 let l = crate::pos::raw::line_of(b, cur);
                 (l, l)
             }
-            SearchSpan::Chars { lo, hi, inclusive } => (
+            SearchSpan::Chars { lo, hi, .. } => (
                 crate::pos::raw::line_of(b, lo),
-                crate::pos::raw::line_of(
-                    b,
-                    if inclusive {
-                        motion::inclusive_last(b, lo, hi)
-                    } else {
-                        hi - 1
-                    },
-                ),
+                crate::pos::raw::line_of(b, hi - 1),
             ),
             SearchSpan::Lines { first, last } => (first, last),
         }
@@ -443,10 +436,11 @@ fn search_char_span(
     // The span runs between the cursor and the landing whichever way the search went: a search that
     // WRAPPED past the buffer's end lands before the cursor (`Gd/foo` deletes back to `foo`, #710).
     let (lo, hi) = (cur.min(target), cur.max(target));
-    // An `e` offset makes the span INCLUSIVE through the landing (`:help search-offset`), which ends ON an
-    // empty line's NUL rather than past its line break ([`motion::inclusive_end`], #2517).
+    // An `e` offset makes the span INCLUSIVE through the landing (`:help search-offset`): it ends past the
+    // landing's cell, an empty line's NUL included, whose `\n` the text then leaves out ([`OpSpan::text_end`],
+    // #2517).
     if matches!(offset, SearchOffset::End(_)) {
-        let hi = motion::inclusive_end(b, hi);
+        let hi = motion::next_grapheme(b, hi);
         return if hi <= lo {
             (SearchSpan::Empty, false)
         } else {

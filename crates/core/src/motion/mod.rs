@@ -579,27 +579,37 @@ fn word_end_landing(steps: &Steps, e: usize) -> usize {
     }
 }
 
-/// The end of an INCLUSIVE charwise span whose last character is at `last`: past that character, except on an
-/// empty line, where the last "character" is the line's NUL and the span ends ON it, taking no text from that
-/// line (nvim: `y/^$/e` from `foo` yanks `foo\n`). The same end `$` gives onto an empty line, so
-/// `editor::range::delete_promotes_linewise` reads either the same way (#2517).
-pub(crate) fn inclusive_end(b: &[u8], last: usize) -> usize {
-    if at_bol(b, last) && at_nul(b, last) {
-        last
+/// [`char_span`] for an INCLUSIVE motion (`e`, `$`, `ge`, `g_`, …): its span ends past its last cell, and when
+/// that cell is an empty LAST line's NUL, whose byte is the buffer's final newline, the span keeps it, though
+/// [`char_span`]'s clamp (#677) would drop it. The text never takes it ([`text_end`]), so `d2$` or `de` onto an
+/// empty last line reads that line (its promotion, `'[`/`']`, `dVe`) without deleting the final newline.
+#[must_use]
+pub(crate) fn inclusive_char_span(
+    b: &[u8],
+    cursor: usize,
+    m: Motion,
+    count: u32,
+) -> (usize, usize) {
+    let (s, e) = char_span(b, cursor, m, count);
+    let ce = content_end(b);
+    let empty_last = ce < b.len() && at_bol(b, ce);
+    if empty_last && e == ce && char_span_raw(b, cursor, m, count).1 > ce {
+        (s, ce + 1)
     } else {
-        next_grapheme(b, last)
+        (s, e)
     }
 }
 
-/// The last character of an INCLUSIVE span `[s, e)` whose end [`inclusive_end`] gave: the empty line's NUL the
-/// span ends on, else the character before `e`. `o_v` and `o_V` read it to find where an inclusive motion
-/// stopped (`jjdvge` on `foo|||bar` keeps the empty line `ge` stopped on, #2517), and the delete promotion
-/// reads it for the span's last line. The slot past the buffer's final newline is no line.
-pub(crate) fn inclusive_last(b: &[u8], s: usize, e: usize) -> usize {
-    if e > s && e < b.len() && at_bol(b, e) && at_nul(b, e) {
-        e
+/// The text end of an INCLUSIVE operator span `[s, e)` (#2517). An inclusive span ends past its last CELL,
+/// and on an empty line that cell is the line's NUL, whose byte here is the line's `\n`: the span covers it,
+/// so the line operators, the marks and emptiness see the empty line, but the text an operator takes stops
+/// before it (nvim: `y/^$/e` from `foo` yanks `foo\n`, `jdge` from an empty line deletes `o\n`). Any other
+/// last cell is real text: `e` itself.
+pub(crate) fn text_end(b: &[u8], s: usize, e: usize) -> usize {
+    if e > s && at_bol(b, e - 1) && b.get(e - 1) == Some(&b'\n') {
+        e - 1
     } else {
-        prev_grapheme(b, e)
+        e
     }
 }
 
@@ -635,7 +645,7 @@ pub(crate) fn wrap_right_span(b: &[u8], cur: usize, n: u32) -> (usize, usize, bo
         }
         break;
     }
-    let e = if inclusive { inclusive_end(b, p) } else { p };
+    let e = if inclusive { next_grapheme(b, p) } else { p };
     (cur, e, inclusive)
 }
 
@@ -663,7 +673,18 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         ),
         // `d$` reaches the line end (deletes the last char too), unlike the bare `$` move which stops on it.
         // `d{count}$` reaches the end of the line `count - 1` below.
-        Motion::LineEnd => (cur, line_end(b, lines_down(b, cur, n - 1))),
+        // `$` is inclusive: its span ends past the target line's last cell, which on an empty line is the
+        // line's NUL (its `\n`; [`text_end`] keeps it out of the text), so a line operator or a mark reads that
+        // line (#2517).
+        Motion::LineEnd => {
+            let le = line_end(b, lines_down(b, cur, n - 1));
+            let e = if at_bol(b, le) && le < b.len() {
+                le + 1
+            } else {
+                le
+            };
+            (cur, e)
+        }
         // Paragraph motions as a charwise span (`c}` / a Visual `}` extend): forward → [cursor, target),
         // backward → [target, cursor). The operator's exclusive-linewise reshaping lives in `editor::op_span`.
         // At the end of the buffer `}` lands ON the last char and is inclusive (Vim), so the span takes it; a
@@ -697,12 +718,12 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         Motion::WordEnd | Motion::BigWordEnd => {
             // Each step starts from the previous landing (the last char of a word), not its exclusive end, so
             // `2de` on `foo.bar` takes `foo.` (the `.` is a word of its own). Each step lands as the bare motion
-            // does ([`word_end_landing`]): ON an empty last line, whose NUL then ends the span (`$de` on
+            // does ([`word_end_landing`]): ON an empty last line, whose NUL cell then ends the span (`$de` on
             // `foo||` takes `o\n\n`, #2517).
             let big = m == Motion::BigWordEnd;
             let s = Steps::new(b);
             let land = repeat_step(n, cur, |p| word_end_landing(&s, word_end_in(&s, p, big)));
-            (cur, inclusive_end(b, land).max(cur))
+            (cur, next_grapheme(b, land).max(cur))
         }
         // Emacs `kill-word` (`M-d`): `[cursor, emacs_word_fwd)` — the two-class forward-word span, which
         // (unlike Vim `de`) skips a leading non-word run and stops at `_`/punctuation boundaries.
@@ -720,7 +741,7 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
             let big = m == Motion::BigWordEndBack;
             let s = Steps::new(b);
             let e = repeat_step(n, cur, |e| prev_word_end(&s, e, big));
-            (e, inclusive_end(b, cur))
+            (e, next_grapheme(b, cur))
         }
         // `^` is exclusive and stops on an all-blank line's LAST blank (`BL_FIX`), so `0d^` there keeps that
         // blank instead of emptying the line (#762).
@@ -737,7 +758,7 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         // `g_` is INCLUSIVE (Vim `dg_` deletes through the last non-blank char).
         Motion::LineLastNonBlank => {
             let t = target(b, cur, m, n);
-            (cur.min(t), inclusive_end(b, cur.max(t)))
+            (cur.min(t), next_grapheme(b, cur.max(t)))
         }
         // char-search: forward includes through the landing char (`dfx` incl. x, `dtx` up to x); backward
         // spans from the landing to the cursor. A missing match is a no-op range.
@@ -921,6 +942,21 @@ mod count_edge_tests {
         assert!(fails(b, 2, Motion::LineUnderscore, 2, false));
         assert!(!fails(b, 2, Motion::LineUnderscore, 1, true));
         assert!(!fails(b, 0, Motion::LineUnderscore, 5, true));
+    }
+
+    #[test]
+    fn an_inclusive_spans_text_ends_before_an_empty_lines_nul_cell() {
+        // #2517: the span covers an empty line's NUL cell (its `\n`); the text stops before it.
+        use super::{inclusive_char_span, text_end};
+        let b = b"foo\n\nbar\n";
+        assert_eq!(text_end(b, 2, 5), 4, "`y/^$/e` from `o`: `o\n`");
+        assert_eq!(text_end(b, 4, 5), 4, "one cell on the NUL: no text");
+        assert_eq!(text_end(b, 0, 3), 3, "a last char is text");
+        // `$` and `e` onto an empty LAST line keep its NUL cell past `char_span`'s #677 clamp.
+        let b = b"foo\n\n";
+        assert_eq!(inclusive_char_span(b, 2, Motion::WordEnd, 1), (2, 5));
+        assert_eq!(inclusive_char_span(b, 0, Motion::LineEnd, 2), (0, 5));
+        assert_eq!(super::char_span(b, 0, Motion::LineEnd, 2), (0, 4));
     }
 
     #[test]
