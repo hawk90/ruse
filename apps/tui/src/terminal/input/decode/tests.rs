@@ -244,3 +244,52 @@ fn the_room_reserved_stays_within_the_bytes_held() {
     );
     assert!(d.held.capacity() <= KEEP, "room {}", d.held.capacity());
 }
+
+/// #2703 round 1: a string opener held when `expire()` comes is refused, so its bytes decode exactly as with
+/// no query out (the `resolve_opener` rule). Under the Emacs editing keymap `ESC ESC ]` is Esc, Esc, `]` (Emacs
+/// 31.1 reads `[27 27 93]`); under any other reader `ESC` before an escaped key adds Alt, which does not stack
+/// (P7): Alt-`]`, Alt-`P`.
+#[test]
+fn an_opener_held_at_expire_decodes_as_with_no_query_out() {
+    let cases: &[(Reader, &[u8], Vec<Event>)] = &[
+        (
+            Reader::EmacsEditing,
+            b"\x1b\x1b]",
+            vec![plain(KeyCode::Esc), plain(KeyCode::Esc), ch(']')],
+        ),
+        (
+            Reader::EmacsEditing,
+            b"\x1b\x1bP",
+            vec![plain(KeyCode::Esc), plain(KeyCode::Esc), ch('P')],
+        ),
+        (Reader::Other, b"\x1b\x1b]", vec![alt(KeyCode::Char(']'))]),
+        (
+            Reader::Other,
+            b"\x1b\x1bP",
+            vec![key(
+                KeyCode::Char('P'),
+                KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )],
+        ),
+    ];
+    for (reader, bytes, want) in cases {
+        let mut got = Vec::new();
+        for any in [false, true] {
+            let mut d = Decoder::new();
+            d.set_reader(*reader);
+            d.set_queries(Queries {
+                any,
+                cursor_position: false,
+            });
+            d.feed(bytes);
+            d.expire();
+            assert_eq!(d.pending(), Pending::None, "{reader:?} {bytes:?} any={any}");
+            got.push(drain(&mut d));
+        }
+        assert_eq!(
+            got[1], got[0],
+            "{reader:?} {bytes:?}: a query out changed the keys"
+        );
+        assert_eq!(&got[1], want, "{reader:?} {bytes:?}");
+    }
+}
