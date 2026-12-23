@@ -170,6 +170,11 @@ impl<'a> Steps<'a> {
             }
         }
         if b[after] < 0x80 {
+            // A char of a block with no Prepend char before ASCII: UAX#29 keeps the ASCII char out of its
+            // cluster, told without the segmenter (#1643).
+            if lone_before_ascii(b, pos, w) {
+                return after;
+            }
             if let Ok(s) = std::str::from_utf8(&b[pos..=after]) {
                 if let Ok(Some(r)) = GraphemeCursor::new(0, s.len(), true).next_boundary(s, 0) {
                     if r == w {
@@ -237,6 +242,26 @@ impl<'a> Steps<'a> {
         }
         cluster_step(b, pos, false)
     }
+}
+
+/// Whether the valid char of `w > 1` bytes at `pos` ends its cluster before an ASCII char, told without
+/// the segmenter (#1643): a CJK, Hangul, Latin or Cyrillic char before punctuation or a space. UAX#29 keeps
+/// an ASCII char out of the cluster before it unless that is a Prepend char (GB9b): ASCII is no Extend,
+/// SpacingMark, ZWJ, Hangul jamo, Regional Indicator or Extended_Pictographic, and a control breaks (GB5).
+/// Only blocks with no Prepend char take this path; `lone_before_ascii_agrees` checks each against the
+/// segmenter.
+fn lone_before_ascii(b: &[u8], pos: usize, w: usize) -> bool {
+    w > 1
+        && std::str::from_utf8(&b[pos..pos + w])
+            .ok()
+            .and_then(|s| s.chars().next())
+            .is_some_and(no_prepend)
+}
+
+/// Whether `c` lies in a block holding no grapheme Prepend char: below the Arabic block, or Hangul through
+/// the CJK, Hangul syllable and compatibility blocks.
+fn no_prepend(c: char) -> bool {
+    matches!(u32::from(c), 0x80..0x600 | 0x1100..0xD800 | 0xF900..0x10000)
 }
 
 /// The valid UTF-8 run holding `pos`, as far as `limit` bytes either side: `(start, start_known, text,
@@ -323,23 +348,30 @@ pub(crate) fn snap(b: &[u8], pos: usize) -> usize {
     }
 }
 
-/// The char column of `pos` on the line starting at `start`: how many chars lie before it, a byte that
-/// belongs to no valid UTF-8 char counting as one (#1243), as [`at_col`] steps them.
+/// The char column of `pos` on the line starting at `start`: how many chars start before it, a char being
+/// a grapheme cluster (a base with its composing marks, #2519) and a byte that belongs to no valid UTF-8
+/// char counting as one (#1243), as [`at_col`] steps them.
 pub(crate) fn col_of(b: &[u8], start: usize, pos: usize) -> usize {
-    b[start..pos]
-        .utf8_chunks()
-        .map(|c| c.valid().chars().count() + c.invalid().len())
-        .sum()
+    let steps = Steps::new(b);
+    let mut i = start;
+    let mut n = 0;
+    while i < pos {
+        i = steps.next(i);
+        n += 1;
+    }
+    n
 }
 
+/// The position `col` chars ([`col_of`]) into the line starting at `start`, at most its end.
 pub(crate) fn at_col(b: &[u8], start: usize, col: usize) -> usize {
     let end = line_end(b, start);
+    let steps = Steps::new(b);
     let mut i = start;
     for _ in 0..col {
         if i >= end {
             break;
         }
-        i = next_boundary(b, i);
+        i = steps.next(i);
     }
     i.min(end)
 }
@@ -457,11 +489,36 @@ mod steps_tests {
     //! positions inside a char, CRLF, combining marks, ZWJ and flag sequences longer than the first window),
     //! and a word walk over a long line must cost the text it crosses.
     use super::{
-        char_len_at, inside_char, line_end, line_start, next_boundary, prev_boundary, Steps,
+        char_len_at, inside_char, line_end, line_start, lone_before_ascii, next_boundary,
+        no_prepend, prev_boundary, Steps,
     };
     use crate::motion::{target, Motion};
     use proptest::prelude::*;
     use unicode_segmentation::UnicodeSegmentation;
+
+    /// #1643: every char `lone_before_ascii` measures without the segmenter ends its cluster before an
+    /// ASCII char, a control and a CR, as the segmenter says.
+    #[test]
+    fn lone_before_ascii_agrees() {
+        use unicode_segmentation::GraphemeCursor;
+        for c in (0x80..0x11_0000)
+            .filter_map(char::from_u32)
+            .filter(|&c| no_prepend(c))
+        {
+            for next in ["a", "\u{1}", "\r"] {
+                let s = format!("{c}{next}");
+                let mut gc = GraphemeCursor::new(0, s.len(), true);
+                let want = gc.next_boundary(&s, 0).unwrap().unwrap();
+                assert_eq!(want, c.len_utf8(), "{c:?} then {next:?}");
+                assert!(lone_before_ascii(s.as_bytes(), 0, c.len_utf8()), "{c:?}");
+                assert_eq!(
+                    Steps::new(s.as_bytes()).next(0),
+                    want,
+                    "{c:?} then {next:?}"
+                );
+            }
+        }
+    }
 
     /// The reference cells of the line `[ls, le)`: each byte that belongs to no valid char alone, and each
     /// maximal run of valid chars cut into extended grapheme clusters as a string of its own. Returns the

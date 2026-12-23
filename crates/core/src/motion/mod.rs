@@ -660,8 +660,9 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
             (s, e)
         }
         Motion::EmacsCharFwd => (cur, target(b, cur, m, n)),
-        // `d<BS>` counts the newline as one step, so at column 0 it joins onto the line above (nvim).
-        Motion::WrapLeft => (repeat_step(n, cur, |c| prev_boundary(b, c)), cur),
+        // `d<BS>` counts the newline as one step, so at column 0 it joins onto the line above (nvim). A step
+        // is a grapheme cluster on the line (#2519); at a line's start it crosses the newline.
+        Motion::WrapLeft => (repeat_step(n, cur, |c| prev_grapheme(b, c)), cur),
         // `dw`/`dW`: the LAST word moved over does not cross its line's newline — the operated text ends at
         // the end of that line, through any trailing white space — so `dw` on the last word EMPTIES the line
         // instead of joining it to the next (nvim: `dw` on ["foo   ","bar"] → ["","bar"]). Earlier counts

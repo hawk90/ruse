@@ -1351,3 +1351,60 @@ mod counted_line_jump_tests {
         }
     }
 }
+
+/// #2519: a base char and the marks that join it are one character to `<Space>`, `<BS>` and `d<BS>`
+/// (nvim v0.13.0, `i2519.jsonl`).
+#[cfg(test)]
+mod cluster_step_tests {
+    use crate::editor::*;
+
+    fn run(initial: &str, cmds: &[Command]) -> EditorState {
+        let mut st = EditorState::new(initial.as_bytes().to_vec());
+        for c in cmds {
+            apply_command(&mut st, c);
+        }
+        st
+    }
+
+    #[test]
+    fn space_and_backspace_step_whole_characters() {
+        // `<Space>` on "ño" (decomposed) lands on the `o`; `2 ` over two "é" too.
+        let st = run("n\u{303}o", &[Command::Move(1, Motion::WrapRight)]);
+        assert_eq!(st.cursor().0, 3);
+        let st = run("e\u{301}e\u{301}b", &[Command::Move(2, Motion::WrapRight)]);
+        assert_eq!(st.cursor().0, 6);
+        // `<Space>` off a line's last character wraps to the next line.
+        let st = run("e\u{301}\nab", &[Command::Move(1, Motion::WrapRight)]);
+        assert_eq!(st.cursor().0, 4);
+        // `$<BS>` on "añox" lands on the "ñ"'s base; `$3<BS>` crosses two clusters to the `a`.
+        let st = run(
+            "an\u{303}o",
+            &[
+                Command::Move(1, Motion::LineEnd),
+                Command::Move(1, Motion::WrapLeft),
+            ],
+        );
+        assert_eq!(st.cursor().0, 1);
+        let st = run(
+            "ae\u{301}e\u{301}b",
+            &[
+                Command::Move(1, Motion::LineEnd),
+                Command::Move(3, Motion::WrapLeft),
+            ],
+        );
+        assert_eq!(st.cursor().0, 0);
+    }
+
+    #[test]
+    fn delete_backspace_takes_a_whole_character() {
+        let st = run(
+            "ae\u{301}b",
+            &[
+                Command::Move(1, Motion::LineEnd),
+                Command::Delete(1, Motion::WrapLeft),
+            ],
+        );
+        assert_eq!(st.bytes(), b"ab");
+        assert_eq!(st.cursor().0, 1);
+    }
+}

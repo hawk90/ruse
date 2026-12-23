@@ -2484,6 +2484,70 @@
         "mark": 3,
         "kill": "ab"
       }
+    },
+    {
+      "name": "i2519_forward_char_decomposed",
+      "text": "café",
+      "ops": [
+        "forward-char",
+        "forward-char",
+        "forward-char",
+        "forward-char"
+      ],
+      "expect": {
+        "text": [
+          "café"
+        ],
+        "point": 4,
+        "mark": null,
+        "kill": null
+      }
+    },
+    {
+      "name": "i2519_backward_char_decomposed",
+      "text": "éx",
+      "ops": [
+        "backward-char"
+      ],
+      "point": 2,
+      "expect": {
+        "text": [
+          "éx"
+        ],
+        "point": 1,
+        "mark": null,
+        "kill": null
+      }
+    },
+    {
+      "name": "i2519_delete_char_decomposed",
+      "text": "éx",
+      "ops": [
+        "delete-char"
+      ],
+      "expect": {
+        "text": [
+          "́x"
+        ],
+        "point": 0,
+        "mark": null,
+        "kill": null
+      }
+    },
+    {
+      "name": "i2519_capitalize_word_decomposed",
+      "text": "été x",
+      "ops": [
+        "capitalize-word"
+      ],
+      "expect": {
+        "text": [
+          "Été x"
+        ],
+        "point": 4,
+        "mark": null,
+        "kill": null
+      }
     }
   ]
 }

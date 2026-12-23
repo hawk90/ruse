@@ -289,7 +289,8 @@ pub(crate) fn find_substitutions(
                 if col >= lines[cur].1 {
                     stop = true;
                 } else {
-                    col += hay[col..].chars().next().map_or(1, char::len_utf8);
+                    // One character: a whole cluster, as `utfc_ptr2len` steps (#2519).
+                    col = crate::pattern::cluster_step(hay, col);
                 }
             } else {
                 col = m.end.0;

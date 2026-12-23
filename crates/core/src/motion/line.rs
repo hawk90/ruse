@@ -4,7 +4,7 @@
 use crate::cells::CellRules;
 use crate::pos::raw::{line_end, line_start};
 
-use super::boundary::{at_bol, at_col, col_of, next_boundary, prev_boundary, prev_grapheme, snap};
+use super::boundary::{at_bol, at_col, col_of, next_boundary, next_grapheme, prev_grapheme, snap};
 use super::Motion;
 
 pub(super) fn up(b: &[u8], cur: usize) -> usize {
@@ -260,10 +260,11 @@ pub(super) fn column_target(b: &[u8], cur0: usize, m: Motion, n: u32) -> usize {
 }
 
 /// One bare `<Space>` step (`'whichwrap'` `s`): the next char on the line, else the first char of the next
-/// line (an empty line is a stop of its own). The buffer's last char stays put.
+/// line (an empty line is a stop of its own). The buffer's last char stays put. A char is a grapheme
+/// cluster, a base with its composing marks (#2519), as for `l`.
 pub(super) fn wrap_right(b: &[u8], c: usize) -> usize {
     let le = line_end(b, c);
-    let n = next_boundary(b, c);
+    let n = next_grapheme(b, c);
     if n < le {
         n
     } else if le + 1 < b.len() {
@@ -274,18 +275,19 @@ pub(super) fn wrap_right(b: &[u8], c: usize) -> usize {
 }
 
 /// One bare `<BS>` step (`'whichwrap'` `b`): the previous char on the line, else the last char of the
-/// previous line (its newline when that line is empty). The buffer's first char stays put.
+/// previous line (its newline when that line is empty). The buffer's first char stays put. A char is a
+/// grapheme cluster (#2519), as for `h`.
 pub(super) fn wrap_left(b: &[u8], c: usize) -> usize {
     let ls = line_start(b, c);
     if c > ls {
-        return prev_boundary(b, c);
+        return prev_grapheme(b, c);
     }
     if ls == 0 {
         return c;
     }
     let prev_nl = ls - 1;
     if prev_nl > line_start(b, prev_nl) {
-        prev_boundary(b, prev_nl)
+        prev_grapheme(b, prev_nl)
     } else {
         prev_nl
     }

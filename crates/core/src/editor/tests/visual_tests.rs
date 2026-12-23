@@ -2702,3 +2702,50 @@ mod raw_mark_column_tests {
         assert_eq!(raw_col(&st, '^'), Some(5));
     }
 }
+
+/// #2519: Visual `r` puts one char per character of the selection, a base with its marks or a ZWJ
+/// sequence being one (nvim v0.13.0: `vrz` on "é" is "z", `v$rz` on "éaé" is "zzz").
+#[cfg(test)]
+mod visual_replace_cluster_tests {
+    use crate::editor::*;
+
+    fn visual_r(initial: &str, kind: SelectKind, moves: &[Command]) -> String {
+        let mut st = EditorState::new(initial.as_bytes().to_vec());
+        apply_command(&mut st, &Command::EnterVisual { kind });
+        for c in moves {
+            apply_command(&mut st, c);
+        }
+        apply_command(&mut st, &Command::ReplaceSelectionChar('z'));
+        String::from_utf8(st.bytes().to_vec()).expect("utf8")
+    }
+
+    #[test]
+    fn visual_r_replaces_each_character_once() {
+        assert_eq!(visual_r("e\u{301}", SelectKind::Charwise, &[]), "z");
+        assert_eq!(
+            visual_r(
+                "e\u{301}ae\u{301}",
+                SelectKind::Charwise,
+                &[Command::Move(1, Motion::LineEnd)]
+            ),
+            "zzz"
+        );
+        assert_eq!(visual_r("e\u{301}a", SelectKind::Linewise, &[]), "zz");
+        assert_eq!(
+            visual_r(
+                "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}a",
+                SelectKind::Charwise,
+                &[]
+            ),
+            "za"
+        );
+        assert_eq!(
+            visual_r(
+                "e\u{301}a\nbe\u{301}",
+                SelectKind::Blockwise,
+                &[Command::Move(1, Motion::Down), Command::MoveRight,]
+            ),
+            "zz\nzz"
+        );
+    }
+}

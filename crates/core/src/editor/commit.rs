@@ -525,9 +525,13 @@ fn settle_normal_cursor(
         if st.view.cursor == le && ls < le {
             st.view.cursor = motion::prev_grapheme(b, le);
         }
-        // An edit can join the text around the cursor into one cluster: deleting a byte that is not UTF-8
-        // from between a base and a combining mark (#1232). The cursor goes to the cluster's start, as
-        // nvim's `mb_adjust_cursor` puts it on a char's head.
+    }
+    // The on-char cursor never rests inside a cluster, whatever put it there (#2519): a search landing on
+    // a composing mark (`/\%u0301`), or an edit that joins the text around it into one cluster, deleting a
+    // byte that is not UTF-8 from between a base and a combining mark (#1232). It goes to the cluster's
+    // start, as nvim's `mb_adjust_cursor` puts it on a char's head.
+    if st.view.caret == CaretGravity::OnChar && !is_text_entry(st.view.mode) {
+        let b = st.doc.bytes();
         let cur = st.view.cursor;
         if cur < b.len() && b[cur] != b'\n' {
             let head = motion::prev_grapheme(b, motion::next_grapheme(b, cur));

@@ -556,6 +556,13 @@ FIXTURES: list[dict] = [
         "text": "ab\ncd",
         "ops": ["kill-line", "self-insert-command x", "next-line", "yank"],
     },
+    # --- #2519: Emacs steps a code point, not a grapheme cluster: `forward-char`, `backward-char`
+    #     and `delete-char` over a decomposed é (e + U+0301) take the mark alone,
+    #     where the Vim profile takes the whole character. `capitalize-word` works on the whole word.
+    {"name": "i2519_forward_char_decomposed", "text": "cafe\u0301", "ops": ["forward-char"] * 4},
+    {"name": "i2519_backward_char_decomposed", "text": "e\u0301x", "ops": ["backward-char"], "point": 2},
+    {"name": "i2519_delete_char_decomposed", "text": "e\u0301x", "ops": ["delete-char"]},
+    {"name": "i2519_capitalize_word_decomposed", "text": "e\u0301t\u00e9 x", "ops": ["capitalize-word"]},
 ]
 
 

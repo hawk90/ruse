@@ -1304,3 +1304,20 @@ fn an_interrupted_search_fails_and_keeps_the_cursor() {
         assert_ne!((st.cursor().0, st.view.mode), (at, Mode::Normal), "{cmd:?}");
     }
 }
+
+/// #2519: `/` lands on a character's first char, never inside it (nvim's `mb_adjust_cursor`), and finds no
+/// match that ends before a mark.
+#[test]
+fn search_lands_on_whole_characters() {
+    // `/\%u0301` on "xéa" finds the mark and lands on the "é"'s base.
+    let st = run("xe\u{301}a", &[search(r"\%u0301")]);
+    assert_eq!(st.cursor().0, 1);
+    let st = run("xe\u{301}a", &[search(r"\%u0301a")]);
+    assert_eq!(st.cursor().0, 1);
+    // `/\W` on "éé x" lands on the space, not on a mark.
+    let st = run("e\u{301}e\u{301} x", &[search(r"\W")]);
+    assert_eq!(st.cursor().0, 6);
+    // `/e` on "x café" finds nothing: the cursor stays.
+    let st = run("x cafe\u{301}", &[search("e")]);
+    assert_eq!(st.cursor().0, 0);
+}

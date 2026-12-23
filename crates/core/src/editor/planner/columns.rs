@@ -2,7 +2,7 @@
 //! Split out of `planner/mod.rs`.
 
 use super::super::{cluster_cells, range};
-use crate::motion::{self, line_start};
+use crate::motion::line_start;
 use crate::{Command, EditorState, Motion};
 
 /// `cmd` with a `{count}|` or `{count}gM` motion resolved in DISPLAY columns (nvim's `nv_pipe` / `nv_g_cmd`
@@ -13,8 +13,8 @@ use crate::{Command, EditorState, Motion};
 /// percent of the line's cells.
 ///
 /// With it comes the landing byte when the count can name it, which IS the resolved motion's
-/// [`motion::target`]: the planner seeds its target memo with it, so the motion layer does not step the line
-/// again (#1643).
+/// [`crate::motion::target`]: the planner seeds its target memo with it, so the motion layer does not step
+/// the line again (#1643).
 pub(super) fn display_columns(st: &EditorState, cmd: &Command) -> Option<(Command, Option<usize>)> {
     let (count, m) = match cmd {
         Command::Move(n, m)
@@ -65,7 +65,8 @@ pub(super) fn display_columns(st: &EditorState, cmd: &Command) -> Option<(Comman
         }
         last = i;
         chars_to_last = chars;
-        chars += if ascii { 1 } else { chars_in(b, i, j) };
+        // The motion layer's `|` steps clusters ([`crate::motion::at_col`], #2519): one per cluster walked.
+        chars += 1;
         i = j;
         v += w;
     }
@@ -99,23 +100,6 @@ pub(super) fn display_columns(st: &EditorState, cmd: &Command) -> Option<(Comman
     Some((out, at))
 }
 
-/// The chars ([`motion::next_boundary`] steps) in the cluster `[i, j)`: what the motion layer's `|` counts.
-/// A cluster is one byte, valid UTF-8 (each lead byte starts a char) or, failing that, stepped char by char.
-fn chars_in(b: &[u8], i: usize, j: usize) -> usize {
-    if j == i + 1 {
-        return 1;
-    }
-    if std::str::from_utf8(&b[i..j]).is_ok() {
-        return b[i..j].iter().filter(|&&c| c & 0xC0 != 0x80).count();
-    }
-    let (mut k, mut n) = (i, 0);
-    while k < j {
-        k = motion::next_boundary(b, k);
-        n += 1;
-    }
-    n
-}
-
 #[cfg(test)]
 mod tests {
     //! The one walk resolves the same `|` count as the separate char walk it replaced (#1251's), over
@@ -128,8 +112,8 @@ mod tests {
     use crate::motion::{self, line_start, Motion};
     use proptest::prelude::*;
 
-    /// The `|` count #1251 resolved: walk the cells to `vcol`, then step the chars from the line start to the
-    /// landing one by one.
+    /// The `|` count #1251 resolved: walk the cells to `vcol`, then step the chars (grapheme clusters,
+    /// #2519) from the line start to the landing one by one.
     fn two_walks(st: &EditorState, vcol: usize) -> u32 {
         let b = st.bytes();
         let ts = st.view.cell_rules();
@@ -155,7 +139,7 @@ mod tests {
         let mut steps = 0usize;
         let mut i = ls;
         while i < at {
-            i = motion::next_boundary(b, i);
+            i = motion::next_grapheme(b, i);
             steps += 1;
         }
         u32::try_from(steps + 1).unwrap()
