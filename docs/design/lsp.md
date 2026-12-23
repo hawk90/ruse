@@ -987,7 +987,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
   **Each batch is an undo step of its own (#2350):** the undo group is synced before every LSP edit batch
   (recorded as `ex_undo_sync` in the trace), in every file it edits, so two batches with no key between
-  them (two server `applyEdit`s, two `:fmt` replies) undo one at a time. Oracle (nvim 0.13.0, headless,
+  them (two server `applyEdit`s, two `:fmt` replies) undo one at a time. One workspace edit's entries for one
+  file are one step: the sync runs before that file's first entry only (#2561). Oracle (nvim 0.13.0, headless,
   `vim.lsp.util.apply_workspace_edit` and `nvim_buf_set_text` from scheduled callbacks): two edits in
   separate main-loop wakes are two undo blocks, two in one wake are one. Deviations: two batches ruse
   applies in one pass are still two steps; Emacs (`eglot--apply-text-edits` amalgamates one batch) joins two
@@ -1029,7 +1030,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   an edit with a create, rename or delete operation is planned and declined whole, #1014, RFC-0048) whose per-file edits are applied across **every**
   affected buffer. Each file is focused in turn (an already-open buffer is reused, else opened — deferred
   after render, like goto, since opening mutates `highlighters`), its UTF-16 edits are mapped to byte offsets
-  against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo). Focus is
+  against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo: every
+  entry of one edit for one file joins one undo step there, as nvim v0.13.0 makes them, #2561, D-093). Focus is
   restored afterwards; opened files become modified buffers the user saves (`:wa`). The smoke test extends to
   assert a real rust-analyzer rename returns a ≥2-edit `WorkspaceEdit`.
   **Name prompt (#1019):** a bare `:rename` / `:rn` asks for the name as nvim's `vim.lsp.buf.rename()` with

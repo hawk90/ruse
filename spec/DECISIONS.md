@@ -2603,7 +2603,8 @@ related:
     `additionalTextEdits` kept dropping a malformed edit (a follow-up; see the 2026-12-21 amendment).
   - `:untrust` answers each queued server `applyEdit` (declined) before it stops the server.
   - **Undo is unchanged:** each entry is one `Lsp`-origin undo step in its own buffer, no undo step spans
-    buffers, and two entries for one file are two steps.
+    buffers, and two entries for one file are two steps. *(The last clause is amended 2026-12-23, #2561:
+    one step per buffer.)*
 - **Reason:** every check that can fail is known before anything is mutated, so whole-or-nothing costs no
   rollback; it extends D-090's reason ("a whole-edit decline never leaves the server's intended state half
   applied") to text, makes `applied: false` mean nothing changed, and retires RFC-0048's recorded
@@ -2621,6 +2622,14 @@ related:
   A completion accept whose `additionalTextEdits` (from the item or its resolve) has an entry that is not a
   well-formed `TextEdit` inserts nothing: the status says `completion refused: …` with `lsp.edit_refused`, as
   a formatting reply with one is refused. This closes the follow-up the decision left on completion.
+- **Amended 2026-12-23 (#2561) — one workspace edit is one undo step per buffer.** Every entry of one
+  `WorkspaceEdit` for one buffer joins one `Lsp`-origin undo step there (`apply_checked` syncs a buffer's
+  undo before its first entry only), whatever the entries' order or form (`documentChanges` or `changes`,
+  versioned or not, a file under two URIs) and whichever path applies it (rename, code action, a server
+  `applyEdit`). Each entry is still a change of its own (a revision); no step spans buffers; the trace
+  records one sync for the focused buffer, so a replay groups the same. Evidence: nvim v0.13.0
+  (`vim.lsp.util.apply_workspace_edit`, headless) applies an edit in one main-loop wake, and two entries for
+  one file, also interleaved with another file's, take one `undotree()` step (probed 2026-12-23).
 - **Amends:** D-090's capability bullet; RFC-0048 R1, R7 and Q1, and its recorded deviation.
 - **Re-evaluate if:** a server is seen to send an edit with an entry ruse must decline as a habit; a
   cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the
