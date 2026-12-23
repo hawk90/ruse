@@ -75,6 +75,15 @@ const CORPUS: &[(&str, &[u8])] = &[
     ("esc-esc-csi", b"\x1b\x1b[A"),
     ("esc-esc-colon", b"\x1b\x1b:"),
     ("junk", b"\xff\xfe\x80\x1b[\xff"),
+    // ESC before an escape that is no pressed key (review round 1).
+    ("esc-paste", b"\x1b\x1b[200~dd:q!\r\x1b[201~x"),
+    ("esc-mouse", b"\x1b\x1b[<0;10;5M\x1b\x1b[M #!"),
+    ("esc-focus", b"\x1b\x1b[I\x1b\x1b[O"),
+    ("esc-resize", b"\x1b\x1b[48;24;80;480;800t"),
+    ("esc-release", b"\x1b\x1b[97;1:3u"),
+    ("esc-reply", b"\x1b\x1b[?2004;2$y\x1b\x1bP1+r544e\x1b\\"),
+    ("sgr-cut", b"\x1b[<0;10xAB\r"),
+    ("user-alt-bracket", b"\x1b]ab\x1bx\x1b]ab\x07"),
 ];
 
 /// The classes of R2 (Tests "Slice 1").
@@ -168,6 +177,10 @@ fn classes(input: &[u8], at: usize, queries: Queries, pristine: &PristineRun) ->
             c.insert(Class::P6);
         }
         if s.cut {
+            c.insert(Class::P4);
+        }
+        // An SGR mouse report that ends at a final byte other than `m`/`M` (crossterm waits on).
+        if params.starts_with(b"<") && s.fin.is_some_and(|f| f != b'm' && f != b'M') {
             c.insert(Class::P4);
         }
     }

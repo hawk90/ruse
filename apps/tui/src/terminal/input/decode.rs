@@ -90,8 +90,13 @@ pub(crate) enum StringKind {
 }
 
 /// The terminal queries outstanding (decoder input, not IO): set by whoever sent them, cleared when their
-/// replies are in. A reply's shape can also be a key's (`CSI 1 ; 5 R` is a cursor report at row 1 and Ctrl-F3),
-/// so it is read as a reply only while its query is out.
+/// replies are in. A reply's shape can also be a key's (`CSI 1 ; 5 R` is a cursor report at row 1 and Ctrl-F3,
+/// `ESC ] 1` is Alt-`]` and `1`), so it is read as a reply only while its query is out.
+///
+/// Contract for the sender (slice 2b): it clears a query when the query's reply is in **or its deadline passes**,
+/// whichever comes first, so a terminal that never answers leaves no window in which keys read as a reply. While
+/// `any` is set, `ESC P`, `ESC ]` or `ESC _` followed by a reply's first byte ([`opens_reply`]) opens a control
+/// string; that is the one shape a user's Alt key can share with a reply, and only within that window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Queries {
     /// Some query is out (the probe's batch, a later XTGETTCAP or OSC query).
@@ -116,6 +121,9 @@ pub(crate) struct Decoder {
     after_esc: bool,
     /// P6: the held bytes are a control string opened while a query was out.
     string: Option<Str>,
+    /// P6: the held bytes end with `ESC` and a string introducer (`P`, `]`, `_`) while a query is out; the next
+    /// byte decides: a reply's first byte ([`opens_reply`]) opens the string, anything else makes them keys.
+    opener: Option<StringKind>,
     /// A paste past [`MAX_PASTE`]: the text bytes dropped since, and the last bytes seen (for the end code).
     overflow: Option<Overflow>,
     max_held: usize,
@@ -163,6 +171,7 @@ impl Decoder {
             skip_csi: false,
             after_esc: false,
             string: None,
+            opener: None,
             overflow: None,
             max_held,
             max_paste,
@@ -201,13 +210,13 @@ impl Decoder {
     pub(crate) fn pending(&self) -> Pending {
         if self.string.is_some() {
             Pending::Reply
-        } else if self.skip_csi {
+        } else if self.skip_csi || self.opener.is_some() {
             Pending::Escape
         } else if self.overflow.is_some() || self.held.starts_with(PASTE_START) {
             Pending::Paste
         } else if self.held.is_empty() {
             Pending::None
-        } else if self.held.starts_with(b"\x1b[?") {
+        } else if seq_start(&self.held).starts_with(b"\x1b[?") {
             Pending::Reply
         } else if self.held[0] == ESC {
             Pending::Escape
@@ -224,6 +233,7 @@ impl Decoder {
     /// - a paste whose end code never came is a paste of the rest, never keys (#1789, as `typeahead.rs`);
     /// - half a UTF-8 character is dropped, as is the rest of a bad CSI.
     pub(crate) fn expire(&mut self) {
+        self.resolve_opener();
         self.after_esc = false;
         loop {
             if std::mem::take(&mut self.skip_csi) {
@@ -282,6 +292,21 @@ impl Decoder {
     }
 
     fn byte(&mut self, b: u8) {
+        self.step(b, true);
+    }
+
+    /// P6: a held string opener that is not followed by a reply's digit: its bytes are what they would have been
+    /// with no query out.
+    fn resolve_opener(&mut self) {
+        if self.opener.take().is_some() {
+            let intro = self.held.pop().expect("an opener holds its introducer");
+            self.step(intro, false);
+        }
+    }
+
+    /// `b`, the next byte. `may_open`: `b` may open a control string (false when it is fed again after the
+    /// opener was refused).
+    fn step(&mut self, b: u8, may_open: bool) {
         if self.skip_csi {
             // P4: an invalid CSI ends at its final byte, or at a byte no CSI holds, which starts what follows.
             self.skip_csi = false;
@@ -299,16 +324,32 @@ impl Decoder {
         if self.overflowing(b) {
             return;
         }
-        if self.held == [ESC] && self.escape_after_escape(b) {
+        if let Some(kind) = self.opener {
+            if opens_reply(kind, b) {
+                // P6 and P7: a reply behind a held `ESC` costs that `ESC` nothing: it is a plain Esc (termkey's
+                // rule: a DCS/OSC/APC is no key, so the `ESC` before it is no Alt, `termkey.c:930-939`).
+                self.opener = None;
+                if self.held.len() == 3 {
+                    self.events.push_back(esc_key());
+                    self.held.remove(0);
+                }
+                self.after_esc = false;
+                self.held.push(b);
+                self.string = Some(Str {
+                    kind,
+                    kept: true,
+                    esc: false,
+                });
+            } else {
+                self.resolve_opener();
+                self.byte(b);
+            }
             return;
         }
-        self.after_esc = false;
-        if self.third_escape(b) {
-            return;
-        }
-        // P6: while a query is out, `ESC P`, `ESC ]` and `ESC _` open a control string (a reply); otherwise they
-        // are Alt-P, Alt-] and Alt-_ at once, as crossterm reads them (the author's decision in R2).
-        if self.held == [ESC] && self.queries.any {
+        // P6: while a query is out, `ESC P`, `ESC ]` and `ESC _`, alone or after a held `ESC` (either reader),
+        // wait one byte for a reply's first byte; with no query out they are Alt-P, Alt-] and Alt-_ at once, as
+        // crossterm reads them (the author's decision in R2).
+        if may_open && self.queries.any && matches!(self.held.as_slice(), [ESC] | [ESC, ESC]) {
             let kind = match b {
                 b'P' => Some(StringKind::Dcs),
                 b']' => Some(StringKind::Osc),
@@ -317,19 +358,31 @@ impl Decoder {
             };
             if let Some(kind) = kind {
                 self.held.push(b);
-                self.string = Some(Str {
-                    kind,
-                    kept: true,
-                    esc: false,
-                });
+                self.opener = Some(kind);
                 return;
             }
+        }
+        if self.held == [ESC] && self.escape_after_escape(b) {
+            return;
+        }
+        self.after_esc = false;
+        if self.third_escape(b) {
+            return;
         }
         // P4: a byte that cannot continue the held sequence starts a new one: the held bytes alone are dropped.
         if interrupts(&self.held, b) {
             self.held.clear();
         }
         self.held.push(b);
+        // P7 and #1789: a paste behind `ESC ESC` is no key, so the first `ESC` is no Alt: it is a plain Esc, and
+        // the paste is held as a paste (bounded as one, never resolved as keys).
+        if self.held.len() == 1 + PASTE_START.len()
+            && self.held[0] == ESC
+            && self.held[1..] == *PASTE_START
+        {
+            self.events.push_back(esc_key());
+            self.held.remove(0);
+        }
         match vendored::parse_event(&self.held, true) {
             Ok(Some(ie)) => {
                 self.route(ie);
@@ -349,7 +402,9 @@ impl Decoder {
     /// - The Emacs editing keymap: `ESC ESC` releases the first as a plain Esc and holds the second; an `ESC`
     ///   that follows a released one is released plain too unless a sequence (`[`, `O`) follows, so
     ///   `feed_emacs`'s meta prefix builds the keys as Emacs reads the bytes: `ESC ESC :` is meta, `M-ESC`, `:`
-    ///   (`M-ESC :`), `ESC ESC [ A` is meta and Up (`M-Up`), `ESC ESC ESC x` is `M-ESC` then `M-x`.
+    ///   (`M-ESC :`), `ESC ESC [ A` is meta and Up (`M-Up`), and `ESC ESC ESC x` is three Escs then `x` (Emacs
+    ///   31.1 reads `[27 27 27]`, `keyboard-escape-quit`, then a plain `x`: what slice 2a's `feed_emacs` test
+    ///   expects). While a query is out, an `ESC` then `P`, `]` or `_` is first held as a string opener (P6).
     /// - Any other reader: the vendored parser merges `ESC` and an escaped key into Alt plus that key
     ///   (termkey), and [`Decoder::third_escape`] bounds the run.
     fn escape_after_escape(&mut self, b: u8) -> bool {
@@ -391,7 +446,25 @@ impl Decoder {
     /// `event::read` drops them.
     fn route(&mut self, ie: InternalEvent) {
         let any = self.queries.any;
+        // P7: behind `ESC ESC` (any reader but the Emacs editing keymap). The vendored parser put Alt on a pressed
+        // key; a mouse event takes Alt too (termkey: `<M-LeftMouse>`); anything else (a paste, focus, a resize,
+        // a key release or repeat, a reply) is no key the `ESC` can modify, so the `ESC` is a plain Esc before it
+        // (termkey, `termkey.c:930-939`), never lost.
+        if self.held.starts_with(&[ESC, ESC]) {
+            match &ie {
+                InternalEvent::Event(Event::Key(k))
+                    if k.kind == crossterm::event::KeyEventKind::Press => {}
+                InternalEvent::CursorPosition(..)
+                    if !self.queries.cursor_position && is_modified_f3(seq_start(&self.held)) => {}
+                InternalEvent::Event(Event::Mouse(_)) => {}
+                _ => self.events.push_back(esc_key()),
+            }
+        }
         match ie {
+            InternalEvent::Event(Event::Mouse(mut m)) if self.held.starts_with(&[ESC, ESC]) => {
+                m.modifiers |= crossterm::event::KeyModifiers::ALT;
+                self.events.push_back(Event::Mouse(m));
+            }
             InternalEvent::Event(e) => self.events.push_back(e),
             // P6: replies go to the sink while a query is out, and are dropped otherwise.
             InternalEvent::CursorPosition(col, row) if self.queries.cursor_position => {
@@ -400,12 +473,16 @@ impl Decoder {
             // P3: with no cursor-position query out, `CSI 1 ; m R` is modified F3, the key crossterm reads as a
             // cursor report (`parse.rs:205`) and so never returns (D6).
             InternalEvent::CursorPosition(..)
-                if !self.queries.cursor_position && is_modified_f3(&self.held) =>
+                if !self.queries.cursor_position && is_modified_f3(seq_start(&self.held)) =>
             {
-                if let Ok(Some(InternalEvent::Event(e))) =
-                    vendored::parse_csi_modifier_key_code(&self.held)
+                let escaped = self.held.starts_with(&[ESC, ESC]);
+                if let Ok(Some(InternalEvent::Event(Event::Key(mut k)))) =
+                    vendored::parse_csi_modifier_key_code(seq_start(&self.held))
                 {
-                    self.events.push_back(e);
+                    if escaped {
+                        k.modifiers |= crossterm::event::KeyModifiers::ALT;
+                    }
+                    self.events.push_back(Event::Key(k));
                 }
             }
             InternalEvent::CursorPosition(..) => {}
@@ -427,14 +504,18 @@ impl Decoder {
     }
 
     /// P6: `b` inside a control string. ST (`ESC \\`), or BEL after an OSC, ends it; an `ESC` followed by
-    /// anything else starts a new sequence, so the string is dropped and both bytes are fed again (P4's rule).
+    /// anything else starts a new sequence: the string was no reply, so its bytes are keys as [`Decoder::expire`]
+    /// makes them (Alt plus the introducer, then the body), never dropped, and both bytes are fed again.
     fn string_byte(&mut self, mut st: Str, b: u8) {
         if st.esc {
             self.string = None;
             if b == b'\\' {
                 self.end_string(st);
             } else {
-                self.held.clear();
+                let held = std::mem::take(&mut self.held);
+                if st.kept {
+                    self.resolve_escape(&held);
+                }
                 self.byte(ESC);
                 self.byte(b);
             }
@@ -506,6 +587,18 @@ impl Decoder {
         }
         true
     }
+}
+
+/// P6: `b`, after `ESC` and the introducer of `kind`, starts a reply's body: a digit, as every DCS and OSC reply
+/// ruse asks for (`ESC P 1 + r` XTGETTCAP, `ESC ] 11 ;` OSC 11; termkey's `termkey_response_pending`,
+/// `termkey.c:627-633`), or `G` after `ESC _` (a kitty graphics reply, `ESC _ G i = …`).
+fn opens_reply(kind: StringKind, b: u8) -> bool {
+    b.is_ascii_digit() || (kind == StringKind::Apc && b == b'G')
+}
+
+/// A plain Esc key press.
+fn esc_key() -> Event {
+    Event::Key(crossterm::event::KeyCode::Esc.into())
 }
 
 /// P3: `seq` is `ESC [ 1 ; <modifiers> R`, the shape of modified F3 (`<modifiers>` may carry `:<event type>`).

@@ -127,18 +127,22 @@ pub(crate) fn parse_event(
                     // RUSE P7: `ESC` before a key that is itself an escape (`ESC ESC`, `ESC ESC [ A`) is Alt plus
                     // that key, as nvim's termkey (`termkey.c:897-945`): Alt-Esc, Alt-Up. crossterm gave one Esc
                     // and dropped the second byte. Alt does not stack, so a run of `ESC`s adds one Alt; the run is
-                    // skipped without recursion. The Emacs editing keymap's rule is the `Decoder`'s.
+                    // skipped without recursion. Only a pressed key takes the Alt (termkey: a release or repeat
+                    // carries its modifiers in its sequence); any other event is returned as it is, and the
+                    // `Decoder` keeps the `ESC` (a plain Esc before it, or Alt on a mouse event). The Emacs
+                    // editing keymap's rule is the `Decoder`'s.
                     b'\x1B' => {
                         let escs = buffer.iter().take_while(|&&b| b == b'\x1B').count();
                         parse_event(&buffer[escs - 1..], input_available).map(|event_option| {
-                            event_option.map(|event| {
-                                if let InternalEvent::Event(Event::Key(key_event)) = event {
+                            event_option.map(|event| match event {
+                                InternalEvent::Event(Event::Key(key_event))
+                                    if key_event.kind == KeyEventKind::Press =>
+                                {
                                     let mut alt_key_event = key_event;
                                     alt_key_event.modifiers |= KeyModifiers::ALT;
                                     InternalEvent::Event(Event::Key(alt_key_event))
-                                } else {
-                                    event
                                 }
+                                event => event,
                             })
                         })
                     }
@@ -348,7 +352,8 @@ fn parse_csi_in_band_resize(buffer: &[u8]) -> io::Result<Option<InternalEvent>> 
     }
     let rows = next_parsed::<u16>(&mut split)?;
     let cols = next_parsed::<u16>(&mut split)?;
-    if split.count() > 2 {
+    // Exactly 5 parameters (rows and cols in cells, then in pixels), as nvim requires (`tui/input.c:722`).
+    if split.count() != 2 {
         return Err(could_not_parse_event_error());
     }
     Ok(Some(InternalEvent::Event(Event::Resize(cols, rows))))
@@ -875,8 +880,12 @@ pub(crate) fn parse_csi_sgr_mouse(buffer: &[u8]) -> io::Result<Option<InternalEv
 
     assert!(buffer.starts_with(b"\x1B[<")); // ESC [ <
 
-    if !buffer.ends_with(b"m") && !buffer.ends_with(b"M") {
-        return Ok(None);
+    // RUSE P4: the sequence ends at any final byte (0x40-0x7E, ECMA-48): one but `m` or `M` is an error, dropped
+    // with its own bytes. crossterm waited for an `m` or `M`, so `ESC [ < 0 x` held the keys typed after it.
+    match buffer.last() {
+        Some(b'm' | b'M') => {}
+        Some(0x40..=0x7e) if buffer.len() > 3 => return Err(could_not_parse_event_error()),
+        _ => return Ok(None),
     }
 
     let s = std::str::from_utf8(&buffer[3..buffer.len() - 1])

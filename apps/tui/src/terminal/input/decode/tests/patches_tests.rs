@@ -87,12 +87,29 @@ fn p1_modify_other_keys_is_the_csi_u_key() {
     }
 }
 
+/// P4: an SGR mouse report ends at any final byte (ECMA-48), not only at `m` or `M`: one that ends at another is
+/// dropped alone, and the keys after it are kept.
+#[test]
+fn p4_an_sgr_mouse_report_ends_at_any_final_byte() {
+    let enter = plain(KeyCode::Enter);
+    assert_eq!(
+        decode(b"\x1b[<0;10xAB\r"),
+        vec![ch('A'), ch('B'), enter.clone()]
+    );
+    assert_eq!(decode(b"\x1b[<xA"), vec![ch('A')]);
+    assert_eq!(decode(b"\x1b[<0;10;5MA").len(), 2);
+    // crossterm holds `x`, `A` and `B` waiting for an `m` or `M`; nothing comes out.
+    assert_eq!(pristine_events(b"\x1b[<0;10xAB"), vec![]);
+}
+
 /// P2: `CSI 48 ; rows ; cols ; ph ; pw t` is `Resize(cols, rows)`; another `CSI … t` is dropped alone.
 #[test]
 fn p2_in_band_resize_is_a_resize() {
     let cases: &[(&[u8], Vec<Event>)] = &[
         (b"\x1b[48;24;80;480;800t", vec![Event::Resize(80, 24)]),
-        (b"\x1b[48;50;132t", vec![Event::Resize(132, 50)]),
+        // Exactly 5 parameters, as nvim (`tui/input.c:722`).
+        (b"\x1b[48;50;132tx", vec![ch('x')]),
+        (b"\x1b[48;50;132;0tx", vec![ch('x')]),
         (b"\x1b[48;24;80;480;800;1tx", vec![ch('x')]),
         (b"\x1b[48;24tx", vec![ch('x')]),
         (b"\x1b[8;24;80tx", vec![ch('x')]),
@@ -357,19 +374,87 @@ fn p6_replies_are_routed_while_a_query_is_out() {
             x(),
             vec![string(StringKind::Apc, b"Gi=1;OK")],
         ),
-        // A string cut by a new sequence is dropped, the sequence kept.
-        (b"\x1bPab\x1b[A", A_QUERY, vec![plain(KeyCode::Up)], vec![]),
-        // A string the deadline cuts is keys, as nvim forces it.
+        // A string cut by a new sequence was no reply: its bytes are keys, as expire() makes them, then the
+        // sequence.
         (
-            b"\x1bPab",
+            b"\x1bP1a\x1b[A",
+            A_QUERY,
+            vec![
+                key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+                ch('1'),
+                ch('a'),
+                plain(KeyCode::Up),
+            ],
+            vec![],
+        ),
+        (
+            b"\x1b]11;x\x1bx",
+            A_QUERY,
+            vec![
+                alt(KeyCode::Char(']')),
+                ch('1'),
+                ch('1'),
+                ch(';'),
+                ch('x'),
+                alt(KeyCode::Char('x')),
+            ],
+            vec![],
+        ),
+        // Only a reply's first byte opens a string: a user's Alt-] then letters stay keys, ESC x and C-g too.
+        (
+            b"\x1b]ab\x1bx",
+            A_QUERY,
+            vec![
+                alt(KeyCode::Char(']')),
+                ch('a'),
+                ch('b'),
+                alt(KeyCode::Char('x')),
+            ],
+            vec![],
+        ),
+        (
+            b"\x1b]ab\x07",
+            A_QUERY,
+            vec![
+                alt(KeyCode::Char(']')),
+                ch('a'),
+                ch('b'),
+                key(KeyCode::Char('g'), KeyModifiers::CONTROL),
+            ],
+            vec![],
+        ),
+        (
+            b"\x1bPab\x1b[A",
             A_QUERY,
             vec![
                 key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
                 ch('a'),
                 ch('b'),
+                plain(KeyCode::Up),
             ],
             vec![],
         ),
+        // A reply behind a held ESC: the ESC is a plain Esc, the reply a reply (any reader but Emacs editing;
+        // that one is in p7).
+        (
+            b"\x1b\x1b]11;x\x07y",
+            A_QUERY,
+            vec![plain(KeyCode::Esc), ch('y')],
+            vec![string(StringKind::Osc, b"11;x")],
+        ),
+        // A string the deadline cuts is keys, as nvim forces it.
+        (
+            b"\x1bP1b",
+            A_QUERY,
+            vec![
+                key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+                ch('1'),
+                ch('b'),
+            ],
+            vec![],
+        ),
+        // An opener the deadline cuts is keys.
+        (b"\x1b]", A_QUERY, vec![alt(KeyCode::Char(']'))], vec![]),
         // No query out: replies are dropped and never swallow the keys after them; strings are Alt keys.
         (b"\x1b[?2004;2$yx", NO_QUERY, x(), vec![]),
         (b"\x1b[?62cx", NO_QUERY, x(), vec![]),
@@ -434,7 +519,7 @@ fn p7_esc_before_an_escaped_key_depends_on_the_reader() {
         // meta and Up: M-Up.
         (b"\x1b\x1b[A", vec![esc(), plain(KeyCode::Up)]),
         (b"\x1b\x1bOA", vec![esc(), plain(KeyCode::Up)]),
-        // M-ESC, then meta + x: M-x.
+        // Three Escs, then `x`: Emacs 31.1 reads `[27 27 27]` (keyboard-escape-quit), then a plain `x`.
         (b"\x1b\x1b\x1bx", vec![esc(), esc(), esc(), ch('x')]),
         // A single ESC before a key is unchanged: Alt-x, which feed_emacs reads as M-x too.
         (b"\x1bx", vec![alt(KeyCode::Char('x'))]),
@@ -454,5 +539,118 @@ fn p7_esc_before_an_escaped_key_depends_on_the_reader() {
     assert_eq!(
         pristine_events(b"\x1b\x1b[A"),
         vec![esc(), ch('['), ch('A')]
+    );
+}
+
+/// The events and replies of `bytes` for `reader` and `queries`, fed whole, then `expire()`.
+fn as_set(bytes: &[u8], reader: Reader, queries: Queries) -> (Vec<Event>, Vec<Reply>) {
+    let mut d = Decoder::new();
+    d.set_reader(reader);
+    d.set_queries(queries);
+    d.feed(bytes);
+    d.expire();
+    (
+        drain(&mut d),
+        std::iter::from_fn(|| d.pop_reply()).collect(),
+    )
+}
+
+/// P7 and #1789: `ESC` before an escape that is no pressed key. The `ESC` is never lost and a paste never runs as
+/// keys: a mouse event takes Alt (termkey, `<M-LeftMouse>`); a paste, focus, a resize, a key release or a reply
+/// comes after a plain Esc (termkey, `termkey.c:930-939`).
+#[test]
+fn p7_esc_before_an_event_that_is_no_key_is_kept() {
+    use crossterm::event::{KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+    let esc = || plain(KeyCode::Esc);
+    let alt_mouse = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 9,
+        row: 4,
+        modifiers: KeyModifiers::ALT,
+    });
+    let release = Event::Key(KeyEvent::new_with_kind(
+        KeyCode::Char('a'),
+        KeyModifiers::empty(),
+        KeyEventKind::Release,
+    ));
+    let paste = |t: &str| Event::Paste(t.to_owned());
+    let other: Vec<(&[u8], Vec<Event>)> = vec![
+        (b"\x1b\x1b[200~dd\x1b[201~", vec![esc(), paste("dd")]),
+        // A paste whose end never comes is still a paste, after the Esc: none of it runs as keys.
+        (b"\x1b\x1b[200~dd:q!\r", vec![esc(), paste("dd:q!\r")]),
+        (
+            b"\x1b\x1b\x1b[200~x\x1b[201~",
+            vec![alt(KeyCode::Esc), paste("x")],
+        ),
+        (b"\x1b\x1b[<0;10;5M", vec![alt_mouse.clone()]),
+        (b"\x1b\x1b[I", vec![esc(), Event::FocusGained]),
+        (
+            b"\x1b\x1b[48;24;80;0;0t",
+            vec![esc(), Event::Resize(80, 24)],
+        ),
+        (b"\x1b\x1b[97;1:3u", vec![esc(), release]),
+        (
+            b"\x1b\x1b[1;5R",
+            vec![key(
+                KeyCode::F(3),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            )],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (input, want) in &other {
+        let got = as_set(input, Reader::Other, NO_QUERY).0;
+        if format!("{got:?}") != format!("{want:?}") {
+            wrong.push(format!("Other {input:?}: {got:?}"));
+        }
+    }
+    let emacs: Vec<(&[u8], Vec<Event>)> = vec![
+        (b"\x1b\x1b[200~dd\x1b[201~", vec![esc(), paste("dd")]),
+        (b"\x1b\x1b[I", vec![esc(), Event::FocusGained]),
+    ];
+    for (input, want) in &emacs {
+        let got = as_set(input, Reader::EmacsEditing, NO_QUERY).0;
+        if format!("{got:?}") != format!("{want:?}") {
+            wrong.push(format!("Emacs {input:?}: {got:?}"));
+        }
+    }
+    // A reply behind a held ESC, both readers: the Esc, then the reply.
+    for reader in [Reader::Other, Reader::EmacsEditing] {
+        for (input, reply) in [
+            (
+                &b"\x1b\x1bP1+r\x1b\\"[..],
+                Reply::String {
+                    kind: StringKind::Dcs,
+                    body: b"1+r".to_vec(),
+                },
+            ),
+            (
+                b"\x1b\x1b[?2004;2$y",
+                Reply::Mode {
+                    mode: 2004,
+                    state: 2,
+                },
+            ),
+        ] {
+            let got = as_set(input, reader, A_QUERY);
+            if got != (vec![esc()], vec![reply.clone()]) {
+                wrong.push(format!("{reader:?} {input:?}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // crossterm: the second ESC is dropped and the paste runs as keys.
+    assert_eq!(
+        pristine_events(b"\x1b\x1b[200~dd\x1b[201~"),
+        vec![
+            esc(),
+            ch('['),
+            ch('2'),
+            ch('0'),
+            ch('0'),
+            ch('~'),
+            ch('d'),
+            ch('d')
+        ]
     );
 }
