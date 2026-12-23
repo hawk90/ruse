@@ -459,6 +459,24 @@ fn an_e_offset_ends_on_an_empty_lines_nul() {
         ],
     );
     assert_eq!(st.doc.bytes(), b"fo\nbar\n");
+    // From an empty first line, `gU/^$/e` is ONE cell, that line's NUL: no empty region, so it sets `'[`
+    // and `']` there (nvim: `:'[,']s` then works, #2517).
+    let st = run(
+        "\nfoo\n",
+        &[soff(
+            SearchOp::Case(crate::command::WordCase::Upcase),
+            1,
+            "^$",
+            false,
+            e0,
+        )],
+    );
+    assert_eq!(st.doc.bytes(), b"\nfoo\n");
+    let [start, end] = st.view.change_marks_raw();
+    assert_eq!(
+        (start.map(|m| m.0 .0), end.map(|m| m.0 .0)),
+        (Some(0), Some(0))
+    );
 }
 
 #[test]

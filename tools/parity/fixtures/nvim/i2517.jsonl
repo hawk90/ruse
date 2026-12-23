@@ -193,3 +193,23 @@
 {"name": "i2517_gt_search_e_empty_mark", "lines": ["foo", "bar", "", "x"], "keys": ">/^$/e<CR>']", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
 {"name": "i2517_tilde_search_e_empty_mark", "lines": ["foo", "bar", "", "x"], "keys": "g~/^$/e<CR>']"}
 {"name": "i2517_gq_search_e_empty", "lines": ["a", "b", "", "c", "d"], "keys": "gq/^$/e<CR>"}
+{"name": "i2517_cells_filter_ge", "lines": ["foo", "", "bar"], "keys": "j!gesed s/^/X/<CR>"}
+{"name": "i2517_cells_filter_2g_", "lines": ["foo", "", "bar"], "keys": "!2g_sed s/^/X/<CR>"}
+{"name": "i2517_cells_filter_g__on_empty", "lines": ["foo", "", "bar"], "keys": "j!g_sed s/^/X/<CR>"}
+{"name": "i2517_cells_filter_vg__on_empty", "lines": ["foo", "", "bar"], "keys": "j!vg_sed s/^/X/<CR>"}
+{"name": "i2517_cells_filter_3g_", "lines": ["foo", "", "", "bar"], "keys": "!3g_sed s/^/X/<CR>"}
+{"name": "i2517_cells_filter_2g__last_fails", "lines": ["foo", ""], "keys": "j!2g_sed s/^/X/<CR>"}
+{"name": "i2517_cells_gU_search_e_from_empty", "lines": ["", "foo"], "keys": "gU/^$/e<CR>:'[,']s/^/#/<CR>"}
+{"name": "i2517_cells_gt_search_e_from_empty", "lines": ["", "foo"], "keys": ">/^$/e<CR>:'[,']s/^/#/<CR>"}
+{"name": "i2517_cells_y_search_e_from_empty", "lines": ["", "foo"], "keys": "y/^$/e<CR>`[v`]y"}
+{"name": "i2517_cells_gqge", "lines": ["foo", "", "bar"], "keys": "jgqge"}
+{"name": "i2517_cells_gq2g_", "lines": ["foo", "", "bar"], "keys": "gq2g_"}
+{"name": "i2517_cells_gt2g_marks", "lines": ["foo", "", "", "bar"], "keys": "j>2g_']"}
+{"name": "i2517_cells_eqge", "lines": ["foo", "", "bar"], "keys": "j=ge']"}
+{"name": "i2517_cells_gcge", "lines": ["foo", "", "bar"], "keys": "jgcge"}
+{"name": "i2517_cells_dVe_empty_last", "lines": ["foo", ""], "keys": "jdVe"}
+{"name": "i2517_cells_yVe_empty_last", "lines": ["foo", ""], "keys": "GyVep"}
+{"name": "i2517_cells_d2dollar_empty_last", "lines": ["bar", ""], "keys": "d2$"}
+{"name": "i2517_cells_D_empty", "lines": ["foo", "", "bar"], "keys": "jD"}
+{"name": "i2517_cells_ydollar_empty_marks", "lines": ["foo", "", "bar"], "keys": "jy$`]"}
+{"name": "i2517_cells_dvbrace_empty", "lines": ["foo", "", "bar"], "keys": "dv}"}
