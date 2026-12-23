@@ -27,7 +27,6 @@ impl OptionHost<'_> {
             Opt::History => {
                 OptVal::Num(i64::try_from(self.engine.history_len()).unwrap_or(i64::MAX))
             }
-            Opt::CpOptions => OptVal::Text(crate::input::set_cmd::CPO_DEFAULT.into()),
             Opt::VerboseFile => OptVal::Text("".into()),
             _ => unreachable!(),
         }

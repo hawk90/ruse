@@ -622,7 +622,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   (headless nvim writes them to stdout, not to its grid); a ruse message that grows over the windows shows as a
   divergence in the window rows (`scr_shortmess_t_fewer_lines` pins that `'shortmess'` `T` keeps it on its row,
   #2579). The cases: wrap and `nowrap` (with
-  `'sidescroll'`, `'sidescrolloff'`), `'showbreak'` (with `'number'`, `cpo-n`), `'linebreak'` and `'breakat'`,
+  `'sidescroll'`, `'sidescrolloff'`), `'showbreak'` (with `'number'`, and `'cpoptions'` `n` with each gutter column, `'breakindent'`, `'list'`, folds, the screen motions and smooth scrolling, #2573), `'linebreak'` and `'breakat'`,
   `'breakindent'` and `'breakindentopt'`, closed folds, `:split`/`:vsplit`, `'number'`/`'relativenumber'`/
   `'numberwidth'`, `'list'` with `'listchars'`, `'tabstop'`, `'display'`, the skip-row marker, wide glyphs under
   wrap, and single-window resizes. PR CI runs no nvim: the corpus is committed. Regenerate with

@@ -12,5 +12,7 @@ scr_vsplit_then_split # #634: :vsplit then :split: nvim splits the right window 
 # A window's height changes (#2092): nvim keeps the cursor's relative row (scroll_to_fraction); ruse does not.
 scr_resize_rows # #2092: 24x8 to 24x14 with the cursor on line 20: nvim's top line 16, the cursor on row 4; ruse's 17, row 3
 
-# 'cpoptions' beyond nvim's default (#2573).
-scr_showbreak_cpo_n # #2573: `:set cpo+=n` is not supported, so 'showbreak' is not drawn in the number column
+# 'cpoptions' n with 'smoothscroll' (#2675): nvim's curs_columns counts the skipped rows in width2 cells, so its caret
+# leaves the row its character is on; ruse keeps the caret on the character.
+scr_cpo_n_zb_sms # #2675: the caret row (ruse on its character, nvim two rows above it)
+scr_cpo_n_zz_sms # #2675: nvim skips one more row of the tall line, and its caret is below its character

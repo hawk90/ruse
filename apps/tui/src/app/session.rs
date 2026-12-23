@@ -266,6 +266,9 @@ pub(crate) struct Session {
     screen_want: Option<(usize, usize)>,
     /// The window whose top line the last scroll command set, kept by the next frames (#615).
     scroll_valid: Option<ScrollValid>,
+    /// The windows' sizes, kept from frame to frame so a terminal resize changes only the last window's
+    /// (#2567). Frontend layout state: [`window_rects`] reads and writes it.
+    tiling: crate::ui::layout::Tiling,
     /// The rows an image block takes (taller on a graphics terminal; the painter sets it): the frame's
     /// scroll counts them (#820).
     pub(crate) image_rows: u16,
@@ -509,6 +512,7 @@ impl Session {
             ui_opts: start_ui_opts(emacs_profile),
             screen_want: None,
             scroll_valid: None,
+            tiling: crate::ui::layout::Tiling::default(),
             image_rows: crate::highlight::IMAGE_PLACEHOLDER_ROWS,
             ingest_repaint: crate::app::repaint::Repaint::Settled,
             painter_caches: Vec::new(),

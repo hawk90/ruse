@@ -25,9 +25,10 @@ graphemes # #634: :vsplit at 41: both 20|20, but nvim focuses the new window on 
 ambiwidth_single # #634: :vsplit at 41: both 20|20, but nvim focuses the new window on the left; ruse the right one (as nvim with 'splitright')
 status_cut # #634: :vsplit at 41: both 20|20, but nvim focuses the new window on the left; ruse the right one (as nvim with 'splitright')
 
-# A terminal resize (#2567).
-resize_vsplit_after # #2567: (and #634: the new window's side, as `resize_vsplit_before`) on a terminal resize nvim keeps the first window's size and the last takes the change (30|10 at 41 from 30|30); ruse tiles the new size evenly (20|20)
-resize_split_after # #2567: (and #634: the new window's side, as `resize_split_before`) on a terminal resize nvim keeps the first windows' sizes and takes rows from the last (3,1,1 at 9 rows); ruse tiles the new size evenly (2,2,1)
+# A terminal resize keeps the windows' sizes (fixed by #2567: nvim and ruse both give the change to the last
+# window); what still differs is the side the new window opened on, as in the `_before` goldens.
+resize_vsplit_after # #634: 30|10 at 41 in both, but nvim's focused window (the caret, the line end in view) is the left one; ruse's the right one (as nvim with 'splitright')
+resize_split_after # #634: 3,1,1 at 9 rows in both, but nvim's focused window (line 15) is the top one; ruse's the bottom one (as nvim with 'splitbelow')
 
 # The fold summary (#637).
 fold # #637: nvim's default 'foldtext' paints `+--  4 lines: row 2` then 'fillchars' fold; ruse paints `▸ 4 lines: row 2` (the fill and the `>` at a wide glyph agree)

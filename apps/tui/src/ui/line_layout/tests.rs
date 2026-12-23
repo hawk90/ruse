@@ -34,6 +34,7 @@ fn rows(l: &LineLayout<'_>, width: usize) -> Vec<String> {
 fn options(set: &str) -> (Layout<'static>, ListChars) {
     let mut lay = Layout {
         width: 0,
+        col_off2: 0,
         tabstop: ruse_core::Tabs::uniform(8),
         wrap: true,
         linebreak: false,
@@ -737,4 +738,52 @@ fn layout_from_skips_only_what_the_window_does_not_show() {
         }
     }
     assert!(skipped > 10_000, "the run was skipped in {skipped} cases");
+}
+
+/// #2573: under `'cpoptions'` `n` a wrapped line's later rows are the number column wider than the first
+/// (`col_off2`). nvim v0.13.0 screens: 16 columns, `nu nuw=4 cpo+=n`, the number column cut off the first row.
+#[test]
+fn later_rows_take_the_number_column_under_cpo_n() {
+    for (set, text, want) in [
+        (
+            "showbreak=>>",
+            "abcdefghijklmnopqrstuvwxyz0123456789",
+            &["abcdefghijkl", ">>mnopqrstuvwxyz", ">>0123456789"][..],
+        ),
+        (
+            "showbreak=>> breakindent",
+            "  abcdefghijklmnopqrstuvwxyz0123456789",
+            &["  abcdefghij", ">>klmnopqrstuvwx", ">>yz0123456789"][..],
+        ),
+        (
+            "showbreak=>> linebreak",
+            "abc def ghijk lmnop qrs tuvwx yz0 12345 6789",
+            &[
+                "abc def",
+                ">>ghijk lmnop",
+                ">>qrs tuvwx yz0",
+                ">>12345 6789",
+            ][..],
+        ),
+    ] {
+        let (mut lay, _) = options(set);
+        lay.width = 12;
+        lay.col_off2 = 4;
+        let l = layout(text.as_bytes(), &lay, &[]);
+        assert_eq!(rows(&l, 16), want, "[{set}] {text:?}");
+    }
+    // nvim's row arithmetic (`width1`, `width2`): a row's start, the row of a column, the rows a width takes.
+    let w = RowWidths {
+        first: 12,
+        rest: 16,
+    };
+    assert_eq!((w.start(0), w.start(1), w.start(3)), (0, 12, 44));
+    assert_eq!((w.row(11), w.row(12), w.row(27), w.row(28)), (0, 1, 1, 2));
+    assert_eq!(w.place(30), (2, 2));
+    assert_eq!(
+        (w.rows(12), w.rows(13), w.rows(28), w.rows(29)),
+        (1, 2, 2, 3)
+    );
+    assert!(w.starts_row(28) && !w.starts_row(16));
+    assert_eq!(RowWidths::uniform(8).start(2), 16);
 }

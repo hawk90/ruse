@@ -29,8 +29,9 @@
 //! writes it.
 //!
 //! Options honoured in part (#1151; nvim v0.12.6 is the reference):
-//! - `'cpoptions'` reads `aABceFs_`, nvim's default, which is how ruse behaves; another value is refused
-//!   with "option not supported", since each flag would change a different command.
+//! - `'cpoptions'` takes nvim's default `aABceFs_`, which is how ruse behaves, and `n` beside it (#2573);
+//!   another value is refused with "option not supported", since each flag would change a different
+//!   command (the owner: `input::cpoptions`).
 //! - `'verbosefile'` reads empty; a file name is refused the same way (ruse writes no message log).
 //! - `'verbose'` above 0 makes `:set opt?` add the `Last set from` line, as nvim does; ruse has no other
 //!   verbose messages.

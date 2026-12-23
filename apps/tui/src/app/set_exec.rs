@@ -194,6 +194,7 @@ impl OptionHost<'_> {
             | Opt::FillChars
             | Opt::Scroll
             | Opt::SideScrollOff
+            | Opt::CpOptions
             | Opt::BreakAt
             | Opt::Display
             | Opt::SideScroll
@@ -217,7 +218,6 @@ impl OptionHost<'_> {
             | Opt::UndoLevels
             | Opt::UndoReload
             | Opt::History
-            | Opt::CpOptions
             | Opt::VerboseFile => self.get_session_ui(opt),
             Opt::AutoRead
             | Opt::AutoWrite
@@ -326,6 +326,7 @@ impl OptionHost<'_> {
             | Opt::ListChars
             | Opt::FillChars
             | Opt::SideScrollOff
+            | Opt::CpOptions
             | Opt::BreakAt
             | Opt::Display
             | Opt::SideScroll
@@ -650,11 +651,11 @@ fn supported(def: &OptDef, value: &str) -> bool {
     }
 }
 
-/// Whether ruse implements the string value `t` of `opt`: `'cpoptions'` only at nvim's default and
-/// `'verbosefile'` only empty (#1151; see `input/set_cmd.rs`).
+/// Whether ruse implements the string value `t` of `opt`: `'cpoptions'` as its owner takes it (nvim's
+/// default flags and `n`, #2573) and `'verbosefile'` only empty (#1151; see `input/set_cmd.rs`).
 fn text_supported(opt: Opt, t: &str) -> bool {
     match opt {
-        Opt::CpOptions => t == crate::input::set_cmd::CPO_DEFAULT,
+        Opt::CpOptions => crate::input::cpoptions::Cpoptions::parse(t).is_some(),
         Opt::VerboseFile => t.is_empty(),
         // The journal directory is where the next session looks for unsaved work: it is not moved (#619).
         Opt::Directory => t == journal_dir(),

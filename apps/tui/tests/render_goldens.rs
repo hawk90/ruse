@@ -305,8 +305,9 @@ fn a_resize_reflows_the_wrap_and_keeps_the_caret() {
 }
 
 /// #2103: a resize under a vertical split. At 61 columns both windows are 30 wide as in nvim v0.13.0
-/// (`'splitright'`, so the focused window is the right one in both); at 41 the layout diverges (see
-/// `known-divergences.txt`) and each window reflows to its new width, the caret on the line's end.
+/// (`'splitright'`, so the focused window is the right one in both); at 41 the left window keeps its 30
+/// columns and the right one takes the change, 10 (#2567, nvim's `frame_new_width`), each window reflowed to
+/// its width and the focused one starting inside its line to keep the caret on its end in view.
 #[test]
 fn a_resize_under_a_vertical_split() {
     let mut h = Headless::with_size(Profile::Vim, LONG_LINE, 61, 8);
@@ -317,7 +318,8 @@ fn a_resize_under_a_vertical_split() {
 }
 
 /// #2103: a resize under three stacked windows: 10 text rows tile 4,3,3 at 14 rows, the bottom window
-/// on line 15; at 9 rows the windows shrink and the bottom one keeps its cursor line in view.
+/// on line 15; at 9 rows the bottom window gives up its rows down to 1, then the middle one, then the top
+/// one, 3,1,1 (#2567, nvim's `frame_new_height`), and the bottom one keeps its cursor line in view.
 #[test]
 fn a_resize_under_horizontal_splits() {
     let text: String = (1..=30).map(|i| format!("line {i}\n")).collect();

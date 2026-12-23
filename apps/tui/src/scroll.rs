@@ -49,8 +49,15 @@ pub(crate) struct Scrolled {
 }
 
 impl Scroll<'_> {
-    fn width(&self) -> usize {
-        self.lines.win.width.max(1)
+    /// The widths of a wrapped line's rows (nvim's `width1` / `width2`, which differ under `'cpoptions'` `n`).
+    fn widths(&self) -> crate::ui::line_layout::RowWidths {
+        self.lines.win.widths()
+    }
+
+    /// nvim's `width1` and `width2`.
+    fn w12(&self) -> (usize, usize) {
+        let r = self.widths();
+        (r.first, r.rest)
     }
 
     fn wrap(&self) -> bool {
@@ -116,10 +123,10 @@ impl Scroll<'_> {
         } else {
             len
         };
-        let w = self.width();
-        let crow = vcol / w;
+        let rows = self.widths();
+        let crow = rows.row(vcol);
         let more = cap.saturating_sub(crow);
-        let probe = len.min(from + more.saturating_mul(w));
+        let probe = len.min(from + more.saturating_mul(rows.rest));
         if !bytes[from..probe].iter().all(plain) {
             return None;
         }
@@ -127,7 +134,7 @@ impl Scroll<'_> {
             return Some(cap);
         }
         let total = vcol + usize::from(p.byte < len) + (len - from);
-        Some(total.div_ceil(w).clamp(1, cap.max(1)))
+        Some(rows.rows(total).clamp(1, cap.max(1)))
     }
 
     /// [`Scroll::rows_upto`] without laying out a long plain line (a huge count insert is one line the
@@ -148,13 +155,13 @@ impl Scroll<'_> {
             let e = text.start(l + 1).max(s);
             let bytes = &text.bytes[s..e];
             let len = bytes.len() - usize::from(bytes.last() == Some(&b'\n'));
-            let w = self.width();
-            let probe = len.min(cap.saturating_mul(w));
+            let rows = self.widths();
+            let probe = len.min(rows.start(cap));
             if bytes[..probe].iter().all(|b| (0x20..0x7f).contains(b)) {
                 return if probe < len {
                     cap
                 } else {
-                    len.div_ceil(w).clamp(1, cap.max(1))
+                    rows.rows(len).clamp(1, cap.max(1))
                 };
             }
         }
@@ -169,7 +176,7 @@ impl Scroll<'_> {
         if !self.wrap() {
             return 1;
         }
-        let limit = max.saturating_add(1).saturating_mul(self.lines.win.width);
+        let limit = self.widths().start(max.saturating_add(1));
         self.lines.rows_within(l, limit).clamp(1, max.max(1))
     }
 
@@ -199,12 +206,7 @@ impl Scroll<'_> {
 
     /// Rows of the top line scrolled out (nvim's `adjust_plines_for_skipcol`).
     fn skip_rows(&self, skipcol: usize) -> usize {
-        let w = self.width();
-        if skipcol >= w {
-            (skipcol - w) / w + 1
-        } else {
-            0
-        }
+        self.widths().row(skipcol)
     }
 
     /// nvim's `w_botline`: the first line below the last one that shows whole.
@@ -241,7 +243,7 @@ impl Scroll<'_> {
             l = self.fold_end(l) + 1;
         }
         if self.wrap() && self.fold(p.line).is_none() {
-            let crow = self.vcol(p.line, p.byte) / self.width();
+            let crow = self.widths().row(self.vcol(p.line, p.byte));
             row += if p.line == p.top {
                 crow.saturating_sub(self.skip_rows(p.skipcol))
             } else {
@@ -256,7 +258,8 @@ impl Scroll<'_> {
         p.byte = self.coladvance(p.line, p.curswant);
     }
 
-    /// nvim's `sms_marker_overlap`: the cells of the top row the `<<<` marker covers.
+    /// nvim's `sms_marker_overlap`: the cells of the top row the `<<<` marker covers, past the columns a
+    /// later row keeps (`extra2`: the gutter less the number column under `'cpoptions'` `n`).
     fn marker_overlap(&self) -> usize {
         let win = self.lines.win;
         if !win.showbreak.is_empty() {
@@ -265,14 +268,14 @@ impl Scroll<'_> {
         if win.list.as_ref().is_some_and(|lc| lc.precedes.is_some()) {
             return 1;
         }
-        3usize.saturating_sub(win.gutter())
+        3usize.saturating_sub(win.gutter() - win.col_off2)
     }
 
     /// nvim's `scrollup` (`CTRL-E`): the view `count` lines down, by rows with `'smoothscroll'`.
     fn scrollup(&self, p: &mut ViewPos, count: usize, sms: bool) -> bool {
         let (top0, skip0) = (p.top, p.skipcol);
         let do_sms = self.wrap() && sms;
-        let w = self.width();
+        let (w1, w2) = self.w12();
         if do_sms || self.lines.any_fold() {
             let mut size = if do_sms { self.size(p.top) } else { 0 };
             let mut todo = count;
@@ -280,10 +283,11 @@ impl Scroll<'_> {
                 let mut step = 1;
                 let mut lnum = self.fold_end(p.top);
                 if lnum == p.top && do_sms {
-                    p.skipcol += w;
+                    let add = if p.skipcol > 0 { w2 } else { w1 };
+                    p.skipcol += add;
                     if p.skipcol >= size {
                         if lnum == self.last() {
-                            p.skipcol -= w; // the last screen line: no further
+                            p.skipcol -= add; // the last screen line: no further
                             break;
                         }
                         lnum += 1;
@@ -322,17 +326,19 @@ impl Scroll<'_> {
     /// cursor moves up when its line would leave the window's bottom.
     fn scrolldown(&self, p: &mut ViewPos, count: usize, sms: bool) -> bool {
         let do_sms = self.wrap() && sms;
-        let w = self.width();
+        let (w1, w2) = self.w12();
+        let w = self.lines.win.width.max(1);
         p.top = self.fold_start(p.top);
         let mut wrow = self.wrow(p);
         let mut done = 0;
         let mut todo = count;
         while todo > 0 {
-            if p.top == 0 && (!do_sms || p.skipcol < w) {
+            if p.top == 0 && (!do_sms || p.skipcol < w1) {
                 break;
             }
-            if do_sms && p.skipcol >= w {
-                p.skipcol -= w; // a screen row down
+            if do_sms && p.skipcol >= w1 {
+                // A screen row down.
+                p.skipcol -= if p.skipcol >= w1 + w2 { w2 } else { w1 };
                 done += 1;
             } else {
                 p.top -= 1;
@@ -342,13 +348,13 @@ impl Scroll<'_> {
                     p.top = first;
                 } else if do_sms {
                     let mut size = self.size(p.top);
-                    if size > w {
-                        p.skipcol = w;
-                        size -= w;
+                    if size > w1 {
+                        p.skipcol = w1;
+                        size -= w1;
                     }
-                    while size > w {
-                        p.skipcol += w;
-                        size -= w;
+                    while size > w2 {
+                        p.skipcol += w2;
+                        size -= w2;
                     }
                     // The line's last row comes into view with the image block below it, whole (#2071).
                     let block = self.lines.virt_rows(p.top);
@@ -447,10 +453,11 @@ impl Scroll<'_> {
         if !sms || !self.wrap() || p.line != p.top {
             return;
         }
-        let w = self.width() as isize;
+        let (w1, w2) = self.w12();
+        let (w1, w2) = (w1 as isize, w2 as isize);
         let so = self.so as isize;
-        let mut so_cols = if so == 0 { 0 } else { w + (so - 1) * w };
-        let space_cols = (self.height as isize - 1) * w;
+        let mut so_cols = if so == 0 { 0 } else { w1 + (so - 1) * w2 };
+        let space_cols = (self.height as isize - 1) * w2;
         let size = if so == 0 {
             0
         } else {
@@ -461,11 +468,11 @@ impl Scroll<'_> {
         } else if so_cols > space_cols / 2 {
             so_cols = space_cols / 2;
         }
-        while so_cols > size && so_cols - w >= w && w > 0 {
-            so_cols -= w;
+        while so_cols > size && so_cols - w2 >= w1 && w1 > 0 {
+            so_cols -= w2;
         }
-        if so_cols >= w && so_cols > size {
-            so_cols -= w;
+        if so_cols >= w1 && so_cols > size {
+            so_cols -= w1;
         }
         let overlap = if p.skipcol == 0 {
             0
@@ -474,19 +481,19 @@ impl Scroll<'_> {
         };
         let skip = p.skipcol as isize;
         let top = skip + if so_cols != 0 { so_cols } else { overlap };
-        let bot = skip + w + (self.height as isize - 1) * w - so_cols;
+        let bot = skip + w1 + (self.height as isize - 1) * w2 - so_cols;
         let vcol = self.vcol(p.line, p.byte) as isize;
         let mut col = vcol;
         if col < top {
-            if col < w {
-                col += w;
+            if col < w1 {
+                col += w1;
             }
             while col < top {
-                col += w;
+                col += w2;
             }
         } else {
             while col >= bot {
-                col -= w;
+                col -= w2;
             }
         }
         if col != vcol {
@@ -622,7 +629,8 @@ impl Scroll<'_> {
         let (top0, skip0) = (p.top, p.skipcol);
         self.scroll_redraw(p, forward, count, true);
         if !self.sms && p.skipcol > 0 {
-            let w = self.width() as isize;
+            let (w1, w2) = self.w12();
+            let (w1, w2) = (w1 as isize, w2 as isize);
             let moved = p.top.abs_diff(top0);
             let fix_forward = if moved > usize::from(!forward) {
                 !forward
@@ -631,9 +639,9 @@ impl Scroll<'_> {
             };
             let skip = p.skipcol as isize;
             let count = if fix_forward {
-                1 + (self.size(p.top) as isize - skip - w + w - 1) / w
+                1 + (self.size(p.top) as isize - skip - w1 + w2 - 1) / w2
             } else {
-                1 + (skip - w - 1) / w
+                1 + (skip - w1 - 1) / w2
             };
             let count = count.max(0);
             self.scroll_redraw(p, fix_forward, count as usize, true);
@@ -761,17 +769,18 @@ impl Scroll<'_> {
         if p.line != p.top || p.skipcol == 0 || !self.wrap() {
             return p.skipcol;
         }
-        let w = self.width();
+        let (w1, w2) = self.w12();
         let vcol = self.vcol(p.line, p.byte);
         let so_cols = if self.so == 0 {
             0
         } else {
-            w + (self.so - 1) * w
+            w1 + (self.so - 1) * w2
         };
         let overlap = self.marker_overlap();
         let mut skipcol = p.skipcol;
         while skipcol > 0 && vcol < skipcol + overlap + so_cols {
-            skipcol = skipcol.saturating_sub(w);
+            // A screen row down.
+            skipcol = skipcol.saturating_sub(if skipcol >= w1 + w2 { w2 } else { w1 });
         }
         skipcol
     }
@@ -789,7 +798,7 @@ impl Scroll<'_> {
     /// not fit (or the view had skipped columns), the virtual columns to skip so the cursor shows with
     /// `'scrolloff'` rows around it; else 0 without `'smoothscroll'`.
     pub(crate) fn frame_skipcol(&self, p: &ViewPos) -> usize {
-        let w = self.width();
+        let (w1, w2) = self.w12();
         if !self.wrap() {
             return 0;
         }
@@ -798,7 +807,7 @@ impl Scroll<'_> {
         let vcol = self.vcol(p.line, p.byte);
         let prev = p.skipcol;
         let wrow = self.wrow(p);
-        let cap = vcol / w + so + height.saturating_mul(2) + 2;
+        let cap = self.widths().row(vcol) + so + height.saturating_mul(2) + 2;
         let rows = std::cell::OnceCell::new();
         let plines = || {
             *rows.get_or_init(|| {
@@ -814,7 +823,7 @@ impl Scroll<'_> {
         }
         let mut skipcol = prev;
         let mut extra = 0;
-        if skipcol + so * w > vcol {
+        if skipcol + so * w2 > vcol {
             extra = 1;
         }
         let plines = plines().saturating_sub(1);
@@ -823,31 +832,33 @@ impl Scroll<'_> {
         } else {
             plines
         };
-        if n + so >= height + skipcol / w {
+        if n + so >= height + skipcol / w2 {
             extra += 2;
         }
         if extra == 3 || height <= so * 2 {
-            let mut n = vcol / w;
+            // nvim counts the cursor's row in `width2` columns here.
+            let mut n = vcol / w2;
             n = n
                 .saturating_sub(height / 2)
                 .min((plines + 1).saturating_sub(height));
-            skipcol = if n > 0 { w + (n - 1) * w } else { 0 };
+            skipcol = if n > 0 { w1 + (n - 1) * w2 } else { 0 };
         } else if extra == 1 {
-            let e = (skipcol + so * w).saturating_sub(vcol).div_ceil(w);
+            let e = (skipcol + so * w2).saturating_sub(vcol).div_ceil(w2);
             if e > 0 {
-                skipcol -= (e * w).min(skipcol / w * w);
+                skipcol -= (e * w2).min(skipcol / w2 * w2);
             }
         } else if extra == 2 {
-            let mut endcol = (n + 1).saturating_sub(height) * w;
+            let mut endcol = (n + 1).saturating_sub(height) * w2;
             while endcol > vcol {
-                endcol -= w;
+                endcol -= w2;
             }
             skipcol = skipcol.max(endcol);
         }
         // A small window: the cursor row inside it.
-        let row = vcol / w - self.skip_rows(skipcol).min(vcol / w);
+        let crow = self.widths().row(vcol);
+        let row = crow - self.skip_rows(skipcol).min(crow);
         if row >= height {
-            skipcol += (row - height + 1) * w;
+            skipcol += (row - height + 1) * w2;
         }
         skipcol
     }

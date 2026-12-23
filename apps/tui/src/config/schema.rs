@@ -230,6 +230,7 @@ pub const SCHEMA: &[KeyDef] = &[
         false,
     ),
     user_str("editor.foldopen"),
+    user_str("editor.cpoptions"),
     key(
         "editor.sidescroll",
         int(0, 999),

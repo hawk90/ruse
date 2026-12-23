@@ -113,7 +113,7 @@ impl<'a> PaneLines<'a> {
     /// `plines_win` limit), which is all the viewport reads.
     pub(crate) fn text_rows(&self, l: usize) -> usize {
         if self.win.wrap {
-            let limit = self.height.saturating_add(1).saturating_mul(self.win.width);
+            let limit = self.win.widths().start(self.height.saturating_add(1));
             self.rows_within(l, limit)
         } else {
             1

@@ -79,8 +79,8 @@ pub enum SplitDir {
 }
 
 /// One layout slot: names the [`View`] it displays. Its geometry (the on-screen sub-rectangle) is not
-/// stored — the frontend computes it from the window's index, the window count, and the [`SplitDir`]
-/// (MVP is equal splits). A `Window` is a DISTINCT type from a `View` and a `Document`, so tabs are
+/// stored here — the frontend keeps each window's size (#2567) and tiles it from the window's index, the
+/// window count, the [`SplitDir`] and [`Workspace::layout_serial`]. A `Window` is a DISTINCT type from a `View` and a `Document`, so tabs are
 /// window layouts, never buffers-as-tabs (F-007 acceptance #4).
 #[derive(Clone, Copy, Debug)]
 pub struct Window {
@@ -129,6 +129,9 @@ pub struct Workspace {
     windows: Vec<Window>,
     /// How the flat window list tiles (last `:split`/`:vsplit` wins for the whole list, MVP).
     split: SplitDir,
+    /// Counts the changes to the window list's shape: a window split off, closed, or the split direction
+    /// changed ([`Workspace::layout_serial`], #2567).
+    layout_serial: u64,
     /// Index into [`Workspace::windows`] of the focused Window.
     focus: usize,
     /// The display name of each named live buffer (an unnamed/scratch buffer has no entry and shows as
@@ -223,6 +226,7 @@ impl Workspace {
                 view: ViewId::FIRST,
             }],
             split: SplitDir::Horizontal,
+            layout_serial: 0,
             focus: 0,
             names: Arena::new(),
             buffer_order: vec![id],

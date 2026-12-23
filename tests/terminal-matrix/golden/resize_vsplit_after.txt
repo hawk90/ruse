@@ -1,14 +1,16 @@
-00|the quick brown fox │the quick brown fox
-01|jumps over the lazy │jumps over the lazy
-02|dog again and again,│dog again and again,
-03| and then it rests b│ and then it rests b
-04|y the river bank    │y the river bank
-05|short               │short
-06|third line here     │third line here
-07|~                   │~
+00|the quick brown fox jumps over│<<<ps over
+01| the lazy dog again and again,│ the lazy
+02| and then it rests by the rive│dog again
+03|r bank                        │and again,
+04|short                         │ and then
+05|third line here               │it rests b
+06|~                             │y the rive
+07|~                             │r bank
 08|NORMAL  [No Name]  [win 2/2]
 09|window vsplit
-caret 4,36
+caret 7,36
 styles
   a: fg=DarkGrey
-07|a....................a
+00|...............................aaa
+06|a
+07|a

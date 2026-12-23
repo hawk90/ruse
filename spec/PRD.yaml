@@ -468,7 +468,10 @@ features:
     # #1151: 'history' (both rings, 0..10000), 'showmode' (the status line's mode word) and 'verbose' (above 0,
     # `:set opt?` adds `Last set from`) are options; 'cpoptions' reads nvim's default aABceFs_ and 'verbosefile'
     # reads empty, and any other value is refused as not supported (documented divergence: ruse behaves as the
-    # default flags and writes no message log); 'scrollback' (#1847, editor.scrollback) sizes a terminal's
+    # default flags and writes no message log). #2573: 'cpoptions' also takes flag n (editor.cpoptions; one
+    # owner, input/cpoptions.rs): with 'number' or 'relativenumber' a wrapped line's later rows hold 'showbreak'
+    # and text in the number column's cells, so they are that column wider (nvim's width2), and the screen
+    # motions, smooth scrolling and the caret count those rows as nvim does; 'scrollback' (#1847, editor.scrollback) sizes a terminal's
     # scrollback, per buffer as nvim's; `:options` lists the options as `:set all` does instead of opening nvim's option window.
     # 'scrolloff' is global-local: :setlocal gives a window its own value, :set drops it, a split copies it.
     # The user config's keymap.lang installs into the Lang-Arg map; the other keymap.* namespaces are read
@@ -702,6 +705,9 @@ features:
     # are fewer); `C-w C-w` = `C-w w`, `C-w W` steps back.
     # #837: a split (`:split`, `:vsplit`, `C-w s`/`v`, `:sfind`) that would leave a window no row or column
     # is `E36: Not enough room` and makes no window, as nvim (2 windows at 6 lines, 6 at 12 columns).
+    # #2567: each window keeps its size from frame to frame (frontend state, ui/layout.rs Tiling): a terminal
+    # resize or a 'cmdheight' change goes to the last window, down to one row or column, then the one before
+    # it (nvim's frame_new_width/height); a split or a close re-tiles evenly, as nvim's 'equalalways'.
     # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
     # (D-078, RFC-0037; #881): a split copies them with their open/closed state, each window folds alone, an
     # edit through any window moves every View's manual folds, and every pane paints and scrolls with its

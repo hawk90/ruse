@@ -33,7 +33,7 @@ pub(crate) fn cursor_screen(
                 1
             } else {
                 // A line above the caret's is concealed as the paint lays it out (#2087).
-                let limit = (win.skip + 1 + (1 << 12)).saturating_mul(win.width);
+                let limit = win.widths().start(win.skip + 1 + (1 << 12));
                 crate::ui::window_view::line_rows(text, win, l, limit, conceal)
             };
             row += rows - if l == top { win.skip.min(rows - 1) } else { 0 };
@@ -63,9 +63,12 @@ pub(crate) fn cursor_screen(
         }
     };
     if win.wrap {
-        let (r, c) = (v / win.width, v % win.width);
+        let (r, c) = win.widths().place(v);
         let skip = if cline == top { win.skip } else { 0 };
-        (sat(row + r.saturating_sub(skip)), sat(gutter + c))
+        (
+            sat(row + r.saturating_sub(skip)),
+            sat(win.row_gutter(r) + c),
+        )
     } else {
         (sat(row), sat(gutter + v.saturating_sub(win.leftcol)))
     }

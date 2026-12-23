@@ -161,7 +161,7 @@ impl Session {
                     // 'smoothscroll' places the line to the row, the top line cut by skipped columns
                     // (#2166); `zt` keeps them unless the top line changes.
                     let (top, skip) =
-                        viewport::recenter_lines_sms(&lines, row, focused_h, to, win.width.max(1));
+                        viewport::recenter_lines_sms(&lines, row, focused_h, to, win.widths());
                     new_skip = Some(skip.unwrap_or(if top == old_top { old_skip } else { 0 }));
                     top
                 } else {
