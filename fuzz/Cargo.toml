@@ -70,10 +70,3 @@ path = "fuzz_targets/lsp_frames.rs"
 test = false
 doc = false
 bench = false
-
-[[bin]]
-name = "tty_decode"
-path = "fuzz_targets/tty_decode.rs"
-test = false
-doc = false
-bench = false

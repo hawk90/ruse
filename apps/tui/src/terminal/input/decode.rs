@@ -8,7 +8,7 @@
 //! clock in here. Because every byte is decided by the bytes before it alone, any split of the input followed by
 //! `expire()` gives the events of the whole input followed by `expire()` (the split-invariance proptest).
 
-// Staged code (RFC-0030 slice 1, #2667): only the tests and the fuzz target call it until slice 2a wires the
+// Staged code (RFC-0030 slice 1, #2667): only the tests call it until slice 2a wires the
 // reader (precedent: `config/migrate.rs`, `sched/tasks.rs`).
 #![cfg_attr(not(test), allow(dead_code))]
 

@@ -164,7 +164,7 @@ proptest! {
         }
     }
 
-    /// Arbitrary bytes, never a panic, and the bound holds (the fuzz target's contract, as a proptest).
+    /// Arbitrary bytes, never a panic, and the bound holds (the fuzz contract, as a proptest).
     #[test]
     fn arbitrary_bytes_never_panic_and_stay_bounded(
         input in proptest::collection::vec(any::<u8>(), 0..512),
