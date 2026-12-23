@@ -274,8 +274,10 @@ impl Decoder {
     /// Every pass of the loop consumes one piece of what is held (#2703): the bytes it feeds again are a strict
     /// suffix of what it took, and they may hold a new partial of any kind, a string opener included, so each
     /// kind has its arm and none is resolved only once before the loop.
+    ///
+    /// `after_esc` is left as it is until the loop ends: a held opener is refused with the flag it was held
+    /// with, so its bytes decode as with no query out (Emacs `ESC ESC ]` is Esc, Esc, `]`).
     pub(crate) fn expire(&mut self) {
-        self.after_esc = false;
         loop {
             if std::mem::take(&mut self.skip_csi) {
                 continue;
@@ -310,8 +312,14 @@ impl Decoder {
                 Pending::Utf8 => self.held.clear(),
                 Pending::Escape | Pending::Reply => {
                     let held = std::mem::take(&mut self.held);
-                    // Only the flags handled above report a partial with no bytes held.
+                    // Only the flags handled above report a partial with no bytes held; should another ever
+                    // do so, the loop still ends here rather than resolving nothing forever.
                     debug_assert!(!held.is_empty(), "expire resolved an empty partial");
+                    if held.is_empty() {
+                        self.after_esc = false;
+                        self.trim();
+                        return;
+                    }
                     self.resolve_escape(&held);
                 }
             }
@@ -350,8 +358,10 @@ impl Decoder {
     /// with no query out.
     fn resolve_opener(&mut self) {
         if self.opener.take().is_some() {
-            let intro = self.held.pop().expect("an opener holds its introducer");
-            self.step(intro, false);
+            // An opener holds its introducer; the decoder never panics, so none is simply nothing to resolve.
+            if let Some(intro) = self.held.pop() {
+                self.step(intro, false);
+            }
         }
     }
 
