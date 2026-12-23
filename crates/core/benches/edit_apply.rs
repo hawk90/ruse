@@ -81,5 +81,77 @@ fn bench_apply_steady(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, bench_apply, bench_apply_steady);
+/// One list of many edits per iteration (`:s///g` over every 34th line of a 1.4 MB text: 1,000 one-byte
+/// replaces, plus a 4 KiB insert and its delete on alternate rounds so the size stays put) on a document that
+/// lives across iterations: the cost a committed list's copies add to an apply (#2568, #2569), which a
+/// one-byte list hides in the noise.
+fn bench_apply_many(c: &mut Criterion) {
+    let mut g = c.benchmark_group("edit_apply_many");
+    g.sample_size(30);
+    let bytes = source(35_000);
+    let line = 40;
+    let mut doc = Document::new(DocumentId::FIRST, bytes);
+    let _ = doc.line_starts();
+    let mut round = 0usize;
+    g.bench_function("1000_edits", |b| {
+        b.iter(|| {
+            round += 1;
+            let ch = if round % 2 == 0 { b"x" } else { b"y" };
+            let mut edits: Vec<Edit> = (0..1_000)
+                .map(|i| Edit::replace(ruse_core::BytePos(i * 34 * line + 4), 1, ch.to_vec()))
+                .collect();
+            let end = 1_000 * 34 * line + 4;
+            edits.push(if round % 2 == 0 {
+                Edit::insert(ruse_core::BytePos(end), vec![b'z'; 4096])
+            } else {
+                Edit::delete(ruse_core::BytePos(end), 4096.min(doc.len() - end))
+            });
+            let txn = Transaction::new(
+                doc.revision(),
+                EditList::new(edits).expect("disjoint replaces"),
+                TransactionOrigin::UserInput,
+            );
+            doc.apply(txn).expect("in-range edits apply");
+            // A frame reads the line index between keys.
+            doc.line_starts().len()
+        });
+    });
+    g.finish();
+}
+
+/// `u` then `CTRL-R` of one 1,000-edit change (as [`bench_apply_many`]) per iteration, on a document that
+/// lives across iterations: an undo step hands its node's lists to the apply (#2569).
+fn bench_undo_redo(c: &mut Criterion) {
+    let mut g = c.benchmark_group("edit_undo_redo");
+    g.sample_size(30);
+    let bytes = source(35_000);
+    let line = 40;
+    let mut doc = Document::new(DocumentId::FIRST, bytes);
+    let edits: Vec<Edit> = (0..1_000)
+        .map(|i| Edit::replace(ruse_core::BytePos(i * 34 * line + 4), 1, b"x".to_vec()))
+        .collect();
+    let txn = Transaction::new(
+        doc.revision(),
+        EditList::new(edits).expect("disjoint replaces"),
+        TransactionOrigin::UserInput,
+    );
+    doc.apply(txn).expect("in-range edits apply");
+    g.bench_function("1000_edits", |b| {
+        b.iter(|| {
+            doc.undo().expect("one change to undo");
+            let _ = doc.line_starts().len();
+            doc.redo().expect("one change to redo");
+            doc.line_starts().len()
+        });
+    });
+    g.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_apply,
+    bench_apply_steady,
+    bench_apply_many,
+    bench_undo_redo
+);
 criterion_main!(benches);
