@@ -373,7 +373,8 @@ impl Workspace {
                 .expect("the cursor is pinned last");
             v.untrack(marks);
             let cursor = cursor.pos.map_or(0, |p| p.0).min(doc.len());
-            v.set_cursor(BytePos(crate::motion::snap(doc.bytes(), cursor)));
+            v.set_cursor(BytePos(cursor));
+            v.settle_cursor(doc.bytes());
         }
         (doc, view)
     }

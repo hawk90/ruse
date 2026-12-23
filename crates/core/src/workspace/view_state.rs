@@ -21,13 +21,16 @@ impl Workspace {
         view.set_named_mark(name, crate::pos::raw::nth_line_start(b, line));
     }
 
-    /// Place the FOCUSED view's cursor at byte offset `pos` (the frontend uses this to scroll a
-    /// `:s///c` match into view during the confirm loop). Clamped to the buffer.
+    /// Place the FOCUSED view's cursor at byte offset `pos` (an LSP location, the `:s///c` loop's start, a
+    /// picked diagnostic). Settled as an edit settles it ([`View::settle_cursor`]): clamped, on a char's
+    /// first byte, and on a cluster's head under the on-char caret (#2519, nvim `nvim_win_set_cursor`).
     pub fn place_focused_cursor(&mut self, pos: BytePos) {
         let did = self.focused_buffer();
-        let len = self.docs.get(did).expect("focused doc live").bytes().len();
-        if let Some(v) = self.window_view_mut(self.focus) {
-            v.set_cursor(pos.min(BytePos(len)));
+        let b = self.docs.get(did).expect("focused doc live").bytes();
+        let vid = self.windows[self.focus].view;
+        if let Some(v) = self.views.get_mut(vid) {
+            v.set_cursor(pos);
+            v.settle_cursor(b);
         }
     }
 

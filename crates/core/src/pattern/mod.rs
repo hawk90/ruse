@@ -40,6 +40,8 @@ use crate::pos::BytePos;
 
 mod bytes;
 mod classes;
+mod cluster;
+mod cluster_table;
 mod collection;
 mod lex;
 mod parse;
@@ -68,7 +70,7 @@ pub enum Magic {
 }
 
 /// How to compile a pattern (`'ignorecase'` / `'smartcase'`; the starting magic level).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// The magic level the pattern starts in.
     pub magic: Magic,
@@ -112,11 +114,16 @@ pub struct Match {
     pub end: BytePos,
 }
 
+/// A pattern [`Regex::compile`] compiled recently: its source, options and answer.
+type Compiled = (String, Options, Result<Regex, RegexError>);
+
 /// A compiled Vim-dialect pattern (C-REGEX). Holds the wrapped engine and the empty capture groups that
 /// mark each `\zs` / `\ze` in the pattern.
 #[derive(Clone, Debug)]
 pub struct Regex {
-    inner: RawRegex,
+    /// Shared, so a clone ([`Regex::compile`]'s cache hands out clones) keeps the engine's warm search
+    /// caches: a cluster image's lazy DFA is costly to rebuild.
+    inner: std::sync::Arc<RawRegex>,
     /// Capture groups (each an empty `()`) standing where a `\zs` was written. The reported start is the
     /// rightmost one that participated — "the last one on the matching path wins" (design §4), since a
     /// path only moves forward through the text.
@@ -133,14 +140,20 @@ pub struct Regex {
     /// The pattern closes with `\>`, dropped from `inner` and checked on each candidate's end
     /// ([`crate::charclass::at_word_end`]).
     eow: bool,
-    /// For a closing `\>` on a pattern whose end can vary and that holds no other zero-width
-    /// assertion: `^(?:inner)\z`, run on a slice `[start, end)` to try the other ends at a start whose
-    /// first end failed the `\>` check. Without assertions a slice match is exact, since nothing in the
-    /// pattern looks outside the slice.
-    retry: Option<RawRegex>,
+    /// For a pattern whose end can vary and that holds no other zero-width assertion: `^(?:inner)\z`, run
+    /// on a slice `[start, end)` to try the other ends at a start whose first end failed the closing `\>`
+    /// check or ended before a composing char ([`before_composing`]). Without assertions a slice match is
+    /// exact, since nothing in the pattern looks outside the slice. Built on first use.
+    retry: Option<std::sync::Arc<std::sync::OnceLock<Option<RawRegex>>>>,
+    /// The source of `retry`.
+    retry_src: Option<std::sync::Arc<str>>,
     /// A match may not start at a byte that is not UTF-8, though the pattern's start char takes one
     /// elsewhere (nvim's `skip_to_start`, #1642): such a candidate is skipped.
     byte_start: bool,
+    /// Every match starts with one literal char (nvim's `regstart`): it may start inside a character, where
+    /// nvim's engine skips to that char (`skip_to_start`). Any other pattern starts only where a character
+    /// does, as nvim's engine steps the text a character at a time (`utfc_ptr2len`, #2519).
+    mid_start: bool,
 }
 
 /// A candidate match: the whole span (before `\zs`/`\ze`) and the reported one.
@@ -163,42 +176,77 @@ impl Regex {
     /// [`RegexError::Unsupported`] for an atom the wrapped engine cannot represent;
     /// [`RegexError::Syntax`] for a malformed pattern or one the engine rejects.
     pub fn compile(pattern: &str, opts: Options) -> Result<Regex, RegexError> {
+        // The last patterns compiled on this thread, newest first: a class atom's cluster image costs
+        // milliseconds to build (#2519), and a caller that searches again (`n`, a count, `:s` per line)
+        // asks for the same pattern. Lowering reads nothing but the pattern and `opts`.
+        const KEPT: usize = 16;
+        thread_local! {
+            static RECENT: std::cell::RefCell<std::collections::VecDeque<Compiled>> =
+                const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+        }
+        if let Some(hit) = RECENT.with_borrow_mut(|r| {
+            let i = r.iter().position(|(p, o, _)| p == pattern && *o == opts)?;
+            let e = r.remove(i)?;
+            let out = e.2.clone();
+            r.push_front(e);
+            Some(out)
+        }) {
+            return hit;
+        }
+        let out = Regex::compile_fresh(pattern, opts);
+        RECENT.with_borrow_mut(|r| {
+            r.truncate(KEPT - 1);
+            r.push_front((pattern.to_string(), opts, out.clone()));
+        });
+        out
+    }
+
+    /// [`Regex::compile`] without the cache.
+    fn compile_fresh(pattern: &str, opts: Options) -> Result<Regex, RegexError> {
         if pattern.is_empty() {
             return Err(RegexError::Syntax("empty pattern".into()));
         }
         // 'smartcase': an uppercase letter in the pattern forces case-sensitivity — counted the way Vim's
         // `pat_has_uppercase` counts it (an escaped `\S` is an atom, not an uppercase letter).
         let base = opts.ignore_case && !(opts.smart_case && pat_has_uppercase(pattern, opts.magic));
-        let mut low = lower(pattern, opts.magic, base)?;
-        // `\c` / `\C` anywhere in the pattern override both options (`\c` wins if both appear). The
-        // collection emitter needs the final answer, so re-lower once if a flag changed it.
-        let case_insensitive = low.case.unwrap_or(base);
-        if case_insensitive != base {
-            low = lower(pattern, opts.magic, case_insensitive)?;
-        }
+        let lowered = |clusters: bool| -> Result<parse::Lowered, RegexError> {
+            let low = lower(pattern, opts.magic, base, clusters)?;
+            // `\c` / `\C` anywhere in the pattern override both options (`\c` wins if both appear). The
+            // collection emitter needs the final answer, so re-lower once if a flag changed it.
+            let case_insensitive = low.case.unwrap_or(base);
+            if case_insensitive != base {
+                return lower(pattern, opts.magic, case_insensitive, clusters);
+            }
+            Ok(low)
+        };
         // No `(?i)`: under 'ignorecase' the lowering already spelled each literal as its nvim fold class
         // (#1112), since the engine's own Unicode folding is not Vim's (`ß` / `ẞ`, the iota-subscript
         // letters, letters newer than the engine's tables).
-        let build = |src: &str| {
-            regex::RegexBuilder::new(src)
-                .build()
-                .map_err(|e| RegexError::Syntax(e.to_string()))
+        let build = |src: &str| regex::RegexBuilder::new(src).build();
+        let syntax = |e: regex::Error| RegexError::Syntax(e.to_string());
+        // A class atom takes a whole character (#2519). A pattern whose cluster form is too big for the
+        // engine (`.\{100}`) takes one code point per class atom instead, as before.
+        let mut low = lowered(true)?;
+        let inner = match build(&low.rust) {
+            Err(regex::Error::CompiledTooBig(_)) => {
+                low = lowered(false)?;
+                build(&low.rust).map_err(syntax)?
+            }
+            other => other.map_err(syntax)?,
         };
-        let inner = build(&low.rust)?;
-        let retry = if low.eow && low.variable && low.asserts == 0 {
-            Some(build(&format!(r"^(?:{})\z", low.rust))?)
-        } else {
-            None
-        };
+        let retry_src =
+            (low.variable && low.asserts == 0).then(|| format!(r"^(?:{})\z", low.rust).into());
         Ok(Regex {
-            inner,
+            inner: std::sync::Arc::new(inner),
             zs: low.zs,
             ze: low.ze,
             multiline: low.has_nl,
             bow: low.bow,
             eow: low.eow,
-            retry,
+            retry: retry_src.as_ref().map(|_| Default::default()),
+            retry_src,
             byte_start: low.byte_start,
+            mid_start: low.regstart,
         })
     }
 
@@ -343,7 +391,8 @@ impl Regex {
                     break;
                 }
                 let m = hit.rep;
-                let step = |at: usize| at + hay[at..].chars().next().map_or(1, char::len_utf8);
+                // An empty match steps one character, a whole cluster (#2519).
+                let step = |at: usize| cluster_step(hay, at);
                 if substitute && prev_end == Some(col) && m.start.0 == m.end.0 && m.end.0 == col {
                     // An empty match where the previous one ended does not count.
                     if col >= le {
@@ -387,19 +436,27 @@ impl Regex {
     /// The first candidate at a byte offset `>= from` whose edges pass Vim's `\<` / `\>` checks (#745).
     /// A start that fails `\<` cannot match at all, and one whose end fails `\>` tries its other ends
     /// ([`Regex::other_end`]); either way the search goes on from the next character.
+    ///
+    /// A match starts at a character's start, not inside it, unless the pattern starts with a literal
+    /// char ([`Regex::mid_start`]); and it never ends before a composing char ([`before_composing`]): such
+    /// an end tries the start's other ends too (#2519).
     fn next(&self, hay: &str, from: usize) -> Option<Hit> {
         let mut at = from.min(hay.len());
-        if !self.bow && !self.eow && !self.byte_start {
-            let caps = self.inner.captures_at(hay, at)?;
-            return Some(self.hit(&caps, 0));
-        }
+        let fast = !self.bow && !self.eow && !self.byte_start;
         loop {
-            let m = self.inner.find_at(hay, at)?;
-            let (s, e) = (m.start(), m.end());
+            let (s, e, found) = if fast {
+                let caps = self.inner.captures_at(hay, at)?;
+                let hit = self.hit(&caps, 0);
+                (hit.whole.0, hit.whole.1, Some(hit))
+            } else {
+                let m = self.inner.find_at(hay, at)?;
+                (m.start(), m.end(), None)
+            };
             let byte = self.byte_start && hay[s..].chars().next().and_then(escaped_byte).is_some();
-            if !byte && (!self.bow || crate::charclass::at_word_start(hay, s)) {
-                if !self.eow || crate::charclass::at_word_end(hay, e) {
-                    return Some(self.resolve(hay, s, e));
+            let start = self.mid_start || starts_a_character(hay, s);
+            if start && !byte && (!self.bow || crate::charclass::at_word_start(hay, s)) {
+                if self.end_ok(hay, e) {
+                    return Some(found.unwrap_or_else(|| self.resolve(hay, s, e)));
                 }
                 if let Some(hit) = self.other_end(hay, s, e) {
                     return Some(hit);
@@ -407,6 +464,12 @@ impl Regex {
             }
             at = s + hay[s..].chars().next()?.len_utf8();
         }
+    }
+
+    /// Whether a whole match may end at `e`: not before a composing char, and at a word end for a
+    /// closing `\>`.
+    fn end_ok(&self, hay: &str, e: usize) -> bool {
+        !before_composing(hay, e) && (!self.eow || crate::charclass::at_word_end(hay, e))
     }
 
     /// The match at `[s, e)` found by `inner`, with its reported span.
@@ -433,13 +496,20 @@ impl Regex {
         }
     }
 
-    /// At a start `s` whose preferred end `e` failed the closing `\>`, another end that passes it and
+    /// At a start `s` whose preferred end `e` failed [`Regex::end_ok`], another end that passes it and
     /// that the pattern matches exactly from `s`. Vim's engine would take the highest-priority such
     /// path; ruse cannot rank paths, so it tries the nearer shorter ends first (right for a greedy
-    /// tail, `.*\>`), then the longer ones (right for a lazy one, `.\{-}\>`). Only patterns with a
-    /// variable end and no other zero-width assertion get here (`retry`).
+    /// tail, `.*\>`, `fe*` before a mark), then the longer ones (right for a lazy one, `.\{-}\>`). Only
+    /// patterns with a variable end and no other zero-width assertion get here (`retry`).
     fn other_end(&self, hay: &str, s: usize, e: usize) -> Option<Hit> {
-        let retry = self.retry.as_ref()?;
+        let retry = self
+            .retry
+            .as_ref()?
+            .get_or_init(|| {
+                let src = self.retry_src.as_deref()?;
+                regex::RegexBuilder::new(src).build().ok()
+            })
+            .as_ref()?;
         let limit = if self.multiline {
             hay.len()
         } else {
@@ -447,7 +517,7 @@ impl Regex {
         };
         let mut tries = 0;
         let mut attempt = |end: usize| -> Option<Hit> {
-            if !crate::charclass::at_word_end(hay, end) || tries >= RETRY_ENDS {
+            if !self.end_ok(hay, end) || tries >= RETRY_ENDS {
                 return None;
             }
             tries += 1;
@@ -510,6 +580,58 @@ impl Regex {
             end: BytePos(end),
         }
     }
+}
+
+/// Whether a match ending at `e` would end before a composing char (Unicode Mn or Me) of its line, which
+/// nvim's NFA engine refuses (`NFA_MATCH`, `utf_iscomposing_legacy`; not at a line's start): `/e` does not
+/// find the `e` of a decomposed "é", and `:s/fe*/X/` on "café" takes "f" (#2519).
+fn before_composing(hay: &str, e: usize) -> bool {
+    static COMPOSING: std::sync::OnceLock<RawRegex> = std::sync::OnceLock::new();
+    let b = hay.as_bytes();
+    if e == 0 || e >= b.len() || b[e] < 0x80 || b[e - 1] == b'\n' {
+        return false;
+    }
+    let re = COMPOSING.get_or_init(|| RawRegex::new(r"\A[\p{Mn}\p{Me}]").expect("a valid class"));
+    re.is_match(&hay[e..])
+}
+
+/// Whether a character of `hay` starts at `s`: a line's start, an ASCII char, the char after an escape
+/// char ([`Hay`]: a byte that is not UTF-8, which nothing joins), else a grapheme cluster boundary of the
+/// owner ([`crate::motion::next_grapheme`], #2519).
+fn starts_a_character(hay: &str, s: usize) -> bool {
+    let b = hay.as_bytes();
+    if s == 0 || s >= b.len() || b[s] < 0x80 || b[s - 1] == b'\n' {
+        return true;
+    }
+    if hay[..s]
+        .chars()
+        .next_back()
+        .and_then(escaped_byte)
+        .is_some()
+    {
+        return true;
+    }
+    let head = crate::motion::prev_grapheme(b, s);
+    crate::motion::next_grapheme(b, head) == s
+}
+
+/// Where the character at `at` of `hay` ends: its grapheme cluster, as the core steps it
+/// ([`crate::motion::next_grapheme`], #2519), and as nvim's searches step past an empty match
+/// (`utfc_ptr2len`). An escape char ([`Hay`]) stands for a byte that is not UTF-8,
+/// a cell of its own that nothing joins.
+pub(crate) fn cluster_step(hay: &str, at: usize) -> usize {
+    let Some(c) = hay[at..].chars().next() else {
+        return at + 1;
+    };
+    let first = at + c.len_utf8();
+    if c == '\n' || escaped_byte(c).is_some() {
+        return first;
+    }
+    let end = crate::motion::next_grapheme(hay.as_bytes(), at).max(first);
+    hay[first..end]
+        .char_indices()
+        .find(|&(_, c)| escaped_byte(c).is_some())
+        .map_or(end, |(i, _)| first + i)
 }
 
 /// Is this match the empty slot after a haystack's final `\n`? A whole-buffer haystack ends in "\n", and

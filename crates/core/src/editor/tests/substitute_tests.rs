@@ -634,3 +634,29 @@ mod global_tests {
         assert_eq!(st.as_str().unwrap(), "a\ndrop\nb\ndrop\nc\n");
     }
 }
+
+/// #2519: `:s` takes a base and its marks as one character in a class atom and in its empty-match step,
+/// and no match ends before a mark (nvim v0.13.0, `i2519.jsonl`).
+#[test]
+fn substitute_sees_whole_characters() {
+    let s = |initial: &str, pat: &str, rep: &str| {
+        let flags = SubFlags {
+            global: true,
+            ..SubFlags::default()
+        };
+        let mut st = EditorState::new(initial.as_bytes().to_vec());
+        let _ = st.substitute(SubRange::CurrentLine, pat, rep, flags);
+        String::from_utf8(st.bytes().to_vec()).expect("utf8")
+    };
+    assert_eq!(s("cafe\u{301}", r"\w\+", "-"), "-");
+    assert_eq!(s("cafe\u{301}", ".", "X"), "XXXX");
+    assert_eq!(s("cafe\u{301}", "e", "X"), "cafe\u{301}");
+    assert_eq!(s("e\u{301}a", "x*", "-"), "-e\u{301}-a");
+    assert_eq!(
+        s("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}a", ".", "X"),
+        "XX"
+    );
+    // A multi-line pattern's empty match steps a whole character too (`:s/\n*/-/g`).
+    assert_eq!(s("e\u{301}a", r"\n*", "-"), "-e\u{301}-a-");
+    assert_eq!(s("e\u{301}a\nb", r"\n*", "-"), "-e\u{301}-a-b");
+}

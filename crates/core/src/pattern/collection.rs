@@ -197,12 +197,22 @@ impl CollSet {
         }
     }
 
+    /// The collection as Rust syntax. With `clusters`, each class in it takes the whole character its
+    /// first char starts ([`super::cluster::whole`], #2519); a line break stays one.
     pub(super) fn emit(
         mut self,
         negated: bool,
         extra: bool,
         ci: bool,
+        clusters: bool,
     ) -> Result<String, RegexError> {
+        let whole = |class: String| {
+            if clusters {
+                super::cluster::whole(&class)
+            } else {
+                class
+            }
+        };
         if ci {
             self.fold_items();
         }
@@ -216,10 +226,11 @@ impl CollSet {
             }
             let body = format!("{}{}", self.items, self.exact);
             return Ok(match (body.is_empty(), extra) {
-                (true, true) => "(?s:.)".to_string(),
-                (true, false) => r"[^\n]".to_string(),
-                (false, true) => format!("[^{body}]"),
-                (false, false) => format!(r"[^{body}\n]"),
+                (true, true) if !clusters => "(?s:.)".to_string(),
+                (true, true) => whole(r"[\x{0}-\x{10FFFF}]".to_string()),
+                (true, false) => whole(r"[^\n]".to_string()),
+                (false, true) => whole(format!("[^{body}]")),
+                (false, false) => whole(format!(r"[^{body}\n]")),
             });
         }
         let body = if split_exact {
@@ -229,14 +240,14 @@ impl CollSet {
         };
         let mut parts = Vec::new();
         if !body.is_empty() {
-            parts.push(if self.covers_lf && !extra && !self.newline {
+            parts.push(whole(if self.covers_lf && !extra && !self.newline {
                 format!(r"[{body}--\n]")
             } else {
                 format!("[{body}]")
-            });
+            }));
         }
         if split_exact {
-            parts.push(format!("(?-i:[{}])", self.exact));
+            parts.push(format!("(?-i:{})", whole(format!("[{}]", self.exact))));
         }
         if extra || self.newline {
             parts.push(r"\n".to_string());

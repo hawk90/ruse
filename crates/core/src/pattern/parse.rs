@@ -60,11 +60,19 @@ pub(super) struct Lowered {
     /// searching for the char's UTF-8 form (`skip_to_start`), so `/ÿ` and `/\(ÿ\)` never find byte
     /// 0xFF while `/oÿ` does (#1642).
     pub(super) byte_start: bool,
+    /// Every match starts with one literal char (nvim's `regstart`, [`First::Char`]).
+    pub(super) regstart: bool,
 }
 
 /// Lower a Vim pattern to Rust-`regex` syntax under a starting magic level. `ci` is the final
-/// case-insensitivity (it changes how a collection holding `[:upper:]`/`[:lower:]` is emitted).
-pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, RegexError> {
+/// case-insensitivity (it changes how a collection holding `[:upper:]`/`[:lower:]` is emitted). With
+/// `clusters`, a class atom takes the whole character its first char starts (#2519).
+pub(super) fn lower(
+    pattern: &str,
+    magic0: Magic,
+    ci: bool,
+    clusters: bool,
+) -> Result<Lowered, RegexError> {
     let mut chars: Vec<char> = pattern.chars().collect();
     // `\%#=0` / `\%#=1` / `\%#=2` at the very start selects Vim's regexp engine. ruse has one engine
     // (design §7), so the selector is an accepted no-op, except that the backtracking engine (`\%#=1`)
@@ -90,6 +98,7 @@ pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, R
         saw_ic: false,
         saw_noic: false,
         ci,
+        clusters,
         has_nl: false,
         edges: (false, false),
         asserts: 0,
@@ -98,7 +107,9 @@ pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, R
         first: None,
     };
     let rust = p.reg(Paren::Top)?;
-    let byte_start = match p.first.take() {
+    let first = p.first.take();
+    let regstart = matches!(first, Some(First::Char(_)));
+    let byte_start = match first {
         Some(First::Char(c)) => bytes && takes_bytes(c, ci),
         _ => false,
     };
@@ -120,6 +131,7 @@ pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, R
         asserts: p.asserts,
         variable: p.variable,
         byte_start,
+        regstart,
     })
 }
 
@@ -140,6 +152,8 @@ struct Parser<'a> {
     saw_ic: bool,
     saw_noic: bool,
     ci: bool,
+    /// A class atom takes the whole character its first char starts (#2519).
+    clusters: bool,
     /// An item that matches a line break was read (Vim's `RF_HASNL`).
     has_nl: bool,
     /// The top-level `\<` / `\>` at the pattern's edges that were dropped (see [`Lowered::bow`]).
@@ -472,11 +486,11 @@ impl Parser<'_> {
                 },
                 Some(c) if CLASS_CHARS.contains(c) => {
                     self.has_nl = true;
-                    class_atom(c, true, self.ci)
+                    class_atom(c, true, self.ci, self.clusters)
                 }
                 Some(c) => return Err(syntax(&format!("E877: Invalid character class: \\_{c}"))),
             },
-            Tok::Op(c) if CLASS_CHARS.contains(c) => class_atom(c, false, self.ci),
+            Tok::Op(c) if CLASS_CHARS.contains(c) => class_atom(c, false, self.ci, self.clusters),
             Tok::Op('n') => {
                 self.has_nl = true;
                 r"\n".to_string()
@@ -612,7 +626,7 @@ impl Parser<'_> {
         }
         // A `\n` item lets the collection match a line break, which makes the pattern multi-line.
         self.has_nl |= s[start..endp].windows(2).any(|w| w == ['\\', 'n']);
-        if let Some(class) = recognized_class(s, start, endp, extra, self.ci) {
+        if let Some(class) = recognized_class(s, start, endp, extra, self.ci, self.clusters) {
             self.lx.seek(endp + 1);
             return Ok(Some(class));
         }
@@ -707,7 +721,7 @@ impl Parser<'_> {
             set.push_char('-');
         }
         self.lx.seek(endp + 1);
-        set.emit(negated, extra, self.ci).map(Some)
+        set.emit(negated, extra, self.ci, self.clusters).map(Some)
     }
 }
 

@@ -116,11 +116,15 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd:
                 Ok(v) => v,
                 Err(c) => return nop(c, Mode::Normal),
             };
-            // A byte that is not UTF-8 is one char (#1243).
-            let new: String = crate::pattern::spell(&b[s..e])
-                .chars()
-                .map(|ch| if ch == '\n' { '\n' } else { *c })
-                .collect();
+            // One `c` per char: a grapheme cluster, a base with its composing marks (#2519), and a byte that
+            // is not UTF-8 (#1243), as the cursor steps them.
+            let mut new = String::new();
+            let steps = crate::motion::Steps::new(b);
+            let mut i = s;
+            while i < e {
+                new.push(if b[i] == b'\n' { '\n' } else { *c });
+                i = steps.next(i).min(e);
+            }
             edit(
                 one(Edit::replace(BytePos(s), e - s, new.into_bytes())),
                 s,

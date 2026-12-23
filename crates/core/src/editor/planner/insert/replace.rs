@@ -2,7 +2,7 @@
 //! one-shot `{count}gr{char}`.
 
 use super::{
-    auto_indents, edit, motion, next_boundary, nop, one, prev_boundary, prev_grapheme, BytePos,
+    auto_indents, edit, motion, next_grapheme, nop, one, prev_boundary, prev_grapheme, BytePos,
     Command, Edit, EditorState, GroupHint, Mode, Plan,
 };
 use crate::cells::CellRules;
@@ -37,8 +37,9 @@ fn replace_type(b: &[u8], cur: usize, hint: GroupHint, c: &char) -> Plan {
     let tn = typed.len();
     let le = line_end(b, cur);
     let (edits, push) = if cur < le {
-        // Overwrite the char under the cursor; remember its original bytes for `<BS>` restore.
-        let nb = next_boundary(b, cur);
+        // Overwrite the char under the cursor, a whole grapheme cluster (#2519); remember its original
+        // bytes for `<BS>` restore.
+        let nb = next_grapheme(b, cur).min(le);
         (
             one(Edit::replace(BytePos(cur), nb - cur, typed)),
             vec![Some(b[cur..nb].to_vec())],
@@ -91,7 +92,7 @@ fn replace_newline(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) -> P
             push.push(None);
             for _ in &pad {
                 if end < b.len() && b[end] != b'\n' {
-                    let nb = next_boundary(b, end);
+                    let nb = next_grapheme(b, end);
                     push.push(Some(b[end..nb].to_vec()));
                     end = nb;
                 } else {

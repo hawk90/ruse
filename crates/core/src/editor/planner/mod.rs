@@ -1095,6 +1095,14 @@ fn plan_cursor_move(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pl
         // `h`/`l` move by whole grapheme cluster so the cursor never lands mid-emoji/ZWJ/combining
         // (F-002 #2). Operator/selection internals still step by char boundary — grapheme-aware
         // deletion is a follow-up; this slice makes the CURSOR stay synced to user-perceived chars.
+        // A character is a grapheme cluster under the on-char caret (Vim, #2519) and a code point between
+        // chars (Emacs 31.1's `forward-char` stops before a combining mark), as `DeleteForward` steps.
+        Command::MoveLeft if st.view.caret == CaretGravity::BetweenChar => {
+            nop(motion::prev_boundary(b, cur), st.view.mode)
+        }
+        Command::MoveRight if st.view.caret == CaretGravity::BetweenChar => {
+            nop(motion::next_boundary(b, cur), st.view.mode)
+        }
         Command::MoveLeft => nop(prev_grapheme(b, cur), st.view.mode),
         Command::MoveRight => nop(next_grapheme(b, cur), st.view.mode),
         Command::MoveLineStart => nop(line_start(b, cur), st.view.mode),

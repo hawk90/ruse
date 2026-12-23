@@ -21,6 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 use crate::edit::EditList;
 use crate::pos::{BytePos, Revision};
@@ -120,9 +121,10 @@ struct UndoNode {
 
 /// What a non-root node holds: `forward` is applied on redo *into* the node, `inverse` on undo *out* of
 /// it, and `origin` is the transaction's, which every replay of either records (INV-ORIGIN, #2476).
+/// Both lists are shared with the revision log and the change log, not copies (#2569).
 struct NodeChange {
-    forward: EditList,
-    inverse: EditList,
+    forward: Arc<EditList>,
+    inverse: Arc<EditList>,
     origin: TransactionOrigin,
 }
 
@@ -179,8 +181,8 @@ impl IndexMut<UndoNodeId> for Slots {
 
 /// What one `u`/`C-r`/`g-`/`g+` step re-applies, and what the cursor placement needs to know about it.
 pub struct UndoStep {
-    /// The edit lists to apply, in order.
-    pub edits: Vec<EditList>,
+    /// The edit lists to apply, in order: the nodes' own, shared (#2569).
+    pub edits: Vec<Arc<EditList>>,
     /// How each of `edits` maps onto Vim undo entries (see `UndoNode::undo_entry`).
     pub(crate) undo_entry: Vec<UndoEntry>,
     /// The undo group each of `edits` belongs to — a step can cross several (`g-`/`g+`), and the marks a
@@ -339,8 +341,8 @@ impl UndoHistory {
     /// Nothing is dropped here: the caller runs [`UndoHistory::trim`] once the node is complete.
     pub fn record(
         &mut self,
-        forward: EditList,
-        inverse: EditList,
+        forward: Arc<EditList>,
+        inverse: Arc<EditList>,
         origin: TransactionOrigin,
         hint: GroupHint,
         result_revision: Revision,
@@ -399,7 +401,7 @@ impl UndoHistory {
     /// `'undolevels'` made the change the root, so there is no parent to return to). Unlike
     /// [`UndoHistory::undo`] it leaves no redo branch and no undo step. States the bound dropped when the
     /// change was recorded stay dropped.
-    pub(crate) fn retract(&mut self) -> Option<(EditList, TransactionOrigin, Option<u64>)> {
+    pub(crate) fn retract(&mut self) -> Option<(Arc<EditList>, TransactionOrigin, Option<u64>)> {
         let (id, redo_child, last_was_nav, synced) = self.last_record.take()?;
         if self.current != id || id.0 + 1 != self.nodes.len() || id == self.root {
             return None;
@@ -420,6 +422,15 @@ impl UndoHistory {
         self.undid_last = false;
         self.synced = synced;
         node.change.map(|c| (c.inverse, c.origin, own_group))
+    }
+
+    /// The current node's forward and inverse lists, for the tests that check they are shared (#2569).
+    #[cfg(test)]
+    pub(crate) fn current_change(&self) -> Option<(&Arc<EditList>, &Arc<EditList>)> {
+        self.nodes[self.current]
+            .change
+            .as_ref()
+            .map(|c| (&c.forward, &c.inverse))
     }
 
     /// One kept node of group `g` is gone; whether it was the group's last.
@@ -620,7 +631,7 @@ impl UndoHistory {
                 break;
             }
             let change = node.change();
-            out.push(change.inverse.clone());
+            out.push(Arc::clone(&change.inverse));
             let origin = change.origin;
             undo_entry.push(node.undo_entry);
             groups.push(group);
@@ -670,7 +681,7 @@ impl UndoHistory {
         let mut node = first;
         loop {
             let n = &self.nodes[node];
-            out.push(n.change().forward.clone());
+            out.push(Arc::clone(&n.change().forward));
             undo_entry.push(n.undo_entry);
             groups.push(group);
             nodes.push((n.seq, n.change().origin));
@@ -738,7 +749,7 @@ impl UndoHistory {
             undo_entry.push(node.undo_entry);
             groups.push(node.group);
             let change = node.change();
-            out.push(change.inverse.clone());
+            out.push(Arc::clone(&change.inverse));
             let origin = change.origin;
             let parent = node.parent.expect("a node above the LCA has a parent");
             nodes.push((self.nodes[parent].seq, origin));
@@ -762,7 +773,7 @@ impl UndoHistory {
             groups.push(node.group);
             let change = node.change();
             nodes.push((node.seq, change.origin));
-            out.push(change.forward.clone());
+            out.push(Arc::clone(&change.forward));
         }
         self.current = target;
         self.last_was_nav = true;
@@ -974,8 +985,8 @@ mod tests {
     /// Record a change with an explicit origin/hint; edit CONTENT is irrelevant to grouping.
     fn record(h: &mut UndoHistory, origin: TransactionOrigin, hint: GroupHint) -> u64 {
         h.record(
-            empty_edits(),
-            empty_edits(),
+            Arc::new(empty_edits()),
+            Arc::new(empty_edits()),
             origin,
             hint,
             Revision::ZERO,
@@ -1003,8 +1014,8 @@ mod tests {
         // root -> A (userinput), undo to root, root -> B (branch). Chronological: root, A, B.
         let mut h = UndoHistory::new(Revision::ZERO);
         h.record(
-            empty_edits(),
-            empty_edits(),
+            Arc::new(empty_edits()),
+            Arc::new(empty_edits()),
             TransactionOrigin::UserInput,
             GroupHint::BreakBefore,
             Revision::ZERO,
@@ -1013,8 +1024,8 @@ mod tests {
         let a_seq = h.current_seq();
         h.undo();
         h.record(
-            empty_edits(),
-            empty_edits(),
+            Arc::new(empty_edits()),
+            Arc::new(empty_edits()),
             TransactionOrigin::UserInput,
             GroupHint::BreakBefore,
             Revision::ZERO,
@@ -1065,8 +1076,8 @@ mod tests {
             .expect("one edit");
         let del = EditList::new(vec![crate::edit::Edit::delete(BytePos(0), n)]).expect("one edit");
         h.record(
-            ins,
-            del,
+            Arc::new(ins),
+            Arc::new(del),
             TransactionOrigin::UserInput,
             GroupHint::BreakBefore,
             Revision::ZERO,

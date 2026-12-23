@@ -67,12 +67,22 @@ fn class_at(hay: &str, pos: usize) -> u32 {
 }
 
 /// The class of the character before byte `pos`, `None` at the start of a line (Vim's
-/// `reg_prev_class` returns -1 there).
+/// `reg_prev_class` returns -1 there). The character is the grapheme cluster that ends there, read by its
+/// first char, as `reg_prev_class` steps back with `utf_head_off` (#2519): `f.\>` matches "fé" before a
+/// space though the char before the end is a combining mark. A mark after an escape char (a byte that is
+/// not UTF-8, which nothing joins) starts its own.
 fn class_before(hay: &str, pos: usize) -> Option<u32> {
-    match hay[..pos].chars().next_back() {
-        None | Some('\n') => None,
-        Some(c) => Some(hay_class(c)),
+    let last = hay[..pos].chars().next_back()?;
+    if last == '\n' {
+        return None;
     }
+    let mut head = crate::motion::prev_grapheme(hay.as_bytes(), pos).min(pos - last.len_utf8());
+    if let Some(c) = hay[head..].chars().next() {
+        if crate::pattern::escaped_byte(c).is_some() && head + c.len_utf8() < pos {
+            head += c.len_utf8();
+        }
+    }
+    hay[head..].chars().next().map(hay_class)
 }
 
 /// Vim's class of a char of a regex haystack: an escape char ([`crate::pattern::Hay`]) spells a byte that

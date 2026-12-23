@@ -32,7 +32,7 @@ fn edge_word_boundaries_scan_every_match() {
 /// The edge check sees only the pattern's top-level first and last pieces of a single branch.
 #[test]
 fn only_edge_word_boundaries_are_dropped() {
-    let low = |p: &str| lower(p, Magic::Magic, false).expect("lowers");
+    let low = |p: &str| lower(p, Magic::Magic, false, false).expect("lowers");
     let l = low(r"\<foo\>");
     assert!(l.bow && l.eow && l.asserts == 0 && !l.variable);
     assert_eq!(l.rust, "foo");
@@ -290,4 +290,108 @@ fn unsupported_atoms_are_rejected() {
         Err(RegexError::Unsupported(_))
     ));
     assert_eq!(find("\\%(ab\\)\\+", "xabab"), Some((1, 5)));
+}
+
+/// #2519: a class atom takes the whole character its first char starts, a literal char one code point,
+/// and no match ends before a composing char (nvim v0.13.0, probes in `i2519.jsonl`).
+#[test]
+fn a_class_atom_takes_a_whole_character() {
+    let cafe = "cafe\u{301}";
+    let subs = |pat: &str, hay: &str| all(pat, hay);
+    // `:s/\w\+/-/g` gives `-`; `:s/./X/g` gives `XXXX`; `:s/\a/X/g` too.
+    assert_eq!(subs(r"\w\+", cafe), [(0, 6)]);
+    assert_eq!(subs(".", cafe), [(0, 1), (1, 2), (2, 3), (3, 6)]);
+    assert_eq!(subs(r"\a", cafe), [(0, 1), (1, 2), (2, 3), (3, 6)]);
+    assert_eq!(subs("[^c]", cafe), [(1, 2), (2, 3), (3, 6)]);
+    assert_eq!(subs(r"\k\+", cafe), [(0, 6)]);
+    // A ZWJ family, a flag, a jamo syllable, a conjunct, an emoji with VS16: one `.` each.
+    for one in [
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        "\u{1F1F0}\u{1F1F7}",
+        "\u{1100}\u{1161}\u{11A8}",
+        "\u{915}\u{94D}\u{937}",
+        "\u{2764}\u{FE0F}",
+        "\u{600}\u{661}",
+    ] {
+        assert_eq!(
+            subs(".", &format!("{one}a")),
+            [(0, one.len()), (one.len(), one.len() + 1)],
+            "{one:?}"
+        );
+    }
+    // `:s/\S/X/g` on a ZWJ pair and a word: `X X`.
+    assert_eq!(subs(r"\S", "\u{1F468}\u{200D}\u{1F469} a").len(), 2);
+    // A literal takes one code point: `e\%u0301` and `e[◌́]` match "é", `\%u0301` the mark alone.
+    assert_eq!(find("e\u{301}", cafe), Some((3, 6)));
+    assert_eq!(find(r"\%u0301", cafe), Some((4, 6)));
+    assert_eq!(find("e[\u{301}]", "e\u{301}"), Some((0, 3)));
+    // A lone mark at a line's start is a character of its own.
+    assert_eq!(subs(".", "\u{301}x"), [(0, 2), (2, 3)]);
+}
+
+/// #2519: no match ends before a composing char (Mn/Me) of its line (nvim's `NFA_MATCH`); another end of
+/// the same start is tried, and a mark after a control is no exception.
+#[test]
+fn no_match_ends_before_a_composing_char() {
+    let cafe = "cafe\u{301}";
+    assert_eq!(find("e", cafe), None);
+    assert_eq!(find("fe", cafe), None);
+    assert_eq!(find(r"e\zs", cafe), None);
+    assert_eq!(find(r"fe\ze", cafe), None);
+    assert_eq!(find(r"\ce", "E\u{301}"), None);
+    // `fe*` falls back to "f"; `.\{2}$` takes two characters.
+    assert_eq!(find("fe*", cafe), Some((2, 3)));
+    assert_eq!(find(r".\{2}$", cafe), Some((2, 6)));
+    // `\s` on a tab before a mark; `.` on a control before a mark: the mark starts the next match.
+    assert_eq!(find(r"\s", "\t\u{301}a"), None);
+    assert_eq!(all(".", "\u{1}\u{301}a"), [(1, 3), (3, 4)]);
+    // A line break is no composing char, and a mark at a line's start ends no match before it.
+    assert_eq!(find(r"a\_.e", "a\ne\u{301}"), None);
+    assert_eq!(find("a$", "a\n\u{301}"), Some((0, 1)));
+}
+
+/// #2519: `\<` / `\>` at a pattern's edges read the class of the character before, its cluster's head;
+/// an empty match steps a whole character (`:s/x*/-/g` on "éa" is `-é-a`).
+#[test]
+fn word_edges_and_empty_steps_see_whole_characters() {
+    let cafe_x = "cafe\u{301} x";
+    assert_eq!(find(r"f.\>", cafe_x), Some((2, 6)));
+    assert_eq!(find(r"fe\>", cafe_x), None);
+    assert_eq!(find(r"\<x", cafe_x), Some((7, 8)));
+    assert_eq!(all("x*", "e\u{301}a"), [(0, 0), (3, 3)]);
+    let re = Regex::compile("x*", Options::default()).unwrap();
+    let spans: Vec<_> = re
+        .search_all("e\u{301}a")
+        .iter()
+        .map(|m| m.start.0)
+        .collect();
+    assert_eq!(spans, [0, 3, 4]);
+}
+
+/// #2519: a pattern whose cluster image is too big for the engine takes one code point per class atom,
+/// rather than failing; a cached compile answers the same.
+#[test]
+fn a_too_big_cluster_image_falls_back() {
+    let re = Regex::compile(r".\{200}", Options::default()).expect("compiles");
+    let hay = "a".repeat(200);
+    assert_eq!(re.find_at(&hay, BytePos(0)).map(|m| m.end.0), Some(200));
+    let again = Regex::compile(r".\{200}", Options::default()).expect("cached");
+    assert_eq!(again.find_at(&hay, BytePos(0)).map(|m| m.end.0), Some(200));
+}
+
+/// #2519: a match starts where a character starts (nvim's engine steps the text by `utfc_ptr2len`),
+/// unless every match starts with one literal char (`regstart`), which nvim skips to even inside a
+/// character.
+#[test]
+fn a_match_starts_at_a_character_unless_it_starts_with_a_literal() {
+    let ea = "e\u{301}a";
+    assert_eq!(find(r"\W", "e\u{301}e\u{301} x"), Some((6, 7)));
+    assert_eq!(find("[\u{301}]a", ea), None);
+    assert_eq!(find(r"\%u0301*a", "e\u{301}\u{301}a"), Some((5, 6)));
+    assert_eq!(all(r"\%u0301\|a", ea), [(3, 4)]);
+    assert_eq!(find(r"\%u0301a", ea), Some((1, 4)));
+    assert_eq!(find(r"\(\%u0301\)a", ea), Some((1, 4)));
+    assert_eq!(find(r"\zs\%u0301a", ea), Some((1, 4)));
+    assert_eq!(find(r"\%U0001F1F7a", "\u{1F1F0}\u{1F1F7}a"), Some((4, 9)));
+    assert_eq!(all("[^x]", "xe\u{301}a"), [(1, 4), (4, 5)]);
 }

@@ -219,3 +219,25 @@ i2623_vc_blank_mid # #2642: '. after a Visual c that takes a line break is a lin
 i2623_vc_two_blank # #2642: '. after a Visual c that takes a line break is a line high (op_delete's changed_lines line)
 i2623_cv_jc_mixed_u # #2647: a block change's undo entry spans only its edited lines; nvim's u_save spans the block's rows, so '. and '] differ after u
 i2623_cv_jc_mixed_u_redo # #2647: a block change's undo entry spans only its edited lines; nvim's u_save spans the block's rows, so '] differs after CTRL-R
+
+# #2519: the cases its probes found that are their own follow-ups.
+i2519_c_cmd_bs # #2688: the TUI command line steps one code point
+i2519_c_cmd_left # #2688: the TUI command line steps one code point
+i2519_c_cmd_del # #2688: the TUI command line steps one code point
+i2519_q_u301_dot # #2689: a class atom gives back the marks it took (nvim's is atomic)
+i2519_q_e_comb_any # #2689: a class atom gives back the marks it took (nvim's is atomic)
+i2519_st_shrink # #2690: nvim starts a match after a literal that matched inside a character
+i2519_t_ascii_down # #2691: A sets the wanted column to MAXCOL, so Insert <Down>/<Up>/<C-g>j go to the line end
+i2519_t_ascii_up # #2691: A sets the wanted column to MAXCOL, so Insert <Down>/<Up>/<C-g>j go to the line end
+i2519_t_ctrlgj # #2691: A sets the wanted column to MAXCOL, so Insert <Down>/<Up>/<C-g>j go to the line end
+i2519_r_ins_down # #2691: A sets the wanted column to MAXCOL, so Insert <Down>/<Up>/<C-g>j go to the line end
+i2519_c_ins_up # #2691: A sets the wanted column to MAXCOL, so Insert <Down>/<Up>/<C-g>j go to the line end
+i2519_t_ctrlgu_ascii # #2692: A then <C-g>U<Left> does not move
+i2519_t_ctrlgu_typed # #2692: A then <C-g>U<Left> does not move
+i2519_r_ctrlgu # #2692: A then <C-g>U<Left> does not move
+pct_prepend_paren # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
+pct_prepend_bs_paren # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
+i2519_pp_x # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
+i2519_pp_l # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
+i2519_pp_dot # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
+i2519_pp_digit_l # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)

@@ -1,0 +1,237 @@
+# #2519: a base char and the combining marks that join it are one character: stepping (<Space>, <BS>, l, h,
+# x, ~, f/t, Insert <Del>, <C-g>U, R/gR), Visual r, and the regex (a class atom takes the whole character,
+# no match ends before a mark, a match starts where a character starts unless it starts with a literal,
+# an empty match steps a character, \< \> read the character's head). Decomposed text (e + U+0301), ZWJ
+# sequences, flags, Hangul jamo, Indic conjuncts, Prepend and VS16. A few cases name the follow-ups they
+# found (tests/parity/vim/known-divergences.txt).
+{"name": "i2519_p_l", "lines": ["e\u0301x"], "keys": "l", "observe": ["regs"]}
+{"name": "i2519_p_h", "lines": ["xe\u0301y"], "keys": "$h", "observe": ["regs"]}
+{"name": "i2519_p_space", "lines": ["n\u0303o"], "keys": " ", "observe": ["regs"]}
+{"name": "i2519_p_bs", "lines": ["an\u0303o"], "keys": "$<BS>", "observe": ["regs"]}
+{"name": "i2519_p_bs_wrap", "lines": ["ab", "e\u0301"], "keys": "j<BS>", "observe": ["regs"]}
+{"name": "i2519_p_space_wrap", "lines": ["e\u0301", "ab"], "keys": " ", "observe": ["regs"]}
+{"name": "i2519_p_3l", "lines": ["e\u0301e\u0301e\u0301x"], "keys": "3l", "observe": ["regs"]}
+{"name": "i2519_p_dl", "lines": ["e\u0301x"], "keys": "dl", "observe": ["regs"]}
+{"name": "i2519_p_dh", "lines": ["xe\u0301y"], "keys": "$hdh", "observe": ["regs"]}
+{"name": "i2519_p_x", "lines": ["e\u0301x"], "keys": "x", "observe": ["regs"]}
+{"name": "i2519_p_2x", "lines": ["e\u0301e\u0301x"], "keys": "2x", "observe": ["regs"]}
+{"name": "i2519_p_X", "lines": ["ae\u0301x"], "keys": "$X", "observe": ["regs"]}
+{"name": "i2519_p_tilde", "lines": ["e\u0301x"], "keys": "~", "observe": ["regs"]}
+{"name": "i2519_p_2tilde", "lines": ["e\u0301e\u0301x"], "keys": "2~", "observe": ["regs"]}
+{"name": "i2519_p_r", "lines": ["e\u0301x"], "keys": "rz", "observe": ["regs"]}
+{"name": "i2519_p_2r", "lines": ["e\u0301e\u0301x"], "keys": "2rz", "observe": ["regs"]}
+{"name": "i2519_p_r_with_comb", "lines": ["ab"], "keys": "re\u0301", "observe": ["regs"], "feed": "typed"}
+{"name": "i2519_p_vr", "lines": ["e\u0301"], "keys": "vrz", "observe": ["regs"]}
+{"name": "i2519_p_vr2", "lines": ["e\u0301ae\u0301"], "keys": "v$rz", "observe": ["regs"]}
+{"name": "i2519_p_Vr", "lines": ["e\u0301a"], "keys": "Vrz", "observe": ["regs"]}
+{"name": "i2519_p_ctrlv_r", "lines": ["e\u0301a", "be\u0301"], "keys": "<C-v>jlrz", "observe": ["regs"]}
+{"name": "i2519_p_gr", "lines": ["e\u0301x"], "keys": "grz", "observe": ["regs"]}
+{"name": "i2519_p_R", "lines": ["e\u0301x"], "keys": "Rzy<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_s", "lines": ["e\u0301x"], "keys": "sz<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_cl", "lines": ["e\u0301x"], "keys": "clz<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_yl", "lines": ["e\u0301x"], "keys": "yl", "observe": ["regs"]}
+{"name": "i2519_p_vy", "lines": ["e\u0301x"], "keys": "vy", "observe": ["regs"]}
+{"name": "i2519_p_vd", "lines": ["e\u0301xe\u0301"], "keys": "vld", "observe": ["regs"]}
+{"name": "i2519_p_v_tilde", "lines": ["e\u0301x"], "keys": "v~", "observe": ["regs"]}
+{"name": "i2519_p_v_U", "lines": ["e\u0301x"], "keys": "vlU", "observe": ["regs"]}
+{"name": "i2519_p_gul", "lines": ["E\u0301x"], "keys": "gul", "observe": ["regs"]}
+{"name": "i2519_p_gUl", "lines": ["e\u0301x"], "keys": "gUl", "observe": ["regs"]}
+{"name": "i2519_p_g~l", "lines": ["e\u0301x"], "keys": "g~l", "observe": ["regs"]}
+{"name": "i2519_p_fe", "lines": ["xe\u0301y"], "keys": "fe", "observe": ["regs"]}
+{"name": "i2519_p_fy", "lines": ["xe\u0301y"], "keys": "fy", "observe": ["regs"]}
+{"name": "i2519_p_ty", "lines": ["xe\u0301y"], "keys": "ty", "observe": ["regs"]}
+{"name": "i2519_p_Fx", "lines": ["xe\u0301y"], "keys": "$Fx", "observe": ["regs"]}
+{"name": "i2519_p_Tx", "lines": ["xe\u0301y"], "keys": "$Tx", "observe": ["regs"]}
+{"name": "i2519_p_f_comb", "lines": ["xe\u0301y"], "keys": "fe\u0301", "observe": ["regs"]}
+{"name": "i2519_p_dty", "lines": ["xe\u0301e\u0301y"], "keys": "dty", "observe": ["regs"]}
+{"name": "i2519_p_semicolon", "lines": ["xe\u0301ye\u0301y"], "keys": "fy;", "observe": ["regs"]}
+{"name": "i2519_p_w", "lines": ["cafe\u0301 x"], "keys": "w", "observe": ["regs"]}
+{"name": "i2519_p_e", "lines": ["cafe\u0301 x"], "keys": "e", "observe": ["regs"]}
+{"name": "i2519_p_b", "lines": ["x cafe\u0301"], "keys": "$b", "observe": ["regs"]}
+{"name": "i2519_p_ge", "lines": ["cafe\u0301 x"], "keys": "$ge", "observe": ["regs"]}
+{"name": "i2519_p_dollar", "lines": ["ae\u0301"], "keys": "$", "observe": ["regs"]}
+{"name": "i2519_p_bar", "lines": ["e\u0301e\u0301e\u0301"], "keys": "3|", "observe": ["regs"]}
+{"name": "i2519_p_ins_bs", "lines": ["ae\u0301"], "keys": "A<BS><Esc>", "observe": ["regs"]}
+{"name": "i2519_p_ins_left", "lines": ["ae\u0301b"], "keys": "A<Left><Left>X<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_ins_right", "lines": ["e\u0301b"], "keys": "i<Right>X<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_ins_esc_back", "lines": ["ae\u0301"], "keys": "A<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_a_after", "lines": ["e\u0301b"], "keys": "aX<Esc>", "observe": ["regs"]}
+{"name": "i2519_p_p_after", "lines": ["e\u0301b"], "keys": "ylp", "observe": ["regs"]}
+{"name": "i2519_p_s_w", "lines": ["cafe\u0301"], "keys": ":s/\\w\\+/-/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_dot", "lines": ["cafe\u0301"], "keys": ":s/./X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_e", "lines": ["cafe\u0301"], "keys": ":s/e/X/<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_a", "lines": ["cafe\u0301"], "keys": ":s/\\a/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_l", "lines": ["cafe\u0301"], "keys": ":s/\\l/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_k", "lines": ["cafe\u0301"], "keys": ":s/\\k\\+/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_S", "lines": ["cafe\u0301 x"], "keys": ":s/\\S\\+/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_W", "lines": ["cafe\u0301"], "keys": ":s/\\W/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_coll", "lines": ["cafe\u0301"], "keys": ":s/[a-z]/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_ncoll", "lines": ["cafe\u0301"], "keys": ":s/[^c]/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_i", "lines": ["cafe\u0301"], "keys": ":s/\\i\\+/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_x", "lines": ["fe\u0301"], "keys": ":s/\\x/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_ef", "lines": ["cafe\u0301"], "keys": ":s/fe/X/<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_dollar", "lines": ["cafe\u0301"], "keys": ":s/.$/X/<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_dotdot", "lines": ["cafe\u0301"], "keys": ":s/..$/X/<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_e_esc", "lines": ["cafe\u0301"], "keys": ":s/e\\%x301/X/<CR>", "observe": ["regs"]}
+{"name": "i2519_p_s_amp", "lines": ["cafe\u0301"], "keys": ":s/\\w\\+/[&]/<CR>", "observe": ["regs"]}
+{"name": "i2519_p_search_w", "lines": ["e\u0301e\u0301 x"], "keys": "/\\W<CR>", "observe": ["regs"]}
+{"name": "i2519_p_search_dot", "lines": ["e\u0301e\u0301x"], "keys": "/.x<CR>", "observe": ["regs"]}
+{"name": "i2519_p_star", "lines": ["cafe\u0301 cafe\u0301"], "keys": "*", "observe": ["regs"]}
+{"name": "i2519_p_zwj_x", "lines": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a"], "keys": "x", "observe": ["regs"]}
+{"name": "i2519_p_zwj_l", "lines": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a"], "keys": "l", "observe": ["regs"]}
+{"name": "i2519_p_zwj_vr", "lines": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a"], "keys": "vrz", "observe": ["regs"]}
+{"name": "i2519_p_zwj_s", "lines": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a"], "keys": ":s/./X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_zwj_tilde", "lines": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a"], "keys": "~", "observe": ["regs"]}
+{"name": "i2519_p_flag_x", "lines": ["\ud83c\uddf0\ud83c\uddf7a"], "keys": "x", "observe": ["regs"]}
+{"name": "i2519_p_flag_l", "lines": ["\ud83c\uddf0\ud83c\uddf7a"], "keys": "l", "observe": ["regs"]}
+{"name": "i2519_p_wide_vr", "lines": ["\u6f22a"], "keys": "vrz", "observe": ["regs"]}
+{"name": "i2519_p_wide_r_wide", "lines": ["ab"], "keys": "r\u6f22", "observe": ["regs"]}
+{"name": "i2519_p_hangul_jamo_x", "lines": ["\u1100\u1161\u11a8a"], "keys": "x", "observe": ["regs"]}
+{"name": "i2519_p_vs16_x", "lines": ["\u2764\ufe0fa"], "keys": "x", "observe": ["regs"]}
+{"name": "i2519_p_s_w_zwj", "lines": ["\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67a"], "keys": ":s/\\w/X/g<CR>", "observe": ["regs"]}
+{"name": "i2519_p_ga_comb_only", "lines": ["\u0301a"], "keys": "x", "observe": ["regs"]}
+{"name": "i2519_q_lit_comb", "lines": ["cafe\u0301"], "keys": ":s/e\u0301/X/<CR>"}
+{"name": "i2519_q_e_dot", "lines": ["cafe\u0301"], "keys": ":s/e./X/<CR>"}
+{"name": "i2519_q_e_dot_end", "lines": ["cafe\u0301z"], "keys": ":s/e.z/X/<CR>"}
+{"name": "i2519_q_u301", "lines": ["cafe\u0301"], "keys": ":s/\\%u0301/X/<CR>"}
+{"name": "i2519_q_u301_dot", "lines": ["cafe\u0301"], "keys": ":s/.\\%u0301/X/<CR>"}
+{"name": "i2519_q_e_comb_any", "lines": ["cafe\u0301"], "keys": ":s/e\\%[\u0301]/X/<CR>"}
+{"name": "i2519_q_ez", "lines": ["cafe\u0301z"], "keys": ":s/ez/X/<CR>"}
+{"name": "i2519_q_f_e_star", "lines": ["cafe\u0301"], "keys": ":s/fe*/X/<CR>"}
+{"name": "i2519_q_a_star_e", "lines": ["ae\u0301"], "keys": ":s/a.*/X/<CR>"}
+{"name": "i2519_q_dot_star", "lines": ["cafe\u0301x"], "keys": ":s/.*x/X/<CR>"}
+{"name": "i2519_q_e_zs", "lines": ["cafe\u0301"], "keys": ":s/e\\zs/X/<CR>"}
+{"name": "i2519_q_zs_dot", "lines": ["cafe\u0301"], "keys": ":s/f\\zs./X/<CR>"}
+{"name": "i2519_q_ze", "lines": ["cafe\u0301"], "keys": ":s/f\\ze./X/<CR>"}
+{"name": "i2519_q_ze_e", "lines": ["cafe\u0301"], "keys": ":s/fe\\ze/X/<CR>"}
+{"name": "i2519_q_dot2", "lines": ["cafe\u0301"], "keys": ":s/.\\{2}$/X/<CR>"}
+{"name": "i2519_q_s_d", "lines": ["1\u0301 2"], "keys": ":s/\\d/X/g<CR>"}
+{"name": "i2519_q_s_s", "lines": [" \u0301x"], "keys": ":s/\\s/X/g<CR>"}
+{"name": "i2519_q_s_u", "lines": ["E\u0301x"], "keys": ":s/\\u/X/g<CR>"}
+{"name": "i2519_q_s_alpha", "lines": ["cafe\u0301"], "keys": ":s/[[:alpha:]]\\+/X/g<CR>"}
+{"name": "i2519_q_s_ic", "lines": ["E\u0301"], "keys": ":s/\\ce/X/<CR>"}
+{"name": "i2519_q_s_ic2", "lines": ["cafe\u0301"], "keys": ":s/\\cFE/X/<CR>"}
+{"name": "i2519_q_s_underscore", "lines": ["a", "e\u0301"], "keys": ":%s/a\\_.e/X/<CR>"}
+{"name": "i2519_q_s_bol", "lines": ["\u0301x"], "keys": ":s/^./X/<CR>"}
+{"name": "i2519_q_s_lone_mark_dot", "lines": ["\u0301x"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_s_wbound", "lines": ["cafe\u0301 x"], "keys": ":s/\\<x/X/<CR>"}
+{"name": "i2519_q_s_wend", "lines": ["cafe\u0301 x"], "keys": ":s/f.\\>/X/<CR>"}
+{"name": "i2519_q_s_wend2", "lines": ["cafe\u0301 x"], "keys": ":s/fe\\>/X/<CR>"}
+{"name": "i2519_q_s_g_empty", "lines": ["e\u0301a"], "keys": ":s/x*/-/g<CR>"}
+{"name": "i2519_q_s_tilde_case", "lines": ["cafe\u0301"], "keys": ":s/\\w\\+/\\U&/<CR>"}
+{"name": "i2519_q_search_e", "lines": ["x cafe\u0301"], "keys": "/e<CR>"}
+{"name": "i2519_q_search_n", "lines": ["e\u0301 e\u0301 x"], "keys": "/\\w<CR>n"}
+{"name": "i2519_q_search_end", "lines": ["e\u0301e\u0301 x"], "keys": "/\\w\\w/e<CR>"}
+{"name": "i2519_q_search_off", "lines": ["e\u0301e\u0301 x"], "keys": "/\\w/e+1<CR>"}
+{"name": "i2519_q_gn", "lines": ["e\u0301e\u0301 x"], "keys": "/\\w\\+<CR>0dgn"}
+{"name": "i2519_q_g_cmd", "lines": ["cafe\u0301", "x"], "keys": ":g/\\W/d<CR>"}
+{"name": "i2519_q_sort", "lines": ["b", "e\u0301", "a"], "keys": ":sort /./<CR>"}
+{"name": "i2519_q_hl_star_zwj", "lines": ["\ud83d\udc68\u200d\ud83d\udc69 a"], "keys": ":s/\\S/X/g<CR>"}
+{"name": "i2519_q_flag_dot", "lines": ["\ud83c\uddf0\ud83c\uddf7a"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_hangul_dot", "lines": ["\u1100\u1161\u11a8a"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_vs16_dot", "lines": ["\u2764\ufe0fa"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_crlf_dot", "lines": ["a\rb"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_virama", "lines": ["\u0915\u094d\u0937a"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_virama_x", "lines": ["\u0915\u094d\u0937a"], "keys": "x"}
+{"name": "i2519_q_spacingmark_dot", "lines": ["\u0915\u093fa"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_prepend_dot", "lines": ["\u0600\u0661a"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_q_prepend_x", "lines": ["\u0600\u0661a"], "keys": "x"}
+{"name": "i2519_r_dbs", "lines": ["ae\u0301b"], "keys": "$d<BS>"}
+{"name": "i2519_r_dbs2", "lines": ["ae\u0301", "b"], "keys": "jd<BS>"}
+{"name": "i2519_r_dspace", "lines": ["e\u0301b"], "keys": "d<Space>"}
+{"name": "i2519_r_bs_count", "lines": ["ae\u0301e\u0301b"], "keys": "$3<BS>"}
+{"name": "i2519_r_space_count", "lines": ["e\u0301e\u0301b"], "keys": "2 "}
+{"name": "i2519_r_ctrlgu", "lines": ["ae\u0301b"], "keys": "A<C-g>U<Left><C-g>U<Left>X<Esc>"}
+{"name": "i2519_r_ctrlgu_r", "lines": ["e\u0301b"], "keys": "i<C-g>U<Right>X<Esc>"}
+{"name": "i2519_r_ctrlw", "lines": ["a e\u0301"], "keys": "A<C-w><Esc>"}
+{"name": "i2519_r_ctrlw_sp", "lines": ["e\u0301 "], "keys": "A<C-w><Esc>"}
+{"name": "i2519_r_ins_del", "lines": ["e\u0301b"], "keys": "i<Del><Esc>"}
+{"name": "i2519_r_R_bs", "lines": ["e\u0301x"], "keys": "Rz<BS><Esc>"}
+{"name": "i2519_r_R_mark", "lines": ["e\u0301e\u0301"], "keys": "Rab<Esc>"}
+{"name": "i2519_r_gR", "lines": ["e\u0301x"], "keys": "gRzy<Esc>"}
+{"name": "i2519_r_gR_cr", "lines": ["a", "  e\u0301x"], "keys": "gR<CR><Esc>", "setup": "set autoindent"}
+{"name": "i2519_r_vp_eol", "lines": ["xe\u0301y"], "keys": "yl$vp"}
+{"name": "i2519_r_vp_eol2", "lines": ["e\u0301x"], "keys": "ylv$p"}
+{"name": "i2519_r_blockp", "lines": ["e\u0301", "ab"], "keys": "<C-v>yjp"}
+{"name": "i2519_r_blockp2", "lines": ["ae\u0301", "b"], "keys": "l<C-v>yj$p"}
+{"name": "i2519_r_P_cursor", "lines": ["e\u0301", "x"], "keys": "yljP"}
+{"name": "i2519_r_ins_down", "lines": ["e\u0301e\u0301x", "abcd"], "keys": "A<Down>Z<Esc>"}
+{"name": "i2519_r_gi", "lines": ["e\u0301e\u0301x"], "keys": "A<Esc>0giZ<Esc>"}
+{"name": "i2519_r_tilde_end", "lines": ["ae\u0301"], "keys": "l~"}
+{"name": "i2519_r_J", "lines": ["ae\u0301", "b"], "keys": "J"}
+{"name": "i2519_r_search_off_b", "lines": ["e\u0301e\u0301x"], "keys": "/x/b-1<CR>"}
+{"name": "i2519_r_search_off_s", "lines": ["xe\u0301e\u0301"], "keys": "/x/s+1<CR>"}
+{"name": "i2519_r_ex_norm", "lines": ["e\u0301x"], "keys": ":normal x<CR>"}
+{"name": "i2519_r_star_comb", "lines": ["e\u0301b e\u0301b"], "keys": "*"}
+{"name": "i2519_r_percent_comb", "lines": ["(e\u0301)"], "keys": "%"}
+{"name": "i2519_r_vi_quote", "lines": ["\"e\u0301\""], "keys": "lvi\"y"}
+{"name": "i2519_r_ctrl_a", "lines": ["e\u03011"], "keys": "<C-a>"}
+{"name": "i2519_r_dollar_cursor", "lines": ["abe\u0301"], "keys": "$"}
+{"name": "i2519_r_x_end", "lines": ["abe\u0301"], "keys": "$x"}
+{"name": "i2519_r_esc_after_A", "lines": ["be\u0301"], "keys": "A<Esc>"}
+{"name": "i2519_r_o_cmd", "lines": ["e\u0301"], "keys": "a<Esc>"}
+{"name": "i2519_r_cw", "lines": ["e\u0301e\u0301 x"], "keys": "cwZ<Esc>"}
+{"name": "i2519_r_gv_end", "lines": ["e\u0301e\u0301x"], "keys": "vl<Esc>gvd"}
+{"name": "i2519_r_v_iw", "lines": ["e\u0301e\u0301 x"], "keys": "viwd"}
+{"name": "i2519_r_v_o", "lines": ["e\u0301e\u0301x"], "keys": "vlohd"}
+{"name": "i2519_r_bar_comb", "lines": ["e\u0301e\u0301x"], "keys": "2|x"}
+{"name": "i2519_r_gm", "lines": ["e\u0301e\u0301e\u0301e\u0301"], "keys": "gMx"}
+{"name": "i2519_c_cmd_bs", "lines": ["x"], "keys": ":s/x/ae\u0301/<Left><BS><CR>"}
+{"name": "i2519_c_cmd_left", "lines": ["x"], "keys": ":s/x/ae\u0301/<Left><Left>Z<CR>"}
+{"name": "i2519_c_cmd_del", "lines": ["x"], "keys": ":s/x/e\u0301a/<Left><Left><Left><Del><CR>"}
+{"name": "i2519_c_cmd_ctrlw", "lines": ["x"], "keys": ":s/x/a e\u0301<C-w>b/<CR>"}
+{"name": "i2519_c_ins_up", "lines": ["abcd", "e\u0301e\u0301x"], "keys": "jA<Up>Z<Esc>"}
+{"name": "i2519_c_k_col", "lines": ["abcd", "e\u0301e\u0301x"], "keys": "j$k"}
+{"name": "i2519_c_ctrlv_I", "lines": ["e\u0301e\u0301x", "abcd"], "keys": "ll<C-v>jIZ<Esc>"}
+{"name": "i2519_c_ctrlv_d", "lines": ["e\u0301e\u0301x", "abcd"], "keys": "l<C-v>jd"}
+{"name": "i2519_c_ctrlv_dollar_A", "lines": ["e\u0301e\u0301x", "ab"], "keys": "<C-v>j$AZ<Esc>"}
+{"name": "i2519_c_ctrlv_leave", "lines": ["e\u0301e\u0301x", "abcd"], "keys": "ll<C-v>j:<C-u>s/^/Q/<CR>"}
+{"name": "i2519_c_ctrlv_colon", "lines": ["e\u0301e\u0301x", "abcd"], "keys": "ll<C-v>j:<CR>"}
+{"name": "i2519_c_dk_col", "lines": ["abcd", "e\u0301e\u0301x"], "keys": "j$dk"}
+{"name": "i2519_c_u_col", "lines": ["e\u0301e\u0301x", "y"], "keys": "$jddu"}
+{"name": "i2519_e_ri", "lines": ["\ud83c\uddf0\ud83c\uddf7a"], "keys": ":s/\\%U1F1F0/X/<CR>"}
+{"name": "i2519_e_zwj", "lines": ["\ud83d\udc68\u200d\ud83d\udc69a"], "keys": ":s/\\%U1F468/X/<CR>"}
+{"name": "i2519_e_zwj2", "lines": ["\ud83d\udc68\u200d\ud83d\udc69a"], "keys": ":s/\\%U1F468\\%u200d/X/<CR>"}
+{"name": "i2519_e_jamo", "lines": ["\u1100\u1161\u11a8a"], "keys": ":s/\\%u1100/X/<CR>"}
+{"name": "i2519_e_virama", "lines": ["\u0915\u094d\u0937a"], "keys": ":s/\\%u0915/X/<CR>"}
+{"name": "i2519_e_virama2", "lines": ["\u0915\u094d\u0937a"], "keys": ":s/\\%u0915\\%u094d/X/<CR>"}
+{"name": "i2519_e_vs16", "lines": ["\u2764\ufe0fa"], "keys": ":s/\\%u2764/X/<CR>"}
+{"name": "i2519_e_prepend", "lines": ["\u0600\u0661a"], "keys": ":s/\\%u0600/X/<CR>"}
+{"name": "i2519_e_spacing", "lines": ["\u0915\u093fa"], "keys": ":s/\\%u0915/X/<CR>"}
+{"name": "i2519_e_start_mid", "lines": ["\u0915\u094d\u0937a"], "keys": ":s/\\%u0937a/X/<CR>"}
+{"name": "i2519_e_start_mid_mark", "lines": ["e\u0301a"], "keys": ":s/\\%u0301a/X/<CR>"}
+{"name": "i2519_e_start_mid_dot", "lines": ["e\u0301a"], "keys": ":s/\\%u0301./X/<CR>"}
+{"name": "i2519_e_dot_after_e", "lines": ["e\u0301\u0302a"], "keys": ":s/e./X/<CR>"}
+{"name": "i2519_e_dot_mark_mark", "lines": ["e\u0301\u0302a"], "keys": ":s/e\\%u0301./X/<CR>"}
+{"name": "i2519_e_search_mark", "lines": ["xe\u0301a"], "keys": "/\\%u0301<CR>"}
+{"name": "i2519_e_search_mark_a", "lines": ["xe\u0301a"], "keys": "/\\%u0301a<CR>"}
+{"name": "i2519_e_bigdot", "lines": ["e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"], "keys": ":s/.\\{30}/X/<CR>"}
+{"name": "i2519_e_ic_upper", "lines": ["E\u0301"], "keys": ":s/\\ce\\%u0301/X/<CR>"}
+{"name": "i2519_e_coll_mark", "lines": ["e\u0301"], "keys": ":s/e[\u0301]/X/<CR>"}
+{"name": "i2519_e_ctrl_mark", "lines": ["\t\u0301a"], "keys": ":s/\\s/X/<CR>"}
+{"name": "i2519_e_ctrl_mark2", "lines": ["\u0001\u0301a"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_t_ascii_down", "lines": ["xyz", "abcd"], "keys": "A<Down>Z<Esc>"}
+{"name": "i2519_t_ascii_up", "lines": ["abcd", "xyz"], "keys": "jA<Up>Z<Esc>"}
+{"name": "i2519_t_ctrlgu_ascii", "lines": ["abc"], "keys": "A<C-g>U<Left>X<Esc>"}
+{"name": "i2519_t_ctrlgu_typed", "lines": ["ae\u0301b"], "keys": "A<C-g>U<Left><C-g>U<Left>X<Esc>"}
+{"name": "i2519_t_ctrlgj", "lines": ["e\u0301e\u0301x", "abcd"], "keys": "A<C-g>jZ<Esc>"}
+{"name": "i2519_s16_a", "lines": ["e\u0301a"], "keys": ":s/\\n*/-/g<CR>"}
+{"name": "i2519_s16_b", "lines": ["e\u0301a", "b"], "keys": ":s/\\n*/-/g<CR>"}
+{"name": "i2519_s16_c", "lines": ["ae\u0301", "b"], "keys": ":s/\\_s*/-/g<CR>"}
+{"name": "i2519_s16_d", "lines": ["abc", "d"], "keys": ":s/\\n*/-/g<CR>"}
+{"name": "i2519_st_ri_mid", "lines": ["\ud83c\uddf0\ud83c\uddf7a"], "keys": ":s/\\%U0001F1F7a/X/<CR>"}
+{"name": "i2519_st_ri_mid_search", "lines": ["\ud83c\uddf0\ud83c\uddf7a"], "keys": "/\\%U0001F1F7<CR>"}
+{"name": "i2519_st_alt", "lines": ["e\u0301a"], "keys": ":s/\\%u0301\\|a/X/g<CR>"}
+{"name": "i2519_st_group", "lines": ["e\u0301a"], "keys": ":s/\\(\\%u0301\\)a/X/<CR>"}
+{"name": "i2519_st_coll_first", "lines": ["e\u0301a"], "keys": ":s/[\u0301]a/X/<CR>"}
+{"name": "i2519_st_zs", "lines": ["e\u0301a"], "keys": ":s/\\zs\\%u0301a/X/<CR>"}
+{"name": "i2519_st_star", "lines": ["e\u0301\u0301a"], "keys": ":s/\\%u0301*a/X/<CR>"}
+{"name": "i2519_st_shrink", "lines": ["e\u0301a"], "keys": ":s/e\\|\\%u0301a/X/g<CR>"}
+{"name": "i2519_st_W_search", "lines": ["e\u0301e\u0301 x"], "keys": "/\\W<CR>"}
+{"name": "i2519_st_dot_mark", "lines": ["e\u0301a"], "keys": ":s/.a/X/<CR>"}
+{"name": "i2519_st_nmark", "lines": ["xe\u0301a"], "keys": ":s/[^x]/Y/g<CR>"}
+{"name": "i2519_st_hl_count", "lines": ["e\u0301e\u0301"], "keys": ":s/\\W//gn<CR>"}
+{"name": "i2519_pp_x", "lines": ["؀)a"], "keys": "x"}
+{"name": "i2519_pp_l", "lines": ["؀)a"], "keys": "l"}
+{"name": "i2519_pp_dot", "lines": ["؀)a"], "keys": ":s/./X/g<CR>"}
+{"name": "i2519_pp_digit_l", "lines": ["؀1a"], "keys": "l"}

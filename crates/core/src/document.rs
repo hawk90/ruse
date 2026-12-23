@@ -106,10 +106,11 @@ pub struct Document {
     /// Where every line starts ([`Document::line_starts`]), made on first use after each change. Behind an
     /// `Arc` (not `Arc<[usize]>`, whose `From<Vec>` copies) so a [`DocumentSnapshot`] shares it (D-080).
     line_starts: std::sync::OnceLock<Arc<Vec<usize>>>,
-    /// The line starts as they were made before the latest changes, and those changes' edits in order: the
-    /// next [`Document::line_starts`] carries them through the edits instead of scanning the text. A
-    /// snapshot still holding them does not block the carry: it reads them, it does not take them.
-    line_starts_before: Option<(Arc<Vec<usize>>, Vec<EditList>)>,
+    /// The line starts as they were made before the latest changes, and the revision they were made at:
+    /// the next [`Document::line_starts`] carries them through the edit lists the revision log kept since
+    /// then instead of scanning the text. The lists are the log's, read in place, not copies (#2568). A
+    /// snapshot still holding the starts does not block the carry: it reads them, it does not take them.
+    line_starts_before: Option<(Arc<Vec<usize>>, Revision)>,
     saved_node: Option<MonotonicSeq>,
     /// How many times [`Document::mark_saved`] ran: a reader notices a save by its change (RFC-0044 R7).
     saves: u64,
@@ -277,31 +278,37 @@ impl Document {
     /// [`Document::line_starts`] as the shared handle a [`DocumentSnapshot`] keeps.
     fn line_starts_arc(&self) -> &Arc<Vec<usize>> {
         self.line_starts.get_or_init(|| {
-            Arc::new(match &self.line_starts_before {
-                Some((starts, lists)) => {
-                    let mut carried = carried_line_starts(starts, &lists[0]);
-                    for edits in &lists[1..] {
-                        carried = carried_line_starts(&carried, edits);
-                    }
-                    carried
+            let carried = self.line_starts_before.as_ref().and_then(|(starts, base)| {
+                // The log no longer holds every list since the base (its bound evicted one, a list over its
+                // byte cap cleared it, `:e!` restarted it): scan instead.
+                let mut lists = self.log.lists_since(*base)?;
+                if lists.len() > MAX_CARRIED {
+                    return None;
                 }
-                None => line_starts_of(&self.text),
-            })
+                let Some(first) = lists.next() else {
+                    return Some(Vec::clone(starts));
+                };
+                Some(lists.fold(carried_line_starts(starts, first), |c, edits| {
+                    carried_line_starts(&c, edits)
+                }))
+            });
+            Arc::new(carried.unwrap_or_else(|| line_starts_of(&self.text)))
         })
     }
 
-    /// The text just changed by `edits`: keep the line starts made before it, if any, for the next
-    /// [`Document::line_starts`] to carry through the edits (`O(lines)` per change, with no text scan).
-    /// Changes with no lookup between them compose: the edits queue behind the starts last made, so a key
-    /// that makes several transactions before a frame reads (`xP`, a mapping) still carries (RFC-0042 R1).
-    /// A run longer than [`MAX_CARRIED`] drops them instead, where one scan costs less than the carries.
-    fn carry_line_starts(&mut self, edits: &EditList) {
+    /// The text is about to change by the next list the revision log keeps: keep the line starts made
+    /// before it, if any, with the revision they hold at, for the next [`Document::line_starts`] to carry
+    /// through the log's lists since then (`O(lines)` per change, with no text scan). Changes with no
+    /// lookup between them compose: the starts last made stay, the lists queue in the log, so a key that
+    /// makes several transactions before a frame reads (`xP`, a mapping) still carries (RFC-0042 R1). A
+    /// run longer than [`MAX_CARRIED`] drops them instead, where one scan costs less than the carries.
+    /// Called before the log advances.
+    fn carry_line_starts(&mut self) {
+        let now = self.revision();
         if let Some(starts) = std::mem::take(&mut self.line_starts).into_inner() {
-            self.line_starts_before = Some((starts, vec![edits.clone()]));
-        } else if let Some((_, lists)) = &mut self.line_starts_before {
-            if lists.len() < MAX_CARRIED {
-                lists.push(edits.clone());
-            } else {
+            self.line_starts_before = Some((starts, now));
+        } else if let Some((_, base)) = &self.line_starts_before {
+            if now.0 - base.0 >= MAX_CARRIED as u64 {
                 self.line_starts_before = None;
             }
         }
@@ -551,7 +558,7 @@ impl Document {
         );
         if txn.edits.is_empty() && !txn.undo_entry.steps_without_edits() {
             let base = self.revision();
-            self.log.advance(&EditList::default());
+            self.log.advance(Arc::default());
             self.note_change(base, txn.origin);
             if self.changes.wants() {
                 self.changes.push(ChangeEntry {
@@ -559,8 +566,8 @@ impl Document {
                     result_revision: self.revision(),
                     origin: txn.origin,
                     group_hint: txn.group_hint,
-                    forward: EditList::default(),
-                    inverse: EditList::default(),
+                    forward: Arc::default(),
+                    inverse: Arc::default(),
                     kind: ChangeKind::Navigate {
                         to_node: self.undo.current_seq(),
                     },
@@ -574,18 +581,21 @@ impl Document {
         // keeps one, in the same transaction, so undo is exact. Text that was not terminated (a document
         // made from raw bytes) is left as the edits make it.
         let txn = self.keep_final_newline(txn);
+        // One owner for the list as applied and its inverse (#2569): the revision log, the undo node and
+        // the change log share them, none copies them.
+        let edits = Arc::new(txn.edits);
         // Committed path — nothing above mutated state, so failure above is atomic-no-op.
-        let inverse = txn.edits.inverse(&self.text);
-        let new_text = txn.edits.apply_to(&self.text);
+        let inverse = Arc::new(edits.inverse(&self.text));
+        let new_text = edits.apply_to(&self.text);
         if track {
             let fresh = txn.group_hint == GroupHint::BreakBefore;
             let mut line_undo = std::mem::take(&mut self.line_undo);
             match txn.undo_entry {
                 // An operator that saved one line and changed nothing still saves it for `U` (#2515).
-                undo_cursor::UndoEntry::Unchanged { top, size: 1 } if txn.edits.is_empty() => {
+                undo_cursor::UndoEntry::Unchanged { top, size: 1 } if edits.is_empty() => {
                     line_undo.on_save(&self.text, &*self, top, fresh);
                 }
-                _ => line_undo.on_edit(&self.text, &*self, &txn.edits, fresh),
+                _ => line_undo.on_edit(&self.text, &*self, &edits, fresh),
             }
             self.line_undo = line_undo;
         }
@@ -595,13 +605,13 @@ impl Document {
             .map(|t| t.pos.map(|p| (p.0, t.past)))
             .collect();
         let old = std::mem::replace(&mut self.text, Arc::new(new_text));
-        self.carry_line_starts(&txn.edits);
-        self.track_change(&old, &txn.edits, tracked);
+        self.carry_line_starts();
+        self.track_change(&old, &edits, tracked);
         let prev = self.revision();
         // INV-TXN §1: the one revision writer strictly advances it and keeps the list as applied, after
         // `keep_final_newline` (RFC-0051).
-        self.log.advance(&txn.edits);
-        self.anchors.apply_change(&old, &self.text, &txn.edits);
+        self.log.advance(Arc::clone(&edits));
+        self.anchors.apply_change(&old, &self.text, &edits);
         let (origin, mut hint) = (txn.origin, txn.group_hint);
         match self.undo_block {
             Some(true) => hint = GroupHint::JoinPrev,
@@ -610,21 +620,21 @@ impl Document {
         }
         // Without an explicit start cursor, the change began at the start of its first edited line.
         let cursor = txn.cursor.unwrap_or_else(|| {
-            txn.edits
+            edits
                 .edits()
                 .first()
                 .map_or(BytePos(0), |e| crate::pos::line_start(&self.text, e.pos))
         });
-        let joins = undo_cursor::joins_lines(&old, &txn.edits);
+        let joins = undo_cursor::joins_lines(&old, &edits);
         let group_before = self.undo.current_group();
         let parent = self.undo.current_seq();
         let logged = self
             .changes
             .wants()
-            .then(|| (txn.edits.clone(), inverse.clone()));
+            .then(|| (Arc::clone(&edits), Arc::clone(&inverse)));
         let node = self
             .undo
-            .record(txn.edits, inverse, origin, hint, self.revision(), cursor);
+            .record(edits, inverse, origin, hint, self.revision(), cursor);
         self.note_change(prev, origin);
         let new_group = self.undo.current_group() != group_before;
         let shape = self.insert_save.shape(joins, new_group, txn.undo_entry);
@@ -1232,7 +1242,7 @@ impl Document {
     /// change log and the change record carry (INV-ORIGIN).
     fn reapply(
         &mut self,
-        edits: &EditList,
+        edits: &Arc<EditList>,
         (to_node, origin): (MonotonicSeq, TransactionOrigin),
         tracked: &mut [Tracked],
     ) {
@@ -1246,16 +1256,16 @@ impl Document {
                 result_revision: self.revision().next(),
                 origin,
                 group_hint: GroupHint::Continue,
-                forward: edits.clone(),
-                inverse: edits.inverse(&self.text),
+                forward: Arc::clone(edits),
+                inverse: Arc::new(edits.inverse(&self.text)),
                 kind: ChangeKind::Navigate { to_node },
                 cause: self.cause,
             });
         }
         let old = std::mem::replace(&mut self.text, Arc::new(new_text));
-        self.carry_line_starts(edits);
+        self.carry_line_starts();
         let base = self.revision();
-        self.log.advance(edits);
+        self.log.advance(Arc::clone(edits));
         self.note_change(base, origin);
         self.anchors.apply_change(&old, &self.text, edits);
         self.track_change(&old, edits, tracked);
@@ -1479,6 +1489,83 @@ mod text_arc_tests {
                 assert_eq!(built, 1 + scanned, "{changes}");
             }
         }
+    }
+
+    /// #2568: the carry reads the revision log's lists, so when the log no longer holds every list since
+    /// the starts were made (a list over its byte cap cleared it; an undo of it re-applies a list as big),
+    /// the lookup scans instead, and is right either way.
+    #[test]
+    #[cfg_attr(
+        not(debug_assertions),
+        ignore = "the scan meter exists only in debug builds"
+    )]
+    fn line_starts_scan_when_the_log_lost_the_lists() {
+        let text: Vec<u8> = (0..400)
+            .flat_map(|i| format!("line {i}\n").into_bytes())
+            .collect();
+        let big = "x\n".repeat(crate::revision_log::MAX_KEPT_BYTES);
+        let mut d = Document::new(DocumentId::FIRST, text);
+        let _ = d.line_starts();
+        let commit = |d: &mut Document, e: Edit| {
+            let txn = Transaction::new(
+                d.revision(),
+                EditList::new(vec![e]).unwrap(),
+                TransactionOrigin::UserInput,
+            );
+            d.apply(txn).unwrap();
+        };
+        commit(&mut d, Edit::insert(BytePos(3), "a\nb"));
+        commit(&mut d, Edit::insert(BytePos(0), big.as_str()));
+        commit(&mut d, Edit::delete(BytePos(1), 2));
+        let _ = crate::pos::scan_meter::take();
+        assert_eq!(d.line_starts(), line_starts_of(d.bytes()));
+        if cfg!(debug_assertions) {
+            assert_eq!(
+                crate::pos::scan_meter::take().line_lists,
+                2,
+                "the lookup scanned"
+            );
+        }
+        // Lists the log holds again carry: no scan.
+        commit(&mut d, Edit::insert(BytePos(5), "\n"));
+        let _ = crate::pos::scan_meter::take();
+        assert_eq!(d.line_starts(), line_starts_of(d.bytes()));
+        if cfg!(debug_assertions) {
+            assert_eq!(crate::pos::scan_meter::take().line_lists, 1, "carried");
+        }
+    }
+
+    /// #2569: a committed change's list has one owner: the revision log, the undo node and the change log
+    /// share it (and its inverse), and an undo step re-applies the node's own list.
+    #[test]
+    fn a_committed_list_is_shared_not_copied() {
+        let mut d = Document::new(DocumentId::FIRST, b"abc\n".to_vec());
+        d.record_changes(true);
+        let _ = d.drain_changes();
+        let base = d.revision();
+        d.apply(Transaction::new(
+            base,
+            EditList::new(vec![Edit::insert(BytePos(1), "XY")]).unwrap(),
+            TransactionOrigin::UserInput,
+        ))
+        .unwrap();
+        let ring = Arc::clone(d.log.lists_since(base).unwrap().next().unwrap());
+        let (forward, inverse) = d.undo.current_change().expect("a node");
+        assert!(
+            Arc::ptr_eq(&ring, forward),
+            "the ring shares the node's list"
+        );
+        let inverse = Arc::clone(inverse);
+        let ChangeDrain::Changes(entries) = d.drain_changes() else {
+            panic!("entries");
+        };
+        assert!(Arc::ptr_eq(&entries[0].forward, &ring));
+        assert!(Arc::ptr_eq(&entries[0].inverse, &inverse));
+        let step = d.undo.undo().expect("an undo step");
+        assert!(
+            Arc::ptr_eq(&step.edits[0], &inverse),
+            "undo applies the node's inverse"
+        );
     }
 
     /// The line starts reserve near what the text needs, not a fixed `len / 32` (RFC-0042 R1).

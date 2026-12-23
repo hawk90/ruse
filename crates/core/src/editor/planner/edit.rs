@@ -99,7 +99,13 @@ fn plan_delete(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &Co
             // Emacs `delete-char`: delete `count` chars forward from point, clamped at BUFFER end (crosses
             // newlines — Emacs has no end-of-line boundary), and WITHOUT writing to the kill ring (D-026).
             // Uses the no-register `edit` path, unlike Vim `x` (`DeleteUnder`, which yanks via `edit_yank`).
-            let end = advance_n(b, cur, *count, b.len());
+            // Vim Insert `<Del>` (the on-char caret) deletes a whole grapheme cluster, as `<BS>` does (#2519);
+            // Emacs `C-d` deletes one code point (Emacs 31.1 `delete-char`).
+            let end = if st.view.caret == CaretGravity::OnChar {
+                advance_graphemes(b, cur, *count, b.len()).0
+            } else {
+                advance_n(b, cur, *count, b.len())
+            };
             if end <= cur {
                 nop(cur, st.view.mode)
             } else {

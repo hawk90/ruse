@@ -1003,3 +1003,106 @@ mod virtual_replace_tests {
         assert_eq!(st.cursor().0, 2);
     }
 }
+
+/// #2519: Replace mode, `i_CTRL-G_U` steps, Insert `<Del>` and the Insert start column treat a base and
+/// its marks as one character (nvim v0.13.0, `i2519.jsonl`).
+#[cfg(test)]
+mod insert_cluster_tests {
+    use crate::editor::*;
+
+    fn run(initial: &str, cmds: &[Command]) -> EditorState {
+        let mut st = EditorState::new(initial.as_bytes().to_vec());
+        for c in cmds {
+            apply_command(&mut st, c);
+        }
+        st
+    }
+
+    fn text(st: &EditorState) -> String {
+        String::from_utf8(st.bytes().to_vec()).expect("utf8")
+    }
+
+    #[test]
+    fn replace_overwrites_whole_characters() {
+        // `Rzy<Esc>` on "éx" is "zy"; `Rab<Esc>` on "éé" is "ab".
+        let st = run(
+            "e\u{301}x",
+            &[
+                Command::EnterReplace,
+                Command::ReplaceType('z'),
+                Command::ReplaceType('y'),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "zy");
+        let st = run(
+            "e\u{301}e\u{301}",
+            &[
+                Command::EnterReplace,
+                Command::ReplaceType('a'),
+                Command::ReplaceType('b'),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "ab");
+    }
+
+    #[test]
+    fn ctrl_g_u_steps_whole_characters() {
+        // `i<C-g>U<Right>X<Esc>` on "éb" is "éXb".
+        let st = run(
+            "e\u{301}b",
+            &[
+                Command::EnterInsert,
+                Command::InsertCaretStep { right: true },
+                Command::InsertChar('X'),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "e\u{301}Xb");
+        // From before the `b` of "aéb", a step left lands before the "é" (`A<C-g>U<Left>` is #2519's
+        // follow-up: it does not move at the line's end, even in ASCII).
+        let st = run(
+            "ae\u{301}b",
+            &[
+                Command::Move(2, Motion::Right),
+                Command::EnterInsert,
+                Command::InsertCaretStep { right: false },
+                Command::InsertChar('X'),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "aXe\u{301}b");
+    }
+
+    #[test]
+    fn insert_delete_takes_a_whole_character() {
+        // `i<Del><Esc>` on "éb" is "b".
+        let st = run(
+            "e\u{301}b",
+            &[
+                Command::EnterInsert,
+                Command::DeleteForward(1),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "b");
+    }
+
+    #[test]
+    fn the_insert_start_column_counts_characters() {
+        // `A<Down>Z` from "ééx": the start column is 3 characters, so "abcd" becomes "abcZd" (nvim).
+        let st = run(
+            "e\u{301}e\u{301}x\nabcd",
+            &[
+                Command::Move(1, Motion::Right),
+                Command::Move(1, Motion::Right),
+                Command::EnterInsertAfter,
+                Command::InsertStartColumnLine { down: true },
+                Command::InsertChar('Z'),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "e\u{301}e\u{301}x\nabcZd");
+    }
+}

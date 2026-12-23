@@ -10,7 +10,6 @@ use crate::cells::{Tabs, VarStops};
 use crate::command::SelectKind;
 use crate::document::{Document, DocumentId, DocumentMut, TxnError};
 use crate::edit::{Edit, EditList};
-use crate::motion::snap;
 use crate::pos::BytePos;
 use crate::register::RegisterStore;
 use crate::transaction::{GroupHint, Transaction, TransactionOrigin};
@@ -546,11 +545,12 @@ impl EditorState {
         std::mem::swap(&mut self.view.registers, store);
     }
 
-    /// After an edit applied outside [`commit`]: snap the cursor and every stored offset into the new
-    /// buffer (#691). Ex edits bypass `commit`, so without this they leave offsets mid-character.
+    /// After an edit applied outside [`commit`]: settle the cursor ([`View::settle_cursor`], a cluster's
+    /// head under the on-char caret, #2519) and snap every stored offset into the new buffer (#691). Ex and
+    /// batch edits bypass `commit`, so without this they leave offsets mid-character.
     fn settle_offsets(&mut self) {
         let bytes = self.doc.bytes();
-        self.view.cursor = snap(bytes, self.view.cursor);
+        self.view.settle_cursor(bytes);
         self.view.snap_offsets(bytes);
     }
 }
@@ -690,6 +690,7 @@ impl EditorState {
 }
 
 mod commit;
+use commit::is_text_entry;
 #[cfg(test)]
 use commit::through_change;
 pub use commit::{apply_command, commit};

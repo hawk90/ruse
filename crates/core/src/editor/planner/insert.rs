@@ -224,7 +224,7 @@ fn plan_delete_back(
                 None => wb,
             };
             // If the word motion did not move (e.g. only whitespace precedes), delete one grapheme instead.
-            let start = if wb < cur { wb } else { prev_boundary(b, cur) };
+            let start = if wb < cur { wb } else { prev_grapheme(b, cur) };
             // It stops once where this Insert began (Vim's `Insstart_orig`, 'backspace' "start"), but
             // only after deleting at least one char: from the start itself it deletes on past it.
             let start = match st.view.insstart {
@@ -364,19 +364,19 @@ fn plan_caret(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Plan {
             let to = target.map_or(cur, |t| at_col(b, t, st.view.insert_col));
             nop(to, st.view.mode)
         }
-        // `i_CTRL-G_U` + `<Left>`/`<Right>`: one char within the line (the undo-group keep is in
-        // `apply_command`).
+        // `i_CTRL-G_U` + `<Left>`/`<Right>`: one char within the line, a grapheme cluster (#2519), as the
+        // plain `<Left>`/`<Right>` step (the undo-group keep is in `apply_command`).
         Command::InsertCaretStep { right } => {
             let ls = line_start(b, cur);
             let le = line_end(b, cur);
             let to = if *right {
                 if cur < le {
-                    next_boundary(b, cur)
+                    next_grapheme(b, cur).min(le)
                 } else {
                     cur
                 }
             } else if cur > ls {
-                prev_boundary(b, cur)
+                prev_grapheme(b, cur).max(ls)
             } else {
                 cur
             };

@@ -58,10 +58,22 @@ const P_NODIGIT: &str = concat!(r"\x{20}-\x{2F}\x{3A}-\x{7E}\x{A0}-\x{FF}", p_wi
 
 /// A class atom (`.` or `\i \I … \u \U`), optionally with the `\_` newline form. Vim's classes are
 /// ASCII (or Latin-1 for the option-driven ones); a negated class never matches a line break unless
-/// it is the `\_` form. `\l \L \u \U` keep their case under `'ignorecase'`.
-pub(super) fn class_atom(c: char, newline: bool, ci: bool) -> String {
+/// it is the `\_` form. `\l \L \u \U` keep their case under `'ignorecase'`. With `clusters`, the atom
+/// takes the whole character its first char starts ([`super::cluster::whole`], #2519).
+pub(super) fn class_atom(c: char, newline: bool, ci: bool, clusters: bool) -> String {
     if c == '.' {
-        return if newline { "(?s:.)" } else { r"[^\n]" }.to_string();
+        let class = if newline {
+            r"[\x{0}-\x{10FFFF}]"
+        } else {
+            r"[^\n]"
+        };
+        return if clusters {
+            super::cluster::whole(class)
+        } else if newline {
+            "(?s:.)".to_string()
+        } else {
+            class.to_string()
+        };
     }
     let (body, negated): (String, bool) = match c {
         'i' => (I_BODY.into(), false),
@@ -82,18 +94,24 @@ pub(super) fn class_atom(c: char, newline: bool, ci: bool) -> String {
         'l' | 'L' => ("a-z".into(), c == 'L'),
         _ => ("A-Z".into(), c == 'U'), // 'u' | 'U'
     };
-    exact_class(&body, negated, newline, ci)
+    exact_class(&body, negated, newline, ci, clusters)
 }
 
 /// A class over `body` (negated or not, with or without the line break), kept EXACT under
 /// `'ignorecase'`: Vim never case-folds a class atom (`\a`, `\w` do not match KELVIN SIGN U+212A or
 /// LONG S U+017F; `\u` does not match `a`), so the class is wrapped in `(?-i:…)` when folding is on.
-fn exact_class(body: &str, negated: bool, newline: bool, ci: bool) -> String {
+/// With `clusters`, it takes the whole character ([`super::cluster::whole`]).
+fn exact_class(body: &str, negated: bool, newline: bool, ci: bool, clusters: bool) -> String {
     let class = match (negated, newline) {
         (false, false) => format!("[{body}]"),
         (false, true) => format!(r"[{body}\n]"),
         (true, false) => format!(r"[^{body}\n]"),
         (true, true) => format!("[^{body}]"),
+    };
+    let class = if clusters {
+        super::cluster::whole(&class)
+    } else {
+        class
     };
     if ci {
         format!("(?-i:{class})")
@@ -113,6 +131,7 @@ pub(super) fn recognized_class(
     endp: usize,
     extra: bool,
     ci: bool,
+    clusters: bool,
 ) -> Option<String> {
     const O9: u8 = 1;
     const O7: u8 = 2;
@@ -167,5 +186,5 @@ pub(super) fn recognized_class(
         UZ => "A-Z",
         _ => return None,
     };
-    Some(exact_class(body, negated, newline, ci))
+    Some(exact_class(body, negated, newline, ci, clusters))
 }
