@@ -168,8 +168,11 @@ impl Workspace {
         let start = doc.nth_line_start(line).0;
         let end = crate::pos::raw::line_end(b, start);
         let pos = (start + col).min(end.saturating_sub(1).max(start));
-        let pos = BytePos(crate::motion::snap(b, pos));
-        self.place_focused_cursor(pos);
+        let vid = self.windows[self.focus].view;
+        if let Some(v) = self.views.get_mut(vid) {
+            v.set_cursor(BytePos(pos));
+            v.settle_cursor(b);
+        }
     }
 
     /// Replace buffer `id`'s text with `bytes` as a snapshot of what it shows, not an edit: a fresh saved
@@ -233,7 +236,8 @@ impl Workspace {
             let end = crate::pos::raw::line_end(new_b, start);
             // On the line's text, the last char at most (Normal mode); an empty line keeps its start.
             let pos = (start + col).min(end.saturating_sub(1).max(start));
-            v.set_cursor(BytePos(crate::motion::snap(new_b, pos)));
+            v.set_cursor(BytePos(pos));
+            v.settle_cursor(new_b);
             v.snap_offsets(new_b);
         }
         self.docs.put(id, doc);
@@ -486,10 +490,10 @@ impl Workspace {
 }
 
 /// Keep every view of buffer `id` in `bytes`, its re-read text: its cursor clamped into the text and onto
-/// a char's first byte, its scroll offsets clamped too. The one re-snap of the reload paths (#2406).
+/// a char's first byte (a cluster's head, [`View::settle_cursor`]), its scroll offsets clamped too. The one re-snap of the reload paths (#2406).
 fn resnap_views(views: &mut super::Arena<ViewId, View>, id: DocumentId, bytes: &[u8]) {
     for v in views.values_mut().filter(|v| v.doc() == id) {
-        v.set_cursor(BytePos(crate::motion::snap(bytes, v.cursor().0)));
+        v.settle_cursor(bytes);
         v.snap_offsets(bytes);
     }
 }

@@ -511,3 +511,19 @@ fn a_buffer_number_names_only_a_live_buffer_and_is_never_reused() {
     assert_eq!(w.buffer(3), Some(b3));
     w.assert_invariants();
 }
+
+/// #2519: a re-read settles the cursor as an edit does: kept at its column, then onto the head of the
+/// grapheme cluster there (`View::settle_cursor`), not on a composing mark.
+#[test]
+fn a_reload_settles_the_cursor_on_a_cluster_head() {
+    let mut w = Workspace::new("eZ\u{301}a\n".as_bytes().to_vec());
+    w.apply(&Command::Move(1, Motion::Right));
+    assert_eq!(w.focused().view.cursor().0, 1);
+    w.reload_focused("e\u{301}a\n".as_bytes().to_vec());
+    assert_eq!(w.focused().view.cursor().0, 0);
+    w.apply(&Command::Move(1, Motion::Right));
+    w.reload_focused_undoable("e\u{301}a\n".as_bytes().to_vec());
+    assert_eq!(w.focused().view.cursor().0, 3);
+    w.reload_focused_undoable("ae\u{301}\n".as_bytes().to_vec());
+    assert_eq!(w.focused().view.cursor().0, 1);
+}

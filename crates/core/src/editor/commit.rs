@@ -35,7 +35,7 @@ pub(crate) use typeahead::TypeaheadRun;
 /// Whether `mode` is one of the text-entry sessions (Insert / Replace / VirtualReplace) — used to decide how
 /// the `[`/`]` change marks are bounded (a whole typed run, tracked from session entry to exit) versus a
 /// one-shot Normal edit (bounded directly by its [`EditList`]).
-fn is_text_entry(mode: Mode) -> bool {
+pub(super) fn is_text_entry(mode: Mode) -> bool {
     matches!(mode, Mode::Insert | Mode::Replace | Mode::VirtualReplace)
 }
 
@@ -526,20 +526,10 @@ fn settle_normal_cursor(
             st.view.cursor = motion::prev_grapheme(b, le);
         }
     }
-    // The on-char cursor never rests inside a cluster, whatever put it there (#2519): a search landing on
-    // a composing mark (`/\%u0301`), or an edit that joins the text around it into one cluster, deleting a
-    // byte that is not UTF-8 from between a base and a combining mark (#1232). It goes to the cluster's
-    // start, as nvim's `mb_adjust_cursor` puts it on a char's head.
-    if st.view.caret == CaretGravity::OnChar && !is_text_entry(st.view.mode) {
-        let b = st.doc.bytes();
-        let cur = st.view.cursor;
-        if cur < b.len() && b[cur] != b'\n' {
-            let head = motion::prev_grapheme(b, motion::next_grapheme(b, cur));
-            if head < cur {
-                st.view.cursor = head;
-            }
-        }
-    }
+    // The on-char cursor never rests inside a cluster, whatever put it there (#2519): the one settle rule
+    // ([`View::settle_cursor`]).
+    let b = st.doc.bytes();
+    st.view.settle_cursor(b);
     // The phantom slot after the final newline is not a line (#677): an on-char caret outside text entry
     // never rests there, whatever put it there (a motion running off the end, a linewise delete of the last
     // line, undo). Exempt where the byte model cannot tell that slot from a real empty last line: leaving

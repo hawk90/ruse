@@ -1366,6 +1366,23 @@ mod cluster_step_tests {
         st
     }
 
+    /// A batch edit (LSP, `nvim_buf_set_text`) settles the cursor as a typed edit does (#2519): on
+    /// "eZ◌́a" with the cursor on `Z`, deleting `Z` leaves it on the head of "é" (nvim v0.13.0: [1,0]),
+    /// not on the mark. The between-chars caret (Emacs) stays where the text put it.
+    #[test]
+    fn a_batch_edit_settles_the_cursor_on_a_cluster_head() {
+        let del_z = [(BytePos(1), BytePos(2), String::new())];
+        let mut st = run("eZ\u{301}a", &[Command::MoveRight]);
+        assert_eq!(st.cursor().0, 1);
+        assert!(st.apply_edits(&del_z, TransactionOrigin::UserInput));
+        assert_eq!((st.as_str(), st.cursor().0), (Some("e\u{301}a"), 0));
+        let mut st = EditorState::new("eZ\u{301}a".as_bytes().to_vec());
+        st.set_caret_gravity(CaretGravity::BetweenChar);
+        st.set_cursor(BytePos(2));
+        assert!(st.apply_edits(&del_z, TransactionOrigin::UserInput));
+        assert_eq!(st.cursor().0, 1);
+    }
+
     /// Under the between-chars caret (Emacs) `forward-char` and `backward-char` step one code point, as
     /// Emacs 31.1 does and `delete-char` already deletes; the on-char caret (Vim) steps a cluster.
     #[test]

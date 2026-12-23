@@ -13,6 +13,26 @@ use crate::{
 };
 
 impl View {
+    /// Settle the cursor into `bytes` after a text change: clamped into the text, onto a char's first
+    /// byte, and under the on-char caret outside text entry onto the head of its grapheme cluster (#2519),
+    /// as nvim's `mb_adjust_cursor` puts it on a char's head: a search landing on a composing mark, an edit
+    /// that deletes the char between a base and a mark, a batch (LSP) edit, a re-read. The one owner of
+    /// this rule: `commit`, `EditorState::settle_offsets` and the workspace's re-read and snapshot paths
+    /// call it. Returns the settled offset.
+    pub(crate) fn settle_cursor(&mut self, bytes: &[u8]) -> usize {
+        let cur = snap(bytes, self.cursor.min(bytes.len()));
+        self.cursor = if self.caret == CaretGravity::OnChar
+            && !super::is_text_entry(self.mode)
+            && cur < bytes.len()
+            && bytes[cur] != b'\n'
+        {
+            crate::motion::prev_grapheme(bytes, crate::motion::next_grapheme(bytes, cur)).min(cur)
+        } else {
+            cur
+        };
+        self.cursor
+    }
+
     /// Clamp and snap every stored offset (change list, marks, `gi`, `gv`, `[`/`]`, jumps) into `bytes`, so an
     /// edit that shrank the buffer or split a character under one can never make a later jump slice out of
     /// bounds or inside a UTF-8 sequence.
