@@ -99,7 +99,9 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) {
         let insert_doc = Self::insert_doc(ws);
-        if let Some(result) = self.take_completion(rid, reply, ws, insert_doc) {
+        let snap = ws.focused().doc.snapshot();
+        let here = (snap.bytes(), ws.focused().view.cursor().0);
+        if let Some(result) = self.take_completion(rid, reply, ws, insert_doc, here) {
             self.submit_read(rid, result, ws, files, sched);
         }
     }
@@ -118,7 +120,9 @@ impl LspCoordinator {
     ) {
         self.seq += 1;
         let (judge, reply) = super::super::stamp_at(self.seq, fresh, result);
-        if let Some(result) = self.take_completion(rid, reply, &judge, Self::insert_doc(ws)) {
+        let snap = ws.focused().doc.snapshot();
+        let here = (snap.bytes(), ws.focused().view.cursor().0);
+        if let Some(result) = self.take_completion(rid, reply, &judge, Self::insert_doc(ws), here) {
             self.submit_read(rid, result, ws, files, sched);
         }
     }
@@ -212,9 +216,9 @@ impl LspCoordinator {
     /// Open the menu on `list`, the reply to request `rid`, read, if that request is still the latest,
     /// its buffer still focused in Insert mode and the cursor still in the word it completes (the keyword
     /// run before the cursor still starts at `start`), against the prefix before the cursor now; else let
-    /// it go and forget the request. The buffer may have moved since the reply was taken: keys typed into
-    /// the word refilter it, as a key over the open menu does; keys that left the word (`foo.` then `x y`)
-    /// would open the menu away from the request.
+    /// it go and forget the request ([`LspCoordinator::reply_not_shown`]). The buffer may have moved since
+    /// the reply was taken: keys typed into the word refilter it, as a key over the open menu does; keys
+    /// that left the word (`foo.` then `x y`) would open the menu away from the request.
     fn open_read(
         &mut self,
         rid: i64,
@@ -225,20 +229,28 @@ impl LspCoordinator {
     ) {
         // `None`: its worker panicked reading it, and the request has no reply to show.
         let Some(list) = list else {
-            self.completion_req = None;
+            if Some(rid) == self.completion_req {
+                self.reply_not_shown(None);
+            }
             return;
         };
         if Some(rid) != self.completion_req || Self::insert_doc(ws) != self.completion_doc {
             self.trash(list);
             return;
         }
-        if word_start(ws) != start {
-            self.trash(list);
-            self.completion_req = None;
-            return;
-        }
         let snap = ws.focused().doc.snapshot();
         let cur = ws.focused().view.cursor().0.min(snap.len());
+        if word_start(ws) != start {
+            self.trash(list);
+            let on_row = self.on_request_row(snap.bytes(), cur);
+            self.reply_not_shown(Some(on_row));
+            // Asked again now: a pool read may land after the pass's refilter.
+            if std::mem::take(&mut self.refilter) {
+                let rev = ws.focused().doc.revision();
+                self.refilter_completion(ws, files, snap.bytes(), rev);
+            }
+            return;
+        }
         self.open_completion(list, cur, snap.bytes());
         self.send_pending_resolve(ws, files, ws.focused().doc.revision());
     }
@@ -382,6 +394,34 @@ mod tests {
         );
         assert_eq!(c.completion_req, None);
         assert_eq!(c.trash.len(), 0, "the list went to the pool");
+    }
+
+    /// #2522 (round 1): the reply to an incomplete list's re-request, taken before `<CR>` and read after
+    /// it (the reply arrived first): the cursor left its row, so the read is not shown and, as nvim's
+    /// reply callback ends the context before its row check, the list is not asked again. The same read
+    /// with the cursor moved within the row (`<Left>`) is one nvim shows there: the context goes on.
+    #[test]
+    fn a_read_off_its_row_ends_the_incomplete_context() {
+        let files = Files::new();
+        let mut sched = Scheduler::new(Mode::Wake);
+        for (edit, at, on_row) in [("\n", 5, false), ("", 3, true)] {
+            let (mut ws, mut c) = asked("foo.", 1);
+            c.auto.incomplete = true;
+            let items = json!({"isIncomplete": true, "items": [{"label": "bar"}]}).into();
+            c.submit_completion_at(1, Freshness::Current, items, &ws, &files, &mut sched);
+            let mut recorded = Vec::new();
+            let mut rec =
+                |ws: &mut Workspace, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded);
+            let edit = vec![(BytePos(4), BytePos(4), edit.to_string())];
+            assert!(crate::app::lsp_coordinator::apply_lsp_edits_for_test(
+                &mut ws, &mut rec, edit
+            ));
+            ws.place_focused_cursor(BytePos(at));
+            c.settle_completion(&ws, &files, &mut sched);
+            assert_eq!(labels(&c), None, "{on_row}: not shown");
+            assert_eq!(c.completion_req, None, "{on_row}: the request is over");
+            assert_eq!(c.auto.incomplete, on_row, "{on_row}: the context");
+        }
     }
 
     /// #2353 (review): the result of a read a newer reply superseded is cancelled and still comes back;

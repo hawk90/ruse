@@ -162,10 +162,14 @@ pub(super) struct AutoState {
     /// meanwhile asks the server again (`triggerKind` 3). It outlives the menu: a key that ends the menu
     /// (`foo.wi<Space>`) leaves it set, so the next char typed asks again and the reply opens the menu
     /// anew. A complete reply clears it, and so does the end of completion ([`LspCoordinator::close_completion`]:
-    /// `<C-e>`, `<Esc>`, an accept, leaving Insert mode or the buffer), as nvim's `Context:reset`.
+    /// `<C-e>`, `<C-y>`, `<Esc>`, an accept, leaving Insert mode or the buffer), as nvim's `Context:reset`,
+    /// and a reply to the latest request that is not shown ([`LspCoordinator::reply_not_shown`]), as nvim's
+    /// reply callback clears it before its row check. Only a shown reply sets it.
     pub(super) incomplete: bool,
-    /// A char was typed into the buffer since the last pass while `incomplete` (nvim's `InsertCharPre`).
-    pub(super) inserted: bool,
+    /// The next refilter asks again while `incomplete`: a char was typed into the buffer since the last
+    /// pass (nvim's `InsertCharPre`), or the reply on the request's row was dropped (D-080) where nvim
+    /// shows it.
+    pub(super) again: bool,
     /// The line (0-based) the latest completion request was sent at: nvim shows a reply only on the row
     /// it was asked at.
     pub(super) row: u32,
@@ -262,7 +266,8 @@ impl LspCoordinator {
     ) {
         self.seq += 1;
         let (ws, reply) = super::stamp_at(self.seq, fresh, result);
-        let Some(result) = self.take_completion(rid, reply, &ws, insert_doc) else {
+        let Some(result) = self.take_completion(rid, reply, &ws, insert_doc, (snapshot, cur))
+        else {
             return;
         };
         let list = lsp::protocol::parse_completion_list(result);
@@ -271,13 +276,15 @@ impl LspCoordinator {
 
     /// The checks a completion reply passes before it is read: it answers the latest request, the
     /// freshness rule takes it (`admit`), and `insert_doc` is still the buffer it was requested for (else
-    /// the menu closes). The reply, when it is taken; one that is not is freed off the loop.
+    /// the menu closes). The reply, when it is taken; one that is not is freed off the loop. `here`: the
+    /// focused buffer's bytes and cursor, for a dropped reply's row ([`LspCoordinator::reply_not_shown`]).
     pub(super) fn take_completion(
         &mut self,
         rid: i64,
         reply: Stamped<lsp::Opaque>,
         ws: &Workspace,
         insert_doc: Option<DocumentId>,
+        here: (&[u8], usize),
     ) -> Option<lsp::Opaque> {
         // Defensive: a superseded or dismissed completion was cancelled and forgotten (#1021).
         if Some(rid) != self.completion_req {
@@ -290,6 +297,8 @@ impl LspCoordinator {
             // Stale: the buffer moved since this request.
             Admitted::Rebase(result) | Admitted::Drop(result, _) => {
                 self.trash(result);
+                let on_row = self.on_request_row(here.0, here.1);
+                self.reply_not_shown(Some(on_row));
                 return None;
             }
         };
@@ -363,7 +372,7 @@ impl LspCoordinator {
         snapshot: &[u8],
         revision: Revision,
     ) {
-        let typed = std::mem::take(&mut self.auto.inserted);
+        let again = std::mem::take(&mut self.auto.again);
         let cur = ws.focused().view.cursor().0.min(snapshot.len());
         if self.completion.is_some() {
             let keep = self.selected_label();
@@ -373,7 +382,7 @@ impl LspCoordinator {
             return;
         }
         let on_row = || lsp::model::byte_to_lsp_pos(snapshot, cur).0 == self.auto.row;
-        if typed || (self.completion_in_flight() && on_row()) {
+        if again || (self.completion_in_flight() && on_row()) {
             let again = lsp::protocol::Trigger::Incomplete;
             self.request_completion(ws, files, snapshot, revision, again);
         }
@@ -477,7 +486,32 @@ impl LspCoordinator {
         self.pending_resolve = None;
         self.auto.held = None;
         self.auto.incomplete = false;
-        self.auto.inserted = false;
+        self.auto.again = false;
+    }
+
+    /// The reply to the latest request will not be shown (#2522): D-080 dropped it (the buffer moved
+    /// since), its read found the cursor out of its word, or the read failed. The request is over. nvim's
+    /// reply callback ends the incomplete context (`Context.isIncomplete = false`) before it checks the
+    /// row, so off the request's row (`<CR>` under a reply in flight) the context ends and a char typed
+    /// next asks nothing. On its row nvim shows the reply, which ruse cannot: an incomplete context asks
+    /// again at this revision instead. A char typed since asks again anyway (nvim's `InsertCharPre` sent
+    /// a new request, cancelling this one). `on_row`: the cursor is on the request's row, when known.
+    pub(super) fn reply_not_shown(&mut self, on_row: Option<bool>) {
+        self.completion_req = None;
+        if !self.auto.incomplete || self.auto.again {
+            return;
+        }
+        if on_row == Some(true) {
+            self.auto.again = true;
+            self.refilter = true;
+        } else {
+            self.auto.incomplete = false;
+        }
+    }
+
+    /// The line (0-based) of the cursor at `cur` in `snapshot` is the latest request's.
+    pub(super) fn on_request_row(&self, snapshot: &[u8], cur: usize) -> bool {
+        lsp::model::byte_to_lsp_pos(snapshot, cur.min(snapshot.len())).0 == self.auto.row
     }
 
     /// End the menu, not completion (#2522): a key nvim's pum does not take ended it (`<Space>`, `<CR>`
@@ -501,12 +535,15 @@ impl LspCoordinator {
     /// The one key table of the live completion menu (F-014 #5, #2522), shown or hidden (an incomplete
     /// list filtered to nothing while it is asked again, an incomplete reply that matches nothing, a
     /// complete list filtered to nothing), nvim v0.13.0's (`completeopt=menuone,noinsert`):
-    /// - `<C-n>`/`<C-p>` move the selection (wrapping); with nothing shown there is nothing to move to,
-    ///   and completion goes on (consumed). `<Down>`/`<Up>` move it in a shown menu only.
+    /// - `<C-n>`/`<C-p>` move the selection (wrapping; nvim's cycle also passes through no selection and
+    ///   inserts the item, #2684); with nothing shown there is nothing to move to, and completion goes on
+    ///   (consumed). `<Down>`/`<Up>` move it in a shown menu only.
     /// - `<C-e>` ends completion and inserts nothing, and stops an incomplete list's re-querying.
     /// - `<CR>`, `<Tab>` and `<C-y>` accept the selected item of a shown menu (replace the typed prefix,
     ///   stay in Insert). ruse's `<Tab>` accepting is its own (nvim types it).
-    /// - `<Esc>` ends completion and goes on as typed (Insert mode ends).
+    /// - `<Esc>` ends completion and goes on as typed (Insert mode ends). So does `<C-y>` with nothing
+    ///   shown: it is typed (`i_CTRL-Y` inserts the char above; nvim also accepts the hidden selection
+    ///   first, a quirk not followed), and an incomplete list is not asked again.
     /// - A keyword char, or a Backspace (`<C-h>`) at or after the completion's start, live-filters (#1998):
     ///   it goes on as typed and the menu stays, refiltered once the edit is synced.
     /// - Any other key, and a Backspace that would go before the start, ends the menu and goes on as typed
@@ -547,7 +584,7 @@ impl LspCoordinator {
             self.close_completion();
             return true;
         }
-        if key.code == KeyCode::Esc {
+        if key.code == KeyCode::Esc || (!shown && is_ctrl(key, 'y')) {
             self.close_completion();
             return false;
         }
@@ -789,14 +826,24 @@ impl LspCoordinator {
     /// `enabled`, in the Vim profile's Insert mode, one of the focused server's trigger characters arms a
     /// completion request, which the next pass sends once the character is in the buffer
     /// (`send_typed_trigger`).
+    ///
+    /// `insert`: the key is typed in the Vim profile's Insert mode, not in the Normal command an
+    /// `i_CTRL-O` runs (the core mode still reads Insert there). A key typed outside it ends completion
+    /// first: Insert was left (nvim's `InsertLeave` resets the context, and `<C-o>` fires it), and with the
+    /// `<C-o>` command in the same batch as the key that ends it, the pass would find Insert mode again.
     pub(crate) fn note_typed_key(
         &mut self,
         key: KeyEvent,
         ws: &Workspace,
         files: &Files,
         enabled: bool,
-        emacs_profile: bool,
+        insert: bool,
     ) {
+        let live =
+            self.completion_req.is_some() || self.completion.is_some() || self.auto.incomplete;
+        if !insert && live {
+            self.close_completion();
+        }
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -806,7 +853,7 @@ impl LspCoordinator {
             } else {
                 self.refilter = true;
                 if plain && matches!(key.code, KeyCode::Char(_) | KeyCode::Tab) {
-                    self.auto.inserted = true;
+                    self.auto.again = true;
                     return;
                 }
             }
@@ -814,8 +861,7 @@ impl LspCoordinator {
         let KeyCode::Char(c) = key.code else {
             return;
         };
-        if !(enabled && plain && !emacs_profile && matches!(ws.focused().view.mode(), Mode::Insert))
-        {
+        if !(enabled && plain && insert) {
             return;
         }
         let Some((key_s, _)) = self.focused_server(ws, files) else {
@@ -1067,7 +1113,7 @@ mod tests {
                 &mut rec
             ));
             // Then the key the pum let go reaches nvim's `InsertCharPre` (autotrigger off).
-            c.note_typed_key(KeyEvent::from(code), ws, &files, false, false);
+            c.note_typed_key(KeyEvent::from(code), ws, &files, false, true);
             let at = ws.focused().view.cursor().0;
             let edit = match code {
                 KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),
@@ -1178,7 +1224,7 @@ mod tests {
                 &mut rec
             ));
             // Then the key the pum let go reaches nvim's `InsertCharPre` (autotrigger off).
-            c.note_typed_key(KeyEvent::from(code), ws, &files, false, false);
+            c.note_typed_key(KeyEvent::from(code), ws, &files, false, true);
             let at = ws.focused().view.cursor().0;
             let edit = match code {
                 KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),

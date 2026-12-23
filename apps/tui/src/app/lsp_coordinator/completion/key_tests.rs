@@ -10,6 +10,11 @@
 //! | hidden, asked again | `<Tab>`, `<Space>`, `.` | typed; asks again; the reply lists every item |
 //! | hidden, asked again | `<C-h>`, `<C-w>` | deletes; no new request; the reply in flight shows the menu |
 //! | hidden, asked again | `<CR>`, `<Up>` | the reply in flight is not shown (another row) |
+//! | hidden, asked again | `<CR>`, the reply, `b` | the reply ends the context off its row; `b` asks nothing |
+//! | hidden, reply landed first | `<CR>`, `b` | `b` asks again (the context outlived the menu) |
+//! | hidden, asked again | `<C-y>`, `b` | ends completion, cancels the request; `b` asks nothing |
+//! | hidden | `<C-o>l`, `b` | `InsertLeave` ends the context; `b` asks nothing |
+//! | shown | `<C-p>` on the first item, `<Down>` | no selection; moves without inserting (#2684) |
 //! | hidden, asked again | `<Esc>` | Normal mode, the request cancelled |
 //! | empty incomplete reply | `<C-n>` | nothing |
 //! | empty incomplete reply | `<C-e>` | ends completion, inserts nothing |
@@ -106,19 +111,18 @@ impl Live {
 
     /// The reply to the latest request, read at the cursor now.
     fn reply(&mut self, reply: Value) {
+        self.reply_as(Freshness::Current, reply);
+    }
+
+    /// The reply to the latest request, at `fresh` against the buffer now (`Behind`: it moved since).
+    fn reply_as(&mut self, fresh: Freshness, reply: Value) {
         let rid = self.c.completion_req.expect("a request");
         self.c.pending.retain(|(_, r), _| *r != rid);
         let snap = self.ws.focused().doc.snapshot();
         let cur = self.ws.focused().view.cursor().0;
         let ins = LspCoordinator::insert_doc(&self.ws);
-        self.c.ingest_completion(
-            rid,
-            Freshness::Current,
-            reply.into(),
-            cur,
-            snap.bytes(),
-            ins,
-        );
+        self.c
+            .ingest_completion(rid, fresh, reply.into(), cur, snap.bytes(), ins);
     }
 
     /// One key as the session runs it; whether the pum took it.
@@ -132,8 +136,9 @@ impl Live {
             return true;
         }
         let autotrigger = self.autotrigger;
+        let insert = matches!(self.ws.focused().view.mode(), ruse_core::Mode::Insert);
         self.c
-            .note_typed_key(key, &self.ws, &self.files, autotrigger, false);
+            .note_typed_key(key, &self.ws, &self.files, autotrigger, insert);
         let at = self.ws.focused().view.cursor().0;
         let bytes = self.ws.focused().doc.bytes().to_vec();
         let edit = match edit {
@@ -157,7 +162,12 @@ impl Live {
             self.ws.place_focused_cursor(BytePos(s + t.len()));
         }
         assert!(bytes.len() < 64, "a short buffer");
-        // The pass: leaving Insert mode drops completion, then the refilter.
+        self.pass();
+        false
+    }
+
+    /// The pass: leaving Insert mode drops completion, then the refilter.
+    fn pass(&mut self) {
         let ins = LspCoordinator::insert_doc(&self.ws);
         self.c.drop_completion_outside_insert(ins);
         if std::mem::take(&mut self.c.refilter) {
@@ -166,7 +176,6 @@ impl Live {
             self.c
                 .refilter_completion(&self.ws, &self.files, snap.bytes(), rev);
         }
-        false
     }
 
     /// The labels the menu shows ("" when hidden or closed).
@@ -415,6 +424,106 @@ fn a_complete_list_filtered_to_nothing_stays_live_until_a_key_ends_it() {
     assert!(l.ended());
 }
 
+/// nvim's reply callback ends the incomplete context (`Context.isIncomplete = false`) before its row
+/// check (#2522 round 1). `<CR>` under the reply in flight: the reply lands off its row and is not shown
+/// (here D-080 drops it too: the buffer moved), the context is over, and `b` asks nothing (probed: one
+/// request in all).
+#[cfg(unix)]
+#[test]
+fn a_reply_not_shown_off_its_row_ends_the_incomplete_context() {
+    let mut l = Live::hidden();
+    assert!(!l.key(plain(KeyCode::Enter), Edit::Type("\n")));
+    assert_eq!(l.asked(), 1, "`<CR>` asks nothing; the reply is in flight");
+    l.reply_as(Freshness::Behind, again());
+    assert!(l.ended(), "the reply ended the context");
+    assert!(!l.key(plain(KeyCode::Char('b')), Edit::Type("b")));
+    assert_eq!(l.asked(), 0, "nvim asks nothing after an off-row reply");
+}
+
+/// On its row nvim shows the reply; when D-080 drops it (the buffer moved since) ruse asks again at this
+/// revision, and the context goes on.
+#[cfg(unix)]
+#[test]
+fn a_reply_dropped_on_its_row_is_asked_again() {
+    let mut l = Live::hidden();
+    let rid = l.c.completion_req;
+    l.reply_as(Freshness::Behind, again());
+    l.pass();
+    assert_eq!(l.asked(), 1, "asked again");
+    assert_ne!(l.c.completion_req, rid, "a new request");
+    assert!(l.c.auto.incomplete, "the context goes on");
+    l.reply(again());
+    assert_eq!(l.shown(), "zap zip", "its reply shows the menu");
+}
+
+/// The other order (probed): the reply lands on its row first, matching nothing (hidden, still
+/// incomplete), then `<CR>` and `b`: the context outlived the menu, so `b` asks again and its reply opens
+/// the menu.
+#[cfg(unix)]
+#[test]
+fn a_reply_shown_before_cr_keeps_the_context_for_the_next_char() {
+    let mut l = Live::hidden();
+    l.reply(incomplete(&["bad"]));
+    assert!(l.c.completion.is_some() && l.shown().is_empty(), "hidden");
+    assert!(!l.key(plain(KeyCode::Enter), Edit::Type("\n")));
+    assert_eq!(l.asked(), 0);
+    assert!(!l.key(plain(KeyCode::Char('b')), Edit::Type("b")));
+    assert_eq!(l.asked(), 1, "`b` asks again");
+    l.reply(incomplete(&["bad"]));
+    assert_eq!(l.shown(), "bad");
+}
+
+/// An error reply to the latest request ends the context: nvim's callback runs with `err` too.
+#[cfg(unix)]
+#[test]
+fn an_error_reply_ends_the_incomplete_context() {
+    let mut l = Live::hidden();
+    let rid = l.c.completion_req.expect("in flight");
+    let key =
+        l.c.pending
+            .keys()
+            .find(|(_, r)| *r == rid)
+            .expect("pending")
+            .0
+            .clone();
+    let polled = crate::lsp::client::Polled {
+        errors: vec![(
+            rid,
+            json!({"code": -32801, "message": "content modified"}).into(),
+        )],
+        ..Default::default()
+    };
+    let doc = l.ws.focused_buffer();
+    let mut drained = crate::app::lsp_coordinator::sync_poll::Drained::default();
+    l.c.ingest(
+        &l.ws,
+        &key,
+        polled,
+        (doc, None),
+        &mut Status::default(),
+        &mut drained,
+    );
+    assert!(l.c.completion_req.is_none() && !l.c.auto.incomplete, "over");
+    assert!(!l.key(plain(KeyCode::Char('b')), Edit::Type("b")));
+    assert_eq!(l.asked(), 0, "nothing asked again");
+}
+
+/// `<C-y>` with nothing shown ends completion and is typed (probed: nvim cancels the request, `b` asks
+/// nothing; `i_CTRL-Y` inserts the char above, the rig's `e`).
+#[cfg(unix)]
+#[test]
+fn c_y_with_nothing_shown_ends_completion_and_is_typed() {
+    for (what, mut l) in [
+        ("hidden", Live::hidden()),
+        ("empty reply", Live::answered(incomplete(&[]))),
+    ] {
+        assert!(!l.key(ctrl('y'), Edit::Type("e")), "{what}: typed");
+        assert!(l.ended() && l.asked() == 0, "{what}: ended, cancelled");
+        assert!(!l.key(plain(KeyCode::Char('b')), Edit::Type("b")));
+        assert_eq!(l.asked(), 0, "{what}: `b` asks nothing");
+    }
+}
+
 /// The same table through the session's key path (`popup_owns` before the editor, headless): what a key
 /// the menu takes or lets go does to the buffer and the mode.
 mod session {
@@ -457,6 +566,25 @@ mod session {
         // Completion is over: `<C-e>` is the editor's again.
         press(&mut h, "<C-e>");
         assert_eq!(h.text(), "qux\nx.qo\nbelow\n");
+    }
+
+    /// `<C-o>` leaves Insert mode (nvim's `InsertLeave` resets the context, probed: `<C-o>l` then `b` asks
+    /// nothing), also when the Normal command after it is in the same batch, before the pass sees Insert
+    /// mode again.
+    #[test]
+    fn c_o_ends_completion_with_its_command_in_one_batch() {
+        let mut h = open();
+        h.session_mut().ui_opts.autotrigger = true;
+        h.session_mut().lsp.auto.incomplete = true;
+        press(&mut h, "q");
+        assert!(h.session().lsp.completion.is_some(), "hidden, live");
+        press(&mut h, "<C-o>l");
+        assert_eq!(h.mode(), Mode::Insert, "back in Insert mode");
+        let lsp = &h.session().lsp;
+        assert!(
+            lsp.completion.is_none() && !lsp.auto.incomplete,
+            "completion ended"
+        );
     }
 
     /// On a shown menu `<C-e>` inserts nothing, `<C-y>` accepts, and `<Esc>` leaves Insert mode in one key.

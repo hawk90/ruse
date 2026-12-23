@@ -1127,8 +1127,9 @@ features:
     # the client, an isIncomplete one filtered the same way and re-requested, its reply replacing it
     # (#2362, #2459, as nvim). #2522: one key table for the menu shown or hidden (nvim v0.13.0): on a
     # hidden menu <C-n>/<C-p> do nothing, <C-e> ends completion inserting nothing, <C-y> accepts a shown
-    # item, <Esc> ends completion and Insert mode; an incomplete list outlives the menu, so a char typed
-    # (space, '.', <Tab>) asks again and the reply opens it (after the menu ends, with autotrigger only);
+    # item (with nothing shown it ends completion), <Esc> and <C-o> end completion; an incomplete list
+    # outlives the menu, so a char typed (space, '.', <Tab>) asks again and the reply opens it (after the
+    # menu ends, with autotrigger only), until a reply is not shown off its row (as nvim);
     # responses gated by
     # request-id + revision (stale discard), selection preserved, empty prefix at the trigger closes
     # (ingest_completion is mock-tested). #1998: <BS> live-filters while the cursor stays at or after the
