@@ -1062,7 +1062,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   (`cursor_cell` anchor, flips above when it would overflow) — the existing diff emits it and repaints the
   covered cells on dismiss. `<C-n>/<C-p>`/`↓↑` move, `<CR>/<Tab>` accept (a single edit replacing the typed
   identifier prefix via `Workspace::apply_edits`, staying in Insert; the prefix is recomputed from the
-  current bytes at accept time, so keys typed since the last reply are replaced too, #1932), `<Esc>`/typing dismisses. Verified
+  current bytes at accept time, so keys typed since the last reply are replaced too, #1932; `<C-y>` accepts too, #2522), `<C-e>` ends completion inserting nothing, `<Esc>` ends it and Insert mode, typing a non-word key dismisses (the key table, #2522, below). Verified
   end-to-end (the `live_lsp_pipeline` smoke asserts ≥1 real item).
 - **Slice 6 (landed):** references (`:references` / `:refs` / `:ref`) — `textDocument/references` at the cursor
   → `parse_locations` (every `Location`/`LocationLink`; `parse_definition` is now `parse_locations(..).next()`)
@@ -1116,19 +1116,30 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   AND keeps the pum open. Once the edit syncs (`refilter` flag → `refilter_completion` in the pass's apply
   phase), a complete list is filtered by the new prefix on the client, from every item of the reply (a
   `<Backspace>` brings back the items a longer prefix hid), and nothing is sent; an `isIncomplete` list is
-  filtered the same way on each key and also asked for again (`triggerKind` 3,
-  `TriggerForIncompleteCompletions`), one request per pass, which cancels the one in flight (#2362, as
-  nvim's `vim.lsp.completion`; nvim also debounces that re-request by the server's round-trip time, which
-  ruse does not: a typed burst already goes as one pass, #2184, a deviation recorded in
-  [parity/neovim.md](../parity/neovim.md)). Until the reply replaces it, the menu shows the old items the
-  new prefix keeps (#2459, as nvim v0.13.0's pum narrows while the re-request is in flight); a key that
-  leaves none hides the menu with the request still in flight (a `<Backspace>` shows them again and the
-  reply opens it), as nvim hides its pum until the reply. On the hidden menu, a plain keyword char or
-  `<Backspace>` live-filters it; every other key closes it and goes on as typed. That matches nvim for
-  `<CR>`, `<Esc>`, `<Down>`/`<Up>`, `<C-y>` and keyword chars, but not for `<C-n>`/`<C-p>` (a no-op in
-  nvim, `i_CTRL-N` in ruse), `<C-e>` (nvim ends completion inserting nothing; ruse inserts the char
-  below), or `<Tab>`, space, `.`, `<C-h>` and `<C-w>` (nvim re-requests and shows the pum again); a
-  deviation recorded in [parity/neovim.md](../parity/neovim.md), to align in #2522.
+  filtered the same way and also asked for again (`triggerKind` 3, `TriggerForIncompleteCompletions`), one
+  request per pass, which cancels the one in flight (#2362, as nvim's `vim.lsp.completion`; nvim also
+  debounces that re-request by the server's round-trip time, which ruse does not: a typed burst already
+  goes as one pass, #2184, a deviation recorded in [parity/neovim.md](../parity/neovim.md)). Until the
+  reply replaces it, the menu shows the old items the new prefix keeps (#2459, as nvim v0.13.0's pum
+  narrows while the re-request is in flight); a key that leaves none hides the menu, which stays live
+  (a `<Backspace>` shows the items again and a reply opens it), as nvim hides its pum and goes on with
+  completion. An incomplete reply that matches nothing opens the menu hidden in the same way.
+- **The completion key table and its state (#2522):** one owner each. The state is the coordinator's:
+  the menu (`completion`, nvim's Insert-mode completion, live while it exists, shown or hidden) and the
+  latest reply's `isIncomplete` (`auto.incomplete`, nvim's `Context.isIncomplete`), which outlives the
+  menu until completion ends (`<C-e>`, `<Esc>`, an accept, leaving Insert mode or the buffer, or a
+  complete reply). The keys are one table, `on_completion_key`, the same whether the menu shows items or
+  none, probed against nvim v0.13.0 (`completeopt=menuone,noinsert`): `<C-n>`/`<C-p>` move a shown
+  selection and do nothing on a hidden menu; `<Down>`/`<Up>` move a shown selection only; `<C-e>` ends
+  completion inserting nothing; `<CR>`/`<Tab>`/`<C-y>` accept a shown item; `<Esc>` ends completion and
+  Insert mode in one key; a keyword char or a `<Backspace>` (`<C-h>`) at or after the start live-filters;
+  any other key ends the menu and goes on as typed. What a typed key asks of the server is nvim's
+  `InsertCharPre` handler, `note_typed_key`: while the list is incomplete, a typed char (`<Tab>`, space,
+  `.` included) asks again and the reply lists every item at an empty prefix (`foo.wi<Space>`); with the
+  menu ended that goes on only under `lsp.completion.autotrigger`, as nvim's handler exists only with it.
+  A delete or a cursor key under a request in flight asks again at the new text while the cursor stays on
+  the request's row, since ruse drops a reply the buffer moved past (D-080) where nvim shows it. The
+  deviations left are recorded in [parity/neovim.md](../parity/neovim.md).
   A response is taken (`take_completion`) only when it is the LATEST request (`completion_req` id), the
   buffer is still at the revision it was requested at (D-080 `Exact`) and the buffer it was requested for
   (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing

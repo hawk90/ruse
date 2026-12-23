@@ -14,6 +14,8 @@ use ruse_core::{Admitted, BytePos, DocumentId, ExCmd, Mode, Revision, Stamped, W
 use super::workspace_edit::{apply_focused_edits, warn_read_only, Warns};
 use super::{LspCoordinator, LspKind, Record};
 
+#[cfg(test)]
+mod key_tests;
 mod parse_job;
 use crate::app::dispatch::{is_ctrl, Files};
 use crate::app::messages::{Kind, Msg, Status};
@@ -43,8 +45,6 @@ pub(super) struct CompletionMenu {
     /// The first item the popup showed (nvim's `pum_first`): the renderer keeps the window there while
     /// the selection moves inside it, and writes back the one it shows (#2059).
     pub(super) top: std::cell::Cell<usize>,
-    /// The reply's `isIncomplete`: a key typed over the menu asks the server again (#2362).
-    pub(super) incomplete: bool,
 }
 
 impl CompletionMenu {
@@ -55,7 +55,6 @@ impl CompletionMenu {
             all: items,
             selected: 0,
             top: std::cell::Cell::new(0),
-            incomplete: false,
         }
     }
 
@@ -159,6 +158,17 @@ pub(super) struct AutoState {
     pub(super) triggers: Vec<String>,
     /// An accept waiting for the selected item's resolve, until this time at the latest.
     pub(super) held: Option<Instant>,
+    /// The latest reply's `isIncomplete` (nvim's `Context.isIncomplete`, #2362, #2522): a char typed
+    /// meanwhile asks the server again (`triggerKind` 3). It outlives the menu: a key that ends the menu
+    /// (`foo.wi<Space>`) leaves it set, so the next char typed asks again and the reply opens the menu
+    /// anew. A complete reply clears it, and so does the end of completion ([`LspCoordinator::close_completion`]:
+    /// `<C-e>`, `<Esc>`, an accept, leaving Insert mode or the buffer), as nvim's `Context:reset`.
+    pub(super) incomplete: bool,
+    /// A char was typed into the buffer since the last pass while `incomplete` (nvim's `InsertCharPre`).
+    pub(super) inserted: bool,
+    /// The line (0-based) the latest completion request was sent at: nvim shows a reply only on the row
+    /// it was asked at.
+    pub(super) row: u32,
 }
 
 /// A snippet item an accept inserted (#1017): its buffer, where its text starts and how long it is, and
@@ -171,10 +181,15 @@ pub(crate) struct AcceptedSnippet {
 }
 
 impl LspCoordinator {
-    /// Open the pum on `items` as a completion reply would (a test has no server).
+    /// Open the pum on `items` in buffer `doc` as a complete completion reply would (a test has no server).
     #[cfg(test)]
-    pub(crate) fn offer_for_test(&mut self, items: Vec<lsp::protocol::CompletionItem>) {
+    pub(crate) fn offer_for_test(
+        &mut self,
+        items: Vec<lsp::protocol::CompletionItem>,
+        doc: DocumentId,
+    ) {
         self.completion = Some(CompletionMenu::new(items));
+        self.completion_doc = Some(doc);
     }
 
     /// The snippet the last accept inserted, once (#1017).
@@ -196,6 +211,7 @@ impl LspCoordinator {
         if let Some((key_s, uri)) = self.request_target(ws, files) {
             let cur = ws.focused().view.cursor().0.min(snapshot.len());
             let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cur);
+            self.auto.row = line;
             self.auto.triggers = self
                 .lsp
                 .get(key_s)
@@ -220,7 +236,8 @@ impl LspCoordinator {
     /// Close the pum and drop any in-flight completion request once the focused buffer is no longer the
     /// one it was requested for in Insert mode (Esc, a buffer switch), so a late reply is discarded.
     pub(super) fn drop_completion_outside_insert(&mut self, insert_doc: Option<DocumentId>) {
-        let live = self.completion_req.is_some() || self.completion.is_some();
+        let live =
+            self.completion_req.is_some() || self.completion.is_some() || self.auto.incomplete;
         if live && insert_doc != self.completion_doc {
             self.close_completion();
         }
@@ -286,10 +303,12 @@ impl LspCoordinator {
 
     /// Open the menu on a read reply `list`: recompute the typed prefix from the cursor `cur`, filter the
     /// items by it and refresh the pum, preserving the selected item by label when it survives. No
-    /// surviving items closes the pum; an empty prefix closes it only at the trigger (with the pum open it
-    /// lists every item: live filtering Backspaced to the completion's start, #1998), unless it follows
-    /// one of the server's trigger characters (`foo.`), where every item is listed as nvim does (#1018).
-    /// The menu it replaces is freed off the loop (#2353).
+    /// surviving item opens the menu hidden (#2522, [`LspCoordinator::filter_completion`]); an empty prefix
+    /// closes it only at the trigger (with the pum open it lists every item: live filtering Backspaced to
+    /// the completion's start, #1998), unless it follows one of the server's trigger characters (`foo.`)
+    /// or answers an incomplete list asked again (`foo.wi<Space>`), where every item is listed as nvim
+    /// does (#1018, #2522). The reply's `isIncomplete` is the context's from here on. The menu it replaces
+    /// is freed off the loop (#2353).
     pub(super) fn open_completion(
         &mut self,
         list: lsp::protocol::CompletionList,
@@ -304,15 +323,16 @@ impl LspCoordinator {
                 .iter()
                 .any(|t| before.ends_with(t.as_bytes()))
         };
-        if prefix_len == 0 && self.completion.is_none() && !after_trigger() {
+        if prefix_len == 0 && self.completion.is_none() && !self.auto.incomplete && !after_trigger()
+        {
             // An empty prefix at the trigger: close rather than list the whole world. With the pum open it
             // means live-filtering Backspaced to the completion's start, where the menu stays (#1998).
             self.completion_req = None;
             self.trash(list);
             return;
         }
-        let mut menu = CompletionMenu::new(list.items);
-        menu.incomplete = list.incomplete;
+        let menu = CompletionMenu::new(list.items);
+        self.auto.incomplete = list.incomplete;
         let keep = self.selected_label();
         // A refilter keeps the window where it was; the renderer clamps it to the new list.
         if let Some(old) = self.completion.replace(menu) {
@@ -328,11 +348,14 @@ impl LspCoordinator {
         self.filter_completion(cur, snapshot, keep, false);
     }
 
-    /// A key typed over the open menu, now synced (#2362): the menu is filtered here by the new prefix,
-    /// as nvim's pum filters it, and an incomplete list is also asked for again (`triggerKind` 3), the
-    /// request superseding one still in flight (#1021). Until its reply replaces the menu, the menu shows
-    /// the old items the prefix keeps (#2459), as nvim v0.13.0's pum narrows while the re-request is in
-    /// flight.
+    /// A key typed while completion is live, now synced (#2362, #2522): the menu, when open, is filtered
+    /// here by the new prefix, as nvim's pum filters it. An incomplete list is asked for again
+    /// (`triggerKind` 3), the request superseding one still in flight (#1021), when a char was typed
+    /// (nvim's `InsertCharPre`), or when another key moved the buffer under a request in flight while the
+    /// cursor stays on the row it was asked at: nvim still shows that reply (`foo.z<C-w>`), and ruse drops
+    /// a reply the buffer moved past (D-080), so it asks again at this revision. Until the reply replaces
+    /// the menu, the menu shows the old items the prefix keeps (#2459), as nvim v0.13.0's pum narrows while
+    /// the re-request is in flight.
     pub(super) fn refilter_completion(
         &mut self,
         ws: &Workspace,
@@ -340,17 +363,29 @@ impl LspCoordinator {
         snapshot: &[u8],
         revision: Revision,
     ) {
-        let Some(menu) = &self.completion else {
-            return;
-        };
-        let incomplete = menu.incomplete;
+        let typed = std::mem::take(&mut self.auto.inserted);
         let cur = ws.focused().view.cursor().0.min(snapshot.len());
-        let keep = self.selected_label();
-        self.filter_completion(cur, snapshot, keep, true);
-        if incomplete {
+        if self.completion.is_some() {
+            let keep = self.selected_label();
+            self.filter_completion(cur, snapshot, keep, true);
+        }
+        if !self.auto.incomplete {
+            return;
+        }
+        let on_row = || lsp::model::byte_to_lsp_pos(snapshot, cur).0 == self.auto.row;
+        if typed || (self.completion_in_flight() && on_row()) {
             let again = lsp::protocol::Trigger::Incomplete;
             self.request_completion(ws, files, snapshot, revision, again);
         }
+    }
+
+    /// Whether the latest completion request still awaits its reply.
+    fn completion_in_flight(&self) -> bool {
+        self.completion_req.is_some_and(|rid| {
+            self.pending
+                .iter()
+                .any(|((_, r), p)| *r == rid && matches!(p.kind, LspKind::Completion))
+        })
     }
 
     /// The label of the menu's selected item.
@@ -361,10 +396,12 @@ impl LspCoordinator {
 
     /// Filter the open menu by the typed prefix before `cur` (#2362): the items whose label starts with
     /// it are shown, the one labelled `keep` (the selection before) selected when it is among them, else
-    /// the first. No item left closes the menu and forgets the request, except for an incomplete list
-    /// filtered by a `key` typed over it (#2459): its re-request is about to go, so the menu stays, showing nothing
-    /// ([`LspCoordinator::completion_view`] hides it), and the reply opens it again, as nvim hides the pum
-    /// and its reply shows it. Run on a reply and on each key typed over the menu.
+    /// the first. No item left keeps the menu live, showing nothing ([`LspCoordinator::completion_view`]
+    /// hides it), as nvim's completion goes on with its pum hidden (#2459, #2522): a Backspace shows the
+    /// items again, an incomplete list's reply opens it, and its keys stay the menu's
+    /// ([`LspCoordinator::on_completion_key`]). A complete list with no item at all has nothing a key
+    /// could bring back: a `key` typed over it ends it, as nvim ends completion there. Run on a reply and
+    /// on each key typed over the menu.
     fn filter_completion(&mut self, cur: usize, snapshot: &[u8], keep: Option<String>, key: bool) {
         let Some(menu) = self.completion.as_mut() else {
             return;
@@ -373,13 +410,9 @@ impl LspCoordinator {
         let prefix_len = identifier_prefix_len(snapshot, cur);
         let prefix = String::from_utf8_lossy(&snapshot[cur - prefix_len..cur]);
         if !menu.filter(&prefix, keep) {
-            if key && menu.incomplete {
-                return;
+            if key && !self.auto.incomplete && menu.all.is_empty() {
+                self.close_completion();
             }
-            if let Some(menu) = self.completion.take() {
-                self.trash(menu);
-            }
-            self.completion_req = None;
             return;
         }
         self.pending_resolve = Some(menu.selected); // lazily resolve the shown selection
@@ -443,13 +476,44 @@ impl LspCoordinator {
         self.resolve_req = None;
         self.pending_resolve = None;
         self.auto.held = None;
+        self.auto.incomplete = false;
+        self.auto.inserted = false;
     }
 
-    /// The completion pum owns the keystream while open: `<C-n>`/`↓` and `<C-p>`/`↑` move (wrapping),
-    /// `<CR>`/`<Tab>` accept (replace the typed prefix, stay in Insert), `<Esc>` closes; an identifier char
-    /// or a Backspace at or after the completion's start live-filters (#1998); any OTHER key, and a
-    /// Backspace that would go before the start, closes the menu and returns `false` so the keypress still
-    /// types. Returns whether the key was consumed.
+    /// End the menu, not completion (#2522): a key nvim's pum does not take ended it (`<Space>`, `<CR>`
+    /// over a hidden menu, a cursor key). Over an incomplete list the re-querying goes on, as nvim's
+    /// `Context.isIncomplete` outlives its pum: the request in flight stays, and the next char typed asks
+    /// again ([`LspCoordinator::note_typed_key`]). A complete list ends whole.
+    fn end_menu(&mut self) {
+        if !self.auto.incomplete {
+            self.close_completion();
+            return;
+        }
+        if let Some(menu) = self.completion.take() {
+            self.trash(menu);
+        }
+        // A resolve in flight was for an item of the menu.
+        self.cancel_kind(LspKind::Resolve(0), "dismissed");
+        self.resolve_req = None;
+        self.pending_resolve = None;
+    }
+
+    /// The one key table of the live completion menu (F-014 #5, #2522), shown or hidden (an incomplete
+    /// list filtered to nothing while it is asked again, an incomplete reply that matches nothing, a
+    /// complete list filtered to nothing), nvim v0.13.0's (`completeopt=menuone,noinsert`):
+    /// - `<C-n>`/`<C-p>` move the selection (wrapping); with nothing shown there is nothing to move to,
+    ///   and completion goes on (consumed). `<Down>`/`<Up>` move it in a shown menu only.
+    /// - `<C-e>` ends completion and inserts nothing, and stops an incomplete list's re-querying.
+    /// - `<CR>`, `<Tab>` and `<C-y>` accept the selected item of a shown menu (replace the typed prefix,
+    ///   stay in Insert). ruse's `<Tab>` accepting is its own (nvim types it).
+    /// - `<Esc>` ends completion and goes on as typed (Insert mode ends).
+    /// - A keyword char, or a Backspace (`<C-h>`) at or after the completion's start, live-filters (#1998):
+    ///   it goes on as typed and the menu stays, refiltered once the edit is synced.
+    /// - Any other key, and a Backspace that would go before the start, ends the menu and goes on as typed
+    ///   ([`LspCoordinator::end_menu`]: an incomplete list is asked again when a char is typed,
+    ///   [`LspCoordinator::note_typed_key`]).
+    ///
+    /// Returns whether the key was consumed.
     pub(crate) fn on_completion_key(
         &mut self,
         key: KeyEvent,
@@ -458,38 +522,37 @@ impl LspCoordinator {
         status: &mut Status,
         rec: Record<'_>,
     ) -> bool {
-        // An incomplete list filtered to nothing while its re-request is in flight is hidden (#2459): a
-        // word char or a Backspace still live-filters it (below), and any other key ends it and goes on
-        // as typed, as with no menu shown.
-        let plain = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        let live = plain
-            && (matches!(key.code, KeyCode::Char(c) if ruse_core::is_keyword_char(c))
-                || key.code == KeyCode::Backspace);
-        if !live && self.completion.as_ref().is_some_and(|m| m.len() == 0) {
-            self.close_completion();
-            return false;
-        }
         let Some(menu) = self.completion.as_mut() else {
             return false;
         };
+        let shown = menu.len() > 0;
         let n = menu.len().max(1);
-        if is_ctrl(key, 'n') || key.code == KeyCode::Down {
-            menu.selected = (menu.selected + 1) % n;
-            self.pending_resolve = Some(menu.selected);
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let next = is_ctrl(key, 'n') || (shown && key.code == KeyCode::Down);
+        let prev = is_ctrl(key, 'p') || (shown && key.code == KeyCode::Up);
+        if next || prev {
+            if shown {
+                menu.selected = if next {
+                    (menu.selected + 1) % n
+                } else {
+                    (menu.selected + n - 1) % n
+                };
+                self.pending_resolve = Some(menu.selected);
+            }
             return true;
         }
-        if is_ctrl(key, 'p') || key.code == KeyCode::Up {
-            menu.selected = (menu.selected + n - 1) % n;
-            self.pending_resolve = Some(menu.selected);
+        if is_ctrl(key, 'e') {
+            self.close_completion();
             return true;
         }
         if key.code == KeyCode::Esc {
             self.close_completion();
-            return true;
+            return false;
         }
-        if matches!(key.code, KeyCode::Enter | KeyCode::Tab) {
+        let accept = matches!(key.code, KeyCode::Enter | KeyCode::Tab) || is_ctrl(key, 'y');
+        if shown && accept {
             let sel = menu.selected;
             let rev = ws.focused().doc.revision();
             if self.unresolved(sel) && !self.resolve_in_flight(sel, Some(rev)) {
@@ -520,13 +583,14 @@ impl LspCoordinator {
         // the trigger, where ruse keeps filtering — an intentional divergence, #1998). The identifier char is
         // a keyword char (`\k`), as `identifier_prefix_len` counts it, so the start stays `cursor - prefix`
         // while the pum is open (#2338).
-        let word_char = matches!(key.code, KeyCode::Char(c) if ruse_core::is_keyword_char(c));
-        let backspace = key.code == KeyCode::Backspace;
+        let word_char =
+            plain && matches!(key.code, KeyCode::Char(c) if ruse_core::is_keyword_char(c));
+        let backspace = (plain && key.code == KeyCode::Backspace) || is_ctrl(key, 'h');
         if backspace {
             let snap = ws.focused().doc.snapshot();
             let cursor = ws.focused().view.cursor().0.min(snap.len());
             if identifier_prefix_len(snap.bytes(), cursor) == 0 {
-                self.close_completion(); // Backspace before the start: end completion, then delete
+                self.end_menu(); // Backspace before the start: end the menu, then delete
                 return false;
             }
         }
@@ -534,7 +598,7 @@ impl LspCoordinator {
             self.refilter = true;
             return false; // do NOT consume — let the key edit the buffer
         }
-        self.close_completion(); // any other key (space, punctuation, …): dismiss, then type it
+        self.end_menu(); // any other key (space, punctuation, …): end the menu, then type it
         false
     }
 
@@ -716,10 +780,15 @@ impl LspCoordinator {
         warn_read_only(&Ok(applied), status);
     }
 
-    /// A key Insert mode typed that the pum did not take (#1018): with `enabled`
-    /// (`lsp.completion.autotrigger`), in the Vim profile's Insert mode, one of the focused server's
-    /// trigger characters arms a completion request, which the next pass sends once the character is in
-    /// the buffer (`send_typed_trigger`).
+    /// A key Insert mode typed that the pum did not take, as nvim's `InsertCharPre` handler
+    /// (`on_insert_char_pre`) sees it. While the latest list is incomplete (#2522), the key goes to the
+    /// live filter: a char typed (a plain char or `<Tab>`) asks the server again once it is in the buffer
+    /// (`refilter_completion`), and no trigger is armed, as nvim asks again instead. Once the menu has
+    /// ended, that re-querying goes on only with `enabled` (`lsp.completion.autotrigger`), as nvim's
+    /// handler exists only with autotrigger; without it the key ends completion. Else (#1018), with
+    /// `enabled`, in the Vim profile's Insert mode, one of the focused server's trigger characters arms a
+    /// completion request, which the next pass sends once the character is in the buffer
+    /// (`send_typed_trigger`).
     pub(crate) fn note_typed_key(
         &mut self,
         key: KeyEvent,
@@ -728,12 +797,23 @@ impl LspCoordinator {
         enabled: bool,
         emacs_profile: bool,
     ) {
-        let KeyCode::Char(c) = key.code else {
-            return;
-        };
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if self.auto.incomplete {
+            if self.completion.is_none() && !enabled {
+                self.close_completion();
+            } else {
+                self.refilter = true;
+                if plain && matches!(key.code, KeyCode::Char(_) | KeyCode::Tab) {
+                    self.auto.inserted = true;
+                    return;
+                }
+            }
+        }
+        let KeyCode::Char(c) = key.code else {
+            return;
+        };
         if !(enabled && plain && !emacs_profile && matches!(ws.focused().view.mode(), Mode::Insert))
         {
             return;
@@ -986,6 +1066,8 @@ mod tests {
                 &mut status,
                 &mut rec
             ));
+            // Then the key the pum let go reaches nvim's `InsertCharPre` (autotrigger off).
+            c.note_typed_key(KeyEvent::from(code), ws, &files, false, false);
             let at = ws.focused().view.cursor().0;
             let edit = match code {
                 KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),
@@ -1095,6 +1177,8 @@ mod tests {
                 &mut status,
                 &mut rec
             ));
+            // Then the key the pum let go reaches nvim's `InsertCharPre` (autotrigger off).
+            c.note_typed_key(KeyEvent::from(code), ws, &files, false, false);
             let at = ws.focused().view.cursor().0;
             let edit = match code {
                 KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),

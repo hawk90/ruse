@@ -32,7 +32,7 @@ re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measur
 | L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 16 directories, listed below |
 | T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 155 files |
 | T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 37 files (3 of them T3 hubs) |
-| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 35 files beside the module, 42 under a test directory |
+| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 36 files beside the module, 42 under a test directory |
 | T4 | Every out-of-line unit-test file name is `tests.rs` or ends in `_tests.rs`. | all but 3 helper files |
 | T5 | An integration test is one file per target in `<crate>/tests/`, named for the behavior it covers; shared helpers are `tests/<name>/mod.rs`. | one target per file in each crate |
 
@@ -93,7 +93,7 @@ When one module's tests split by topic, each topic is a child module `<topic>_te
 module under test. Two shapes are in use:
 
 - **Beside the module's other children**: `ui/render.rs` declares `caret_tests`, `window_tests`, ... in
-  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/lsp_coordinator/`, `app/lsp_coordinator/supervisor/`, `app/session/`, `highlight/`,
+  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/lsp_coordinator/`, `app/lsp_coordinator/completion/`, `app/lsp_coordinator/supervisor/`, `app/session/`, `highlight/`,
   `input/`, `input/ex/`, `input/ex_cmd/`, `input/set_cmd/`, `persist/rj01/`, `pty/`, `ui/render/`). A module may also keep a `tests.rs` next to them
   (`app/dispatch/`).
 - **Under a test hub**: a hub module file declares one `<topic>_tests` per topic in its own directory.
