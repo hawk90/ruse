@@ -505,22 +505,25 @@ pub(crate) fn apply_server_edits(
     }
 }
 
-/// Apply one batch of byte edits to the focused buffer as one `Lsp`-origin undo group, through the trace
+/// Apply one batch of byte edits to the focused buffer as an `Lsp`-origin change, through the trace
 /// (`ex_edits`, RFC-0020 R6). Whether the batch applied (`apply_edits` refuses a bad one whole). Only
 /// [`apply_checked`] calls it: it is private to this module, and the tests reach it only through the
 /// `#[cfg(test)]` wrapper [`apply_lsp_edits_for_test`], so no other path can apply server edits unchecked.
 ///
-/// Each batch is an undo step of its own (#2350): the undo sync runs only before a typed key, and two
-/// batches share the `Lsp` origin, so with no key between them they would join. nvim 0.13 applies each
-/// reply in a main-loop wake of its own, and so in an undo block of its own. Emacs joins two batches applied
-/// with no command between them until its 10 s boundary timer runs; the Emacs profile does not (one server
-/// reply is one undo step in both profiles). The sync is recorded, so a replay undoes as the session did.
+/// With `step`, the batch starts an undo step of its own (#2350): the undo sync runs only before a typed
+/// key, and two batches share the `Lsp` origin, so with no key between them they would join. nvim 0.13
+/// applies each reply in a main-loop wake of its own, and so in an undo block of its own. Emacs joins two
+/// batches applied with no command between them until its 10 s boundary timer runs; the Emacs profile does
+/// not (one server reply is one undo step in both profiles). Without `step` it joins the step before: a
+/// later entry of one workspace edit for the same buffer (#2561). The sync is recorded, so a replay undoes
+/// as the session did.
 fn apply_lsp_edits(
     ws: &mut Workspace,
     rec: Record<'_>,
     edits: Vec<(BytePos, BytePos, String)>,
+    step: bool,
 ) -> bool {
-    if !ws.focused().doc.history().is_synced() {
+    if step && !ws.focused().doc.history().is_synced() {
         rec(ws, ExCmd::UndoSync);
     }
     let ex = ExCmd::Edits {
@@ -538,11 +541,14 @@ pub(super) fn apply_lsp_edits_for_test(
     rec: Record<'_>,
     edits: Vec<(BytePos, BytePos, String)>,
 ) -> bool {
-    apply_lsp_edits(ws, rec, edits)
+    apply_lsp_edits(ws, rec, edits, true)
 }
 
-/// The only apply of server-supplied edits: a [`Checked`] edit, each entry as one `Lsp`-origin undo step in
-/// its own buffer (as before #2418: no cross-buffer undo step), then the original buffer focused again.
+/// The only apply of server-supplied edits: a [`Checked`] edit, all its entries for one buffer as one
+/// `Lsp`-origin undo step in that buffer (#2561: nvim v0.13.0 applies a workspace edit in one main-loop
+/// wake, so one undo block per buffer, whatever the entries' order or form: `documentChanges` or
+/// `changes`, versioned or not, from a rename, a code action or `workspace/applyEdit`); no undo step spans
+/// buffers. Each entry stays a change (a revision) of its own. Then the original buffer is focused again.
 /// Opened files are modified buffers the user saves. The edits to the buffer that was focused go through
 /// `rec` (the trace, RFC-0020 R6); a trace follows one document, so the edits to other files are applied
 /// without a record, as a cursor placed there is. Then each `'readonly'` buffer it changed that was
@@ -571,11 +577,14 @@ pub(super) fn apply_checked(
     for Ready { index, doc, edits } in checked.entries {
         ws.focus_buffer(doc);
         let n = edits.len();
+        // The buffer's first entry starts its undo step (#2350); a later one joins it (#2561).
+        let step = !files.contains(&doc);
         let applied = if doc == orig {
-            apply_lsp_edits(ws, rec, edits)
+            apply_lsp_edits(ws, rec, edits, step)
         } else {
-            // An undo step of its own, as `apply_lsp_edits` makes one (#2350).
-            ws.focused_doc_mut().sync_undo();
+            if step {
+                ws.focused_doc_mut().sync_undo();
+            }
             ws.apply_edits(&edits, TransactionOrigin::Lsp)
         };
         if !applied {

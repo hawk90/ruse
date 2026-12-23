@@ -96,8 +96,12 @@ impl Session {
             engine.end_insert_ctrl_x();
             return Decision::done();
         }
-        // A server trigger character typed in Insert mode requests completion once it is in (#1018).
-        lsp.note_typed_key(key, ws, files, ui_opts.autotrigger, *emacs_profile);
+        // A server trigger character typed in Insert mode requests completion once it is in (#1018). An
+        // `i_CTRL-O` command's key is not typed in Insert mode, though the core mode still reads Insert.
+        let insert = !*emacs_profile
+            && matches!(ws.focused().view.mode(), ruse_core::Mode::Insert)
+            && !engine.in_one_shot();
+        lsp.note_typed_key(key, ws, files, ui_opts.autotrigger, insert);
         Decision::Pass
     }
 

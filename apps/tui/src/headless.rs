@@ -517,18 +517,38 @@ impl Headless {
     /// completion reply would (#1017); `<CR>` then accepts it.
     #[cfg(test)]
     pub(crate) fn offer_snippet(&mut self, label: &str, body: &str) {
-        self.s
-            .lsp
-            .offer_for_test(vec![crate::lsp::protocol::CompletionItem {
-                label: label.to_string(),
-                insert: body.to_string(),
-                detail: None,
-                snippet: true,
-                documentation: None,
-                additional: Some(Vec::new()),
-                raw: serde_json::json!({"label": label}).into(),
-                resolved: false,
-            }]);
+        self.offer(vec![crate::lsp::protocol::CompletionItem {
+            label: label.to_string(),
+            insert: body.to_string(),
+            detail: None,
+            snippet: true,
+            documentation: None,
+            additional: Some(Vec::new()),
+            raw: serde_json::json!({"label": label}).into(),
+            resolved: false,
+        }]);
+    }
+
+    /// Open the completion pum on plain items `labels`, a complete list, as a server's reply would.
+    #[cfg(test)]
+    pub(crate) fn offer_words(&mut self, labels: &[&str]) {
+        let item = |label: &&str| crate::lsp::protocol::CompletionItem {
+            label: label.to_string(),
+            insert: label.to_string(),
+            detail: None,
+            snippet: false,
+            documentation: None,
+            additional: Some(Vec::new()),
+            raw: serde_json::json!({ "label": label }).into(),
+            resolved: false,
+        };
+        self.offer(labels.iter().map(item).collect());
+    }
+
+    #[cfg(test)]
+    fn offer(&mut self, items: Vec<crate::lsp::protocol::CompletionItem>) {
+        let doc = self.s.ed.ws.focused_buffer();
+        self.s.lsp.offer_for_test(items, doc);
     }
 
     /// Whether a snippet's tabstop session is active (#1017).

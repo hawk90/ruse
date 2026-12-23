@@ -987,7 +987,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
   **Each batch is an undo step of its own (#2350):** the undo group is synced before every LSP edit batch
   (recorded as `ex_undo_sync` in the trace), in every file it edits, so two batches with no key between
-  them (two server `applyEdit`s, two `:fmt` replies) undo one at a time. Oracle (nvim 0.13.0, headless,
+  them (two server `applyEdit`s, two `:fmt` replies) undo one at a time. One workspace edit's entries for one
+  file are one step: the sync runs before that file's first entry only (#2561). Oracle (nvim 0.13.0, headless,
   `vim.lsp.util.apply_workspace_edit` and `nvim_buf_set_text` from scheduled callbacks): two edits in
   separate main-loop wakes are two undo blocks, two in one wake are one. Deviations: two batches ruse
   applies in one pass are still two steps; Emacs (`eglot--apply-text-edits` amalgamates one batch) joins two
@@ -1029,7 +1030,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   an edit with a create, rename or delete operation is planned and declined whole, #1014, RFC-0048) whose per-file edits are applied across **every**
   affected buffer. Each file is focused in turn (an already-open buffer is reused, else opened — deferred
   after render, like goto, since opening mutates `highlighters`), its UTF-16 edits are mapped to byte offsets
-  against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo). Focus is
+  against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo: every
+  entry of one edit for one file joins one undo step there, as nvim v0.13.0 makes them, #2561, D-093). Focus is
   restored afterwards; opened files become modified buffers the user saves (`:wa`). The smoke test extends to
   assert a real rust-analyzer rename returns a ≥2-edit `WorkspaceEdit`.
   **Name prompt (#1019):** a bare `:rename` / `:rn` asks for the name as nvim's `vim.lsp.buf.rename()` with
@@ -1062,7 +1064,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   (`cursor_cell` anchor, flips above when it would overflow) — the existing diff emits it and repaints the
   covered cells on dismiss. `<C-n>/<C-p>`/`↓↑` move, `<CR>/<Tab>` accept (a single edit replacing the typed
   identifier prefix via `Workspace::apply_edits`, staying in Insert; the prefix is recomputed from the
-  current bytes at accept time, so keys typed since the last reply are replaced too, #1932), `<Esc>`/typing dismisses. Verified
+  current bytes at accept time, so keys typed since the last reply are replaced too, #1932; `<C-y>` accepts too, #2522), `<C-e>` ends completion inserting nothing, `<Esc>` ends it and Insert mode, typing a non-word key dismisses (the key table, #2522, below). Verified
   end-to-end (the `live_lsp_pipeline` smoke asserts ≥1 real item).
 - **Slice 6 (landed):** references (`:references` / `:refs` / `:ref`) — `textDocument/references` at the cursor
   → `parse_locations` (every `Location`/`LocationLink`; `parse_definition` is now `parse_locations(..).next()`)
@@ -1116,19 +1118,34 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   AND keeps the pum open. Once the edit syncs (`refilter` flag → `refilter_completion` in the pass's apply
   phase), a complete list is filtered by the new prefix on the client, from every item of the reply (a
   `<Backspace>` brings back the items a longer prefix hid), and nothing is sent; an `isIncomplete` list is
-  filtered the same way on each key and also asked for again (`triggerKind` 3,
-  `TriggerForIncompleteCompletions`), one request per pass, which cancels the one in flight (#2362, as
-  nvim's `vim.lsp.completion`; nvim also debounces that re-request by the server's round-trip time, which
-  ruse does not: a typed burst already goes as one pass, #2184, a deviation recorded in
-  [parity/neovim.md](../parity/neovim.md)). Until the reply replaces it, the menu shows the old items the
-  new prefix keeps (#2459, as nvim v0.13.0's pum narrows while the re-request is in flight); a key that
-  leaves none hides the menu with the request still in flight (a `<Backspace>` shows them again and the
-  reply opens it), as nvim hides its pum until the reply. On the hidden menu, a plain keyword char or
-  `<Backspace>` live-filters it; every other key closes it and goes on as typed. That matches nvim for
-  `<CR>`, `<Esc>`, `<Down>`/`<Up>`, `<C-y>` and keyword chars, but not for `<C-n>`/`<C-p>` (a no-op in
-  nvim, `i_CTRL-N` in ruse), `<C-e>` (nvim ends completion inserting nothing; ruse inserts the char
-  below), or `<Tab>`, space, `.`, `<C-h>` and `<C-w>` (nvim re-requests and shows the pum again); a
-  deviation recorded in [parity/neovim.md](../parity/neovim.md), to align in #2522.
+  filtered the same way and also asked for again (`triggerKind` 3, `TriggerForIncompleteCompletions`), one
+  request per pass, which cancels the one in flight (#2362, as nvim's `vim.lsp.completion`; nvim also
+  debounces that re-request by the server's round-trip time, which ruse does not: a typed burst already
+  goes as one pass, #2184, a deviation recorded in [parity/neovim.md](../parity/neovim.md)). Until the
+  reply replaces it, the menu shows the old items the new prefix keeps (#2459, as nvim v0.13.0's pum
+  narrows while the re-request is in flight); a key that leaves none hides the menu, which stays live
+  (a `<Backspace>` shows the items again and a reply opens it), as nvim hides its pum and goes on with
+  completion. An incomplete reply that matches nothing opens the menu hidden in the same way.
+- **The completion key table and its state (#2522):** one owner each. The state is the coordinator's:
+  the menu (`completion`, nvim's Insert-mode completion, live while it exists, shown or hidden) and the
+  latest reply's `isIncomplete` (`auto.incomplete`, nvim's `Context.isIncomplete`), which outlives the
+  menu until completion ends (`<C-e>`, `<C-y>`, `<Esc>`, an accept, leaving Insert mode or the buffer,
+  `<C-o>` too when its command comes in the same batch, or a complete reply), and until a reply to the
+  latest request is not shown off its row, or fails (`reply_not_shown`): nvim's reply callback clears
+  `Context.isIncomplete` before it checks the row. Only a shown reply sets it. The keys are one table, `on_completion_key`, the same whether the menu shows items or
+  none, probed against nvim v0.13.0 (`completeopt=menuone,noinsert`): `<C-n>`/`<C-p>` move a shown
+  selection and do nothing on a hidden menu; `<Down>`/`<Up>` move a shown selection only; `<C-e>` ends
+  completion inserting nothing; `<CR>`/`<Tab>`/`<C-y>` accept a shown item, and `<C-y>` with nothing shown
+  ends completion and is typed; `<Esc>` ends completion and
+  Insert mode in one key; a keyword char or a `<Backspace>` (`<C-h>`) at or after the start live-filters;
+  any other key ends the menu and goes on as typed. What a typed key asks of the server is nvim's
+  `InsertCharPre` handler, `note_typed_key`: while the list is incomplete, a typed char (`<Tab>`, space,
+  `.` included) asks again and the reply lists every item at an empty prefix (`foo.wi<Space>`); with the
+  menu ended that goes on only under `lsp.completion.autotrigger`, as nvim's handler exists only with it.
+  A delete or a cursor key under a request in flight asks again at the new text while the cursor stays on
+  the request's row, since ruse drops a reply the buffer moved past (D-080) where nvim shows it; a reply
+  dropped on that row is asked again for the same reason, and one dropped off it ends the context. The
+  deviations left are recorded in [parity/neovim.md](../parity/neovim.md).
   A response is taken (`take_completion`) only when it is the LATEST request (`completion_req` id), the
   buffer is still at the revision it was requested at (D-080 `Exact`) and the buffer it was requested for
   (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing
@@ -1457,8 +1474,8 @@ for a URI only displaced buffers hold (#2583). Then each
   positions or a string `newText` makes its entry unreadable (`Change::Malformed`), which declines the edit;
   a formatting reply with one is refused whole too. Every `documentChanges` entry keeps its place in the
   parse, so `failedChange` is the index the server sent (the `changes` map has no order: its URIs are taken
-  sorted). Undo is unchanged: each entry is one `Lsp`-origin undo step in its own buffer, no step spans
-  buffers. A `'readonly'` buffer does not decline the edit, as in nvim: it is edited, and each such buffer the
+  sorted). Undo: one edit's entries for one buffer are one `Lsp`-origin undo step there, whatever their
+  order or form (#2561, as nvim), and no step spans buffers. A `'readonly'` buffer does not decline the edit, as in nvim: it is edited, and each such buffer the
   edit changes that was itself unmodified and had not warned yet gives W10 (`ReadOnly::warns_on_change`, the rule a
   key's change follows; a file opened by the edit under `ruse -R` counts at once), after the edit's own report,
   so the status shows it; the key that picked a code action does not warn again. `'nomodifiable'` is also

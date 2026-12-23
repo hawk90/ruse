@@ -464,7 +464,7 @@ fn failed_change_is_the_index_the_server_sent() {
 
 /// A file named by two entries: the second is checked against the text the first leaves (a scratch copy),
 /// so an entry that only fails there declines the edit before anything applies; two that both apply land in
-/// order, one undo step each (the undo grouping is unchanged by #2418).
+/// order, as one undo step (#2561).
 #[test]
 fn a_second_entry_for_a_file_is_checked_against_the_text_the_first_leaves() {
     let mut r = Rig::new("lsp-2418-twice", "ab\n", &[("b.rs", "b\n")]);
@@ -500,7 +500,147 @@ fn a_second_entry_for_a_file_is_checked_against_the_text_the_first_leaves() {
     );
     assert_eq!(r.texts()[0], "12ab\n");
     r.ws.apply(&ruse_core::Command::Undo);
-    assert_eq!(r.texts()[0], "1ab\n", "each entry is one undo step");
+    assert_eq!(r.texts()[0], "ab\n", "both entries are one undo step");
+}
+
+/// #2561: every entry of one workspace edit for one buffer is one undo step in it, as nvim v0.13.0 makes
+/// them (probed with `vim.lsp.util.apply_workspace_edit`, headless: two `documentChanges` entries for one
+/// file, the same interleaved with another file's (`a, b, a`), a `changes` map, one file under two URIs in
+/// a `changes` map, and a second entry editing what the first inserted each take one `undotree().seq_cur`
+/// step, and one `u` restores the file; an edit after a typed change is a step of its own). Each buffer keeps
+/// its own step, the focused one through the trace (one recorded sync, so a replay groups as the session
+/// did), and a typed change before the edit stays its own step.
+#[test]
+fn one_workspace_edits_entries_for_one_file_are_one_undo_step() {
+    use ruse_core::{Command, ExCmd};
+    let edits = |json: serde_json::Value| {
+        let lsp::protocol::WorkspaceEdit::Text(edit) =
+            lsp::protocol::parse_apply_edit(&json!({ "edit": json }).into())
+        else {
+            panic!("a text edit");
+        };
+        edit
+    };
+    let range = |l: u32, c0: u32, c1: u32, t: &str| {
+        json!({"range": {"start": {"line": l, "character": c0}, "end": {"line": l, "character": c1}},
+            "newText": t})
+    };
+    let forms = |r: &Rig| {
+        let (a, b) = (r.uri("a.rs"), r.uri("b.rs"));
+        let entry = |uri: &str, e: serde_json::Value| json!({"textDocument": {"uri": uri, "version": null}, "edits": [e]});
+        vec![
+            (
+                "documentChanges a, a",
+                json!({"documentChanges": [
+                entry(&a, range(0, 0, 3, "ONE")), entry(&a, range(1, 0, 5, "THREE"))]}),
+            ),
+            (
+                "documentChanges a, b, a",
+                json!({"documentChanges": [
+                entry(&a, range(0, 0, 3, "ONE")), entry(&b, range(0, 0, 3, "BEE")),
+                entry(&a, range(1, 0, 5, "THREE"))]}),
+            ),
+            (
+                "changes",
+                json!({"changes": {a.clone(): [range(0, 0, 3, "ONE"), range(1, 0, 5, "THREE")]}}),
+            ),
+            (
+                "an entry over the first's text",
+                json!({"documentChanges": [
+                entry(&a, range(0, 0, 0, "X")), entry(&a, range(0, 0, 1, "YY"))]}),
+            ),
+            (
+                "changes, one file under two URIs",
+                json!({"changes": {
+                a.clone(): [range(0, 0, 3, "ONE")],
+                a.replace("/a.rs", "/./a.rs"): [range(1, 0, 5, "THREE")]}}),
+            ),
+        ]
+    };
+    for form in 0..5 {
+        let mut r = Rig::new("lsp-2561", "one two\nthree four\n", &[("b.rs", "bee\n")]);
+        let (what, json) = forms(&r).swap_remove(form);
+        // A typed change first: it stays its own step.
+        r.ws.apply(&Command::EnterInsert);
+        r.ws.apply(&Command::InsertChar('>'));
+        r.ws.apply(&Command::EnterNormal);
+        r.ws.focused_doc_mut().sync_undo();
+        let typed = r.texts()[0].clone();
+        let edit = edits(json);
+        let mut recorded = Vec::new();
+        let mut highlighters = Highlighters::new();
+        let mut read_only = ReadOnly::default();
+        let mut bufs = Buffers {
+            ws: &mut r.ws,
+            files: &mut r.files,
+            highlighters: &mut highlighters,
+            read_only: &mut read_only,
+        };
+        let done = apply_workspace_edit(edit, &r.c.edit_scope(), &mut bufs, &mut |ws, ex| {
+            run_ex(ex, ws, &mut recorded)
+        });
+        assert!(
+            matches!(done, Ok(Applied { aborted: None, .. })),
+            "{what}: {done:?}"
+        );
+        let syncs = recorded
+            .iter()
+            .filter(|c| matches!(c, Command::Ex(ExCmd::UndoSync)))
+            .count();
+        assert!(
+            syncs <= 1,
+            "{what}: one sync for the focused buffer, {recorded:?}"
+        );
+        let applied = r.texts()[0].clone();
+        // The trace replays to the same text and the same one undo step.
+        let mut replay = Workspace::new(typed.as_bytes());
+        for c in &recorded {
+            let Command::Ex(ex) = c else { continue };
+            replay.apply_ex(ex);
+        }
+        let text = |w: &Workspace| String::from_utf8_lossy(w.focused().doc.bytes()).into_owned();
+        assert_eq!(text(&replay), applied, "{what}: the replay");
+        replay.apply(&Command::Undo);
+        assert_eq!(text(&replay), typed, "{what}: the replay's one step");
+        assert_ne!(applied, typed, "{what}: applied");
+        r.ws.apply(&Command::Undo);
+        assert_eq!(
+            r.texts()[0],
+            typed,
+            "{what}: one `u` undoes the whole edit, not the typed change"
+        );
+        r.ws.apply(&Command::Redo);
+        assert_eq!(r.texts()[0], applied, "{what}: one redo applies it again");
+        if r.ws.buffers().len() > 1 {
+            assert_eq!(r.texts()[1], "BEE\n", "{what}");
+            let b = r.ws.buffers()[1].id;
+            r.ws.focus_buffer(b);
+            r.ws.apply(&Command::Undo);
+            assert_eq!(r.texts()[1], "bee\n", "{what}: b's own step");
+            r.ws.focus_buffer(r.a);
+        }
+    }
+}
+
+/// #2561 in a buffer the edit does not start in: two entries for an opened, unfocused file are one step
+/// there too (the apply syncs that buffer once, not through the trace).
+#[test]
+fn two_entries_for_an_unfocused_file_are_one_undo_step() {
+    let mut r = Rig::new("lsp-2561-unfocused", "a\n", &[("b.rs", "b\n")]);
+    let b = r.open("b.rs");
+    let edit = vec![
+        r.entry("b.rs", &[insert("1")]),
+        r.entry("a.rs", &[insert("A")]),
+        r.entry("b.rs", &[((0, 1), (0, 1), "2".to_string())]),
+    ];
+    assert!(matches!(
+        r.apply(edit, &mut ReadOnly::default()),
+        Ok(Applied { aborted: None, .. })
+    ));
+    assert_eq!(r.texts(), ["Aa\n", "12b\n"]);
+    r.ws.focus_buffer(b);
+    r.ws.apply(&ruse_core::Command::Undo);
+    assert_eq!(r.texts()[1], "b\n", "both of b's entries are one step");
 }
 
 /// A picked code action whose inline edit is declined does not run its command: the command expects the
@@ -630,4 +770,28 @@ mod check_is_exact {
             }
         }
     }
+}
+
+/// `.` after a server edit repeats the last change typed, not the edit, and the edit is its own undo step
+/// (nvim v0.13.0, probed: `0x`, a two-entry `apply_workspace_edit`, then `.` deletes the next char). A
+/// server edit never passes through the input engines, so it is no repeatable change in either profile.
+#[test]
+fn dot_after_a_server_edit_repeats_the_typed_change() {
+    let mut h = crate::headless::Headless::vim("one two\nthree four\n");
+    h.keys("0x");
+    assert!(h.lsp_edits(&[(7, 12, "THREE")]));
+    h.keys(".");
+    assert_eq!(h.text(), "e two\nTHREE four\n");
+    h.keys("u");
+    assert_eq!(
+        h.text(),
+        "ne two\nTHREE four\n",
+        "`u` takes back the repeat"
+    );
+    h.keys("u");
+    assert_eq!(
+        h.text(),
+        "ne two\nthree four\n",
+        "then the server edit, whole"
+    );
 }

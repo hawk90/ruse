@@ -197,9 +197,14 @@ impl LspCoordinator {
     }
 
     /// Retire the request an error reply answers (or one its server can no longer answer, `fail_requests`)
-    /// and report it ([`LspCoordinator::failure`]; `show: false` logs it only): the message to show.
+    /// and report it ([`LspCoordinator::failure`]; `show: false` logs it only): the message to show. The
+    /// latest completion request's failure is a reply not shown: it ends an incomplete context, as nvim's
+    /// reply callback runs for an error too ([`LspCoordinator::reply_not_shown`], #2522).
     fn on_error(&mut self, key: &str, rid: i64, error: &lsp::RpcError, show: bool) -> Option<Msg> {
         let Pending { kind, .. } = self.pending.remove(&(key.to_string(), rid))?;
+        if matches!(kind, LspKind::Completion) && Some(rid) == self.completion_req {
+            self.reply_not_shown(None);
+        }
         self.failure(key, kind, error.code, &error.message, show)
     }
 

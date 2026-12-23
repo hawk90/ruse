@@ -1112,7 +1112,7 @@ features:
     # (#296): format (:fmt) — textDocument/formatting → core apply_edits (one Lsp-origin undo group, F-005).
     # Slice 4 (#297): rename (:rename/:rn {new}) — textDocument/rename → a WorkspaceEdit whose per-file edits
     # apply ACROSS every affected buffer (reuse-or-open each file, map UTF-16 → its own bytes, one Lsp-origin
-    # undo group per file), then restore focus. Slice 5 (#298): completion — the first FLOATING overlay; in
+    # undo group per file: all of one edit's entries for a file are one undo step, #2561), then restore focus. Slice 5 (#298): completion — the first FLOATING overlay; in
     # Vim/Native insert <C-x><C-o> → textDocument/completion → a cursor-anchored pum (drawn into the cell grid
     # via cursor_cell), <C-n>/<C-p> navigate, <CR>/<Tab> accept (replace the typed prefix via apply_edits). The
     # diag+hover+format+rename+completion pipeline is verified end-to-end vs real rust-analyzer (live_lsp_pipeline
@@ -1125,7 +1125,12 @@ features:
     # diagnostics LIST — :diagnostics opens a picker over the focused buffer's diagnostics, Enter jumps.
     # #310: completion LIVE-FILTER — typing while the pum is open refreshes it: a complete list is filtered on
     # the client, an isIncomplete one filtered the same way and re-requested, its reply replacing it
-    # (#2362, #2459, as nvim); responses gated by
+    # (#2362, #2459, as nvim). #2522: one key table for the menu shown or hidden (nvim v0.13.0): on a
+    # hidden menu <C-n>/<C-p> do nothing, <C-e> ends completion inserting nothing, <C-y> accepts a shown
+    # item (with nothing shown it ends completion), <Esc> and <C-o> end completion; an incomplete list
+    # outlives the menu, so a char typed (space, '.', <Tab>) asks again and the reply opens it (after the
+    # menu ends, with autotrigger only), until a reply is not shown off its row (as nvim);
+    # responses gated by
     # request-id + revision (stale discard), selection preserved, empty prefix at the trigger closes
     # (ingest_completion is mock-tested). #1998: <BS> live-filters while the cursor stays at or after the
     # completion's start (the identifier an item replaces) and closes the pum before it — nvim ends

@@ -212,7 +212,9 @@ pub(crate) struct LspCoordinator {
     solicits: HashMap<(String, i64), Solicit>,
     /// The transient hover panel (shown in the overlay slot; cleared on the next key).
     hover_panel: Option<Vec<String>>,
-    /// The open completion pum (persists across frames until dismissed).
+    /// The completion pum, nvim's Insert-mode completion: live while it is `Some`, whether it shows items or
+    /// none (hidden, #2522), until a key ends it ([`LspCoordinator::on_completion_key`]). An incomplete
+    /// list's re-querying outlives it (`auto.incomplete`).
     completion: Option<CompletionMenu>,
     /// The snippet an accept just inserted, for the session to start its tabstop session with (#1017;
     /// the coordinator issues no mode commands, so it only reports where the snippet is).
@@ -224,8 +226,10 @@ pub(crate) struct LspCoordinator {
     /// The buffer the latest completion request was sent for. A reply opens the pum only while that
     /// buffer is focused and in Insert mode (#1921); leaving either clears the request.
     completion_doc: Option<DocumentId>,
-    /// A keystroke (word char / backspace) edited the buffer while the pum was open → re-request completion
-    /// once the edit is synced (set in `on_completion_key`, consumed in `sync_and_poll`).
+    /// A key went to the buffer while completion was live (a word char or Backspace over the pum, any key
+    /// while an incomplete list is re-queried) → refilter the pum and, for an incomplete list, ask again
+    /// once the edit is synced (set in `on_completion_key` and `note_typed_key`, consumed in
+    /// `sync_and_poll`).
     refilter: bool,
     /// The id of the latest `completionItem/resolve` request — the only one whose response is applied.
     resolve_req: Option<i64>,
@@ -1214,7 +1218,7 @@ mod tests {
         let snap = ws.focused().doc.snapshot();
         let rev = ws.focused().doc.revision();
         c.refilter_completion(ws, &Files::new(), snap.bytes(), rev);
-        if c.completion.as_ref().is_some_and(|m| m.incomplete) {
+        if c.auto.incomplete {
             let rid = c.completion_req.map_or(1, |r| r + 1);
             c.completion_req = Some(rid);
             let mut result = menu_reply();
