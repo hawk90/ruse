@@ -36,9 +36,6 @@ pub(crate) struct RevisionLog {
     bytes: usize,
     /// The bound: [`MAX_KEPT_LISTS`] and [`MAX_KEPT_BYTES`]; the unit tests lower it.
     cap: (usize, usize),
-    /// How many lists `advance` cloned: a unit test proves an over-cap list is never cloned.
-    #[cfg(test)]
-    cloned: usize,
 }
 
 impl RevisionLog {
@@ -60,8 +57,6 @@ impl RevisionLog {
             lists: VecDeque::new(),
             bytes: 0,
             cap,
-            #[cfg(test)]
-            cloned: 0,
         }
     }
 
@@ -77,9 +72,10 @@ impl RevisionLog {
     }
 
     /// Bump the revision by one and keep `applied`, the list as applied (empty for an empty transaction).
-    /// The size is checked before the clone: a list over the byte cap alone is not cloned, and clears the
-    /// ring with its floor at the new revision. Past the cap, the oldest lists leave.
-    pub(crate) fn advance(&mut self, applied: &EditList) -> Revision {
+    /// The ring shares the list with its other holders (the undo node, the change log, #2569): it is never
+    /// copied here. A list over the byte cap alone is not kept, and clears the ring with its floor at the
+    /// new revision. Past the cap, the oldest lists leave.
+    pub(crate) fn advance(&mut self, applied: Arc<EditList>) -> Revision {
         let prev = self.revision;
         self.revision = prev.next();
         // INV-TXN §1: a bump strictly advances the revision.
@@ -98,11 +94,7 @@ impl RevisionLog {
             self.bytes -= old.payload_bytes();
             self.floor = self.floor.next();
         }
-        #[cfg(test)]
-        {
-            self.cloned += 1;
-        }
-        self.lists.push_back(Arc::new(applied.clone()));
+        self.lists.push_back(applied);
         self.bytes += size;
         self.assert_contiguous();
         self.revision
@@ -120,6 +112,18 @@ impl RevisionLog {
     /// The lists since `base`: `Some(empty)` at the current revision, `None` below the floor or for a
     /// future base (an invariant violation: a debug assertion first, as `freshness` treats one).
     pub(crate) fn since(&self, base: Revision) -> Option<EditsSince> {
+        Some(EditsSince {
+            base,
+            lists: self.lists_since(base)?.cloned().collect(),
+        })
+    }
+
+    /// [`RevisionLog::since`] borrowed: the kept lists since `base`, oldest first, for a reader in the
+    /// document itself (the line starts, #2568).
+    pub(crate) fn lists_since(
+        &self,
+        base: Revision,
+    ) -> Option<std::collections::vec_deque::Iter<'_, Arc<EditList>>> {
         if base > self.revision {
             debug_assert!(
                 false,
@@ -132,10 +136,7 @@ impl RevisionLog {
             return None;
         }
         let skip = usize::try_from(base.0 - self.floor.0).ok()?;
-        Some(EditsSince {
-            base,
-            lists: self.lists.iter().skip(skip).cloned().collect(),
-        })
+        Some(self.lists.range(skip..))
     }
 
     /// Entries are contiguous: the `i`-th kept list took `floor + i` to `floor + i + 1`.
@@ -219,10 +220,10 @@ mod tests {
     fn the_entry_past_the_cap_evicts_the_oldest() {
         let mut log = lowered(3, usize::MAX);
         for i in 0..3 {
-            log.advance(&ins(0, &[b'a' + i]));
+            log.advance(Arc::new(ins(0, &[b'a' + i])));
         }
         assert_eq!(log.since(Revision::ZERO).map(|e| e.lists().len()), Some(3));
-        log.advance(&ins(0, b"d"));
+        log.advance(Arc::new(ins(0, b"d")));
         assert!(log.since(Revision::ZERO).is_none(), "the oldest left");
         let es = log.since(Revision(1)).expect("the rest is kept");
         assert_eq!(es.lists().len(), 3);
@@ -234,31 +235,31 @@ mod tests {
     fn the_byte_cap_evicts_the_oldest_until_the_new_list_fits() {
         let each = ins(0, b"xy").payload_bytes();
         let mut log = lowered(usize::MAX, 2 * each);
-        log.advance(&ins(0, b"ab"));
-        log.advance(&ins(0, b"cd"));
-        log.advance(&ins(0, b"ef"));
+        log.advance(Arc::new(ins(0, b"ab")));
+        log.advance(Arc::new(ins(0, b"cd")));
+        log.advance(Arc::new(ins(0, b"ef")));
         assert!(log.since(Revision(0)).is_none());
         assert_eq!(log.since(Revision(1)).map(|e| e.lists().len()), Some(2));
         assert_eq!(log.bytes, 2 * each);
     }
 
     #[test]
-    fn a_list_over_the_byte_cap_clears_the_ring_uncloned_and_sets_the_floor() {
+    fn a_list_over_the_byte_cap_clears_the_ring_unkept_and_sets_the_floor() {
         let small = ins(0, b"a");
         let big = ins(0, &[b'x'; 64]);
         let mut log = lowered(usize::MAX, big.payload_bytes() - 1);
-        log.advance(&small);
-        log.advance(&small);
-        assert_eq!(log.cloned, 2);
-        assert_eq!(log.advance(&big), Revision(3));
-        assert_eq!(log.cloned, 2, "the over-cap list was not cloned");
+        log.advance(Arc::new(small.clone()));
+        log.advance(Arc::new(small.clone()));
+        let big = Arc::new(big);
+        assert_eq!(log.advance(Arc::clone(&big)), Revision(3));
+        assert_eq!(Arc::strong_count(&big), 1, "the over-cap list was not kept");
         assert!(log.lists.is_empty());
         assert_eq!(log.bytes, 0);
         for b in 0..3 {
             assert!(log.since(Revision(b)).is_none(), "no answer spans it: {b}");
         }
         assert!(log.since(Revision(3)).expect("floor").lists().is_empty());
-        log.advance(&small);
+        log.advance(Arc::new(small.clone()));
         assert_eq!(log.since(Revision(3)).map(|e| e.lists().len()), Some(1));
     }
 
@@ -267,8 +268,8 @@ mod tests {
     fn a_list_at_the_byte_cap_is_kept() {
         let list = ins(0, &[b'x'; 16]);
         let mut log = lowered(usize::MAX, list.payload_bytes());
-        log.advance(&ins(0, b"a"));
-        log.advance(&list);
+        log.advance(Arc::new(ins(0, b"a")));
+        log.advance(Arc::new(list.clone()));
         assert!(log.since(Revision(0)).is_none(), "the older list made room");
         let es = log.since(Revision(1)).expect("the list at the cap is kept");
         assert_eq!(es.lists().len(), 1);
@@ -278,7 +279,7 @@ mod tests {
     #[test]
     fn a_zero_entry_cap_answers_nothing_but_the_current_revision() {
         let mut log = lowered(0, MAX_KEPT_BYTES);
-        log.advance(&ins(0, b"a"));
+        log.advance(Arc::new(ins(0, b"a")));
         assert!(log.since(Revision::ZERO).is_none());
         assert!(log.since(Revision(1)).is_some());
     }
@@ -286,13 +287,13 @@ mod tests {
     #[test]
     fn restart_and_successor_put_the_floor_at_the_revision() {
         let mut log = RevisionLog::new();
-        log.advance(&ins(0, b"a"));
-        log.advance(&EditList::default());
+        log.advance(Arc::new(ins(0, b"a")));
+        log.advance(Arc::new(EditList::default()));
         assert_eq!(log.since(Revision::ZERO).map(|e| e.lists().len()), Some(2));
         log.restart();
         assert!(log.since(Revision(1)).is_none());
         assert!(log.since(Revision(2)).expect("floor").lists().is_empty());
-        log.advance(&ins(0, b"b"));
+        log.advance(Arc::new(ins(0, b"b")));
         let next = log.successor();
         assert_eq!(next.revision(), Revision(4));
         assert!(next.since(Revision(3)).is_none());
@@ -310,8 +311,10 @@ mod tests {
     fn map_keeps_the_inside_flag_across_lists() {
         let mut log = RevisionLog::new();
         // "abcdef": delete "bcd" (an anchor at 2 lies strictly inside), then insert at the start.
-        log.advance(&EditList::new(vec![Edit::delete(BytePos(1), 3)]).expect("one edit"));
-        log.advance(&ins(0, b"zz"));
+        log.advance(Arc::new(
+            EditList::new(vec![Edit::delete(BytePos(1), 3)]).expect("one edit"),
+        ));
+        log.advance(Arc::new(ins(0, b"zz")));
         let es = log.since(Revision::ZERO).expect("kept");
         assert_eq!(es.map(BytePos(2), Bias::After), (BytePos(3), true));
         assert_eq!(es.map(BytePos(5), Bias::Before), (BytePos(4), false));

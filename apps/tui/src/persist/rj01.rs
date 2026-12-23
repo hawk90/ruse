@@ -893,8 +893,8 @@ mod tests {
             result_revision: Revision(base + 1),
             origin: TransactionOrigin::UserInput,
             group_hint: GroupHint::Continue,
-            forward,
-            inverse,
+            forward: forward.into(),
+            inverse: inverse.into(),
             kind: ChangeKind::Fresh {
                 node: MonotonicSeq(base + 1),
                 parent: MonotonicSeq(base),

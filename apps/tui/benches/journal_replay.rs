@@ -52,8 +52,12 @@ fn journal(doc: &Path, disk: &[u8], edits: u64, large: bool) -> Vec<u8> {
             result_revision: Revision(n + 1),
             origin: TransactionOrigin::UserInput,
             group_hint: GroupHint::Continue,
-            forward: EditList::new(vec![Edit::insert(BytePos(0), "x")]).unwrap(),
-            inverse: EditList::new(vec![Edit::delete(BytePos(0), 1)]).unwrap(),
+            forward: EditList::new(vec![Edit::insert(BytePos(0), "x")])
+                .unwrap()
+                .into(),
+            inverse: EditList::new(vec![Edit::delete(BytePos(0), 1)])
+                .unwrap()
+                .into(),
             kind: ChangeKind::Fresh {
                 node: MonotonicSeq(n + 1),
                 parent: MonotonicSeq(n),

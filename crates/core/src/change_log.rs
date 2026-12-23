@@ -46,8 +46,9 @@ pub struct ChangeEntry {
     pub origin: TransactionOrigin,
     /// The transaction's grouping hint; [`GroupHint::Continue`] on a navigation step.
     pub group_hint: GroupHint,
-    pub forward: EditList,
-    pub inverse: EditList,
+    /// Shared with the undo node and the revision log, not a copy (#2569).
+    pub forward: Arc<EditList>,
+    pub inverse: Arc<EditList>,
     pub kind: ChangeKind,
     /// The input that made the change ([`crate::Document::set_cause`], RFC-0040 R6): session scope; the
     /// journal does not write it (D-081: never persisted). Stamped because R6 asks for it; no production
