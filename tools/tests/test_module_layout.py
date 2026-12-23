@@ -85,8 +85,7 @@ class CheckTest(unittest.TestCase):
 
     def test_a_table_that_no_longer_parses_is_an_error(self):
         text = self.text
-        for hub in ("crates/core/src/editor/tests", "crates/core/src/workspace/tests",
-                    "apps/tui/src/input/unit_tests"):
+        for hub in self.facts["hub_topics"]:
             text = text.replace(f"  | `{hub}.rs`", f"  | {hub}.rs")
         errors, _, _ = self.check(text)
         self.assertIn("no T3 hub table row found", errors[0])
