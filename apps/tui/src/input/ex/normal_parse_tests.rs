@@ -45,7 +45,8 @@ fn join_parses_range_verb_and_bang() {
         parse_ex("j"),
         Ex::Join {
             range: SubRange::CurrentLine,
-            bang: false
+            bang: false,
+            pair: false
         }
     );
     // The abbreviations `jo`/`joi`/`join` all resolve.
@@ -54,7 +55,8 @@ fn join_parses_range_verb_and_bang() {
             parse_ex(v),
             Ex::Join {
                 range: SubRange::CurrentLine,
-                bang: false
+                bang: false,
+                pair: false
             }
         );
     }
@@ -63,7 +65,8 @@ fn join_parses_range_verb_and_bang() {
         parse_ex("2,4join"),
         Ex::Join {
             range: SubRange::Lines(2, 4),
-            bang: false
+            bang: false,
+            pair: true
         }
     );
     // The `!` (raw `gJ`) form.
@@ -71,14 +74,16 @@ fn join_parses_range_verb_and_bang() {
         parse_ex("j!"),
         Ex::Join {
             range: SubRange::CurrentLine,
-            bang: true
+            bang: true,
+            pair: false
         }
     );
     assert_eq!(
         parse_ex("%join!"),
         Ex::Join {
             range: SubRange::WholeFile,
-            bang: true
+            bang: true,
+            pair: true
         }
     );
     // `:jumps` is NOT a join (its exact-match arm wins first).

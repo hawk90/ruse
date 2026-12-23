@@ -510,10 +510,17 @@ impl Session {
         match fed {
             // `.` over a closed fold acts on it as the typed command did (#819): its first command meets the
             // buffer as it is now; the rest follow from where that one leaves it. A first that fails there
-            // runs nothing more.
+            // runs nothing more, nor does anything after a command that fails in Normal mode (#2518,
+            // `ends_replay`).
             Feed::Replay(cmds) => {
                 for (i, cmd) in cmds.into_iter().enumerate() {
-                    if !self.dispatch_resolved(cmd, Via::Repeat { first: i == 0 }) {
+                    let beeped_before = self.ed.ws.take_beep();
+                    let went = self.dispatch_resolved(cmd, Via::Repeat { first: i == 0 });
+                    let beeped = self.ed.ws.take_beep();
+                    if beeped_before || beeped {
+                        self.ed.ws.beep();
+                    }
+                    if !went || crate::app::dispatch::ends_replay(beeped, &self.ed.ws) {
                         break;
                     }
                 }

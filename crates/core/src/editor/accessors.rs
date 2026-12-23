@@ -207,14 +207,28 @@ impl EditorState {
         self.view.curswant = self.wanted_col();
     }
 
+    /// Forget the wanted column for one the caret's column gives under the cell rules in force now, unless
+    /// it is the end of the line (`$`): nvim's `did_set_option` sets `w_set_curswant` after an option that
+    /// changes display columns (`'tabstop'`, `'list'`, `'number'`, ..., #2521). Returns the new column,
+    /// measured, or `None` when the end of the line was kept.
+    pub fn refresh_curswant(&mut self) -> Option<usize> {
+        if self.view.curswant == super::range::MAXCOL {
+            return None;
+        }
+        self.view.curswant = self.wanted_col();
+        Some(self.view.curswant.get())
+    }
+
     /// The wanted column ([`View::curswant`]) the caret sets where it stands now (#1090), pending: it is
-    /// measured when first read ([`Want`], #1231).
+    /// measured when first read ([`Want`], #1231). Under `'list'` the caret on a tab stands on its first
+    /// cell (nvim's `getvcol`), so the column is the tab's start.
     pub(super) fn wanted_col(&self) -> Want {
-        let tab_end = match self.view.mode {
-            Mode::Normal => self.view.caret == CaretGravity::OnChar,
-            Mode::Visual { .. } => self.view.anchor.is_none_or(|a| self.view.cursor >= a),
-            _ => false,
-        };
+        let tab_end = !self.view.window.list
+            && match self.view.mode {
+                Mode::Normal => self.view.caret == CaretGravity::OnChar,
+                Mode::Visual { .. } => self.view.anchor.is_none_or(|a| self.view.cursor >= a),
+                _ => false,
+            };
         Want(WantKind::At {
             text: self.doc.text_arc(),
             pos: self.view.cursor,

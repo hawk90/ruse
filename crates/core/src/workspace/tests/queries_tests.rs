@@ -330,3 +330,20 @@ fn huge_paste_count_is_bounded() {
         "paste bytes are clamped, not unbounded"
     );
 }
+
+/// #2517, #2518: the line range a line operator's motion covers is read from its CELLS. An inclusive motion
+/// onto an empty line covers that line, even as a one-cell span on its NUL; a motion that fails under an
+/// operator covers nothing. nvim v0.13.0 on `foo||bar`: `j!ge` and `!2g_` filter lines 1-2, `j!g_` line 2;
+/// `j!2g_` on `foo||` (the last line) opens no filter.
+#[test]
+fn a_line_operator_range_reads_the_motions_cells() {
+    let mut w = Workspace::new(b"foo\n\nbar\n".to_vec());
+    assert_eq!(w.reindent_range(Mo::LineLastNonBlank, 2), Some((0, 1)));
+    assert_eq!(w.reindent_range(Mo::LineEnd, 2), Some((0, 1)), "`!2$`");
+    w.place_focused_cursor(BytePos(4));
+    assert_eq!(w.reindent_range(Mo::WordEndBack, 1), Some((0, 1)));
+    assert_eq!(w.reindent_range(Mo::LineLastNonBlank, 1), Some((1, 1)));
+    let mut w = Workspace::new(b"foo\n\n".to_vec());
+    w.place_focused_cursor(BytePos(4));
+    assert_eq!(w.reindent_range(Mo::LineLastNonBlank, 2), None);
+}

@@ -120,6 +120,23 @@ pub(super) fn inclusive_yank_marks(
     })
 }
 
+/// The change marks of an inclusive charwise yank whose last cell is an empty line's NUL, which its text
+/// leaves out (`text_end < cells`, [`crate::motion::text_end`]): `'[` on `s`, `']` on that empty line, where
+/// nvim's inclusive `oap->end` is (`$ye`, `y2$`, `y/^$/e` onto an empty line, #2517). `None` otherwise, for
+/// [`inclusive_yank_marks`] or the default marks.
+pub(super) fn nul_end_marks(
+    doc: &crate::Document,
+    s: usize,
+    cells: usize,
+    text_end: usize,
+) -> Option<OpMarks> {
+    (cells > text_end && text_end >= s).then(|| OpMarks {
+        start: mark_at(doc, s),
+        end: mark_at(doc, cells - 1),
+        dot: mark_at(doc, s),
+    })
+}
+
 /// The span a charwise yank of `[s, e)` marks with `'[` `']`: a yank that takes a non-empty line's
 /// newline (`v$y`, `lv$jy`) ends its `']` on that line's last char, as nvim's `op_yank` does (`decl` of the
 /// end skips the NUL), not on the newline (#1302).

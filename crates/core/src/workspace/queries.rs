@@ -5,13 +5,22 @@ use crate::Workspace;
 
 impl Workspace {
     /// The 0-based inclusive line range a `=`/`Reindent` motion covers on the focused buffer (its op-span's
-    /// first/last line), or `None` if the span is empty. The frontend uses this to compute tree-aware indent
-    /// levels for the same lines the core's bracket-depth `=` would reindent.
+    /// first/last line), or `None` if the span is empty or the motion fails under an operator (`!2g_` on the
+    /// last line, as the planner's `fails_with`, #2518). The frontend uses this to compute tree-aware indent
+    /// levels for the same lines the core's bracket-depth `=` would reindent, and for `!`/`zf`. The span is
+    /// one of cells: an inclusive motion onto an empty line covers it (`j!g_` there, #2517).
     #[must_use]
     pub fn reindent_range(&self, motion: crate::Motion, count: u32) -> Option<(usize, usize)> {
         let pane = self.focused();
         let b = pane.doc.bytes();
-        let (s, e, _) = crate::editor::op_span(b, pane.view.cursor().0, motion, count);
+        let cur = pane.view.cursor().0;
+        let memo = std::cell::OnceCell::new();
+        if crate::motion::fails_with(b, cur, motion, count, true, false, &memo)
+            || crate::textobj::object_fails(b, cur, motion, count)
+        {
+            return None;
+        }
+        let (s, e, _) = crate::editor::op_span(b, cur, motion, count);
         if s >= e {
             return None;
         }

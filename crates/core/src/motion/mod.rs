@@ -247,8 +247,10 @@ pub(crate) use crate::pos::raw::{line_end, line_start};
 /// - `h`/`l`/`<BS>`/`<Space>` fail when they cannot move at all (a count moves as far as it can); under an
 ///   operator `h`/`l` are a silent no-op instead (`dh` at column 0).
 /// - `j`/`k`/`+`/`-`/`<CR>` fail only on the last (first) line; a count past the edge stops there.
-/// - `w`/`W`/`b`/`B`/`ge`/`gE` fail when they cannot move; `e`/`E` when the last count step cannot. Under an
-///   operator `w`/`W` and `e`/`E` reach the buffer end instead (`$dw`, `$de`).
+/// - `w`/`W` fail when they cannot move; `e`/`E` when the last count step cannot. Under an operator
+///   `w`/`W` and `e`/`E` reach the buffer end instead (`$dw`, `$de`). `b`/`B`/`ge`/`gE` fail when a count
+///   step starts at the buffer start ([`back_word_fails`], #2518).
+/// - `{count}_` (count > 1) on the last line, like `j` there (#2518).
 /// - `f`/`t`/`F`/`T`/`;`/`,` without the count-th match, `}`/`{`/`)`/`(` with count left over, `%` without a
 ///   bracket, `[(`/`])`/`[{`/`]}` without an enclosing one, and `{count}$` (count > 1) on the last line.
 /// - `it`/`at` under an operator outside a tag pair (the block, quote and sentence objects fail through
@@ -293,7 +295,7 @@ pub(crate) fn fails_with(
         Motion::Down | Motion::DownFirstNonBlank => last_line(),
         Motion::WordFwd | Motion::BigWordFwd => !op && still(),
         Motion::WordBack | Motion::BigWordBack | Motion::WordEndBack | Motion::BigWordEndBack => {
-            still()
+            back_word_fails(b, cur, m, n)
         }
         Motion::WordEnd | Motion::BigWordEnd => {
             !op && {
@@ -332,6 +334,13 @@ pub(crate) fn fails_with(
         // `{count}dd`/`yy`/`cc`/`>>` move `count - 1` lines down first (`nv_lineop` → `cursor_down`), so on
         // the last line a count above 1 fails like `j` there (#1176).
         Motion::Line => op && n > 1 && last_line(),
+        // `{count}_` moves `count - 1` lines down first (`nv_lineop` → `cursor_down`), bare or under an
+        // operator, so a count above 1 fails on the last line (#2518).
+        Motion::LineUnderscore => n > 1 && last_line(),
+        // `{count}g_` moves `count - 1` lines down first (`nv_g_underscore_cmd` → `cursor_down`), so on the last
+        // line a count above 1 fails, bare, under an operator and in Visual (#2518). `g$` ignores the failure
+        // (`nv_g_dollar_cmd`), so it has no arm.
+        Motion::LineLastNonBlank => n > 1 && last_line(),
         // `{count}%` past 100 percent has no line to go to: nvim beeps instead of clamping (#761).
         Motion::GotoPercent => count > 100,
         // `it`/`at` outside a tag pair (or a count past its nesting) cancel the operator (#1179). The `at`
@@ -343,6 +352,36 @@ pub(crate) fn fails_with(
             }
         }
         _ => false,
+    }
+}
+
+/// Whether `{n}b`/`B`/`ge`/`gE` fails (#2518): nvim's `bck_word` and `bckend_word` fail only when a
+/// count step STARTS at the buffer start; a step that runs into the start on the way stops there and
+/// succeeds, ending the count. So a step can end at the start and leave a later one to fail only when
+/// it stopped there on its own: on an empty first line (both), or, for `ge`/`gE`, on a first char that
+/// ends a word (the char after it is of another class or the line's end). Then the cursor is left at
+/// the start ([`failure_cursor`]).
+fn back_word_fails(b: &[u8], cur: usize, m: Motion, n: u32) -> bool {
+    if cur == 0 {
+        return true;
+    }
+    let big = matches!(m, Motion::BigWordBack | Motion::BigWordEndBack);
+    let stops_at_start = b.first() == Some(&b'\n')
+        || (matches!(m, Motion::WordEndBack | Motion::BigWordEndBack) && {
+            let c0 = word::char_cls(b, 0, big);
+            let next = next_grapheme(b, 0);
+            c0 != 0 && word::char_cls(b, next, big) != c0
+        });
+    n > 1 && stops_at_start && target(b, cur, m, n - 1) == 0
+}
+
+/// Where a failed motion leaves the cursor (nvim moves it in place before it beeps): the buffer start
+/// for `b`/`B`/`ge`/`gE` (a step that starts there fails, [`back_word_fails`]), else where it stood.
+#[must_use]
+pub(crate) fn failure_cursor(cur: usize, m: Motion) -> usize {
+    match m {
+        Motion::WordBack | Motion::BigWordBack | Motion::WordEndBack | Motion::BigWordEndBack => 0,
+        _ => cur,
     }
 }
 
@@ -475,13 +514,13 @@ fn step(b: &[u8], steps: &Steps<'_>, c: usize, m: Motion) -> usize {
         }
         Motion::WordFwd => next_word_start(steps, c, false),
         Motion::WordBack => prev_word_start(steps, c, false),
-        Motion::WordEnd => steps.prev(word_end_in(steps, c, false)), // land ON the last char
-        Motion::WordEndBack => prev_word_end(steps, c, false),       // Vim `ge`
+        Motion::WordEnd => word_end_landing(steps, word_end_in(steps, c, false)), // ON the last char
+        Motion::WordEndBack => prev_word_end(steps, c, false),                    // Vim `ge`
         Motion::EmacsWordFwd => emacs_word_fwd(b, c), // Emacs forward-word: two-class, land AFTER the word
         Motion::EmacsWordBack => emacs_word_back(b, c), // Emacs backward-word: two-class mirror
         Motion::BigWordFwd => next_word_start(steps, c, true),
         Motion::BigWordBack => prev_word_start(steps, c, true),
-        Motion::BigWordEnd => steps.prev(word_end_in(steps, c, true)),
+        Motion::BigWordEnd => word_end_landing(steps, word_end_in(steps, c, true)),
         Motion::BigWordEndBack => prev_word_end(steps, c, true), // Vim `gE`
         _ => unreachable!("`target` resolves {m:?} without stepping"),
     }
@@ -528,12 +567,98 @@ pub(crate) fn char_span(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usiz
     }
 }
 
+/// Where `e`/`E` land for the exclusive word end `e`: on the word's last char, or, with no word ahead, at
+/// the buffer's end. That is the last line's last char, or an empty last line itself: nvim's `end_word`
+/// walks onto the last line's NUL before it fails, and on an empty line that is the line (#2517).
+fn word_end_landing(steps: &Steps, e: usize) -> usize {
+    let b = steps.b;
+    if e == content_end(b) && at_bol(b, e) && at_nul(b, e) {
+        e
+    } else {
+        steps.prev(e)
+    }
+}
+
+/// [`char_span`] for an INCLUSIVE motion (`e`, `$`, `ge`, `g_`, …): its span ends past its last cell, and when
+/// that cell is an empty LAST line's NUL, whose byte is the buffer's final newline, the span keeps it, though
+/// [`char_span`]'s clamp (#677) would drop it. The text never takes it ([`text_end`]), so `d2$` or `de` onto an
+/// empty last line reads that line (its promotion, `'[`/`']`, `dVe`) without deleting the final newline.
+#[must_use]
+pub(crate) fn inclusive_char_span(
+    b: &[u8],
+    cursor: usize,
+    m: Motion,
+    count: u32,
+) -> (usize, usize) {
+    let (s, e) = char_span(b, cursor, m, count);
+    let ce = content_end(b);
+    let empty_last = ce < b.len() && at_bol(b, ce);
+    if empty_last && e == ce && char_span_raw(b, cursor, m, count).1 > ce {
+        (s, ce + 1)
+    } else {
+        (s, e)
+    }
+}
+
+/// The text end of an INCLUSIVE operator span `[s, e)` (#2517). An inclusive span ends past its last CELL,
+/// and on an empty line that cell is the line's NUL, whose byte here is the line's `\n`: the span covers it,
+/// so the line operators, the marks and emptiness see the empty line, but the text an operator takes stops
+/// before it (nvim: `y/^$/e` from `foo` yanks `foo\n`, `jdge` from an empty line deletes `o\n`). Any other
+/// last cell is real text: `e` itself.
+pub(crate) fn text_end(b: &[u8], s: usize, e: usize) -> usize {
+    if e > s && at_bol(b, e - 1) && b.get(e - 1) == Some(&b'\n') {
+        e - 1
+    } else {
+        e
+    }
+}
+
+/// The span of `<Space>` under an operator (`'whichwrap'` `s`), and whether it is inclusive: nvim's
+/// `nv_right` counts a line's end as one step (#2517). A step that cannot move right on a line with a line
+/// below first takes the line's last char in (inclusive), the next one goes to the next line's start
+/// (exclusive); from an empty line it goes there at once. On the last line the span takes its last char
+/// and stops. So `d<Space>` on a last char deletes it, `d2<Space>` there joins the next line, and
+/// `d<Space>` on an empty line ends at the next line's start (which the exclusive-linewise rule turns into
+/// deleting the empty line).
+#[must_use]
+pub(crate) fn wrap_right_span(b: &[u8], cur: usize, n: u32) -> (usize, usize, bool) {
+    let cur = cur.min(b.len());
+    let (mut p, mut inclusive) = (cur, false);
+    let empty = |p: usize| at_bol(b, p) && at_nul(b, p);
+    for _ in 0..n.max(1) {
+        // nvim's `oneright`: onto the next char, never onto the line's NUL.
+        if !at_nul(b, p) && !at_nul(b, next_grapheme(b, p)) {
+            p = next_grapheme(b, p);
+            continue;
+        }
+        if line_end(b, p) < content_end(b) {
+            if !inclusive && !empty(p) {
+                inclusive = true;
+            } else {
+                p = line_end(b, p) + 1;
+                inclusive = false;
+            }
+            continue;
+        }
+        if !empty(p) {
+            inclusive = true;
+        }
+        break;
+    }
+    let e = if inclusive { next_grapheme(b, p) } else { p };
+    (cur, e, inclusive)
+}
+
 fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usize) {
     let cur = cursor.min(b.len());
     let n = count.max(1);
     match m {
-        // forward / rightward → [cursor, target). `d<Space>` stays on the line exactly like `dl` (nvim).
-        Motion::Right | Motion::WrapRight => (cur, target(b, cur, Motion::Right, n)),
+        // forward / rightward → [cursor, target).
+        Motion::Right => (cur, target(b, cur, Motion::Right, n)),
+        Motion::WrapRight => {
+            let (s, e, _) = wrap_right_span(b, cur, n);
+            (s, e)
+        }
         Motion::EmacsCharFwd => (cur, target(b, cur, m, n)),
         // `d<BS>` counts the newline as one step, so at column 0 it joins onto the line above (nvim).
         Motion::WrapLeft => (repeat_step(n, cur, |c| prev_boundary(b, c)), cur),
@@ -548,7 +673,18 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         ),
         // `d$` reaches the line end (deletes the last char too), unlike the bare `$` move which stops on it.
         // `d{count}$` reaches the end of the line `count - 1` below.
-        Motion::LineEnd => (cur, line_end(b, lines_down(b, cur, n - 1))),
+        // `$` is inclusive: its span ends past the target line's last cell, which on an empty line is the
+        // line's NUL (its `\n`; [`text_end`] keeps it out of the text), so a line operator or a mark reads that
+        // line (#2517).
+        Motion::LineEnd => {
+            let le = line_end(b, lines_down(b, cur, n - 1));
+            let e = if at_bol(b, le) && le < b.len() {
+                le + 1
+            } else {
+                le
+            };
+            (cur, e)
+        }
         // Paragraph motions as a charwise span (`c}` / a Visual `}` extend): forward → [cursor, target),
         // backward → [target, cursor). The operator's exclusive-linewise reshaping lives in `editor::op_span`.
         // At the end of the buffer `}` lands ON the last char and is inclusive (Vim), so the span takes it; a
@@ -581,10 +717,12 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         // inclusive end-of-word (Vim `de` / `dE`).
         Motion::WordEnd | Motion::BigWordEnd => {
             // Each step starts from the previous landing (the last char of a word), not its exclusive end, so
-            // `2de` on `foo.bar` takes `foo.` (the `.` is a word of its own).
+            // `2de` on `foo.bar` takes `foo.` (the `.` is a word of its own). Each step lands as the bare motion
+            // does ([`word_end_landing`]): ON an empty last line, whose NUL cell then ends the span (`$de` on
+            // `foo||` takes `o\n\n`, #2517).
             let big = m == Motion::BigWordEnd;
             let s = Steps::new(b);
-            let land = repeat_step(n, cur, |p| s.prev(word_end_in(&s, p, big)));
+            let land = repeat_step(n, cur, |p| word_end_landing(&s, word_end_in(&s, p, big)));
             (cur, next_grapheme(b, land).max(cur))
         }
         // Emacs `kill-word` (`M-d`): `[cursor, emacs_word_fwd)` — the two-class forward-word span, which
@@ -767,6 +905,73 @@ mod vim_line_model_tests {
 }
 
 #[cfg(test)]
+mod count_edge_tests {
+    //! #2518: a count that runs past the buffer's edge fails the whole command (nvim v0.13.0).
+    use super::{fails_with, failure_cursor, Motion};
+
+    fn fails(b: &[u8], cur: usize, m: Motion, count: u32, op: bool) -> bool {
+        fails_with(b, cur, m, count, op, false, &std::cell::OnceCell::new())
+    }
+
+    #[test]
+    fn back_word_counts_fail_when_a_step_starts_at_the_buffer_start() {
+        // `\n (x)` from `)`: `3B` stops on the empty first line after two steps, the third starts there;
+        // `b` takes one more step (`)`, `x`, `(`).
+        let b = b"\n (x)";
+        assert!(fails(b, 4, Motion::BigWordBack, 3, true));
+        assert!(!fails(b, 4, Motion::BigWordBack, 2, true));
+        assert!(fails(b, 4, Motion::WordBack, 4, true));
+        assert!(!fails(b, 4, Motion::WordBack, 3, true));
+        assert_eq!(failure_cursor(4, Motion::BigWordBack), 0);
+        // A first line with text: the step that runs into the start stops there and the count ends.
+        assert!(!fails(b"a b", 2, Motion::WordBack, 5, true));
+        assert!(fails(b"a b", 0, Motion::WordBack, 1, true));
+        // `ge` lands on a first char that ends a word (`a b`), so `2ge` from `b` fails; `ab c` does not.
+        assert!(fails(b"a b", 2, Motion::WordEndBack, 2, true));
+        assert!(!fails(b"a b", 2, Motion::WordEndBack, 1, true));
+        assert!(!fails(b"ab c", 3, Motion::WordEndBack, 2, true));
+        assert!(fails(b"\na b", 3, Motion::BigWordEndBack, 3, true));
+        // Not with blanks at the start: ` a` from `a` runs into it.
+        assert!(!fails(b" a", 1, Motion::WordEndBack, 3, true));
+    }
+
+    #[test]
+    fn a_counted_underscore_fails_on_the_last_line() {
+        let b = b"a\nb";
+        assert!(fails(b, 2, Motion::LineUnderscore, 2, true));
+        assert!(fails(b, 2, Motion::LineUnderscore, 2, false));
+        assert!(!fails(b, 2, Motion::LineUnderscore, 1, true));
+        assert!(!fails(b, 0, Motion::LineUnderscore, 5, true));
+    }
+
+    #[test]
+    fn an_inclusive_spans_text_ends_before_an_empty_lines_nul_cell() {
+        // #2517: the span covers an empty line's NUL cell (its `\n`); the text stops before it.
+        use super::{inclusive_char_span, text_end};
+        let b = b"foo\n\nbar\n";
+        assert_eq!(text_end(b, 2, 5), 4, "`y/^$/e` from `o`: `o\n`");
+        assert_eq!(text_end(b, 4, 5), 4, "one cell on the NUL: no text");
+        assert_eq!(text_end(b, 0, 3), 3, "a last char is text");
+        // `$` and `e` onto an empty LAST line keep its NUL cell past `char_span`'s #677 clamp.
+        let b = b"foo\n\n";
+        assert_eq!(inclusive_char_span(b, 2, Motion::WordEnd, 1), (2, 5));
+        assert_eq!(inclusive_char_span(b, 0, Motion::LineEnd, 2), (0, 5));
+        assert_eq!(super::char_span(b, 0, Motion::LineEnd, 2), (0, 4));
+    }
+
+    #[test]
+    fn a_counted_g_underscore_fails_on_the_last_line() {
+        // nvim v0.13.0: `Gd2g_`, `G2g_x` fail on the last line (`nv_g_underscore_cmd` → `cursor_down`); a count
+        // of 1, or one past the end from a line above, does not.
+        let b = b"foo  \nbar  ";
+        assert!(fails(b, 6, Motion::LineLastNonBlank, 2, true));
+        assert!(fails(b, 6, Motion::LineLastNonBlank, 2, false));
+        assert!(!fails(b, 6, Motion::LineLastNonBlank, 1, true));
+        assert!(!fails(b, 0, Motion::LineLastNonBlank, 5, true));
+    }
+}
+
+#[cfg(test)]
 mod sentence_motion_tests {
     //! Vim `)` / `(` — forward/backward to a sentence start.
     use super::{char_span, target, Motion};
@@ -929,7 +1134,9 @@ mod line_pass_tests {
             Motion::WordBack
             | Motion::BigWordBack
             | Motion::WordEndBack
-            | Motion::BigWordEndBack => still(),
+            | Motion::BigWordEndBack => back_word_fails(b, cur, m, n),
+            Motion::LineUnderscore => n > 1 && last_line,
+            Motion::LineLastNonBlank => n > 1 && last_line,
             Motion::WordEnd | Motion::BigWordEnd => {
                 !op && {
                     let before = if n > 1 { target(b, cur, m, n - 1) } else { cur };

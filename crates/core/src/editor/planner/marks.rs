@@ -155,7 +155,7 @@ fn op_to_mark(
     if linewise {
         // `'a` lands on the first non-blank of the mark's line.
         let landing = mark_line_target(b, mark);
-        return plan_op_over_span(st, b, cur, op, lo, hi, true, false, landing, hint);
+        return plan_op_over_span(st, b, cur, op, lo, hi, true, false, false, landing, hint);
     }
     // `` `a `` is an exclusive charwise motion: Vim's exclusive-linewise rule (a mark at column 0 of a
     // later line pulls the end back, linewise from the indent, #710), then — for `d` — Vi's delete quirk.
@@ -165,7 +165,19 @@ fn op_to_mark(
         op,
         MarkOp::Shift { .. } | MarkOp::Reindent | MarkOp::Format { .. } | MarkOp::Comment
     ) {
-        return plan_op_over_span(st, b, cur, op, lo, hi, false, sp.adjusted, mark, hint);
+        return plan_op_over_span(
+            st,
+            b,
+            cur,
+            op,
+            lo,
+            hi,
+            false,
+            false,
+            sp.adjusted,
+            mark,
+            hint,
+        );
     }
     let sp = if op == MarkOp::Delete {
         delete_quirk(b, sp, false)

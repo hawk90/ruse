@@ -7,7 +7,7 @@
 use super::op_marks::start_col_at;
 use super::{
     apply_op, beep, block_op, block_recase, delete_quirk, nop, plan_comment, plan_format_lines,
-    plan_reindent, plan_set_indents, plan_shift,
+    plan_reindent, plan_set_indents, plan_shift, plan_shift_times,
 };
 use crate::editor::{
     block_geom, change_span, exclusive_end_adjusted, forced_span, is_text_object, op_landing,
@@ -129,6 +129,14 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
     }
 }
 
+/// The wanted column `>`/`<`/`=` over `motion` leave the cursor at (#2517): nvim's `op_shift` and
+/// `op_reindent` end with `beginline(BL_SOL | BL_FIX)`, under 'nostartofline' `coladvance(w_curswant)`,
+/// which reads the column the motion set (`$`, `g_`, `|`, [`crate::editor::range::motion_want`]) or else
+/// the one the command started with.
+fn line_op_want(st: &EditorState, motion: Motion, count: u32) -> usize {
+    crate::editor::range::motion_want(motion, count).map_or_else(|| st.view.curswant.get(), |w| w.0)
+}
+
 /// The linewise operators: `>`/`<` (counted and over a motion), `=`, `gq`/`gw` and `gc`, each over every
 /// LINE its motion touches.
 fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &Command) -> Plan {
@@ -160,7 +168,15 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
                 let lines = (last_line - first_line + 1) as u32;
                 // `'[` is the earlier of the cursor and the motion's end (nvim's `oap->start`, #1302).
                 let landing = view_landing(st, b, cur, *motion, *count, false);
-                let p = plan_shift(st, line_start(b, s), lines, !*left, hint);
+                let p = plan_shift_times(
+                    st,
+                    line_start(b, s),
+                    lines,
+                    !*left,
+                    1,
+                    hint,
+                    line_op_want(st, *motion, *count),
+                );
                 start_col_at(p, b, cur.min(landing))
             }
         }
@@ -185,7 +201,14 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
                     }
                 }
             };
-            plan_reindent(st, first, last, (cur.min(landing), cur.max(landing)), hint)
+            plan_reindent(
+                st,
+                first,
+                last,
+                (cur.min(landing), cur.max(landing)),
+                hint,
+                line_op_want(st, *motion, *count),
+            )
         }
         Command::Format {
             count,

@@ -280,9 +280,23 @@ impl OptionHost<'_> {
         self.get(opt, scope == SetScope::Global)
     }
 
+    /// Write `val` into `opt` at `level`, then, for an option that changes display columns, forget the
+    /// focused window's wanted column as nvim's `did_set_option` does (`w_set_curswant`, #2521): a `j`
+    /// after `:set ts=2` aims at the caret's column under the new tabstop. The one write path of `:set`,
+    /// `:setlocal`, `:setglobal`, `:set opt<` and the config. The trace gets the new column (`ex_want`),
+    /// since a window option's write is not recorded.
+    pub(crate) fn put(&mut self, opt: Opt, level: OptionLevel, val: OptVal) {
+        self.put_value(opt, level, val);
+        if crate::input::set_cmd::invalidates_curswant(opt) {
+            if let Some(col) = self.ws.refresh_focused_curswant() {
+                crate::app::dispatch::note_ex(ExCmd::Want(col), self.recorded);
+            }
+        }
+    }
+
     /// Write `val` into `opt` at `level`: a core option or a window-local display option directly, any
     /// other option through the installer of the owner that holds it.
-    pub(crate) fn put(&mut self, opt: Opt, level: OptionLevel, val: OptVal) {
+    fn put_value(&mut self, opt: Opt, level: OptionLevel, val: OptVal) {
         if let Some(core) = core_option(opt, &val) {
             let global = core.is_global();
             self.ws.set_option_in(core.clone(), level);

@@ -432,6 +432,53 @@ fn search_offsets_step_whole_grapheme_clusters() {
     assert_eq!(st.doc.bytes(), b"y z");
 }
 
+/// #2517: an `e` offset is INCLUSIVE, and an inclusive end on an empty line is that line's NUL. nvim
+/// v0.13.0: `/^$/e` lands on the empty line (an empty match has no last char to back up to);
+/// `d/^$/e` from the indent takes both lines linewise, `y/^$/e` yanks `foo\n`, and from the empty line
+/// `d?o?e` deletes `o\n` without the empty line's break.
+#[test]
+fn an_e_offset_ends_on_an_empty_lines_nul() {
+    let e0 = SearchOffset::End(0);
+    let st = run("foo\n\nbar\n", &[soff(SearchOp::Move, 1, "^$", false, e0)]);
+    assert_eq!(st.cursor().0, 4);
+    let st = run(
+        "foo\n\nbar\n",
+        &[soff(SearchOp::Delete, 1, "^$", false, e0)],
+    );
+    assert_eq!(st.doc.bytes(), b"bar\n");
+    assert_eq!(st.register().text(), b"foo\n\n");
+    assert!(st.register().is_linewise());
+    let st = run("foo\n\nbar\n", &[soff(SearchOp::Yank, 1, "^$", false, e0)]);
+    assert_eq!(st.register().text(), b"foo\n");
+    assert!(!st.register().is_linewise());
+    let st = run(
+        "foo\n\nbar\n",
+        &[
+            Command::Move(1, Motion::Down),
+            soff(SearchOp::Delete, 1, "o", true, e0),
+        ],
+    );
+    assert_eq!(st.doc.bytes(), b"fo\nbar\n");
+    // From an empty first line, `gU/^$/e` is ONE cell, that line's NUL: no empty region, so it sets `'[`
+    // and `']` there (nvim: `:'[,']s` then works, #2517).
+    let st = run(
+        "\nfoo\n",
+        &[soff(
+            SearchOp::Case(crate::command::WordCase::Upcase),
+            1,
+            "^$",
+            false,
+            e0,
+        )],
+    );
+    assert_eq!(st.doc.bytes(), b"\nfoo\n");
+    let [start, end] = st.view.change_marks_raw();
+    assert_eq!(
+        (start.map(|m| m.0 .0), end.map(|m| m.0 .0)),
+        (Some(0), Some(0))
+    );
+}
+
 #[test]
 fn search_offset_start_moves_relative_to_match_start() {
     // /foo/s == /foo/b -> first char of the match (nvim [1,12]).

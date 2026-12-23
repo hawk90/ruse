@@ -417,7 +417,15 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
             ))
         }
         VisualOp::Shift { left, count } => {
-            let p = plan_shift_times(st, line_start(b, lo), lines, !left, count.max(1), hint);
+            let p = plan_shift_times(
+                st,
+                line_start(b, lo),
+                lines,
+                !left,
+                count.max(1),
+                hint,
+                st.view.curswant.get(),
+            );
             normal(start_col_at(
                 p,
                 b,
@@ -425,7 +433,14 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
             ))
         }
         VisualOp::Join { spaces } => plan_join(st, lo, lines.max(2), Mode::Normal, hint, !spaces),
-        VisualOp::Reindent => normal(plan_reindent(st, first, last, (lo, hi), hint)),
+        VisualOp::Reindent => normal(plan_reindent(
+            st,
+            first,
+            last,
+            (lo, hi),
+            hint,
+            st.view.curswant.get(),
+        )),
         VisualOp::Comment => normal(plan_comment(st, first, last, lo, hint)),
         VisualOp::Format => {
             let (s, e) = (line_start(b, lo), line_end(b, hi));

@@ -384,8 +384,11 @@ impl Session {
     }
 
     /// `:[range]j[oin][!]` — join the range's lines into one, reusing the core `J`/`gJ` join (no range =
-    /// the current line, which joins with the next). `bang` is the raw `gJ` form.
-    pub(super) fn ex_join(&mut self, range: SubRange, bang: bool) {
+    /// the current line, which joins with the next). `bang` is the raw `gJ` form. As nvim's `ex_join`
+    /// (#2518), one line is no range to join: given by two addresses (`pair`: `:2,2j`, `:2j1`) it joins
+    /// nothing, and given by one on the last line (`:$j`) it beeps; either way the cursor goes to that
+    /// line, its column kept (clamped to the line).
+    pub(super) fn ex_join(&mut self, range: SubRange, bang: bool, pair: bool) {
         let Session {
             ed:
                 Editing {
@@ -397,6 +400,15 @@ impl Session {
             ..
         } = self;
         let (first, last) = ws.resolve_range(range);
+        let (_, nlines) = ws.resolve_range(SubRange::WholeFile);
+        if first == last && (pair || last >= nlines) {
+            let at = same_column_on(ws, first);
+            place_cursor(ws, recorded, at);
+            if !pair {
+                ws.beep();
+            }
+            return;
+        }
         let ex = ExCmd::Join {
             first,
             last,
@@ -481,6 +493,25 @@ impl Session {
 
 /// The 1-based line a `:put` at `addr` leaves the cursor on when it puts nothing (the addressed line, as
 /// nvim's `ex_put` moves the cursor there before it reads the register), or `None` off the buffer.
+/// The cursor's byte column carried to 1-based `line` of the focused buffer, clamped to its last char
+/// (nvim sets `w_cursor.lnum` and `check_cursor` fixes the column).
+fn same_column_on(ws: &ruse_core::Workspace, line: usize) -> usize {
+    let pane = ws.focused();
+    let b = pane.doc.bytes();
+    let cur = pane.view.cursor().0;
+    let col = cur - ruse_core::pos::line_start(b, ruse_core::BytePos(cur)).0;
+    let start = ruse_core::pos::nth_line_start(b, line.saturating_sub(1)).0;
+    let end = ruse_core::pos::line_end(b, ruse_core::BytePos(start)).0;
+    let mut at = (start + col).min(end);
+    if at == end && end > start {
+        at -= 1;
+    }
+    while at > start && b.get(at).is_some_and(|&c| c & 0xC0 == 0x80) {
+        at -= 1;
+    }
+    at
+}
+
 fn put_target(ed: &Editing, addr: LineAddr) -> Option<usize> {
     let pane = ed.ws.focused();
     let b = pane.doc.bytes();

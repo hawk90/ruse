@@ -159,14 +159,15 @@ impl ChangeIntent {
     }
 
     /// The commands run once per EXTRA repetition of a count-prefixed insert. For the line-opening entries
-    /// (`o`/`O`) every repeat opens a NEW line and re-types the body — and Vim's `3O` repeats DOWNWARD, so
-    /// its repeats open BELOW the insertion point exactly like `3o` (verified vs nvim). For the in-place
-    /// entries (`i`/`a`/`I`/`A`) a repeat is just the typed body again at the caret.
+    /// (`o`/`O`) every repeat types a line break and then the body again: nvim's `start_redo_ins` stuffs a
+    /// NL before the text for `o`/`O`, so `3O` repeats DOWNWARD like `3o`, and the break is a typed
+    /// `<CR>`, which empties a line the body left holding only its autoindent (`3oa<CR><Esc>`, #2517). For
+    /// the in-place entries (`i`/`a`/`I`/`A`) a repeat is just the typed body again at the caret.
     fn repeat_unit(&self) -> Vec<Command> {
         let (body, _) = self.body();
         let mut unit = Vec::with_capacity(body.len() + 1);
         if matches!(self.lead, Command::OpenBelow | Command::OpenAbove) {
-            unit.push(Command::OpenBelow);
+            unit.push(Command::InsertNewline);
         }
         unit.extend(body.iter().cloned());
         unit

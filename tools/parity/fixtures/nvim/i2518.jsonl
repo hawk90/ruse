@@ -1,0 +1,144 @@
+# nvim oracle fixture inputs (tools/parity/oracle.py): #2518, one JSON object per line.
+# A count or target outside the buffer fails the whole command before any change: a counted motion past
+# an edge (b/B/ge/gE whose step starts at the buffer start, {count}_ on the last line), a dot-repeat whose
+# command fails (the rest of the redo is flushed), a backwards Ex range (asked first, E16 after),
+# and :join with equal addresses or on the last line.
+{"name": "i2518_C_dot2", "lines": ["abc"], "keys": "C1<Esc>2."}
+{"name": "i2518_C2", "lines": ["abc"], "keys": "2C1<Esc>"}
+{"name": "i2518_D_dot3", "lines": ["abc", "def"], "keys": "jD3."}
+{"name": "i2518_D3", "lines": ["abc", "def"], "keys": "j3D"}
+{"name": "i2518_cc3_dot", "lines": ["a", "b"], "keys": "3ccx<Esc>j."}
+{"name": "i2518_cc_dot3", "lines": ["a", "b"], "keys": "ccx<Esc>j3."}
+{"name": "i2518_y5_", "lines": ["a", "b"], "keys": "5y_"}
+{"name": "i2518_c2_", "lines": ["a"], "keys": "c2_x<Esc>"}
+{"name": "i2518_d_dot5", "lines": ["a", "b", "c"], "keys": "d_5."}
+{"name": "i2518_dd_dot5", "lines": ["a", "b", "c"], "keys": "dd5."}
+{"name": "i2518_dd_dot5_last", "lines": ["a", "b", "c"], "keys": "jjdd5."}
+{"name": "i2518_dd5_last", "lines": ["a", "b", "c"], "keys": "jj5dd"}
+{"name": "i2518_x_dot5", "lines": ["abc"], "keys": "x5."}
+{"name": "i2518_dj_dot", "lines": ["a", "b", "c"], "keys": "djj."}
+{"name": "i2518_eq3B", "lines": ["", " (x)"], "keys": "j$=3B"}
+{"name": "i2518_y2B", "lines": ["", " (x)"], "keys": "j$y2B"}
+{"name": "i2518_d3B", "lines": ["", " (x)"], "keys": "j$d3B"}
+{"name": "i2518_3B", "lines": ["", " (x)"], "keys": "j$3B"}
+{"name": "i2518_g5tildegE", "lines": ["ab cd"], "keys": "$5g~gE"}
+{"name": "i2518_d5ge", "lines": ["ab cd"], "keys": "$d5ge"}
+{"name": "i2518_5ge", "lines": ["ab cd"], "keys": "$5ge"}
+{"name": "i2518_d5b", "lines": ["ab cd"], "keys": "$d5b"}
+{"name": "i2518_d5w", "lines": ["ab cd", "ef"], "keys": "d5w"}
+{"name": "i2518_d5e", "lines": ["ab cd", "ef"], "keys": "d5e"}
+{"name": "i2518_d5j", "lines": ["a", "b", "c"], "keys": "d5j"}
+{"name": "i2518_d5k", "lines": ["a", "b", "c"], "keys": "jd5k"}
+{"name": "i2518_5j", "lines": ["a", "b", "c"], "keys": "5j"}
+{"name": "i2518_d5plus", "lines": ["a", "b", "c"], "keys": "d5+"}
+{"name": "i2518_d5minus", "lines": ["a", "b", "c"], "keys": "jd5-"}
+{"name": "i2518_y5dollar", "lines": ["a", "b"], "keys": "y5$"}
+{"name": "i2518_d5braces", "lines": ["a", "", "b"], "keys": "d5}"}
+{"name": "i2518_d5parens", "lines": ["a. b. c."], "keys": "d5)"}
+{"name": "i2518_J5", "lines": ["a", "b"], "keys": "5J"}
+{"name": "i2518_J_last", "lines": ["a", "b"], "keys": "jJ"}
+{"name": "i2518_J_dot3", "lines": ["a", "b", "c", "d"], "keys": "Jj3."}
+{"name": "i2518_gJ5", "lines": ["a", "b"], "keys": "5gJ"}
+{"name": "i2518_tilde5", "lines": ["ab"], "keys": "5~"}
+{"name": "i2518_r5", "lines": ["ab"], "keys": "5rx"}
+{"name": "i2518_x5", "lines": ["ab"], "keys": "5x"}
+{"name": "i2518_eq5j", "lines": ["a", "b"], "keys": "=5j"}
+{"name": "i2518_gt5j", "lines": ["a", "b"], "keys": ">5j", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2518_gt5gt_last", "lines": ["a", "b"], "keys": "j5>>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2518_ex_4_2d", "lines": ["x"], "keys": ":4,2d<CR><Esc>"}
+{"name": "i2518_ex_3_1d", "lines": ["x", "y"], "keys": ":3,1d<CR>"}
+{"name": "i2518_ex_2_1d", "lines": ["x", "y"], "keys": ":2,1d<CR>y"}
+{"name": "i2518_ex_5d", "lines": ["x"], "keys": ":5d<CR>"}
+{"name": "i2518_ex_1_5d", "lines": ["x", "y"], "keys": ":1,5d<CR>"}
+{"name": "i2518_ex_4_2y", "lines": ["x"], "keys": ":4,2y<CR>"}
+{"name": "i2518_ex_4_2s", "lines": ["x"], "keys": ":4,2s/x/y/<CR>"}
+{"name": "i2518_ex_4_2gt", "lines": ["x"], "keys": ":4,2><CR>", "setup": "set tabstop=8 shiftwidth=8 noexpandtab"}
+{"name": "i2518_ex_4_2j", "lines": ["x"], "keys": ":4,2j<CR>"}
+{"name": "i2518_ex_4_2m", "lines": ["x"], "keys": ":4,2m0<CR>"}
+{"name": "i2518_ex_4_2t", "lines": ["x"], "keys": ":4,2t0<CR>"}
+{"name": "i2518_ex_4_2norm", "lines": ["x"], "keys": ":4,2norm Ay<CR>"}
+{"name": "i2518_ex_2_1d_n", "lines": ["x", "y"], "keys": ":2,1d<CR>n"}
+{"name": "i2518_ex_1_1j", "lines": ["a", "b"], "keys": ":1,1j<CR>"}
+{"name": "i2518_ex_1j", "lines": ["a", "b"], "keys": ":1j<CR>"}
+{"name": "i2518_ex_dollar_j", "lines": [" "], "keys": ":$j<CR>"}
+{"name": "i2518_ex_j_last", "lines": ["ab "], "keys": "$:j<CR>"}
+{"name": "i2518_ex_j_last2", "lines": ["a", "bcd"], "keys": "j$:j<CR>"}
+{"name": "i2518_ex_2_2j", "lines": ["a", "b", "c"], "keys": ":2,2j<CR>"}
+{"name": "i2518_ex_1j1", "lines": ["a", "b", "c"], "keys": ":1j1<CR>"}
+{"name": "i2518_ex_1j2", "lines": ["a", "b", "c"], "keys": ":1j2<CR>"}
+{"name": "i2518_ex_1j5", "lines": ["a", "b", "c"], "keys": ":1j5<CR>"}
+{"name": "i2518_ex_3j2", "lines": ["a", "b", "c"], "keys": ":3j2<CR>"}
+{"name": "i2518_ex_1_1jbang", "lines": ["a", "b"], "keys": ":1,1j!<CR>"}
+{"name": "i2518_ex_j_last_bang", "lines": ["ab "], "keys": "$:j!<CR>"}
+{"name": "i2518_ex_1_2j", "lines": ["a", "b"], "keys": ":1,2j<CR>"}
+{"name": "i2518_ex_1_9j", "lines": ["a", "b"], "keys": ":1,9j<CR>"}
+{"name": "i2518_ex_2_3j_cur", "lines": ["a", "b c", "d"], "keys": "j$:2,2j<CR>"}
+{"name": "i2518_ex_1j0", "lines": ["a", "b"], "keys": ":1j0<CR>"}
+{"name": "i2518_dplus_last", "lines": ["a", "b", "c"], "keys": "jjd+"}
+{"name": "i2518_dminus_first", "lines": ["a", "b"], "keys": "d-"}
+{"name": "i2518_d2u_last", "lines": ["a", "b"], "keys": "jd2_"}
+{"name": "i2518_u5_last", "lines": ["a", "b"], "keys": "j5_"}
+{"name": "i2518_ycr_last", "lines": ["a", "b"], "keys": "jy<CR>"}
+{"name": "i2518_y2cr", "lines": ["a", "b", "c"], "keys": "jy5<CR>"}
+{"name": "i2518_ex_4_2d_y", "lines": ["x"], "keys": ":4,2d<CR>y"}
+{"name": "i2518_ex_4_2d_n", "lines": ["x"], "keys": ":4,2d<CR>n"}
+{"name": "i2518_ex_4_2d_esc_u", "lines": ["x", "y"], "keys": ":4,2d<CR><Esc>"}
+{"name": "i2518_ex_3_2d_y", "lines": ["x", "y"], "keys": ":3,2d<CR>y"}
+{"name": "i2518_ex_3_2s_y", "lines": ["x", "y"], "keys": ":3,2s/x/z/<CR>y"}
+{"name": "i2518_d3B_x", "lines": ["x", " (x)"], "keys": "j$d3B"}
+{"name": "i2518_b_start", "lines": ["ab"], "keys": "db"}
+{"name": "i2518_d2b_start", "lines": ["a b"], "keys": "$d2b"}
+{"name": "i2518_d3b_start", "lines": ["a b"], "keys": "$d3b"}
+{"name": "i2518_d2B_empty1", "lines": ["", "a b"], "keys": "j$d2B"}
+{"name": "i2518_d3B_empty1", "lines": ["", "a b"], "keys": "j$d3B"}
+{"name": "i2518_dge_start", "lines": ["ab"], "keys": "dge"}
+{"name": "i2518_d2ge", "lines": ["a b"], "keys": "$d2ge"}
+{"name": "i2518_d3ge_empty", "lines": ["", "a b"], "keys": "j$d3ge"}
+{"name": "i2518_d2ge_empty", "lines": ["", "a b"], "keys": "j$d2ge"}
+{"name": "i2518_3ge_empty", "lines": ["", "a b"], "keys": "j$3ge"}
+{"name": "i2518_d3gE_empty", "lines": ["", "a b"], "keys": "j$d3gE"}
+{"name": "i2518_c3B", "lines": ["", " (x)"], "keys": "j$c3Bz<Esc>"}
+{"name": "i2518_y3B", "lines": ["", " (x)"], "keys": "j$y3B"}
+{"name": "i2518_gU3B", "lines": ["", " (x)"], "keys": "j$gU3B"}
+{"name": "i2518_d3B_dot", "lines": ["", "a b", "c d"], "keys": "G$dB."}
+{"name": "i2518_v3B", "lines": ["", " (x)"], "keys": "j$v3Bd"}
+{"name": "i2518_d2b_empty_lines", "lines": ["", "", "a"], "keys": "Gd2b"}
+{"name": "i2518_d3b_empty_lines", "lines": ["", "", "a"], "keys": "Gd3b"}
+{"name": "i2518_C_dot2_2l", "lines": ["abc", "def"], "keys": "C1<Esc>2."}
+{"name": "i2518_D_dot2_last", "lines": ["abc"], "keys": "D2."}
+{"name": "i2518_x_dot_fail", "lines": ["a"], "keys": "x5."}
+{"name": "i2518_cw_dot_fail", "lines": ["ab"], "keys": "cwX<Esc>3."}
+{"name": "i2518_s_dot", "lines": ["abc"], "keys": "sX<Esc>5."}
+{"name": "i2518_ccdot_mid", "lines": ["a", "b", "c"], "keys": "ccx<Esc>j5."}
+{"name": "i2518_o_dot", "lines": ["a"], "keys": "oX<Esc>3."}
+{"name": "i2518_A_dot", "lines": ["a"], "keys": "AX<Esc>3."}
+{"name": "i2518_c3j_dot", "lines": ["a", "b"], "keys": "cjX<Esc>."}
+{"name": "i2518_dd_dot_last", "lines": ["a", "b"], "keys": "jdd3."}
+{"name": "i2518_cc_dot_last2", "lines": ["a", "b"], "keys": "jccX<Esc>2."}
+{"name": "i2518_rdot", "lines": ["ab"], "keys": "rx5."}
+{"name": "i2518_tilde_dot", "lines": ["ab"], "keys": "~5."}
+{"name": "i2518_J_dot_last", "lines": ["a", "b"], "keys": "J."}
+{"name": "i2518_ex_1_1j_cur", "lines": ["ab", "b"], "keys": "$:1,1j<CR>"}
+{"name": "i2518_ex_2j_from1", "lines": ["ab c", "b"], "keys": "$:2j<CR>"}
+{"name": "i2518_ex_1_2j_cur", "lines": ["a", "b"], "keys": "j:1,2j<CR>"}
+{"name": "i2518_d4b_empty1", "lines": ["", " (x)"], "keys": "j$d4b"}
+{"name": "i2518_d3b_empty1", "lines": ["", " (x)"], "keys": "j$d3b"}
+{"name": "i2518_d2ge_word", "lines": ["ab c"], "keys": "$d2ge"}
+{"name": "i2518_d3ge_blank", "lines": [" a"], "keys": "$d3ge"}
+{"name": "i2518_3gE_empty", "lines": ["", "a b"], "keys": "j$3gE"}
+{"name": "i2518_d2ge_wide", "lines": ["漢 b"], "keys": "$d2ge"}
+{"name": "i2518_2u_last", "lines": ["a", "b"], "keys": "j2_"}
+{"name": "i2518_d2gE_punct", "lines": ["a.b c"], "keys": "$d3gE"}
+{"name": "i2518_macro_join_last_line_beeps", "lines": [":j\rx", "ab"], "keys": "\"qy$G@q"}
+{"name": "i2518_macro_join_mid_line_runs_on", "lines": [":j\rx", "ab", "cd"], "keys": "\"qy$j@q"}
+{"name": "i2518_macro_join_pair_last_line_no_beep", "lines": [":.,.j\rx", "ab"], "keys": "\"qy$G@q"}
+{"name": "i2518_g_Gd2g_", "lines": ["foo  ", "", "bar  "], "keys": "Gd2g_"}
+{"name": "i2518_g_Gc2g_X", "lines": ["foo  ", "", "bar  "], "keys": "Gc2g_X<Esc>"}
+{"name": "i2518_g_Gy2g_", "lines": ["foo  ", "", "bar  "], "keys": "Gy2g_"}
+{"name": "i2518_g_G2g_x", "lines": ["foo  ", "", "bar  "], "keys": "G2g_x"}
+{"name": "i2518_g_Gv2g_d", "lines": ["foo  ", "", "bar  "], "keys": "Gv2g_d"}
+{"name": "i2518_g_Gdg_", "lines": ["foo  ", "", "bar  "], "keys": "Gdg_"}
+{"name": "i2518_g_kd2g_", "lines": ["foo  ", "", "bar  "], "keys": "kd2g_"}
+{"name": "i2518_g_d3g_", "lines": ["foo  ", "", "bar  "], "keys": "d3g_"}
+{"name": "i2518_g_G2g_.", "lines": ["foo  ", "", "bar  "], "keys": "G2g_."}
+{"name": "i2518_g_Gd2g_x", "lines": ["foo  ", "", "bar  "], "keys": "Gd2g_x"}

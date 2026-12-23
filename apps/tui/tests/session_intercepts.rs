@@ -391,6 +391,29 @@ fn session_chords_cancel_an_armed_operator() {
     }
 }
 
+/// #2520: a chord that cancels an operator consumes only itself unless nvim reads a second char for it
+/// under an operator (`z` does, NV_NCH_ALW; `C-w` does not, NV_NCH_NOP): `y<C-w>x` runs `x` (nvim v0.13.0).
+#[test]
+fn a_cancelling_chord_takes_the_next_key_only_when_nvim_reads_one() {
+    for (keys, want) in [
+        ("y<C-w>x", "b\n"),
+        ("d<C-w>x", "b\n"),
+        ("d2<C-w>x", "b\n"),
+        ("gU<C-w>x", "b\n"),
+        ("d<C-w>:s/a/X/<CR>", "Xb\n"),
+        ("d<C-e>x", "b\n"),
+        ("d&x", "b\n"),
+        // `z` takes its key first, so `x` is `zx` and nothing is deleted.
+        ("dzx", "ab\n"),
+    ] {
+        assert_eq!(edit("ab\n", keys), want, "keys {keys:?}");
+    }
+    // The cursor moves with the `j` after `d<C-w>`, as a motion of its own.
+    let mut h = Headless::vim("a\nb\n");
+    h.keys("d<C-w>j");
+    assert_eq!(h.cursor_row_col(), (2, 0));
+}
+
 #[test]
 fn counted_ampersand_substitutes_count_lines_and_rejects_a_range_past_the_end() {
     assert_eq!(edit("a a\na a\na a\n", ":s/a/b/<CR>j2&"), "b a\nb a\nb a\n");
