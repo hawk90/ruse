@@ -1366,6 +1366,24 @@ mod cluster_step_tests {
         st
     }
 
+    /// Under the between-chars caret (Emacs) `forward-char` and `backward-char` step one code point, as
+    /// Emacs 31.1 does and `delete-char` already deletes; the on-char caret (Vim) steps a cluster.
+    #[test]
+    fn emacs_char_steps_are_code_points() {
+        let emacs = |initial: &str, at: usize, cmds: &[Command]| {
+            let mut st = EditorState::new(initial.as_bytes().to_vec());
+            st.set_caret_gravity(CaretGravity::BetweenChar);
+            st.set_cursor(BytePos(at));
+            for c in cmds {
+                apply_command(&mut st, c);
+            }
+            st.cursor().0
+        };
+        assert_eq!(emacs("e\u{301}x", 0, &[Command::MoveRight]), 1);
+        assert_eq!(emacs("e\u{301}x", 3, &[Command::MoveLeft]), 1);
+        assert_eq!(run("e\u{301}x", &[Command::MoveRight]).cursor().0, 3);
+    }
+
     #[test]
     fn space_and_backspace_step_whole_characters() {
         // `<Space>` on "ño" (decomposed) lands on the `o`; `2 ` over two "é" too.

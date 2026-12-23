@@ -1495,6 +1495,10 @@ mod text_arc_tests {
     /// the starts were made (a list over its byte cap cleared it; an undo of it re-applies a list as big),
     /// the lookup scans instead, and is right either way.
     #[test]
+    #[cfg_attr(
+        not(debug_assertions),
+        ignore = "the scan meter exists only in debug builds"
+    )]
     fn line_starts_scan_when_the_log_lost_the_lists() {
         let text: Vec<u8> = (0..400)
             .flat_map(|i| format!("line {i}\n").into_bytes())
