@@ -7,3 +7,6 @@
 cc eb8b9a6e2f49290749fcfafaf092b5821e2cba34c8977fd9b09495a029e0ff94 # shrinks to before = [], escs = 1, text = [], closed = false, after = [], cuts = [], setting = (Other, Queries { any: false, cursor_position: false })
 cc e4facc9f0817b69433f3cc9d1388ee9ac8e98132540076792184c4e1f0bc782e # shrinks to escs = 1, which = 1, cuts = [], setting = (Other, Queries { any: false, cursor_position: false })
 cc 72d100cc412a716b157c96684fcdf925ea1f7e04ca0497d1d755ebba8fa0c494 # shrinks to escs = 1, which = 0, cuts = [], setting = (Other, Queries { any: false, cursor_position: false })
+cc b25e8db65e41fb2843ee46cbe994e48f7da5542f1da755f80b859e8e3375b583 # shrinks to input = [27, 91, 77, 27, 80], cuts = [], setting = (Other, Queries { any: true, cursor_position: false })
+cc d3f69ed87d80c6418e2eeadb8c902ffd44b6dc7449f0b1028530f4be5657bbdf # shrinks to input = [27, 91, 77, 27, 80], setting = (Other, Queries { any: true, cursor_position: false })
+cc 55fb740b972b083a165fb4678f90287b992dde9ae2070da7f21f766e37f8fc21 # shrinks to segments = [([27, 91, 77, 27, 80], (Other, Queries { any: true, cursor_position: false }))], cuts = []
