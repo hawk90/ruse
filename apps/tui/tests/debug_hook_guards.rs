@@ -61,6 +61,13 @@ const SELF: &str = "apps/tui/tests/debug_hook_guards.rs";
 /// entry whose test no longer uses a hook unguarded fails too.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "apps/tui/tests/pty_tty_reader.rs",
+        "a_sigwinch_is_the_resize_without_mode_2048",
+        "`RUSE_DEBUG_INPUT_LOG` makes the debug run strict: the resize was read as an event (the signal pipe), \
+         not met by a later pass that reads the size anyway; in release the test checks only that the new \
+         size is painted, which holds either way",
+    ),
+    (
         "apps/tui/tests/pty_tty_reopen.rs",
         "a_partial_escape_sequence_does_not_block_a_resize",
         "`RUSE_DEBUG_DISK_IDLE_MS` keeps the idle look's reads out of the Linux `rchar` proof that the partial \
@@ -94,13 +101,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a_silent_crash_restarts_once_its_leader_is_killed_with_no_key",
         "`RUSE_DEBUG_DISK_IDLE_MS` keeps the idle look from bringing the pass in debug; in release it may, \
          and the restart with no key typed holds either way",
-    ),
-    (
-        "apps/tui/tests/pty_input.rs",
-        "paste_start_cut_after_its_esc_is_not_a_paste_yet",
-        "`RUSE_DEBUG_INPUT_LOG` proves the split after the ESC in debug, so one outcome is asserted on \
-         every platform (#2510); in release the harness falls back to the slave's queue, and on Linux both \
-         outcomes are accepted, as before",
     ),
     (
         "crates/core/src/document.rs",

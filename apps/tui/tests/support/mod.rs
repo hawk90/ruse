@@ -477,19 +477,23 @@ impl Editor {
         self.input_log.is_some() && cfg!(debug_assertions)
     }
 
-    /// How many Esc keys the editor has read so far, by its note ([`Editor::start_proving_splits`]).
-    fn escs_read(&self) -> usize {
+    /// How many of `note` the editor's input log holds so far ([`Editor::start_proving_splits`]): `0x1b` an
+    /// Esc key read, `p` a read that left a partial escape sequence held with a deadline running, `h` one
+    /// held with no deadline (the Emacs editing keymap's nil, RFC-0030 R3).
+    pub fn notes(&self, note: u8) -> usize {
         self.input_log
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
-            .map_or(0, |b| b.iter().filter(|&&c| c == 0x1b).count())
+            .map_or(0, |b| b.iter().filter(|&&c| c == note).count())
     }
 
-    /// Wait (bounded by [`HANG_GUARD`]) until the editor has read more Esc keys than `before`: the ESC
-    /// just written was read alone (#2510). Returns at once when the child is gone.
-    fn wait_esc_read(&mut self, before: usize) {
+    /// Wait (bounded by [`HANG_GUARD`]) until the editor has taken the ESC just written alone (#2510): it read
+    /// it as the Esc key (the note count passed `before.0`), or it holds it with no deadline, waiting for its
+    /// next byte (the Emacs editing keymap; `h` passed `before.1`). Under ruse's reader the Esc key comes
+    /// once the deadline passed. Returns at once when the child is gone.
+    fn wait_esc_read(&mut self, before: (usize, usize)) {
         let start = Instant::now();
-        while self.escs_read() <= before {
+        while self.notes(0x1b) <= before.0 && self.notes(b'h') <= before.1 {
             if !self.is_running() {
                 return;
             }
@@ -500,13 +504,47 @@ impl Editor {
         }
     }
 
+    /// Wait (bounded by [`HANG_GUARD`]) until the editor's input log holds more of `note` than `before`
+    /// ([`Editor::notes`]). Returns at once when the child is gone.
+    pub fn wait_note(&mut self, note: u8, before: usize) {
+        let start = Instant::now();
+        while self.notes(note) <= before {
+            if !self.is_running() {
+                return;
+            }
+            if start.elapsed() >= HANG_GUARD {
+                panic!(
+                    "{}",
+                    self.report(&format!("ruse never noted {:?}", note as char), start)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Write `bytes` as one chunk and wait until the editor noted `note` for it ([`Editor::notes`]): `p`,
+    /// it holds a partial with a deadline running; `h`, with none; `0x1b`, it read an Esc key.
+    pub fn send_noted(&mut self, bytes: &[u8], note: u8) {
+        assert!(
+            self.reads_noted(),
+            "start the editor with start_proving_splits"
+        );
+        let before = self.notes(note);
+        self.write_bounded(bytes);
+        self.wait_note(note, before);
+    }
+
     /// Write `chunk` as [`Editor::keys`] and [`Editor::raw_chunks`] do: when it ends in ESC and the
     /// editor notes its reads, wait until it read that ESC as the Esc key, so whatever comes next reaches
     /// it in a read of its own (#2510); `then` says whether more follows, for the slave-queue wait
     /// otherwise.
     fn write_chunk(&mut self, chunk: &[u8], then: bool, bounded: bool) {
         let esc = self.reads_noted() && chunk.last() == Some(&0x1b);
-        let before = if esc { self.escs_read() } else { 0 };
+        let before = if esc {
+            (self.notes(0x1b), self.notes(b'h'))
+        } else {
+            (0, 0)
+        };
         if bounded {
             self.write_bounded(chunk);
         } else {
@@ -1388,5 +1426,188 @@ impl Editor {
         unsafe {
             libc::dup2(null.as_raw_fd(), self.master.as_raw_fd());
         }
+    }
+}
+
+/// `ruse <args>` with a fresh pseudo-terminal's slave as its stdin, stdout and stderr, but not as its
+/// controlling terminal (it stays in the test's session, and the slave was opened by the test), so dropping
+/// the master hangs the terminal up with no SIGHUP to anyone: the editor's read sees EOF (macOS) or EIO
+/// (Linux). The harness answers DA1 as [`Editor`] does, after confirming the DEC private modes it was given
+/// (`CSI ? n ; 2 $ y`: known, reset). Killed and reaped on drop.
+pub struct OnSlave {
+    master: Option<File>,
+    child: std::process::Child,
+    output: Vec<u8>,
+    confirm: Vec<u16>,
+}
+
+impl OnSlave {
+    /// Start in `scratch` with `env` (`NAME=value`) ahead of the defaults, and wait for the first frame.
+    pub fn start(
+        scratch: &Scratch,
+        args: &[&Path],
+        env: &[(&str, &str)],
+        confirm: &[u16],
+    ) -> OnSlave {
+        use std::os::unix::io::AsRawFd;
+        use std::process::{Command, Stdio};
+        let (master, slave) = open_pty();
+        let size = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads. The master is
+        // close-on-exec, so the editor holds no copy of it: dropping the harness's is the hang-up.
+        unsafe {
+            assert_eq!(libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size), 0);
+            libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        let home = scratch.0.join("home");
+        let child = Command::new(env!("CARGO_BIN_EXE_ruse"))
+            .args(args)
+            .current_dir(&scratch.0)
+            .env_clear()
+            .env("TERM", "xterm-256color")
+            .env("LANG", "C.UTF-8")
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env(hygiene::TEST_PID_ENV, std::process::id().to_string())
+            .envs(env.iter().copied())
+            .stdin(Stdio::from(slave.try_clone().expect("dup slave")))
+            .stdout(Stdio::from(slave.try_clone().expect("dup slave")))
+            .stderr(Stdio::from(slave))
+            .spawn()
+            .expect("spawn ruse");
+        let mut s = OnSlave {
+            master: Some(master),
+            child,
+            output: Vec::new(),
+            confirm: confirm.to_vec(),
+        };
+        s.wait_for(b"\x1b[?1049h");
+        s
+    }
+
+    /// Read the master (answering DA1) until `want` was seen, bounded by [`HANG_GUARD`].
+    pub fn wait_for(&mut self, want: &[u8]) {
+        use std::os::unix::io::AsRawFd;
+        let start = Instant::now();
+        let mut answered = 0;
+        while !contains(&self.output, want) {
+            assert!(
+                start.elapsed() < HANG_GUARD,
+                "never saw {:?} in {:?}",
+                String::from_utf8_lossy(want),
+                String::from_utf8_lossy(&self.output[self.output.len().saturating_sub(800)..])
+            );
+            let master = self.master.as_mut().expect("the master is open");
+            let mut pfd = libc::pollfd {
+                fd: master.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `pfd` is one valid pollfd for an fd this harness owns.
+            if unsafe { libc::poll(&mut pfd, 1, 20) } <= 0 {
+                continue;
+            }
+            let mut buf = [0u8; 4096];
+            match master.read(&mut buf) {
+                Ok(0) | Err(_) => panic!("the terminal closed before {want:?}"),
+                Ok(n) => self.output.extend_from_slice(&buf[..n]),
+            }
+            let da1 = self.output.windows(3).filter(|w| *w == b"\x1b[c").count();
+            for _ in answered..da1 {
+                for mode in &self.confirm {
+                    let _ = master.write_all(format!("\x1b[?{mode};2$y").as_bytes());
+                }
+                let _ = master.write_all(b"\x1b[?62c");
+            }
+            answered = da1;
+        }
+    }
+
+    /// Type `bytes`.
+    pub fn send(&mut self, bytes: &[u8]) {
+        let master = self.master.as_mut().expect("the master is open");
+        master.write_all(bytes).expect("write the master");
+    }
+
+    /// What the editor wrote so far.
+    pub fn output(&self) -> &[u8] {
+        &self.output
+    }
+
+    /// Read what comes for `limit` (answering nothing): for a check that something did not come.
+    pub fn read_for(&mut self, limit: Duration) {
+        use std::os::unix::io::AsRawFd;
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            let master = self.master.as_mut().expect("the master is open");
+            let mut pfd = libc::pollfd {
+                fd: master.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `pfd` is one valid pollfd for an fd this harness owns.
+            if unsafe { libc::poll(&mut pfd, 1, 20) } <= 0 {
+                continue;
+            }
+            let mut buf = [0u8; 4096];
+            match master.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => self.output.extend_from_slice(&buf[..n]),
+            }
+        }
+    }
+
+    /// Set the terminal's size from the outside (`TIOCSWINSZ` on the master), and send the editor the
+    /// SIGWINCH a controlling terminal would (it has none).
+    pub fn resize_and_signal(&mut self, rows: u16, cols: u16) {
+        use std::os::unix::io::AsRawFd;
+        let size = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let master = self.master.as_ref().expect("the master is open");
+        // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads.
+        assert_eq!(
+            unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size) },
+            0
+        );
+        let pid = libc::pid_t::try_from(self.child.id()).expect("a pid");
+        // SAFETY: signals this harness's own child, which has not been reaped (Drop reaps it).
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGWINCH) }, 0);
+    }
+
+    /// Close the master: the terminal hangs up, with no SIGHUP (not the child's controlling terminal).
+    pub fn hang_up(&mut self) {
+        self.master = None;
+    }
+
+    /// The exit status within [`HANG_GUARD`] (`128 + n` for a signal death), or `None` if still running.
+    pub fn exit_within(&mut self, limit: Duration) -> Option<i32> {
+        use std::os::unix::process::ExitStatusExt;
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            if let Some(st) = self.child.try_wait().expect("wait ruse") {
+                return Some(st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+}
+
+impl Drop for OnSlave {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
     }
 }
