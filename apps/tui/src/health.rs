@@ -41,8 +41,6 @@ pub struct HealthInputs {
     pub bracketed_paste: bool,
     /// Focus reporting (mode 1004): a focus gain looks at the files on disk again (#1220).
     pub focus_events: bool,
-    /// The terminal input reader (RFC-0030 R1, Observability): ruse's own or crossterm's, and why; `None`
-    /// before the loop opened one (a headless session).
     pub input_reader: Option<(crate::terminal::events::InputSource, &'static str)>,
     /// The focused buffer's file extension (without the dot), or `None` for a nameless/extension-less buffer.
     pub file_ext: Option<String>,
@@ -481,8 +479,6 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
     .collect()
 }
 
-/// `term: input-reader` (RFC-0030 Observability): ruse's reader is OK; crossterm's (the rollback switch, off Unix,
-/// or ruse's could not open) is a WARN on Unix, as the escape deadline's keys are inert under it.
 fn input_reader_row(r: Option<(crate::terminal::events::InputSource, &'static str)>) -> HealthRow {
     use crate::terminal::events::InputSource;
     match r {

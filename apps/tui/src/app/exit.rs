@@ -52,9 +52,7 @@ impl Exit {
     }
 }
 
-/// Why an exit journals every modified buffer: the decided signal, else the terminal's hang-up (the reader's
-/// `UnexpectedEof`: EOF, EIO or ENXIO on the tty, RFC-0030 R4: the path a SIGHUP takes, as `input_eof`), else
-/// another I/O error (the loop's `Err`, or a run that failed before its loop); `None` for a normal exit.
+/// `UnexpectedEof` is the hang-up, `input_eof` (RFC-0030 R4).
 fn rescue_reason(signal: Option<i32>, error: Option<std::io::ErrorKind>) -> Option<&'static str> {
     match (signal, error) {
         (Some(_), _) => Some("signal"),
@@ -69,9 +67,6 @@ mod tests {
     use super::rescue_reason;
     use std::io::ErrorKind::{Other, UnexpectedEof};
 
-    /// #2421: the loop's I/O error (`run_frames` returning `Err`) takes the same teardown as a quit and is
-    /// rescued as `io_error`, a hang-up as `input_eof` (RFC-0030 R4); a decided signal wins over both; a normal
-    /// exit (`:q!` included) rescues nothing.
     #[test]
     fn the_rescue_reason_is_the_decided_signal_then_a_hang_up_then_an_io_error() {
         assert_eq!(rescue_reason(None, None), None);

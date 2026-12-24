@@ -905,8 +905,6 @@ mod tests {
     }
 }
 
-/// How long until a held partial escape sequence's deadline, in ms rounded up (so the wait never ends before
-/// it; 0 when due, and the timers step of the next pass resolves it), for the poll timeout (RFC-0030 R3).
 fn escape_wake_ms() -> Option<u64> {
     crate::terminal::events::escape_wake()
         .map(|left| u64::try_from(left.as_micros().div_ceil(1000)).unwrap_or(u64::MAX))

@@ -4,8 +4,8 @@
 //! ([`MAX_HELD`], [`MAX_PASTE`]). It feeds the vendored parser one byte at a time, as crossterm's own loop does,
 //! but never with crossterm's `more` flag: a partial (a lone `ESC`, `ESC [`, half a UTF-8 character) is held
 //! however the bytes were split across reads, and only [`Decoder::expire`] resolves it. The session calls that
-//! when its escape deadline passes (R3: [`super::deadline`], the timer in [`super::reader`]), so the deadline is a
-//! timer the scheduler's wait sees, never a clock in here. Because every byte is decided by the bytes before it alone, any split of the input followed by
+//! when its escape deadline passes (R3), so the deadline is a timer the scheduler's wait sees, never a clock
+//! in here. Because every byte is decided by the bytes before it alone, any split of the input followed by
 //! `expire()` gives the events of the whole input followed by `expire()` (the split-invariance proptest).
 
 // The reply side (P3, P6: `Queries`, `pop_reply`) is staged for slice 2b, the probe through the decoder (R5):
@@ -350,12 +350,10 @@ impl Decoder {
         self.held.len()
     }
 
-    /// The bytes of the partial held, for the deadline's rule (R3, `deadline::wait`).
     pub(crate) fn held(&self) -> &[u8] {
         &self.held
     }
 
-    /// Whether a decoded event waits to be popped.
     pub(crate) fn has_event(&self) -> bool {
         !self.events.is_empty()
     }

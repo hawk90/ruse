@@ -16,23 +16,8 @@
 //! or the loop finds `pending` set and does not block. No wake is lost, and only the swap that takes
 //! `sleeping` signals: **at most one signal per wait, and none to a loop marked busy.**
 //!
-//! **Neither hides the other at the wait (INV-WAKE, #2288).** The wake and the tty are both seen by one
-//! level-triggered wait (`crate::terminal::events`): on Unix ruse's own reader (`terminal::input::reader`,
-//! RFC-0030 R4) waits in one `poll(2)` (macOS: `select(2)`) on the tty, the wake pipe and the signal pipe, and
-//! asks again at every wait. When a wake and a key are ready in the same wait, the reader returns the key and
-//! the wake pipe stays readable, so the next wait does not block. So a key that has arrived is read without
-//! another byte behind it, and a wake is not lost behind a key. crossterm's default (mio) source was
-//! edge-triggered and returned from the middle of a batch: a signal reported first dropped the tty's readiness
-//! until the next byte (#2288; #2220 made the collision rarer by signalling only a waiting loop). The reader
-//! reads the tty once per readiness from a non-blocking open (RFC-0030 slice 0), so a lone partial escape
-//! sequence (`ESC [`, `ESC O`) holds its key, never the loop (#2525), and the session's escape timer resolves it
-//! (R3, #2627).
-//!
-//! **The signal, Unix only.** One byte on the reader's wake pipe (`crate::signals::ring_loop`), so a wake is
-//! never a resize and needs no event source to exist first. Under `RUSE_INPUT=crossterm` (RFC-0030's rollback
-//! switch) it is the self-sent `SIGWINCH` the fatal-signal handlers also ring there, which crossterm's
-//! `use-dev-tty` source turns into `Event::Resize`. The waker sends it only once [`Scheduler::arm`] says the
-//! loop's input source is open. Off Unix there is no waker, and the scheduler runs in [`Mode::Tick`].
+//! **One level-triggered wait (INV-WAKE).** A key is returned before a wake, which stays readable (#2288,
+//! RFC-0030 R4). Off Unix there is no waker, and the scheduler runs in [`Mode::Tick`].
 //!
 //! **Kill-switch.** `RUSE_SCHED=tick` ([`Mode::from_env`], for one release) restores the polling ticks, the
 //! per-terminal drain budget (`term_buffer::DRAIN_BUDGET`) and the drain of every language server's
@@ -157,8 +142,6 @@ impl Waker {
     }
 }
 
-/// Wake the event loop's blocked wait for input: the doorbell (`signals::ring_loop`), one byte on ruse's
-/// reader's wake pipe, or under `RUSE_INPUT=crossterm` a `SIGWINCH` at this process only.
 #[cfg(unix)]
 fn signal() {
     crate::signals::ring_loop();
@@ -417,8 +400,8 @@ impl Scheduler {
         self.mode
     }
 
-    /// The loop's input source is open (`terminal::events::open`: ruse's reader and its wake pipe, or
-    /// crossterm's source and its `SIGWINCH` handler), so a wake can signal it, and `input` says whether input is ready (rule 1 of #2237, [`Cut::on_input`]). Without this (a
+    /// The loop's input source is open (`terminal::events::open`), so a wake can signal it, and `input` says
+    /// whether input is ready (rule 1 of #2237, [`Cut::on_input`]). Without this (a
     /// unit test, the headless session) a wake only sets the flag and no ingest polls for input. A no-op in
     /// [`Mode::Tick`].
     pub(crate) fn arm(&mut self, input: InputReady) {

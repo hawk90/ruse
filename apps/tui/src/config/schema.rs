@@ -137,7 +137,6 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    // The escape deadline (RFC-0030 R3): profile-scoped (TUX-002).
     key(
         "input.ttimeoutlen",
         int(0, 2147483647),

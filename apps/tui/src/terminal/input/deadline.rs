@@ -1,9 +1,4 @@
-//! How long a held partial escape sequence waits for its tail before it is read as keys (RFC-0030 R3): the
-//! one rule, pure. The session says which reader takes the next key and that profile's own setting
-//! ([`Profile`], from `input.ttimeout`/`input.ttimeoutlen` under Vim and Native, `emacs.read_key_delay` and
-//! `emacs.escape_sequence_timeout` under Emacs: TUX-002, each profile's keys and no other's); this module
-//! adds the floors that do not depend on the profile, because they come from what the bytes can be.
-//! [`super::reader`] runs the timer from the last byte; nothing here holds a clock.
+//! RFC-0030 R3: how long a held partial waits; pure.
 
 use std::time::Duration;
 
@@ -19,24 +14,14 @@ pub(crate) const NOT_A_KEY: Duration = Duration::from_millis(1000);
 /// slow link never reads as Esc (a cancel) and then `[B` (RFC-0030 R3, review round 4).
 pub(crate) const LONGER_PARTIAL: Duration = Duration::from_millis(50);
 
-/// The reader that takes the next key and its profile's deadline, as the session knows them before each wait.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Profile {
-    /// The Vim and Native profiles, every reader: `input.ttimeoutlen`, zero when `input.ttimeout` is off
-    /// (nvim's `nottimeout` resolves at once, `tui/input.c:901`).
     Vim { ttimeoutlen: Duration },
-    /// The Emacs editing keymap (`feed_emacs` outside the minibuffer, `ESC` the meta prefix):
-    /// `emacs.escape_sequence_timeout`, `None` for nil (the default): no timer, the partial waits for its tail
-    /// as in Emacs's `read-key-sequence`.
     EmacsEditing { timeout: Option<Duration> },
-    /// Every other reader under the Emacs profile (the `M-x` minibuffer, prompts, pickers, `--More--`,
-    /// `:terminal` mode): `emacs.read_key_delay` for a lone `ESC`, as `read-key` waits.
     EmacsOther { read_key_delay: Duration },
 }
 
 impl Default for Profile {
-    /// nvim's defaults (`ttimeout` on, `ttimeoutlen` 50): the reader before the session says otherwise (the
-    /// recovery prompt).
     fn default() -> Self {
         Profile::Vim {
             ttimeoutlen: Duration::from_millis(50),
@@ -45,7 +30,6 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// The decoder's reader kind (P7): only the Emacs editing keymap releases an `ESC` before an `ESC`.
     pub(crate) fn reader(self) -> Reader {
         match self {
             Profile::EmacsEditing { .. } => Reader::EmacsEditing,
@@ -54,24 +38,15 @@ impl Profile {
     }
 }
 
-/// The modes the guard turned on that decide what a partial can be (from the capability ledger, pinned).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Modes {
-    /// The kitty keyboard encoding: Esc is `CSI 27 u` and Alt-`[` `CSI 91 ; 3 u`, so `ESC [ …` is always a
-    /// sequence.
     pub(crate) kitty: bool,
-    /// Bracketed paste (2004): `CSI 200 ~` opens a paste.
     pub(crate) paste: bool,
-    /// Mouse reporting (1002/1003).
     pub(crate) mouse: bool,
-    /// SGR mouse coordinates (1006): `CSI <` opens a report.
     pub(crate) sgr_mouse: bool,
-    /// In-band resize reports (2048): `CSI 48 ; … t` is the source and SIGWINCH is ignored, as nvim.
     pub(crate) inband_resize: bool,
 }
 
-/// How long the partial the decoder holds (`pending`, its `held` bytes) waits after its last byte; `None` for
-/// no deadline (nothing held that a deadline resolves, or the Emacs editing keymap's nil).
 pub(crate) fn wait(
     profile: Profile,
     pending: Pending,
@@ -79,8 +54,6 @@ pub(crate) fn wait(
     modes: Modes,
 ) -> Option<Duration> {
     if !matches!(pending, Pending::Escape | Pending::Reply) {
-        // Nothing held, half a UTF-8 character (ruse waits for the rest, `a_utf8_char_split_across_reads_is_
-        // one_char`) or a paste (one event): no deadline.
         return None;
     }
     let seq = seq_start(held);
@@ -168,8 +141,6 @@ mod tests {
         );
     }
 
-    /// R3 round 4: under Emacs outside the editing keymap a lone ESC takes `emacs.read_key_delay`, a partial
-    /// of two or more bytes at least 50 ms; `ESC ESC` is a lone ESC behind an Alt.
     #[test]
     fn emacs_other_readers_take_read_key_delay_and_a_floor_for_longer_partials() {
         let other = Profile::EmacsOther {
@@ -215,13 +186,10 @@ mod tests {
             wait(vim(3000), Pending::Escape, b"\x1b", kitty),
             Some(MS(3000))
         );
-        // A floor raises a deadline; it never gives the editing keymap's nil one.
         let nil = Profile::EmacsEditing { timeout: None };
         assert_eq!(wait(nil, Pending::Escape, b"\x1b[", kitty), None);
     }
 
-    /// A prefix of a marker of a mode ruse turned on waits a second, also behind a leading `ESC` (#2680 item
-    /// 3: `ESC ESC [ 2 0` is a paste opener behind an Alt, not Alt-Esc, `[`, `2`, `0`).
     #[test]
     fn a_marker_prefix_waits_a_second_behind_a_leading_esc_too() {
         for held in [
@@ -243,7 +211,6 @@ mod tests {
                 "{escaped:?}"
             );
         }
-        // Not a marker: `ESC [` itself (it is Alt-`[` as well), another CSI, a mode ruse did not turn on.
         for held in [&b"\x1b["[..], b"\x1b[1", b"\x1b[3", b"\x1b[21", b"\x1b[M"] {
             assert_eq!(
                 wait(vim(50), Pending::Escape, held, LEGACY),
@@ -259,7 +226,6 @@ mod tests {
                 "{held:?}"
             );
         }
-        // `CSI M` (X10) is a marker only while mouse reporting is on without SGR coordinates.
         let x10 = Modes {
             mouse: true,
             ..Modes::default()

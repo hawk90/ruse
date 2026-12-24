@@ -53,8 +53,6 @@ impl TermGuard {
         self.ledger.graphics()
     }
 
-    /// The input modes the pinned ledger turned on, which decide what a held partial escape sequence can be
-    /// (RFC-0030 R3's floors) and whether SIGWINCH or the in-band report is the resize source (R4).
     #[cfg(unix)]
     pub(crate) fn input_modes(&self) -> crate::terminal::input::deadline::Modes {
         use caps::ledger::{Capability, KeyEncoding};

@@ -114,7 +114,6 @@ pub(crate) struct UiOptions {
     /// completion. A config key with no `:set` option: nvim's is `vim.lsp.completion.enable`'s
     /// `autotrigger`, off by default.
     pub autotrigger: bool,
-    /// `'ttimeout'` and `'ttimeoutlen'` (ms): the Vim and Native profiles' escape deadline (RFC-0030 R3).
     pub ttimeout: bool,
     pub ttimeoutlen: i64,
 }

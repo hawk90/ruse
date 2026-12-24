@@ -105,8 +105,6 @@ pub(crate) struct EmacsFiles {
     pub directory_abbrev_alist: Vec<(String, String)>,
     pub auto_mode_case_fold: bool,
     pub change_major_mode_with_file_name: bool,
-    /// The escape deadline's keys (RFC-0030 R3): `read-key-delay` in ms, for a lone ESC in every reader but
-    /// the editing keymap, and ruse's own `escape_sequence_timeout` for the editing keymap, `None` for nil.
     pub read_key_delay: u64,
     pub escape_sequence_timeout: Option<u64>,
 }
