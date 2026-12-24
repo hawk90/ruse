@@ -583,8 +583,6 @@ impl Session {
             let carry = steps.fold_opens && inserts && changed;
             self.open_fold_at_cursor(carry);
         }
-        // 11. A Visual or Select mode started in a closed fold takes the fold whole (#2555): nvim's
-        // `n_start_visual_mode`, in any feed and inside a `:normal` too. Starting one moves no wanted column.
         if starts_visual {
             let want = self.ed.ws.focused().view.curswant();
             self.visual_over_folds(Some(want));
@@ -607,17 +605,8 @@ impl Session {
         }
     }
 
-    /// Take a closed fold at either end of the Visual (or Select) area whole, as nvim's `foldAdjustVisual`
-    /// does (#2555, [`crate::app::fold_cmds::visual_over_folds`]): the area's start moves to the fold's first
-    /// line, its end past the fold's last line. nvim runs it where a Visual mode starts
-    /// (`n_start_visual_mode`, at any depth: [`Session::dispatch_steps`]) and after each command its main
-    /// loop runs (`normal_check_folds`: a typed or macro-replayed key, [`Session::on_key`]), never between a
-    /// `:normal`'s keys or a `.` replay's commands. The moves are recorded (`o` around the anchor's), so a
-    /// replay needs no folds. `keep_want`: the wanted column to keep, as nvim's adjustment leaves
-    /// `w_curswant` alone (a vertical move's column rides on); `None` when the key set the column, which nvim
-    /// then measures where the adjusted cursor rests (`update_curswant` after `normal_check_folds`): on a
-    /// closed fold's line, whose virtual column is the window's left column (`curs_columns`; nvim 0.13.0,
-    /// `set foldopen=`, `jzf2jggvj0j` lands on column 0 of line 5, not 2).
+    /// [`crate::app::fold_cmds::visual_over_folds`] where nvim runs it (#2555), never inside `:normal` or `.`.
+    /// `keep_want`: the wanted column to keep; `None` when the key set it (then the left column, `curs_columns`).
     pub(super) fn visual_over_folds(&mut self, keep_want: Option<usize>) {
         let pane = self.ed.ws.focused();
         let selecting = matches!(

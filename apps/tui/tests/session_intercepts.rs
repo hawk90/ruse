@@ -283,11 +283,7 @@ fn zc_keeps_the_cursor_and_j_leaves_the_closed_fold() {
     assert_eq!(edit(&numbered(10), "zfjjzodd"), without(10, &[3]));
 }
 
-/// #2555: after each command, a Visual end in a closed fold moves past the fold's last line (nvim's
-/// `foldAdjustVisual`). A vertical move keeps its wanted column through it; a key that set the column has
-/// it measured on the fold's line, whose virtual column is the window's left one (`curs_columns`). nvim
-/// 0.13.0, typed key by key with 'foldopen' empty so `h` keeps the fold closed, from column 1 of line 1:
-/// `vjj` lands on column 1 of line 5, `vjhj` on column 0 (`vjh` rests on `[4, 4]`, past `L4xy`).
+/// #2555: nvim 0.13.0, 'foldopen' empty: `vjj` lands on `[5, 1]`, `vjhj` on `[5, 0]`.
 #[test]
 fn a_visual_end_in_a_closed_fold_keeps_or_resets_its_wanted_column() {
     let text = "L1\nL2\nL3\nL4xy\nabcdef\nL6\n";

@@ -398,12 +398,9 @@ pub(crate) fn prepare(
     }
 }
 
-/// The Visual area's ends `(anchor, cursor)` once a closed fold at either end is taken whole, or `None` when
-/// neither moves: nvim's `foldAdjustVisual` (#2555). Its start (the earlier end; the anchor when both are
-/// one) in a closed fold moves to the fold's first line, column 0; its end in one moves to the fold's last
-/// line, past its last char (the line's `\n`, where nvim's column is the line's length under 'selection'
-/// inclusive, which is ruse's only one). [`crate::app::session`] runs it where nvim does: as a Visual or
-/// Select mode starts, and after each command its main loop runs.
+/// nvim's `foldAdjustVisual` (#2555): the Visual area's ends `(anchor, cursor)` with its start (the earlier
+/// end; the anchor when both are one) in a closed fold moved to the fold's first line start, and its end in
+/// one moved to the fold's last line's `\n`; `None` when neither moves.
 pub(crate) fn visual_over_folds(
     folds: &[Fold],
     doc: &ruse_core::Document,
@@ -525,7 +522,7 @@ pub(crate) fn opens_fold(cmd: &Command, fdo: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// #2555: nvim's `foldAdjustVisual` over the closed fold L2..L4 of `L1`..`L6` (lines 1..=3, 0-based).
+    /// #2555: nvim's foldAdjustVisual.
     #[test]
     fn visual_over_folds_takes_a_closed_fold_at_either_end_whole() {
         let doc = ruse_core::Document::new(
@@ -542,15 +539,10 @@ mod tests {
             closed: false,
             ..closed[0]
         }];
-        // Anchor on L1, cursor on L2 (`Vj`): the end moves past L4's last char, its `\n` at byte 11.
         assert_eq!(visual_over_folds(&closed, &doc, 0, 3), Some((0, 11)));
-        // The cursor above (`Vk` from inside the fold): the anchor, now the end, moves; the start stays.
         assert_eq!(visual_over_folds(&closed, &doc, 4, 0), Some((11, 0)));
-        // Both ends on L3 (`V` on the fold): the start, the anchor, to L2's start; the cursor to the end.
         assert_eq!(visual_over_folds(&closed, &doc, 7, 7), Some((3, 11)));
-        // The cursor below the fold, the anchor in it (`V` there, then `jj`): the anchor to L2's start.
         assert_eq!(visual_over_folds(&closed, &doc, 8, 12), Some((3, 12)));
-        // Already whole, an open fold, or no fold at the ends: nothing moves.
         assert_eq!(visual_over_folds(&closed, &doc, 0, 11), None);
         assert_eq!(visual_over_folds(&open, &doc, 0, 3), None);
         assert_eq!(visual_over_folds(&closed, &doc, 0, 12), None);
