@@ -1067,6 +1067,7 @@ normal Lx
 normal R
 normal Rxy
 normal VJx
+normal Vd
 normal Vj
 normal Zqjx
 normal axy
