@@ -562,34 +562,48 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 - **INV-WAKE** — *(PARTLY ENFORCED — rung X for the wake flags: `Waker::wake` and `Scheduler::sleep`
-  (`apps/tui/src/sched.rs:147`, `:706`) store one flag then load the other (`SeqCst`), so a pump's wake is
+  (`apps/tui/src/sched.rs:145`, `:705`) store one flag then load the other (`SeqCst`), so a pump's wake is
   either seen by the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
   (`apps/tui/src/sched/tests.rs:283`) races them. Rung C for the entry: every terminal event is asked for
-  through `apps/tui/src/terminal/events.rs` (`next` `:62`, `read` `:50`, `open` `:37`; `input_waiting` `:90`,
-  asked by the ingest's input check and the typeahead paint hold, reads `FIONREAD` and asks crossterm only
-  after a read may have left decoded events), and `clippy.toml:62-63` bans `crossterm::event::{poll, read}`
-  everywhere else, with a canary each (`events.rs:146`); the entry never
-  asks with a zero timeout, which the level-triggered source would answer without looking. Rung X for the
-  source: the wake (a self-sent `SIGWINCH`) and the tty are reported by crossterm's level-triggered Unix
-  source (`use-dev-tty`, `apps/tui/Cargo.toml:65`: `poll(2)`, on macOS `select(2)`, at every wait), so a
-  readiness one wait leaves unread the next reports; the edge-triggered mio source dropped the tty behind a
-  signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read` (`apps/tui/tests/pty_sched.rs:615`) forces a
-  wake and a key into one wait through a debug-build hook (`RUSE_DEBUG_COLLIDE_DIR`,
-  `app/session/event_loop.rs:814`) and fails on the mio source; `a_key_right_behind_a_sigwinch_is_read`
-  (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
-  RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Rung X for the
-  read: no read of the terminal blocks once the bytes in hand are consumed. Before raw mode the guard puts a
-  private `O_NONBLOCK` open of the terminal device on fd 0 (`terminal::tty::open_private`, libuv's
-  `uv_tty_init` rule, RFC-0030 slice 0, #2525), so crossterm's inner read returns `EAGAIN` and its loop goes
-  back to its wait; `a_partial_escape_sequence_does_not_block_a_resize` (`apps/tui/tests/pty_tty_reopen.rs`)
-  fails without it. Rung C for the reader against `std::io::stdin` only: `clippy.toml` bans it (a blocking read, and a
-  buffer `poll` cannot see); `tty::stdin_is_terminal` (an `isatty`) and `ruse agent`'s stdio carry the
-  `#[expect]`, with a canary in `tty.rs` (#2633). Rung E for the other paths to fd 0 (`libc::read(0, …)`,
-  `File::from_raw_fd(0)`, an `fcntl` on it): review only; the terminal is read through
-  `terminal::tty::fd()`. `rustix` is not a direct dependency, so `rustix::stdio::stdin` is not reachable.
-  `RUSE_TTY_REOPEN=0`, or a failed reopen (logged `degrade terminal tty_reopen`), leaves the shell's blocking
-  open on fd 0, as before (`the_off_switch_keeps_the_shells_open_and_says_so`). Not held: a partial holds its key, not the loop: with no escape
-  deadline it waits for its next byte and the key after it can be lost (#2627, RFC-0030 slice 2a, D-071).)*
+  through `apps/tui/src/terminal/events.rs` (`next` `:160`, `read` `:120`, `open` `:70`; `input_waiting`
+  `:317`, asked by the ingest's input check and the typeahead paint hold, reads `FIONREAD`, then ruse's
+  decoder's queue, or asks crossterm only after a read may have left decoded events), and `clippy.toml:70-71`
+  bans `crossterm::event::{poll, read}` everywhere else, with a canary each (`events.rs:370`); the entry never
+  asks crossterm with a zero timeout, which its level-triggered source would answer without looking. Rung X
+  for the source (RFC-0030 R4, D-071): on Unix the loop reads through ruse's own reader
+  (`terminal/input/reader.rs`), one level-triggered `poll(2)` (macOS `select(2)`, `wait_ready` `:303`, `:331`)
+  on the tty, a wake pipe and a signal pipe at every wait, and one read per readiness (`read_once` `:178`); the
+  doorbell (`signals::ring_loop`) writes the wake pipe, so a wake is never a resize, and when a key and a wake
+  are ready in one wait the key is returned and the wake pipe stays readable for the next
+  (`a_key_and_a_wake_together_give_the_key_then_the_wake`, `terminal/input/reader/tests.rs`). Under
+  `RUSE_INPUT=crossterm` (the rollback switch) the wake is a self-sent `SIGWINCH`, reported by crossterm's
+  level-triggered Unix source (`use-dev-tty`, `apps/tui/Cargo.toml:65`); the edge-triggered mio source dropped
+  the tty behind a signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read`
+  (`apps/tui/tests/pty_sched.rs:624`) forces a wake and a key into one wait through a debug-build hook
+  (`RUSE_DEBUG_COLLIDE_DIR`, `app/session/event_loop.rs:862`) and fails on the mio source;
+  `a_key_right_behind_a_sigwinch_is_read` (`:578`) does it with real signals under load. No static check sees
+  the Cargo feature; the test is the gate RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is
+  no waker (tick mode). Rung X for the read: no read of the terminal blocks once the bytes in hand are
+  consumed. Before raw mode the guard puts a private `O_NONBLOCK` open of the terminal device on fd 0
+  (`terminal::tty::open_private`, libuv's `uv_tty_init` rule, RFC-0030 slice 0, #2525), so a read returns
+  `EAGAIN` and the reader goes back to its wait; `a_partial_escape_sequence_does_not_block_a_resize`
+  (`apps/tui/tests/pty_tty_reopen.rs`) fails without it. Rung X for a partial: a partial escape sequence holds
+  neither the loop nor its key. The session's escape timer (RFC-0030 R3: `terminal/input/deadline.rs`, the
+  reader's `escape_wake`, `Session::poll_ms`, the timers step's `events::expire_due`) resolves it after the
+  profile's deadline from its last byte, and the key after it is read (#2627,
+  `the_key_typed_after_a_lone_partial_is_never_lost`, `apps/tui/tests/pty_tty_reader.rs`); only the Emacs
+  editing keymap's nil (`emacs.escape_sequence_timeout`, the default) waits for the next byte, by design, as
+  Emacs does. A hang-up (EOF, `EIO`, `ENXIO`) ends the session through the normal exit path, never a spin
+  (`a_hang_up_without_sighup_ends_the_session`). Rung C for the reader against `std::io::stdin` only:
+  `clippy.toml` bans it (a blocking read, and a buffer `poll` cannot see); `tty::stdin_is_terminal` (an
+  `isatty`) and `ruse agent`'s stdio carry the `#[expect]`, with a canary in `tty.rs` (#2633). Rung E for the
+  other paths to fd 0 (`libc::read(0, …)`, `File::from_raw_fd(0)`, an `fcntl` on it): review only; the
+  terminal is read through `terminal::tty::fd()`. `rustix` is not a direct dependency, so
+  `rustix::stdio::stdin` is not reachable. `RUSE_TTY_REOPEN=0`, or a failed reopen (logged `degrade terminal
+  tty_reopen`), leaves the shell's blocking open on fd 0, as before
+  (`the_off_switch_keeps_the_shells_open_and_says_so`). Not held under `RUSE_INPUT=crossterm`: crossterm's
+  parser keeps a partial with no deadline, and the key after it can be lost (#2627's bug, the rollback
+  switch's known cost until slice 4 removes it).)*
   The event loop
   never blocks while there is work it must take: a wake from background work and the readiness of user input
   are each either seen before the loop waits or end its wait, and neither hides the other.
@@ -620,9 +634,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   handle, so a reaped child is never signalled through it. `reap`'s pid functions are private to `child/`
   (visibility; tests, exempt from the ban, reach them). The sanctioned calls carry
   `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` in `child/` (`spec.rs`, `pty.rs`,
-  `reap.rs`, `signals.rs`) and on five named sites outside it that signal no child: self-signals
-  (`signals.rs:43`, `:120`, `sched.rs:169`), the own-group stop (`signals.rs:254`) and the journal owner's
-  liveness probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
+  `reap.rs`, `signals.rs`) and on three named sites outside it that signal no child: the self-signal
+  (`signals::ring_loop`, `signals.rs:82`: the loop's doorbell under `RUSE_INPUT=crossterm`, RFC-0030 R4; ruse's
+  reader takes a pipe byte instead), the own-group stop (`signals.rs:485`) and the journal owner's liveness
+  probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
   (`apps/tui/src/lib.rs:21-27`), and eleven integration-test and bench files by a file-level `allow`. One canary
   per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path
   stops resolving. The live process groups suspend and the watchdog signal (`child::groups`, #2472) hold the

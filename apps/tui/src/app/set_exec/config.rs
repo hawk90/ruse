@@ -24,6 +24,8 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::HlSearch => "editor.hlsearch",
         Opt::IncSearch => "editor.incsearch",
         Opt::TildeOp => "editor.tildeop",
+        Opt::TTimeout => "input.ttimeout",
+        Opt::TTimeoutLen => "input.ttimeoutlen",
         Opt::WildMode => "editor.wildmode",
         Opt::WildMenu => "editor.wildmenu",
         Opt::WildChar => "editor.wildchar",

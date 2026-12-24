@@ -172,7 +172,7 @@ pub(crate) fn panic(message: &str, location: &str, recovered: Option<usize>) {
 }
 
 /// `recover.written`: a modified buffer's text went to its journal on a crash path (`reason`: `panic`,
-/// `signal`, `io_error`).
+/// `signal`, `input_eof`, `io_error`).
 pub(crate) fn recover_written(reason: &str, doc: Option<&Path>, journal: &Path) {
     tracing::warn!(
         event = "recover.written",

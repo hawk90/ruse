@@ -740,9 +740,9 @@ impl Session {
     /// journal sync that falls due while no key arrives (RFC-0023 §4's idle trigger), the idle look at the
     /// files on disk (§8), `'autowriteall'`'s idle save, the `'messagesopt'` `wait:` expiry, the exit
     /// grace of a language server whose stdout is still open (#2213), a pending LSP request's deadline
-    /// (#2010), and the look for the exit of a language server whose stdout reached EOF while its exit is
+    /// (#2010), the look for the exit of a language server whose stdout reached EOF while its exit is
     /// unseen, so a crash is reported with no key typed: 20 ms first, then backing off, for up to 2 s after
-    /// that EOF, once per server (#773).
+    /// that EOF, once per server (#773), and a held partial escape sequence's deadline (RFC-0030 R3).
     pub(crate) fn poll_ms(&self) -> Option<u64> {
         let timers = [
             self.journal_wake_ms(),
@@ -750,6 +750,7 @@ impl Session {
             self.auto_save_wake_ms(),
             self.message_wake_ms(),
             self.lsp.wake_ms(std::time::Instant::now()),
+            escape_wake_ms(),
         ];
         self.sched
             .wait_hint(timers.into_iter().flatten().map(Duration::from_millis))
@@ -902,4 +903,9 @@ mod tests {
         assert!(s.sched.lanes().is_empty());
         assert!(!s.terminals.contains_key(&id));
     }
+}
+
+fn escape_wake_ms() -> Option<u64> {
+    crate::terminal::events::escape_wake()
+        .map(|left| u64::try_from(left.as_micros().div_ceil(1000)).unwrap_or(u64::MAX))
 }

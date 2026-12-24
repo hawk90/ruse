@@ -1,25 +1,34 @@
-//! The terminal's input events: the one place ruse asks crossterm for them (INV-WAKE, RFC-0049 slice 3,
-//! #2288). `clippy.toml` bans `crossterm::event::{poll, read}` everywhere else.
+//! The terminal's input events: the one place the editor asks for them (INV-WAKE, RFC-0049 slice 3, #2288).
+//! `clippy.toml` bans `crossterm::event::{poll, read}` everywhere else.
 //!
-//! **The source is level-triggered.** On Unix ruse builds crossterm with `use-dev-tty`: its event source
-//! waits in `poll(2)` (macOS: `select(2)`, through `filedescriptor`) on the tty and on the pipe its
-//! `SIGWINCH` handler writes, and asks again on every wait. An fd it did not read is reported by the next
-//! wait. crossterm's default source (mio) registers both edge-triggered (kqueue `EV_CLEAR`, epoll
-//! `EPOLLET`) and returns from the middle of a poll's batch: a `SIGWINCH` reported first (a scheduler wake,
-//! RFC-0038 § Waking, a fatal-signal wake, or a real resize) returned `Resize` and dropped the tty's
-//! readiness, so a key that had arrived sat unread until another byte came (#2288); a key reported first
-//! dropped the signal's, so a wake waited for the next one. Neither happens now: the wake and the key are
-//! each seen at a wait, one after the other.
-//!
-//! **No zero timeout.** That source looks at the tty only while time is left (`while leftover != 0`), so a
-//! zero-timeout `event::poll` would never see input, nor the events it already decoded and holds. A check
-//! that must not block asks with [`NOW`] instead.
+//! Ruse's reader on Unix by default; `RUSE_INPUT=crossterm` is the rollback switch (RFC-0030 R1, C8).
+//! That fallback is crossterm built with `use-dev-tty`: level-triggered; its mio default lost the tty (#2288).
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crossterm::event::{self, Event};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum InputSource {
+    Ruse,
+    Crossterm,
+}
+
+static SOURCE: OnceLock<(InputSource, &'static str)> = OnceLock::new();
+
+/// The rollback switch (C8): `RUSE_INPUT=crossterm` brings back crossterm's reader for one session.
+const SWITCH: &str = "RUSE_INPUT";
+
+pub(crate) fn input_source() -> Option<(InputSource, &'static str)> {
+    SOURCE.get().copied()
+}
+
+fn ruse() -> bool {
+    matches!(SOURCE.get(), Some((InputSource::Ruse, _)))
+}
 
 /// The timeout of a check that must not block. Long enough that the source's loop runs (it checks for
 /// time left before it decodes or polls), short enough to cost little when nothing is ready: macOS waits in
@@ -35,13 +44,45 @@ use crossterm::event::{self, Event};
 /// empty answer clears its mark). An idle loop blocks and runs none.
 pub(crate) const NOW: Duration = Duration::from_micros(50);
 
-/// Create crossterm's event source, so its `SIGWINCH` handler exists before the scheduler or a fatal-signal
-/// handler signals it (`event_loop::run`, #857). Reads nothing.
+/// #857: open before any doorbell can ring.
+pub(crate) fn open() {
+    let chosen = choose(std::env::var(SWITCH).ok().as_deref());
+    let chosen = match chosen {
+        #[cfg(unix)]
+        (InputSource::Ruse, why) => match crate::terminal::input::reader::open() {
+            Ok(()) => (InputSource::Ruse, why),
+            Err(e) => {
+                crate::log::degrade("terminal", "input_reader", &e.to_string());
+                (InputSource::Crossterm, "ruse's reader could not open")
+            }
+        },
+        other => other,
+    };
+    let (source, _) = *SOURCE.get_or_init(|| chosen);
+    if source == InputSource::Crossterm {
+        ct_open();
+    }
+}
+
+fn choose(switch: Option<&str>) -> (InputSource, &'static str) {
+    if !cfg!(unix) {
+        (InputSource::Crossterm, "not Unix")
+    } else if switch == Some("crossterm") {
+        (
+            InputSource::Crossterm,
+            "RUSE_INPUT=crossterm (the rollback switch)",
+        )
+    } else {
+        (InputSource::Ruse, "default")
+    }
+}
+
+/// #857: crossterm's `SIGWINCH` handler exists before anything signals it.
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-WAKE: the terminal-event choke point; a zero timeout here only creates the source"
 )]
-pub(crate) fn open() {
+fn ct_open() {
     #[expect(
         clippy::let_underscore_must_use,
         reason = "INV-REPAINT: no Repaint; only the event source is wanted, not whether an event is ready"
@@ -49,26 +90,71 @@ pub(crate) fn open() {
     let _ = event::poll(Duration::ZERO);
 }
 
-/// The next event, waiting for it.
+/// The recovery prompt has no session timer: a held partial waits `Profile::default()` (50 ms), the config
+/// not loaded yet.
+pub(crate) fn read() -> io::Result<Option<Event>> {
+    #[cfg(unix)]
+    if ruse() {
+        use crate::terminal::input::reader::{self, Got};
+        loop {
+            let now = std::time::Instant::now();
+            reader::expire_due(now);
+            match reader::next(reader::escape_wake(now))? {
+                Got::Event(ev) => {
+                    #[cfg(debug_assertions)]
+                    debug_note_event(&ev);
+                    return Ok(Some(ev));
+                }
+                Got::Held => {
+                    #[cfg(debug_assertions)]
+                    debug_note_held();
+                }
+                Got::Woke if crate::signals::pending().is_some() => return Ok(None),
+                Got::Woke | Got::TimedOut => {}
+            }
+        }
+    }
+    ct_read().map(Some)
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-WAKE: the terminal-event choke point"
 )]
-pub(crate) fn read() -> io::Result<Event> {
+fn ct_read() -> io::Result<Event> {
     let ev = event::read()?;
     MAYBE_HELD.store(true, Ordering::Relaxed);
     #[cfg(debug_assertions)]
-    debug_note_read(&ev);
+    debug_note_read(Note::Event(&ev));
     Ok(ev)
 }
 
-/// The next event, waiting at most `timeout` (`None`: until one comes). A zero timeout does not block
-/// ([`NOW`]). `Ok(None)` when the wait ended with no event.
+pub(crate) fn next(timeout: Option<Duration>) -> io::Result<Option<Event>> {
+    #[cfg(unix)]
+    if ruse() {
+        use crate::terminal::input::reader::{self, Got};
+        return Ok(match reader::next(timeout)? {
+            Got::Event(ev) => {
+                #[cfg(debug_assertions)]
+                debug_note_event(&ev);
+                Some(ev)
+            }
+            Got::Held => {
+                #[cfg(debug_assertions)]
+                debug_note_held();
+                None
+            }
+            Got::Woke | Got::TimedOut => None,
+        });
+    }
+    ct_next(timeout)
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-WAKE: the terminal-event choke point, never a zero timeout"
 )]
-pub(crate) fn next(timeout: Option<Duration>) -> io::Result<Option<Event>> {
+fn ct_next(timeout: Option<Duration>) -> io::Result<Option<Event>> {
     let ready = match timeout {
         None => true,
         Some(t) => event::poll(t.max(NOW))?,
@@ -79,19 +165,62 @@ pub(crate) fn next(timeout: Option<Duration>) -> io::Result<Option<Event>> {
     let ev = event::read()?;
     MAYBE_HELD.store(true, Ordering::Relaxed);
     #[cfg(debug_assertions)]
-    debug_note_read(&ev);
+    debug_note_read(Note::Event(&ev));
     Ok(Some(ev))
 }
 
-/// A debug build's record of the events the loop read, for an end-to-end test that must know the editor
-/// has read what it wrote before it writes more (#2510): when `RUSE_DEBUG_INPUT_LOG` names a file, each
-/// event read appends one byte to it, ESC for the Esc key, `.` for any other event. A lone ESC decodes as
-/// the Esc key only when the read that took it held nothing after it, so a harness that writes an ESC and
-/// then waits for the next ESC byte here knows the editor read the ESC alone; Linux's PTY can hand a
-/// master write to the slave after `write` returned (its flip buffer), so the slave's queue alone cannot
-/// show that. Not compiled into a release build.
+#[cfg(unix)]
+pub(crate) fn set_profile(profile: crate::terminal::input::deadline::Profile) {
+    if ruse() {
+        crate::terminal::input::reader::set_profile(profile, std::time::Instant::now());
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn set_modes(modes: crate::terminal::input::deadline::Modes) {
+    crate::terminal::input::reader::set_modes(modes);
+}
+
+pub(crate) fn escape_wake() -> Option<Duration> {
+    #[cfg(unix)]
+    if ruse() {
+        return crate::terminal::input::reader::escape_wake(std::time::Instant::now());
+    }
+    None
+}
+
+pub(crate) fn expire_due() -> bool {
+    #[cfg(unix)]
+    if ruse() {
+        return crate::terminal::input::reader::expire_due(std::time::Instant::now());
+    }
+    false
+}
+
+#[cfg(all(unix, debug_assertions))]
+fn debug_note_event(ev: &Event) {
+    debug_note_read(Note::Event(ev));
+    if crate::terminal::input::reader::holds() {
+        debug_note_held();
+    }
+}
+
+#[cfg(all(unix, debug_assertions))]
+fn debug_note_held() {
+    let deadline = crate::terminal::input::reader::escape_wake(std::time::Instant::now()).is_some();
+    debug_note_read(Note::Held { deadline });
+}
+
 #[cfg(debug_assertions)]
-fn debug_note_read(ev: &Event) {
+enum Note<'a> {
+    Event(&'a Event),
+    Held { deadline: bool },
+}
+
+/// #2510: with `RUSE_DEBUG_INPUT_LOG` set, each event read appends ESC (the Esc key) or `.`, and a read that
+/// leaves a partial held appends `p` (a deadline will resolve it) or `h` (none will).
+#[cfg(debug_assertions)]
+fn debug_note_read(note: Note<'_>) {
     use std::io::Write as _;
     static LOG: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> =
         std::sync::OnceLock::new();
@@ -107,36 +236,45 @@ fn debug_note_read(ev: &Event) {
     }) else {
         return;
     };
-    let esc = matches!(
-        ev,
-        Event::Key(k) if k.code == event::KeyCode::Esc && k.kind == event::KeyEventKind::Press
-    );
+    let note: &[u8] = match note {
+        Note::Held { deadline: true } => b"p",
+        Note::Held { deadline: false } => b"h",
+        Note::Event(Event::Key(k))
+            if k.code == event::KeyCode::Esc && k.kind == event::KeyEventKind::Press =>
+        {
+            b"\x1b"
+        }
+        Note::Event(_) => b".",
+    };
     let mut file = log
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // A failed note only leaves the test waiting for it, under its hang guard.
-    let _ = file.write_all(if esc { b"\x1b" } else { b"." });
+    let _ = file.write_all(note);
 }
 
 /// Whether an event may be held decoded inside crossterm: set when a read returned one (the rest of that
 /// read's bytes are decoded and kept for the next reads), cleared when a [`NOW`] poll finds none.
 static MAYBE_HELD: AtomicBool = AtomicBool::new(false);
 
-/// Whether input waits for the loop, without blocking and without reading it: unread bytes on the tty
-/// ([`tty_has_input`], one `ioctl`), else, only after a read returned an event, an event crossterm already
-/// decoded (a [`NOW`] poll; one that finds none clears the mark, so a session that is not typing never pays
-/// the wait). The paint hold for typeahead (#2184) and the ingest's input check (rule 1 of RFC-0038's #2237
-/// amendment, every `sched::INPUT_CHECK`) ask it. Asking loses, reorders and duplicates nothing: crossterm
-/// keeps an event a poll found for the next read. A failed check counts as ready, so the caller meets the
-/// error at its read.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-WAKE: the terminal-event choke point, never a zero timeout"
-)]
+/// Whether input waits for the loop, without blocking and without reading it. A held partial is not input
+/// waiting. A failed check counts as ready.
 pub(crate) fn input_waiting() -> bool {
     if tty_has_input() {
         return true;
     }
+    #[cfg(unix)]
+    if ruse() {
+        return crate::terminal::input::reader::has_event();
+    }
+    ct_input_waiting()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-WAKE: the terminal-event choke point, never a zero timeout"
+)]
+fn ct_input_waiting() -> bool {
     if !MAYBE_HELD.load(Ordering::Relaxed) {
         return false;
     }
@@ -149,9 +287,7 @@ pub(crate) fn input_waiting() -> bool {
     }
 }
 
-/// Whether the tty holds bytes not read yet: `FIONREAD` on the fd crossterm reads (stdin when it is a
-/// terminal, else `/dev/tty`, as crossterm's `tty_fd` picks), a level check that asks crossterm nothing. A
-/// failed check counts as input.
+/// A failed check counts as input.
 #[cfg(unix)]
 fn tty_has_input() -> bool {
     let Some(fd) = crate::terminal::tty::fd() else {
@@ -190,4 +326,22 @@ mod canary {
     const _: () = {
         let _ = crossterm::event::read;
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rollback_switch_is_the_only_way_back_to_crossterm() {
+        let want = if cfg!(unix) {
+            InputSource::Ruse
+        } else {
+            InputSource::Crossterm
+        };
+        for v in [None, Some(""), Some("ruse"), Some("1"), Some("Crossterm")] {
+            assert_eq!(choose(v).0, want, "{v:?}");
+        }
+        assert_eq!(choose(Some("crossterm")).0, InputSource::Crossterm);
+    }
 }

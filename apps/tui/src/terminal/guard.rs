@@ -53,6 +53,20 @@ impl TermGuard {
         self.ledger.graphics()
     }
 
+    #[cfg(unix)]
+    pub(crate) fn input_modes(&self) -> crate::terminal::input::deadline::Modes {
+        use caps::ledger::{Capability, KeyEncoding};
+        let mouse = self.ledger.enabled(Capability::SgrMouse);
+        crate::terminal::input::deadline::Modes {
+            kitty: self.ledger.key_encoding() == KeyEncoding::Kitty,
+            paste: self.ledger.enabled(Capability::BracketedPaste),
+            // ruse turns on 1002/1003 with 1006 or not at all (`caps::sequences::enter`).
+            mouse,
+            sgr_mouse: mouse,
+            inband_resize: self.ledger.enabled(Capability::ResizeEvents),
+        }
+    }
+
     pub(crate) fn enter() -> io::Result<TermGuard> {
         // Before raw mode: from here every crash signal hands the terminal back (#2527).
         crate::signals::install_crash_restore();

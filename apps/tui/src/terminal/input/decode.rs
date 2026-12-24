@@ -4,12 +4,12 @@
 //! ([`MAX_HELD`], [`MAX_PASTE`]). It feeds the vendored parser one byte at a time, as crossterm's own loop does,
 //! but never with crossterm's `more` flag: a partial (a lone `ESC`, `ESC [`, half a UTF-8 character) is held
 //! however the bytes were split across reads, and only [`Decoder::expire`] resolves it. The session calls that
-//! when its escape deadline passes (R3, slice 2a), so the deadline is a timer the scheduler's wait sees, never a
-//! clock in here. Because every byte is decided by the bytes before it alone, any split of the input followed by
+//! when its escape deadline passes (R3), so the deadline is a timer the scheduler's wait sees, never a clock
+//! in here. Because every byte is decided by the bytes before it alone, any split of the input followed by
 //! `expire()` gives the events of the whole input followed by `expire()` (the split-invariance proptest).
 
-// Staged code (RFC-0030 slice 1, #2667): only the tests and the fuzz target call it until slice 2a wires the
-// reader (precedent: `config/migrate.rs`, `sched/tasks.rs`).
+// The reply side (P3, P6: `Queries`, `pop_reply`) is staged for slice 2b, the probe through the decoder (R5):
+// only the tests and the fuzz target call it until then (precedent: `config/migrate.rs`, `sched/tasks.rs`).
 #![cfg_attr(not(test), allow(dead_code))]
 
 pub(crate) mod vendored;
@@ -35,7 +35,7 @@ pub(crate) const MAX_PASTE: usize = 64 << 20;
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
 
-const ESC: u8 = 0x1b;
+pub(crate) const ESC: u8 = 0x1b;
 
 /// The room a drained buffer keeps (`held` in bytes, the queues in entries): enough for any key or reply
 /// without a reallocation, small beside the bounds.
@@ -348,6 +348,14 @@ impl Decoder {
     /// The number of bytes held, for the bound's tests.
     pub(crate) fn held_len(&self) -> usize {
         self.held.len()
+    }
+
+    pub(crate) fn held(&self) -> &[u8] {
+        &self.held
+    }
+
+    pub(crate) fn has_event(&self) -> bool {
+        !self.events.is_empty()
     }
 
     fn byte(&mut self, b: u8) {
@@ -674,7 +682,7 @@ fn is_modified_f3(seq: &[u8]) -> bool {
 }
 
 /// The held sequence with the `ESC`s that only add Alt to it (P7) taken off: what decides its grammar.
-fn seq_start(held: &[u8]) -> &[u8] {
+pub(crate) fn seq_start(held: &[u8]) -> &[u8] {
     let escs = held.iter().take_while(|&&b| b == ESC).count();
     &held[escs.saturating_sub(1)..]
 }

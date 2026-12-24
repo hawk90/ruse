@@ -82,6 +82,8 @@ pub enum Opt {
     FoldOpen,
     /// `'report'`: a command that changes, yanks or moves more lines than this says how many (#1276).
     Report,
+    TTimeout,
+    TTimeoutLen,
     /// `'cmdheight'`: the message rows below the bar (RFC-0027 §1); 0 shares the bar's row.
     CmdHeight,
     /// `'shortmess'`: the flags that shorten or drop a message (RFC-0027 §2, `app/shortmess.rs`).
@@ -1511,6 +1513,24 @@ pub const OPTIONS: &[OptDef] = &[
         OptKind::Bool,
         OptVal::Bool(false),
         OptVal::Bool(false),
+        Locality::Global,
+    ),
+    def(
+        Opt::TTimeout,
+        "ttimeout",
+        "ttimeout",
+        OptKind::Bool,
+        OptVal::Bool(true),
+        OptVal::Bool(true),
+        Locality::Global,
+    ),
+    def(
+        Opt::TTimeoutLen,
+        "ttimeoutlen",
+        "ttm",
+        NUM0,
+        OptVal::Num(50),
+        OptVal::Num(50),
         Locality::Global,
     ),
     // #613 (RFC-0032 slice 1): command-line completion.

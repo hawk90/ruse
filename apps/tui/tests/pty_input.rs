@@ -27,6 +27,26 @@ fn vim(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
     run(&[], start, chunks, b":wq\r")
 }
 
+fn user_config(dir: &Scratch, toml: &str) {
+    std::fs::create_dir_all(dir.path("home/ruse")).unwrap();
+    std::fs::write(dir.path("home/ruse/config.toml"), toml).unwrap();
+}
+
+/// The escape deadline set past any harness pacing (RFC-0030 Side effects): a test of joining, not of
+/// timing, so a split the harness paces can never straddle the deadline.
+const LONG_TTM: &str = "[input]\nttimeoutlen = 10000\n";
+
+fn vim_joined(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
+    let dir = Scratch::new();
+    user_config(&dir, LONG_TTM);
+    let file = dir.file("f.txt", start);
+    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+    ed.raw_chunks(chunks);
+    ed.raw_chunks(&[b":wq\r"]);
+    assert_eq!(ed.exit_status(), 0, "exits cleanly after {chunks:?}");
+    std::fs::read(&file).unwrap()
+}
+
 /// [`vim`] on an editor that says when it read each ESC ([`Editor::start_proving_splits`], #2510), so a
 /// chunk after an ESC reaches it in a read of its own on Linux too; with whether that is proven here.
 fn vim_split(start: &[u8], chunks: &[&[u8]]) -> (Vec<u8>, bool) {
@@ -51,12 +71,19 @@ fn emacs(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
 fn a_csi_key_split_across_reads_decodes_as_one_key() {
     // Down arrow (`CSI B`, and the SS3 form) cut after its introducer, then `x`.
     for down in [&b"\x1b["[..], b"\x1bO"] {
-        assert_eq!(vim(b"abc\ndef\n", &[down, b"Bx"]), b"abc\nef\n", "{down:?}");
+        assert_eq!(
+            vim_joined(b"abc\ndef\n", &[down, b"Bx"]),
+            b"abc\nef\n",
+            "{down:?}"
+        );
     }
     // Normal-mode <Del> (`CSI 3 ~`, bound since #605) cut inside its parameters.
-    assert_eq!(vim(b"abc\n", &[b"\x1b[3", b"~"]), b"bc\n");
+    assert_eq!(vim_joined(b"abc\n", &[b"\x1b[3", b"~"]), b"bc\n");
     // A cut inside the parameters of a modified arrow (Shift-Down, `CSI 1 ; 2 B`).
-    assert_eq!(vim(b"abc\ndef\n", &[b"\x1b[1;", b"2B", b"x"]), b"abc\nef\n");
+    assert_eq!(
+        vim_joined(b"abc\ndef\n", &[b"\x1b[1;", b"2B", b"x"]),
+        b"abc\nef\n"
+    );
 }
 
 #[test]
@@ -162,16 +189,25 @@ fn csi_u_ctrl_keys_decode_without_the_kitty_push() {
     );
 }
 
-/// The xterm form `CSI 27 ; mods ; code ~` cannot be decoded and is dropped, but only that key: the next
-/// keys still arrive (TUX-2, no input breakage after a keyboard-protocol failure).
+/// RFC-0030 R2 P1.
 #[test]
-fn an_undecodable_modify_other_keys_key_drops_only_itself() {
+fn a_modify_other_keys_key_decodes_and_the_rollback_drops_only_it() {
     assert_eq!(
         vim(b"x\n", &[b":abc", b"\x1b[27;5;117~", b"\x15s/x/y/\r"]),
         b"y\n"
     );
     assert_eq!(
         vim(b"x\n", &[b"ione", b"\x1b[27;5;119~", b"Z", b"\x1b"]),
+        b"Zx\n"
+    );
+    let crossterm = &["RUSE_INPUT=crossterm"];
+    assert_eq!(
+        run(
+            crossterm,
+            b"x\n",
+            &[b"ione", b"\x1b[27;5;119~", b"Z", b"\x1b"],
+            b":wq\r"
+        ),
         b"oneZx\n"
     );
 }
@@ -286,33 +322,33 @@ fn a_paste_over_4_kib_during_the_startup_probe_is_not_cut() {
     assert_eq!(paste_past_the_probe(b"\x1b[200~", &rest), want);
 }
 
+/// R3 residue, nvim `tui/input.c:549-551`.
 #[test]
-fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
-    // KNOWN GAP (#629): with no `ttimeoutlen`, a read holding only the ESC of `CSI 200 ~` decodes as the
-    // Esc key at once, so the rest of the start code and the payload run as keys (`~` upcases `a`, `PP`
-    // puts an empty register). nvim waits `ttimeoutlen` (50 ms) for the rest and inserts `PP`. Terminals
-    // write the start code in one write, so this takes a slow link cutting right after the ESC. When the
-    // key timeout lands this becomes `aPPbc\n`.
-    //
-    // The harness writes the rest only once the editor has read the ESC (`raw_chunks`). Where that is
-    // proven there is one outcome whatever the load (#2001, #1946, #2297): in a debug build on every
-    // platform, by the editor's own note that it read the ESC alone (#2510), else on macOS by the slave's
-    // queue. In a release build on Linux the pty's flip buffer can still merge the two writes into one
-    // read, and then the whole paste is read at once and the result is already nvim's `aPPbc\n`: both are
-    // allowed there, nothing else.
-    let (got, proven) = vim_split(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]);
-    let got = String::from_utf8_lossy(&got);
-    if proven {
-        assert_eq!(
-            got, "Abc\n",
-            "a paste start cut after its ESC gives the known gap"
-        );
-    } else {
-        assert!(
-            got == "Abc\n" || got == "aPPbc\n",
-            "a cut paste start gives the known gap or nvim's result, got {got:?}"
-        );
-    }
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the editor's input log (a debug build's hook) proves the ESC was held, or read as the Esc key"
+)]
+fn paste_start_cut_after_its_esc_joins_within_the_deadline() {
+    let rest: &[u8] = b"[200~PP\x1b[201~";
+    let dir = Scratch::new();
+    user_config(&dir, LONG_TTM);
+    let file = dir.file("f.txt", b"abc\n");
+    let mut ed = Editor::start_proving_splits(&dir, &[Path::new("f.txt")], &[]);
+    ed.send_noted(b"\x1b", b'p');
+    ed.raw_chunks(&[rest, b":wq\r"]);
+    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"aPPbc\n",
+        "joined: one paste"
+    );
+    let (got, proven) = vim_split(b"abc\n", &[b"\x1b", rest]);
+    assert!(proven, "a debug build proves the split");
+    assert_eq!(
+        String::from_utf8_lossy(&got),
+        "Abc\n",
+        "the declared residue"
+    );
 }
 
 /// In a `:terminal` (the child is `/bin/sh`), run `setup` on the screen, then `cmd` writing `out.txt`; paste

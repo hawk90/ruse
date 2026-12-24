@@ -62,7 +62,7 @@ token) and registered as a lane with an owner, a direction, a bound and an overf
 | Built (slice) | What |
 | --- | --- |
 | Lanes (1, 2) | `Pty(DocumentId)` × {ingest, egress}, owner = the terminal's buffer; `Lsp(server)` × {ingest, egress}, owner = the server (slice 2): its messages in a lane of 128 MiB of frame bytes, `NeverDrop` (the reader waits, the server's stdout fills), its writes `CoalesceLatest` |
-| Wake-up (1, 2) | Unix: a pump sends, then sets a shared flag and self-sends `SIGWINCH` only if the loop waits for a key, at most once per wait (#2220); the signal and the tty are reported by one level-triggered event source, so neither hides the other at the wait, and no read of the tty blocks: the editor reads its own non-blocking open of it (#2525) (INV-WAKE, #2288, [below](#waking-and-tty-readiness-inv-wake-2288)); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. A language server's reader wakes the loop as a terminal's does; an exited server whose stdout is still open adds a timer for the rest of its 2 s retirement grace (#2213); a server whose stdout reached EOF while its exit is unseen adds a timer to look for the exit (and report a crash), 20 ms first and then backing off (the time since the EOF), for up to 2 s after that EOF, once per server (#773). Off Unix: the ticks stay (33 ms with a terminal, 100 ms with only a language server) |
+| Wake-up (1, 2) | Unix: a pump sends, then sets a shared flag and rings the loop's doorbell only if the loop waits for a key, at most once per wait (#2220): one byte on ruse's tty reader's wake pipe (`signals::ring_loop`, RFC-0030 R4), or under `RUSE_INPUT=crossterm` a self-sent `SIGWINCH`; the wake and the tty are reported by one level-triggered wait, so neither hides the other, and no read of the tty blocks: the editor reads its own non-blocking open of it (#2525) (INV-WAKE, #2288, [below](#waking-and-tty-readiness-inv-wake-2288)); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. A language server's reader wakes the loop as a terminal's does; an exited server whose stdout is still open adds a timer for the rest of its 2 s retirement grace (#2213); a server whose stdout reached EOF while its exit is unseen adds a timer to look for the exit (and report a crash), 20 ms first and then backing off (the time since the EOF), for up to 2 s after that EOF, once per server (#773). Off Unix: the ticks stay (33 ms with a terminal, 100 ms with only a language server) |
 | Ingest budget (1, 2, #2237) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes, ended early once its escape sequences wrote 64 Ki cells (#2205); an LSP slice one message), round-robin from a cursor that advances one lane per pass, FIFO within a lane. Wake mode, once armed (the TUI loop; never headless), cuts it short after at least one step (RFC-0038 § Amendments, #2237): ready input (the CTRL-C check's read-ahead or unread bytes on the tty, `FIONREAD`, or an event crossterm already decoded after a read, asked at most every 250 µs; a failed check counts) ends the ingest, and the painted pass after a typed key (not a Release, not replayed; or a bracketed paste) ingests one step. Neither applies while a macro replay is pending. One key per pass is unchanged; a cut pass leaves the backlog set, so the next pass follows at once with the full budget |
 | `wait_hint` (1) | zero while a pass left output queued, else the nearest timer, else block |
 | Cancel tokens (1, 2) | tripped when the owner goes: a terminal's buffer wipe (the lifecycle drain); a window close does not end a terminal's job (nvim). A language server's lanes close when its stdout reaches EOF, or 2 s after its exit was seen while something else holds that stdout open (#2213) |
@@ -78,6 +78,16 @@ token) and registered as a lane with an owner, a direction, a bound and an overf
 | Parse off the loop (5); watcher lane (6) | later |
 
 #### Waking and tty readiness (INV-WAKE, #2288)
+
+**Since RFC-0030 slice 2a (D-071)** the loop reads the terminal through ruse's own reader on Unix
+(`terminal/input/reader.rs`): one level-triggered `poll(2)` (macOS `select(2)`) on the tty, a wake pipe and a
+signal pipe, one read per readiness, the vendored decoder, and the escape deadline as a session timer
+(`Session::poll_ms`; resolved at the timers step, `events::expire_due`). The doorbell (`signals::ring_loop`)
+writes one byte to the wake pipe, so a scheduler or fatal-signal wake is never a resize and needs no event
+source to exist first; ruse's own `SIGWINCH` handler writes the signal pipe, which the reader turns into a
+resize (ignored while mode 2048 is on: the in-band report is the source, as nvim). `RUSE_INPUT=crossterm` is the
+rollback switch (until slice 4): crossterm's `use-dev-tty` source and the self-sent `SIGWINCH`, as below. The
+rest of this section is the history and the crossterm path.
 
 The loop waits for a key and a wake in one call, crossterm's event source, so the source decides whether one
 can hide the other. crossterm 0.29's default Unix source (mio) registers the tty and its `SIGWINCH` pipe
@@ -128,8 +138,15 @@ a SIGKILL leaks. A pty master is not reopened, and a failed reopen (a `TIOCEXCL`
 name that now names another device) is logged as `degrade terminal tty_reopen` and leaves the blocking fd;
 `RUSE_TTY_REOPEN=0` turns the reopen off at run time (the rollback, RFC-0030 § Rollback).
 
-**What is not guaranteed.** A partial holds its key, not the loop: with no escape deadline it waits for its
-next byte, and the key after it can be lost (#2627, RFC-0030 slice 2a).
+**A partial never costs a key (#2627, RFC-0030 R3).** Under ruse's reader a partial escape sequence resolves
+as keys after the active profile's deadline from its last byte (`input.ttimeoutlen` under Vim and Native;
+`emacs.read_key_delay`, at least 50 ms for two or more bytes, outside the Emacs editing keymap, and
+`emacs.escape_sequence_timeout`, nil by default, inside it; at least 1 s for a reply in flight, under kitty and
+for a marker prefix), and the key after it is read. The timer is one of the loop's timers, so it bounds the
+wait like any other; nothing in the decoder holds a clock.
+
+**What is not guaranteed.** Under `RUSE_INPUT=crossterm` a partial still holds its key: crossterm's parser has
+no deadline, and the key after it can be lost (#2627's bug, the rollback switch's known cost).
 
 Designed here but not built for v0: per-owner CPU/memory/IO/bandwidth budgets (§5), fairness weights, aging
 and priority-inversion detection (§7), the degrade controller (§11), the WASM epoch hook (§8). The pass order

@@ -42,38 +42,38 @@ impl Exit {
     /// start offers it back. A normal quit (`:q!` included, which discards on purpose) leaves nothing to
     /// rescue. Done once: the session's teardown does it before the servers' bounded stop, and `cli::run`
     /// for a run that ended before a session.
-    pub(crate) fn rescue(&mut self, io_error: bool) {
+    pub(crate) fn rescue(&mut self, error: Option<&std::io::Error>) {
         if std::mem::replace(&mut self.rescued, true) {
             return;
         }
-        if let Some(reason) = rescue_reason(self.signal, io_error) {
+        if let Some(reason) = rescue_reason(self.signal, error.map(std::io::Error::kind)) {
             crate::recover::rescue_on_exit(reason);
         }
     }
 }
 
-/// Why an exit journals every modified buffer: the decided signal, else an I/O error (the loop's `Err`,
-/// or a run that failed before its loop); `None` for a normal exit.
-fn rescue_reason(signal: Option<i32>, io_error: bool) -> Option<&'static str> {
-    match (signal, io_error) {
+/// `UnexpectedEof` is the hang-up, `input_eof` (RFC-0030 R4).
+fn rescue_reason(signal: Option<i32>, error: Option<std::io::ErrorKind>) -> Option<&'static str> {
+    match (signal, error) {
         (Some(_), _) => Some("signal"),
-        (None, true) => Some("io_error"),
-        (None, false) => None,
+        (None, Some(std::io::ErrorKind::UnexpectedEof)) => Some("input_eof"),
+        (None, Some(_)) => Some("io_error"),
+        (None, None) => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::rescue_reason;
+    use std::io::ErrorKind::{Other, UnexpectedEof};
 
-    /// #2421: the loop's I/O error (`run_frames` returning `Err`, which the PTY tests cannot cause) takes
-    /// the same teardown as a quit and is rescued as `io_error`; a decided signal wins over it; a normal
-    /// exit (`:q!` included) rescues nothing.
     #[test]
-    fn the_rescue_reason_is_the_decided_signal_then_an_io_error() {
-        assert_eq!(rescue_reason(None, false), None);
-        assert_eq!(rescue_reason(None, true), Some("io_error"));
-        assert_eq!(rescue_reason(Some(15), false), Some("signal"));
-        assert_eq!(rescue_reason(Some(1), true), Some("signal"));
+    fn the_rescue_reason_is_the_decided_signal_then_a_hang_up_then_an_io_error() {
+        assert_eq!(rescue_reason(None, None), None);
+        assert_eq!(rescue_reason(None, Some(Other)), Some("io_error"));
+        assert_eq!(rescue_reason(None, Some(UnexpectedEof)), Some("input_eof"));
+        assert_eq!(rescue_reason(Some(15), None), Some("signal"));
+        assert_eq!(rescue_reason(Some(1), Some(Other)), Some("signal"));
+        assert_eq!(rescue_reason(Some(1), Some(UnexpectedEof)), Some("signal"));
     }
 }

@@ -41,6 +41,7 @@ pub struct HealthInputs {
     pub bracketed_paste: bool,
     /// Focus reporting (mode 1004): a focus gain looks at the files on disk again (#1220).
     pub focus_events: bool,
+    pub input_reader: Option<(crate::terminal::events::InputSource, &'static str)>,
     /// The focused buffer's file extension (without the dot), or `None` for a nameless/extension-less buffer.
     pub file_ext: Option<String>,
     /// Whether a tree-sitter grammar is available for that extension.
@@ -431,6 +432,7 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
         cap("term: synchronized-output", i.sync_output),
         cap("term: bracketed-paste", i.bracketed_paste),
         cap("term: focus-events", i.focus_events),
+        input_reader_row(i.input_reader),
         match &i.file_ext {
             Some(ext) if i.grammar_ok => row(
                 "syntax grammar",
@@ -475,6 +477,28 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
     .chain(scheduler_rows(&i.scheduler))
     .chain(i.anchors.as_ref().map(|(buf, c)| anchors_row(buf, c)))
     .collect()
+}
+
+fn input_reader_row(r: Option<(crate::terminal::events::InputSource, &'static str)>) -> HealthRow {
+    use crate::terminal::events::InputSource;
+    match r {
+        Some((InputSource::Ruse, why)) => {
+            row("term: input-reader", Status::Ok, format!("ruse ({why})"))
+        }
+        Some((InputSource::Crossterm, why)) => row(
+            "term: input-reader",
+            if cfg!(unix) { Status::Warn } else { Status::Ok },
+            format!(
+                "crossterm ({why}){}",
+                if cfg!(unix) {
+                    "; input.ttimeout/ttimeoutlen and emacs.read_key_delay/escape_sequence_timeout are inert"
+                } else {
+                    ""
+                }
+            ),
+        ),
+        None => row("term: input-reader", Status::Absent, "not opened".into()),
+    }
 }
 
 /// The focused buffer's anchors by owner (RFC-0040 R5, anchor-store.md Observability): informational,
@@ -593,6 +617,7 @@ mod tests {
             sync_output: true,
             bracketed_paste: true,
             focus_events: true,
+            input_reader: Some((crate::terminal::events::InputSource::Ruse, "default")),
             file_ext: Some("rs".into()),
             grammar_ok: true,
             buffers: 2,
@@ -646,8 +671,8 @@ mod tests {
         }
         assert_eq!(
             l.last().unwrap(),
-            // The 12 of `sample` (its scheduler, pool and tasks rows included), the 2 caches and 1 reply kind.
-            "checkhealth: 15 ok, 1 issue(s) — recovery journal n/a"
+            // The 13 of `sample` (its scheduler, pool and tasks rows included), the 2 caches and 1 reply kind.
+            "checkhealth: 16 ok, 1 issue(s) — recovery journal n/a"
         );
     }
 
@@ -667,15 +692,17 @@ mod tests {
     #[test]
     fn report_covers_every_check_and_all_ok_reads_clean() {
         let rows = report(&sample());
-        // profile, 4 term caps, grammar, buffers, trace, journal, config, scheduler, pool, tasks = 13 rows.
-        assert_eq!(rows.len(), 13);
-        assert!(rows[..8].iter().all(|r| r.status == Status::Ok));
-        assert_eq!(rows[8].status, Status::Absent, "a headless session");
-        assert_eq!(rows[9].label, "config");
-        assert_eq!(rows[9].status, Status::Ok);
+        // profile, 4 term caps, the input reader, grammar, buffers, trace, journal, config, scheduler, pool,
+        // tasks = 14 rows.
+        assert_eq!(rows.len(), 14);
+        assert!(rows[..9].iter().all(|r| r.status == Status::Ok));
+        assert_eq!(rows[5].label, "term: input-reader");
+        assert_eq!(rows[9].status, Status::Absent, "a headless session");
+        assert_eq!(rows[10].label, "config");
+        assert_eq!(rows[10].status, Status::Ok);
         assert_eq!(
             summary_line(&rows),
-            "checkhealth: 12 ok, 1 issue(s) — recovery journal n/a"
+            "checkhealth: 13 ok, 1 issue(s) — recovery journal n/a"
         );
     }
 
@@ -700,7 +727,7 @@ mod tests {
         i.grammar_ok = false; // -> Absent
         let rows = report(&i);
         let s = summary_line(&rows);
-        assert!(s.starts_with("checkhealth: 10 ok, 3 issue(s)"), "{s}");
+        assert!(s.starts_with("checkhealth: 11 ok, 3 issue(s)"), "{s}");
         assert!(s.contains("term: sgr-mouse WARN"), "{s}");
         assert!(s.contains("syntax grammar n/a"), "{s}");
     }
@@ -756,24 +783,24 @@ mod tests {
             ],
         };
         let l = lines(&report(&i));
-        assert_eq!(l[8], "OK   recovery journal: in /s");
+        assert_eq!(l[9], "OK   recovery journal: in /s");
         assert_eq!(
-            l[9],
+            l[10],
             "OK   journal archive: 3 files, 4096 bytes, not swept yet"
         );
         assert_eq!(
-            l[10],
+            l[11],
             "OK   journal: f.txt: 120 bytes, synced 3s ago, 1 failed write, /s/f.txt.0123456789abcdef.rj"
         );
         assert_eq!(
-            l[11],
+            l[12],
             "WARN journal: g.txt: last write failed: Permission denied (os error 13), 2 failed \
              writes, /s/f.txt.0123456789abcdef.rj"
         );
-        assert_eq!(l[12], "OK   journal: h.txt: clean, no journal");
+        assert_eq!(l[13], "OK   journal: h.txt: clean, no journal");
         assert_eq!(
             l.last().unwrap(),
-            "checkhealth: 16 ok, 1 issue(s) — journal: g.txt WARN"
+            "checkhealth: 17 ok, 1 issue(s) — journal: g.txt WARN"
         );
         i.journaling = Journaling::NoStateDir;
         assert!(summary_line(&report(&i)).contains("recovery journal WARN"));

@@ -1429,17 +1429,26 @@ items:
     title: Escape chord inside terminal passthrough; per-profile key-ambiguity timeout
     area: tux
     priority: P2
-    status: partial
+    status: done
     acceptance:
       - CTRL-\ CTRL-N leaves a terminal buffer
       - Ambiguity timeout configurable per profile
     evidence:
       - apps/tui/src/app/session/keys.rs
+      - apps/tui/src/app/session/intercepts/terminal.rs
+      - apps/tui/src/terminal/input/decode.rs
+      - apps/tui/src/terminal/input/deadline.rs
+      - apps/tui/src/terminal/input/reader.rs
+      - apps/tui/src/app/session/escape.rs
+      - apps/tui/tests/pty_tty_reader.rs
     legacy_ids:
       - DR-TUX-2
     source:
       - design-requirements.md §14 Terminal UX
-    notes: Escape chord implemented (F-011); no per-profile timeout.
+    notes: >-
+      Escape chord implemented (F-011). The ambiguity timeout is the session's escape timer (RFC-0030 R3,
+      slice 2a): each profile reads its own keys, input.ttimeout/input.ttimeoutlen under Vim and Native,
+      emacs.read_key_delay and emacs.escape_sequence_timeout under Emacs; the other profile's keys are inert.
   - id: TUX-003
     title: Escape wrapping by SSH/tmux nesting depth; IME modal-transition policy
     area: tux
