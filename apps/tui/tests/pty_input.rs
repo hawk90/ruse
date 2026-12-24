@@ -27,7 +27,6 @@ fn vim(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
     run(&[], start, chunks, b":wq\r")
 }
 
-/// A user config holding `toml` (`$XDG_CONFIG_HOME/ruse/config.toml`).
 fn user_config(dir: &Scratch, toml: &str) {
     std::fs::create_dir_all(dir.path("home/ruse")).unwrap();
     std::fs::write(dir.path("home/ruse/config.toml"), toml).unwrap();
@@ -37,7 +36,6 @@ fn user_config(dir: &Scratch, toml: &str) {
 /// timing, so a split the harness paces can never straddle the deadline.
 const LONG_TTM: &str = "[input]\nttimeoutlen = 10000\n";
 
-/// [`vim`] with [`LONG_TTM`].
 fn vim_joined(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
     let dir = Scratch::new();
     user_config(&dir, LONG_TTM);
@@ -69,8 +67,6 @@ fn emacs(start: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
     run(&["RUSE_PROFILE=emacs"], start, chunks, EMACS_SAVE_QUIT)
 }
 
-/// A sequence split across reads within the deadline is one key (here the deadline is long: this tests the
-/// joining; `pty_tty_reader.rs` tests the timing).
 #[test]
 fn a_csi_key_split_across_reads_decodes_as_one_key() {
     // Down arrow (`CSI B`, and the SS3 form) cut after its introducer, then `x`.
@@ -193,10 +189,7 @@ fn csi_u_ctrl_keys_decode_without_the_kitty_push() {
     );
 }
 
-/// The xterm form `CSI 27 ; mods ; code ~` (modifyOtherKeys, tmux's `extended-keys-format xterm`) decodes
-/// under ruse's reader (RFC-0030 R2 P1): `C-u` clears the command line, `C-w` deletes a word, as nvim
-/// 0.13.0's termkey reads them. crossterm's reader (`RUSE_INPUT=crossterm`) cannot decode it and drops only
-/// that key: the next keys still arrive (TUX-2, no input breakage after a keyboard-protocol failure).
+/// RFC-0030 R2 P1.
 #[test]
 fn a_modify_other_keys_key_decodes_and_the_rollback_drops_only_it() {
     assert_eq!(
@@ -329,11 +322,7 @@ fn a_paste_over_4_kib_during_the_startup_probe_is_not_cut() {
     assert_eq!(paste_past_the_probe(b"\x1b[200~", &rest), want);
 }
 
-/// A paste start cut after its ESC (RFC-0030 R3): within the deadline the rest joins it and the paste is one
-/// paste, as nvim 0.13.0 inserts `PP` when the rest comes within `ttimeoutlen`; past the deadline the ESC is the
-/// Esc key and the rest runs as keys (`~` upcases `a`, `PP` puts an empty register), the residue R3 declares
-/// (as nvim, `tui/input.c:549-551`). Terminals write the start code in one write, so this takes a slow link
-/// cutting right after the ESC.
+/// R3 residue, nvim `tui/input.c:549-551`.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -341,7 +330,6 @@ fn a_paste_over_4_kib_during_the_startup_probe_is_not_cut() {
 )]
 fn paste_start_cut_after_its_esc_joins_within_the_deadline() {
     let rest: &[u8] = b"[200~PP\x1b[201~";
-    // Held: the editor noted the lone ESC held with its deadline running (10 s here), then the rest.
     let dir = Scratch::new();
     user_config(&dir, LONG_TTM);
     let file = dir.file("f.txt", b"abc\n");
@@ -354,7 +342,6 @@ fn paste_start_cut_after_its_esc_joins_within_the_deadline() {
         b"aPPbc\n",
         "joined: one paste"
     );
-    // Past the deadline (50 ms): the harness waits until the editor read the Esc key alone.
     let (got, proven) = vim_split(b"abc\n", &[b"\x1b", rest]);
     assert!(proven, "a debug build proves the split");
     assert_eq!(

@@ -62,6 +62,12 @@ const SELF: &str = "apps/tui/tests/debug_hook_guards.rs";
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "apps/tui/tests/pty_tty_reader.rs",
+        "the_inband_resize_report_is_the_source_under_mode_2048",
+        "`RUSE_DEBUG_INPUT_LOG` makes the debug run strict (the report is the one event read); release checks \
+         the paint only, which holds either way",
+    ),
+    (
+        "apps/tui/tests/pty_tty_reader.rs",
         "a_sigwinch_is_the_resize_without_mode_2048",
         "`RUSE_DEBUG_INPUT_LOG` makes the debug run strict: the resize was read as an event (the signal pipe), \
          not met by a later pass that reads the size anyway; in release the test checks only that the new \

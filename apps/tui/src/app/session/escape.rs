@@ -1,18 +1,8 @@
-//! The session's half of the escape deadline (RFC-0030 R3): which reader takes the next key, and that
-//! profile's own setting (TUX-002: each profile reads its keys and no other's). The reader
-//! (`terminal::input::reader`) runs the timer; `Session::poll_ms` waits for it and the timers step of the
-//! pass resolves it (`terminal::events::expire_due`).
-
 use std::time::Duration;
 
 use crate::terminal::input::deadline::Profile;
 
 impl super::Session {
-    /// The reader of the next key and its deadline: under the Emacs profile the editing keymap (`ESC` the
-    /// meta prefix, P7) unless a minibuffer, a prompt, `--More--`, a picker, the completion popup or
-    /// `:terminal`'s Terminal mode takes the key, as `read-key`'s callers do (`emacs.read_key_delay`); the
-    /// editing keymap's `emacs.escape_sequence_timeout` otherwise. The Vim and Native profiles: `'ttimeoutlen'`
-    /// in every reader, 0 under `'nottimeout'`.
     pub(super) fn input_profile(&self) -> Profile {
         if !self.emacs_profile {
             let ms = if self.ui_opts.ttimeout {
@@ -38,10 +28,7 @@ impl super::Session {
         }
     }
 
-    /// Whether the Emacs editing keymap (`feed_emacs` outside the minibuffer) reads the next key: no
-    /// `--More--` or hit-enter prompt, no modal overlay (picker, confirm loop, backwards-range or
-    /// changed-file prompt, `yes-or-no-p`), no completion popup, no minibuffer (`M-x`, `M-:`, the `:` line),
-    /// and not a terminal buffer in Terminal mode.
+    /// RFC-0030 R3: every reader but `feed_emacs` outside the minibuffer takes `read_key_delay`.
     fn emacs_editing_reads(&self) -> bool {
         if self.pager.prompt != crate::ui::message::Prompt::None
             || self.overlay_open()
@@ -71,8 +58,6 @@ mod tests {
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
-    /// R3: the Vim and Native profiles read `'ttimeoutlen'` in every reader, zero under `'nottimeout'`; the
-    /// `emacs.*` keys are inert there (TUX-002).
     #[test]
     fn vim_reads_ttimeoutlen_and_never_the_emacs_keys() {
         let mut h = Headless::vim("a\n");
@@ -114,8 +99,6 @@ mod tests {
         );
     }
 
-    /// R3: under Emacs the editing keymap takes `emacs.escape_sequence_timeout` (nil by default), every other
-    /// reader `emacs.read_key_delay`: the `M-x` minibuffer and `--More--` here; `'ttimeoutlen'` is inert.
     #[test]
     fn emacs_scopes_the_deadline_by_the_reader_of_the_next_key() {
         let mut h = Headless::emacs("a\n");
@@ -133,6 +116,11 @@ mod tests {
         h.session_mut().pager.prompt = crate::ui::message::Prompt::More;
         assert_eq!(h.session().input_profile(), other, "--More--");
         h.session_mut().pager.prompt = crate::ui::message::Prompt::None;
+        h.keys("<C-x><C-f>");
+        assert!(h.session().overlay_open(), "find-file prompts");
+        assert_eq!(h.session().input_profile(), other, "the find-file prompt");
+        h.keys("<C-g>");
+        assert_eq!(h.session().input_profile(), editing);
         let s = h.session_mut();
         let mut vars = s.ed.files.write.emacs.clone().unwrap_or_default();
         vars.escape_sequence_timeout = Some(100);

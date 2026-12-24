@@ -477,9 +477,7 @@ impl Editor {
         self.input_log.is_some() && cfg!(debug_assertions)
     }
 
-    /// How many of `note` the editor's input log holds so far ([`Editor::start_proving_splits`]): `0x1b` an
-    /// Esc key read, `p` a read that left a partial escape sequence held with a deadline running, `h` one
-    /// held with no deadline (the Emacs editing keymap's nil, RFC-0030 R3).
+    /// The count of `note` in the input log: `0x1b` an Esc key, `p` a partial held with a deadline, `h` without.
     pub fn notes(&self, note: u8) -> usize {
         self.input_log
             .as_ref()
@@ -487,10 +485,8 @@ impl Editor {
             .map_or(0, |b| b.iter().filter(|&&c| c == note).count())
     }
 
-    /// Wait (bounded by [`HANG_GUARD`]) until the editor has taken the ESC just written alone (#2510): it read
-    /// it as the Esc key (the note count passed `before.0`), or it holds it with no deadline, waiting for its
-    /// next byte (the Emacs editing keymap; `h` passed `before.1`). Under ruse's reader the Esc key comes
-    /// once the deadline passed. Returns at once when the child is gone.
+    /// #2510: the ESC just written was read as the Esc key (`before.0`) or is held with no deadline (`h`,
+    /// `before.1`).
     fn wait_esc_read(&mut self, before: (usize, usize)) {
         let start = Instant::now();
         while self.notes(0x1b) <= before.0 && self.notes(b'h') <= before.1 {
@@ -504,8 +500,6 @@ impl Editor {
         }
     }
 
-    /// Wait (bounded by [`HANG_GUARD`]) until the editor's input log holds more of `note` than `before`
-    /// ([`Editor::notes`]). Returns at once when the child is gone.
     pub fn wait_note(&mut self, note: u8, before: usize) {
         let start = Instant::now();
         while self.notes(note) <= before {
@@ -522,8 +516,6 @@ impl Editor {
         }
     }
 
-    /// Write `bytes` as one chunk and wait until the editor noted `note` for it ([`Editor::notes`]): `p`,
-    /// it holds a partial with a deadline running; `h`, with none; `0x1b`, it read an Esc key.
     pub fn send_noted(&mut self, bytes: &[u8], note: u8) {
         assert!(
             self.reads_noted(),
@@ -1429,11 +1421,8 @@ impl Editor {
     }
 }
 
-/// `ruse <args>` with a fresh pseudo-terminal's slave as its stdin, stdout and stderr, but not as its
-/// controlling terminal (it stays in the test's session, and the slave was opened by the test), so dropping
-/// the master hangs the terminal up with no SIGHUP to anyone: the editor's read sees EOF (macOS) or EIO
-/// (Linux). The harness answers DA1 as [`Editor`] does, after confirming the DEC private modes it was given
-/// (`CSI ? n ; 2 $ y`: known, reset). Killed and reaped on drop.
+/// The editor on a pty slave that is not its controlling terminal, so dropping the master hangs up with no
+/// SIGHUP: EOF (macOS) or EIO (Linux). DA1 is answered after confirming the given DEC private modes.
 pub struct OnSlave {
     master: Option<File>,
     child: std::process::Child,
@@ -1442,7 +1431,6 @@ pub struct OnSlave {
 }
 
 impl OnSlave {
-    /// Start in `scratch` with `env` (`NAME=value`) ahead of the defaults, and wait for the first frame.
     pub fn start(
         scratch: &Scratch,
         args: &[&Path],
@@ -1491,7 +1479,6 @@ impl OnSlave {
         s
     }
 
-    /// Read the master (answering DA1) until `want` was seen, bounded by [`HANG_GUARD`].
     pub fn wait_for(&mut self, want: &[u8]) {
         use std::os::unix::io::AsRawFd;
         let start = Instant::now();
@@ -1529,18 +1516,15 @@ impl OnSlave {
         }
     }
 
-    /// Type `bytes`.
     pub fn send(&mut self, bytes: &[u8]) {
         let master = self.master.as_mut().expect("the master is open");
         master.write_all(bytes).expect("write the master");
     }
 
-    /// What the editor wrote so far.
     pub fn output(&self) -> &[u8] {
         &self.output
     }
 
-    /// Read what comes for `limit` (answering nothing): for a check that something did not come.
     pub fn read_for(&mut self, limit: Duration) {
         use std::os::unix::io::AsRawFd;
         let start = Instant::now();
@@ -1563,8 +1547,6 @@ impl OnSlave {
         }
     }
 
-    /// Set the terminal's size from the outside (`TIOCSWINSZ` on the master), and send the editor the
-    /// SIGWINCH a controlling terminal would (it has none).
     pub fn resize_and_signal(&mut self, rows: u16, cols: u16) {
         use std::os::unix::io::AsRawFd;
         let size = libc::winsize {
@@ -1584,12 +1566,10 @@ impl OnSlave {
         assert_eq!(unsafe { libc::kill(pid, libc::SIGWINCH) }, 0);
     }
 
-    /// Close the master: the terminal hangs up, with no SIGHUP (not the child's controlling terminal).
     pub fn hang_up(&mut self) {
         self.master = None;
     }
 
-    /// The exit status within [`HANG_GUARD`] (`128 + n` for a signal death), or `None` if still running.
     pub fn exit_within(&mut self, limit: Duration) -> Option<i32> {
         use std::os::unix::process::ExitStatusExt;
         let start = Instant::now();
