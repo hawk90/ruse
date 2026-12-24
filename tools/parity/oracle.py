@@ -215,13 +215,13 @@ if input.typed then
   -- nvim waits for a key in one of two ways, and the next key goes in only while it waits, so the key
   -- before has been taken. In its main loop (Normal, Insert, the command line) it runs scheduled callbacks
   -- only when no key is waiting, so a scheduled callback types the next key and schedules itself again. A
-  -- command that reads its next key itself (a count, `f{char}`, a register name, an operator's motion) runs
+  -- command that reads its next key itself (a count, `f{char}`, a register name) runs
   -- no scheduled callback; there nvim is `blocking` (`nvim_get_mode`), and a timer's callback, which runs
   -- there, types the key. `nvim_input` and `nvim_get_mode` are fast API functions, safe in a timer.
   -- A command that runs the event loop itself (`:sleep`, `wait()`) also runs scheduled callbacks while it
   -- runs, so the callback types or observes only once every key typed so far is taken (`getchar(1)` peeks,
-  -- taking nothing), and observes only once nvim is idle (`state()` empty, or an operator armed: the end
-  -- of keys the batch contract covers); else it tries again later.
+  -- taking nothing), and observes only once nvim is idle (`state()` empty and no prompt; an armed operator
+  -- only once it has held, see below); else it tries again later.
   -- CTRL-C is the one key whose meaning depends on where it is typed (#2557): `nvim_input` takes it as a key
   -- only while nvim waits in its input poll at the main loop (`input_waiting()`), else as an interrupt that
   -- drops the keys before it (`process_ctrl_c`). A terminal's key arrives in that poll; a scheduled callback
@@ -342,7 +342,7 @@ if input.typed then
       return
     end
     armed = nil
-    -- Still busy (`:sleep` runs on) or waiting on a pending command that runs callbacks (`g`, CTRL-W):
+    -- Still busy (`:sleep` runs on), at a prompt, or waiting on a pending command that runs callbacks (`g`, CTRL-W):
     -- the same patience as for the timer.
     idle_since = idle_since or vim.uv.now()
     if vim.uv.now() - idle_since >= patience then
@@ -709,7 +709,8 @@ def keys_problem(keys: str) -> str | None:
     """Why a fixture's `keys` would feed nvim or the comparator something else than they say, or None (#2556)."""
     for ch in keys:
         if spelling := MISREAD_BYTES.get(ch):
-            return f"keys hold a raw {ch!r}, which nvim or the comparator does not read as that key: spell it {spelling}"
+            return (f"keys hold a raw {ch!r}, which nvim or the comparator does not read as that key: "
+                    f"spell it {spelling}")
     return None
 
 
