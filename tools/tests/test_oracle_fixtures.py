@@ -34,9 +34,22 @@ class OracleFixturesTest(unittest.TestCase):
         self.assertEqual(names, ["a", "b", "z", "c"])
 
     def test_strings_round_trip_exactly(self):
-        spec = {"name": "t", "lines": ["a\t \u0085  ", "\xff"], "keys": "\x16j\x1b", "bytes": True}
+        spec = {"name": "t", "lines": ["a\t \u0085  ", "\xff"], "keys": "\x01j\x1b", "bytes": True}
         d = self._dir({"i1.jsonl": json.dumps(spec) + "\n"})
         self.assertEqual(oracle.load_fixtures(d), [spec])
+
+    def test_keys_with_a_byte_nvim_misreads_are_refused(self):
+        """#2556: a raw CTRL-V (`nvim_replace_termcodes` drops it and quotes the next key) or NUL (it never
+        returns) is refused, naming the spelling to use; every other control byte reads as its key."""
+        for raw, spelling in (("\x16", "<C-v>"), ("\x00", "<Nul>")):
+            spec = {"name": "t", "lines": ["abc"], "keys": f"{raw}jjcX\x1b"}
+            d = self._dir({"i1.jsonl": json.dumps(spec) + "\n"})
+            with self.assertRaisesRegex(oracle.OracleError, rf"i1\.jsonl:1: .*spell it {spelling}"):
+                oracle.load_fixtures(d)
+        for b in range(1, 0x80):
+            if chr(b) not in oracle.MISREAD_BYTES:
+                self.assertIsNone(oracle.keys_problem(f"{chr(b)}j"), hex(b))
+        self.assertIsNone(oracle.keys_problem("<C-v>jjcX<Esc>"))
 
     def test_unknown_file_name_is_refused(self):
         d = self._dir({"fixtures.json": "{}\n"})

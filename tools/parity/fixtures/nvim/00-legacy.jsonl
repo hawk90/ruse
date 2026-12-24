@@ -344,8 +344,8 @@
 #     replace char across multibyte
 {"name": "replace_char_unicode", "lines": ["αβγ"], "keys": "lrx"}
 #     ROUND 4b — search-motion operators / blockwise / object aliases / register append
-{"name": "block_change_column", "lines": ["abc", "def", "ghi"], "keys": "\u0016jjcX\u001b"}
-{"name": "block_yank_paste", "lines": ["abc", "def"], "keys": "\u0016jly$p"}
+{"name": "block_change_column", "lines": ["abc", "def", "ghi"], "keys": "<C-v>jjcX<C-[>"}
+{"name": "block_yank_paste", "lines": ["abc", "def"], "keys": "<C-v>jly$p"}
 {"name": "dib_paren_alias", "lines": ["x(abc)y"], "keys": "fadib"}
 {"name": "dab_brace_alias", "lines": ["x{abc}y"], "keys": "fadaB"}
 {"name": "cip_inner_paragraph", "lines": ["one", "two", "", "three"], "keys": "cipZ<Esc>"}
