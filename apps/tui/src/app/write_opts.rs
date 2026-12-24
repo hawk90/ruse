@@ -105,6 +105,10 @@ pub(crate) struct EmacsFiles {
     pub directory_abbrev_alist: Vec<(String, String)>,
     pub auto_mode_case_fold: bool,
     pub change_major_mode_with_file_name: bool,
+    /// The escape deadline's keys (RFC-0030 R3): `read-key-delay` in ms, for a lone ESC in every reader but
+    /// the editing keymap, and ruse's own `escape_sequence_timeout` for the editing keymap, `None` for nil.
+    pub read_key_delay: u64,
+    pub escape_sequence_timeout: Option<u64>,
 }
 
 impl Default for EmacsFiles {
@@ -145,6 +149,8 @@ impl Default for EmacsFiles {
             directory_abbrev_alist: Vec::new(),
             auto_mode_case_fold: true,
             change_major_mode_with_file_name: true,
+            read_key_delay: 10,
+            escape_sequence_timeout: None,
         }
     }
 }
@@ -284,6 +290,13 @@ impl EmacsFiles {
         );
         e.save_some_buffers_default_predicate_root = text("save_some_buffers_default_predicate")
             .is_some_and(|v| v == "save-some-buffers-root");
+        if let Some(Value::Int(n)) = get("read_key_delay") {
+            e.read_key_delay = u64::try_from(*n).unwrap_or(e.read_key_delay);
+        }
+        if let Some(Value::Int(n)) = get("escape_sequence_timeout") {
+            // -1 (and only -1, the schema's floor) is nil.
+            e.escape_sequence_timeout = u64::try_from(*n).ok();
+        }
         e
     }
 

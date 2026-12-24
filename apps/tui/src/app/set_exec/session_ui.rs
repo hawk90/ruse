@@ -16,6 +16,8 @@ impl OptionHost<'_> {
             Opt::MessageOptions => OptVal::Text(self.ui.messagesopt.clone().into()),
             Opt::FoldOpen => OptVal::Text(self.ui.foldopen.clone().into()),
             Opt::Report => OptVal::Num(self.ui.report),
+            Opt::TTimeout => OptVal::Bool(self.ui.ttimeout),
+            Opt::TTimeoutLen => OptVal::Num(self.ui.ttimeoutlen),
             Opt::CmdHeight => OptVal::Num(self.ui.cmdheight),
             Opt::ShortMess => OptVal::Text(self.files.shortmess.value().to_string().into()),
             Opt::WildMode => OptVal::Text(self.engine.wild_options().mode().to_string().into()),
@@ -50,6 +52,8 @@ impl OptionHost<'_> {
             (Opt::MessageOptions, _) => self.ui.messagesopt = text,
             (Opt::FoldOpen, _) => self.ui.foldopen = text,
             (Opt::Report, OptVal::Num(n)) => self.ui.report = n,
+            (Opt::TTimeout, _) => self.ui.ttimeout = on,
+            (Opt::TTimeoutLen, OptVal::Num(n)) => self.ui.ttimeoutlen = n,
             // nvim clamps a height that leaves the windows no row to `rows − 2` (`:set ch=30` reads 22).
             (Opt::CmdHeight, OptVal::Num(n)) if self.screen_rows >= 3 => {
                 self.ui.cmdheight = n.min(i64::from(self.screen_rows - 2));

@@ -114,6 +114,9 @@ pub(crate) struct UiOptions {
     /// completion. A config key with no `:set` option: nvim's is `vim.lsp.completion.enable`'s
     /// `autotrigger`, off by default.
     pub autotrigger: bool,
+    /// `'ttimeout'` and `'ttimeoutlen'` (ms): the Vim and Native profiles' escape deadline (RFC-0030 R3).
+    pub ttimeout: bool,
+    pub ttimeoutlen: i64,
 }
 
 /// `editor.undo_max_bytes`'s default (spec/config-schema.yaml): 256 MiB.
@@ -154,6 +157,8 @@ impl Default for UiOptions {
             undo_max_bytes: UNDO_MAX_BYTES_DEFAULT,
             buffers: crate::app::abandon::BufferOptions::default(),
             autotrigger: false,
+            ttimeout: true,
+            ttimeoutlen: 50,
         }
     }
 }
@@ -208,6 +213,8 @@ impl OptionHost<'_> {
             | Opt::MessageOptions
             | Opt::FoldOpen
             | Opt::Report
+            | Opt::TTimeout
+            | Opt::TTimeoutLen
             | Opt::CmdHeight
             | Opt::ShortMess
             | Opt::WildMode
@@ -341,6 +348,8 @@ impl OptionHost<'_> {
             | Opt::MessageOptions
             | Opt::FoldOpen
             | Opt::Report
+            | Opt::TTimeout
+            | Opt::TTimeoutLen
             | Opt::CmdHeight
             | Opt::ShortMess
             | Opt::WildMode

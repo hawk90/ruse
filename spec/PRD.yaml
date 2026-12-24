@@ -976,14 +976,23 @@ features:
       parity: [nvim.termmode.bracketedpaste, nvim.termmode.mousesgrext, nvim.termmode.mousebuttonevent,
                nvim.termmode.mouseanyevent, nvim.termmode.synchronizedoutput, nvim.termmode.resizeevents,
                nvim.keyenc.kitty, nvim.keyenc.xterm, nvim.keyenc.legacy, nvim.key.normal.c_Z]
-      design: [../docs/architecture/architecture.md#6]
+      # The escape deadline (RFC-0030 R3, slice 2a, acceptance #5): ruse's own Unix tty reader
+      # (apps/tui/src/terminal/input/) with a session timer. 'ttimeout'/'ttimeoutlen' are the Vim and Native
+      # profiles' keys (input.ttimeout, input.ttimeoutlen); the Emacs profile reads emacs.read_key_delay (Emacs
+      # read-key-delay) and ruse's own emacs.escape_sequence_timeout (TUX-002). Census items nvim.opt.ttimeout
+      # and nvim.opt.ttimeoutlen stay unclassified (the option surface's whole-surface lock, as #613's
+      # nvim.opt.wild*), so they are cited here, not in trace.parity (RFC-0030 R8 proposed the latter).
+      design: [../docs/architecture/architecture.md#6, ../docs/rfc/accepted/RFC-0030-own-tty-input-reader.md]
       verify: [../apps/tui/src/caps/ledger.rs, ../apps/tui/src/caps/probe.rs, ../apps/tui/tests/caps_probe.rs,
-               ../apps/tui/tests/pty_suspend.rs, ../apps/tui/tests/suspend.rs]
+               ../apps/tui/tests/pty_suspend.rs, ../apps/tui/tests/suspend.rs,
+               ../apps/tui/src/terminal/input/deadline.rs, ../apps/tui/src/terminal/input/reader/tests.rs,
+               ../apps/tui/tests/pty_tty_reader.rs]
     acceptance:
       - Capabilities are probed via queries fenced by DA1 (no arbitrary timeouts), not judged by TERM alone.
       - Each ledger entry carries {value, source, confidence}; a user override always wins.
       - Probe/enter sequences are pushed and popped/reset on exit (no parent-shell corruption).
       - "A suspend (CTRL-Z, `:suspend`) pops the modes before the process stops and pushes them again on SIGCONT, without re-probing."
+      - "A partial escape sequence never blocks the event loop; it resolves as keys after the active profile's deadline from its last byte: `input.ttimeoutlen` under the Vim and Native profiles; under the Emacs profile, in every reader but the editing keymap, `emacs.read_key_delay` for a lone ESC and at least 50 ms for a partial of two or more bytes, and `emacs.escape_sequence_timeout` (nil by default: it waits for its tail) while the editing keymap reads a key sequence outside the minibuffer; at least 1 s for a reply in flight, under the kitty encoding, and for a prefix of a paste or mouse marker; and the key after it is never lost."
 
   F-011:
     title: PTY-backed terminal buffer

@@ -25,10 +25,12 @@ pub(crate) fn run(
     let (fmt, disk, offer) = open_offer(path.as_deref(), &raw, binary, safe_mode);
     let guard = TermGuard::enter()?;
     let mut out = io::stdout();
-    // Create crossterm's event source now, so its SIGWINCH registration exists before a fatal signal can
-    // arrive: the signal handler wakes a blocked read through it (#857). Installed before the recovery
-    // prompt, so a signal there also unwinds through the guard (#897).
+    // Open the loop's input source now (ruse's tty reader, or crossterm's under `RUSE_INPUT=crossterm`), so
+    // its doorbell exists before a fatal signal can ring it: the signal handler ends a blocked read through it
+    // (#857). Installed before the recovery prompt, so a signal there also unwinds through the guard (#897).
     crate::terminal::events::open();
+    #[cfg(unix)]
+    crate::terminal::events::set_modes(guard.input_modes());
     crate::signals::install();
 
     let Some(opening) = ask_recovery(&mut out, offer, path.as_deref(), &disk, fmt)? else {
@@ -77,16 +79,16 @@ pub(crate) fn run(
         }
         painter.clear_images(&mut out);
     }
-    teardown(guard, s, exit, ran.is_err());
+    teardown(guard, s, exit, ran.as_ref().err());
     ran
 }
 
-/// The end of a session that drew its frames, whatever ended the loop (a quit, a fatal signal, an I/O
-/// error, `io_error`), with its `exit` already decided, in this order, never by the drop order of `run`'s
-/// locals (#2421):
+/// The end of a session that drew its frames, whatever ended the loop (a quit, a fatal signal, a hang-up
+/// (`input_eof`), an I/O error (`io_error`)), with its `exit` already decided, in this order, never by the
+/// drop order of `run`'s locals (#2421):
 /// 1. the terminal is restored (the pushed modes popped, the alternate screen left, raw mode off), so no
 ///    wait below runs on a frozen editor screen;
-/// 2. a signal or an I/O error journals every modified buffer (`Exit::rescue`), before any wait;
+/// 2. a signal, a hang-up or an I/O error journals every modified buffer (`Exit::rescue`), before any wait;
 /// 3. the language servers are stopped: `shutdown`, its grace, `exit` and the end of each group (#1016),
 ///    up to a few seconds for a server that ignores `shutdown`;
 /// 4. the rest of the session drops: its terminals hand their children to the reaper, which `cli::run`
@@ -94,9 +96,9 @@ pub(crate) fn run(
 ///
 /// A panic never gets here: the panic hook restores the terminal before the unwind drops the session
 /// (#866). A suspend restores the terminal before it stops the process (`TermGuard::suspend`).
-fn teardown(guard: TermGuard, mut s: Session, exit: &mut Exit, io_error: bool) {
+fn teardown(guard: TermGuard, mut s: Session, exit: &mut Exit, error: Option<&io::Error>) {
     drop(guard);
-    exit.rescue(io_error);
+    exit.rescue(error);
     s.lsp.stop_servers();
     drop(s);
 }
@@ -229,12 +231,12 @@ fn run_frames(
     osc52: Option<&crate::clipboard::Osc52Out>,
     mut boot_armed: Option<crate::config::boot::BootRecord>,
 ) -> io::Result<()> {
-    // crossterm's event source exists (`run` polled it first), so a scheduler wake, a self-sent SIGWINCH,
-    // now reaches a blocked key read as a resize event (RFC-0038), and ready input ends an ingest (#2237).
+    // The input source is open (`run` opened it first), so a scheduler wake now rings its doorbell and ends
+    // a blocked key read (RFC-0038, RFC-0030 R4), and ready input ends an ingest (#2237).
     s.arm_scheduler(crate::breakcheck::tty_ready);
     while !s.ed.quit {
         // SIGTERM / SIGHUP (#857): end the session; the caller journals every modified buffer and the
-        // guard restores the terminal. The handler's wake-up lands here via a resize event.
+        // guard restores the terminal. The handler's doorbell ends the wait, so this check runs.
         if crate::signals::pending().is_some() {
             break;
         }
@@ -253,6 +255,9 @@ fn run_frames(
             q.flush_to(out);
         }
         let (cols, term_rows) = ct_terminal::size().unwrap_or((80, 24));
+        // The timers step (D-079): a held partial escape sequence whose deadline passed is resolved as keys,
+        // read below like any other (RFC-0030 R3).
+        crate::terminal::events::expire_due();
         s.idle_disk_check();
         s.idle_auto_save_visited();
         s.expire_message();
@@ -770,8 +775,8 @@ fn next_key(
     // input, in order behind any already there, and the loop runs a pass for each event (the resolve's
     // reply wakes it), until the accept is done.
     if s.lsp.accept_held() {
-        // A resize (or a scheduler wake, a self-sent SIGWINCH) needs no queueing: every pass reads the
-        // size afresh.
+        // A resize needs no queueing: every pass reads the size afresh. A wake, or a read that left a partial
+        // escape sequence held, is no event.
         if let Some(ev) = wait_event(s, may_block)?.filter(|ev| !matches!(ev, Event::Resize(..))) {
             crate::breakcheck::push(ev);
         }
@@ -787,7 +792,9 @@ fn next_key(
             } else {
                 match wait_event(s, may_block)? {
                     Some(ev) => ev,
-                    None => return Ok(None), // timed out: a timer fell due, or queued lane output
+                    // Timed out (a timer fell due, the escape deadline among them; queued lane output), woken,
+                    // or a read left a partial held, whose deadline the next wait's timeout now covers.
+                    None => return Ok(None),
                 }
             };
             match ev {
@@ -806,8 +813,8 @@ fn next_key(
                     s.check_disk(true);
                     return Ok(None);
                 }
-                // A resize, or a scheduler wake (a self-sent SIGWINCH, RFC-0038): one more pass, which
-                // reads the size afresh and ingests the lanes.
+                // A resize (or, under `RUSE_INPUT=crossterm`, a scheduler wake: a self-sent SIGWINCH,
+                // RFC-0038): one more pass, which reads the size afresh and ingests the lanes.
                 _ => return Ok(None),
             }
         }
@@ -822,6 +829,10 @@ fn next_key(
 /// Wait for the terminal's next event, as long as the session's timers allow: `None` when the wait timed
 /// out (a timer fell due, or lane output is queued). Unless `may_block`, it does not wait.
 fn wait_event(s: &mut Session, may_block: bool) -> io::Result<Option<Event>> {
+    // The reader that takes the next key and its profile's escape deadline, before the timers are read
+    // (RFC-0030 R3): a picker opened since the partial came changes it.
+    #[cfg(unix)]
+    crate::terminal::events::set_profile(s.input_profile());
     // A scheduler wake signals only while the loop waits here (RFC-0038 § Waking, #2220); with lane
     // output already pending the wait is zero.
     let wait = if may_block { s.poll_ms() } else { Some(0) };
@@ -858,7 +869,7 @@ fn debug_collide(s: &Session) {
         return;
     }
     s.sched.pump().wake();
-    // SAFETY: `raise` with a valid signal number; crossterm's handler for it is installed (`run`).
+    // SAFETY: `raise` with a valid signal number; the input source's handler for it is installed (`run`).
     unsafe {
         libc::raise(libc::SIGWINCH);
     }

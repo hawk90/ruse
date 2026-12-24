@@ -569,6 +569,8 @@ mod config_apply;
 mod disk_watch;
 mod editing;
 mod emacs_files;
+#[cfg(unix)]
+mod escape;
 mod event_loop;
 pub(crate) use event_loop::run;
 #[cfg(test)]

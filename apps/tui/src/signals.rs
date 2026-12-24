@@ -1,24 +1,30 @@
 //! Fatal-signal handling (#857). SIGTERM, SIGHUP (a closed terminal window) and an external SIGINT must not
 //! leave the terminal raw or lose unsaved work. Ctrl-C never raises SIGINT here: raw mode turns it into a
 //! key (#897; nvim also treats an external SIGINT to its TUI as deadly). The handler does only
-//! async-signal-safe work: it records the signal in an atomic, raises SIGWINCH at its own process, and wakes
-//! the watchdog thread through a pipe. crossterm's event source already wakes on SIGWINCH (it reports a
-//! resize), so a blocked `event::read`/`event::poll` returns; the session loop then sees [`pending`] and
-//! ends. The caller journals every modified buffer (`crate::recover::rescue_on_exit`), the terminal guard
-//! restores the terminal on the way out, and [`reraise`] exits with the conventional killed-by-signal status.
+//! async-signal-safe work: it records the signal in an atomic, rings the event loop's doorbell
+//! ([`ring_loop`]), and wakes the watchdog thread through a pipe. The doorbell ends a blocked wait for input,
+//! and the session loop then sees [`pending`] and ends. The caller journals every modified buffer
+//! (`crate::recover::rescue_on_exit`), the terminal guard restores the terminal on the way out, and [`reraise`]
+//! exits with the conventional killed-by-signal status.
+//!
+//! **The doorbell (RFC-0030 R4).** On Unix ruse reads the terminal itself (`terminal::input::reader`): its
+//! wait covers the tty, a wake pipe and a signal pipe, and [`ring_loop`] writes one byte to the wake pipe, so a
+//! wake is never a resize and needs no event source to exist first. ruse's SIGWINCH handler ([`on_winch`])
+//! writes the signal pipe, which the reader turns into a resize. Under `RUSE_INPUT=crossterm` (the rollback
+//! switch) no pipe is set and the doorbell is the self-sent SIGWINCH it was, which crossterm's source reports as
+//! a resize.
 //!
 //! The watchdog (#897) covers a main thread that does not get back to the loop: a long-running command can
-//! hold the loop, and after a hang-up crossterm's read can spin (its mio source, before #2288, spun forever
-//! on a tty read that returns EOF / EIO; the `poll(2)` source ruse uses now returns the EIO as an error and
-//! spins on EOF only until the handler's `SIGWINCH` makes it return a resize). If the exit path has not started
-//! [`GRACE`] after the signal, the watchdog journals every modified buffer itself, restores what it can of
-//! the terminal and re-raises.
+//! hold the loop. If the exit path has not started [`GRACE`] after the signal, the watchdog journals every
+//! modified buffer itself, restores what it can of the terminal and re-raises. A hang-up that brings no SIGHUP
+//! (the tty's other side gone, EOF or EIO on read) ends the session through the reader's `UnexpectedEof`
+//! instead (`input_eof`, RFC-0030 R4).
 //!
 //! Every other signal whose default action ends the process (an `abort()`'s SIGABRT, a fault, `kill -QUIT`)
 //! runs no hook and no `Drop`: its handler ([`install_crash_restore`], #2527) hands the terminal back with
 //! async-signal-safe calls only and ends the process the way the signal would have.
 //!
-//! An external SIGTSTP (#1793) is not fatal: its handler sets a flag and wakes the loop the same way, and
+//! An external SIGTSTP (#1793) is not fatal: its handler sets a flag and rings the doorbell the same way, and
 //! the loop suspends through the terminal guard ([`take_stop_request`]).
 
 #[cfg(unix)]
@@ -40,16 +46,12 @@ static EXIT: Mutex<()> = Mutex::new(());
 const GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
 
 #[cfg(unix)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: self-signal, SIGWINCH to this process only; signals no child"
-)]
 extern "C" fn on_signal(sig: libc::c_int) {
-    // Async-signal-safe only: atomics, getpid, kill and write. The first signal wins.
+    // Async-signal-safe only: atomics and write. The first signal wins.
     let _ = PENDING.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst);
-    // SAFETY: getpid, kill and write are async-signal-safe; the buffer is a valid one-byte local.
+    ring_loop();
+    // SAFETY: write is async-signal-safe; the buffer is a valid one-byte local.
     unsafe {
-        libc::kill(libc::getpid(), libc::SIGWINCH);
         let fd = WAKE_FD.load(Ordering::SeqCst);
         if fd >= 0 {
             let byte = 1u8;
@@ -58,9 +60,68 @@ extern "C" fn on_signal(sig: libc::c_int) {
     }
 }
 
-/// Install the SIGTERM / SIGHUP / SIGINT handler and its watchdog (once per process). Call after
-/// crossterm's event source exists (any `event::poll`), so its SIGWINCH registration is in place to turn
-/// the wake-up into an event.
+/// The write end of the event loop's wake pipe (RFC-0030 R4), or -1: no ruse reader (before it opens, or under
+/// `RUSE_INPUT=crossterm`), when the doorbell is the self-sent SIGWINCH.
+#[cfg(unix)]
+static LOOP_WAKE_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// The write end of the reader's signal pipe, which [`on_winch`] writes, or -1.
+#[cfg(unix)]
+static WINCH_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// Ring the event loop's doorbell, so its wait for input ends (async-signal-safe: an atomic load and one
+/// `write`, or one `kill`): a scheduler wake (`sched::Pump::wake`), a fatal signal ([`on_signal`]) or an
+/// external SIGTSTP ([`on_stop`]). With ruse's reader open, one byte on its wake pipe (non-blocking: a full
+/// pipe already rings); else a SIGWINCH at this process only, which crossterm's source reports as a resize
+/// (a child learns of a size through `TIOCSWINSZ`, never through ruse's own signal). `errno` is kept.
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: self-signal, SIGWINCH to this process only (the crossterm fallback's doorbell); signals no child"
+)]
+pub(crate) fn ring_loop() {
+    let saved = errno::get();
+    let fd = LOOP_WAKE_FD.load(Ordering::SeqCst);
+    // SAFETY: write, getpid and kill are async-signal-safe; the buffer is a valid one-byte local.
+    unsafe {
+        if fd >= 0 {
+            let byte = 1u8;
+            libc::write(fd, std::ptr::addr_of!(byte).cast(), 1);
+        } else {
+            libc::kill(libc::getpid(), libc::SIGWINCH);
+        }
+    }
+    errno::set(saved);
+}
+
+/// SIGWINCH under ruse's reader: one byte on its signal pipe, which the reader turns into a resize (RFC-0030
+/// R4). Async-signal-safe: an atomic load and one `write`; `errno` is kept.
+#[cfg(unix)]
+extern "C" fn on_winch(_: libc::c_int) {
+    let saved = errno::get();
+    let fd = WINCH_FD.load(Ordering::SeqCst);
+    if fd >= 0 {
+        let byte = 1u8;
+        // SAFETY: write is async-signal-safe; the buffer is a valid one-byte local.
+        unsafe {
+            libc::write(fd, std::ptr::addr_of!(byte).cast(), 1);
+        }
+    }
+    errno::set(saved);
+}
+
+/// ruse's reader is open (RFC-0030 R4): from now the doorbell writes `wake` and a SIGWINCH writes `winch`
+/// (both non-blocking pipe write ends the reader owns for the process's life). Installs the SIGWINCH handler,
+/// which crossterm's event source installed before; ruse never creates that source on this path.
+#[cfg(unix)]
+pub(crate) fn set_loop_pipes(wake: libc::c_int, winch: libc::c_int) {
+    WINCH_FD.store(winch, Ordering::SeqCst);
+    set_handler(libc::SIGWINCH, on_winch);
+    LOOP_WAKE_FD.store(wake, Ordering::SeqCst);
+}
+
+/// Install the SIGTERM / SIGHUP / SIGINT handler and its watchdog (once per process). Call after the loop's
+/// input source is open (`terminal::events::open`), so the doorbell ([`ring_loop`]) ends its wait.
 pub fn install() {
     #[cfg(unix)]
     {
@@ -117,17 +178,10 @@ static STOP_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static STOP_HANDLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(unix)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: self-signal, SIGWINCH to this process only; signals no child"
-)]
 extern "C" fn on_stop(_: libc::c_int) {
-    // Async-signal-safe only: an atomic, getpid and kill. The SIGWINCH wakes the loop, as in `on_signal`.
+    // Async-signal-safe only: an atomic and the doorbell, as in `on_signal`.
     STOP_ASKED.store(true, Ordering::SeqCst);
-    // SAFETY: getpid and kill are async-signal-safe.
-    unsafe {
-        libc::kill(libc::getpid(), libc::SIGWINCH);
-    }
+    ring_loop();
 }
 
 /// Catch SIGTSTP (#1793) unless it was ignored when ruse started. A raw terminal never sends it (no

@@ -211,7 +211,7 @@ pub fn run() -> ExitCode {
     // journal is written, by the session's teardown before it stopped the servers, else here. A normal quit
     // (including `:q!`, which discards on purpose) leaves nothing to rescue.
     let mut exit = decided.unwrap_or_else(crate::app::exit::Exit::decide);
-    exit.rescue(result.is_err());
+    exit.rescue(result.as_ref().err());
     // The session dropped its terminals, handing their children to the PTY reaper thread (#1775); let it
     // finish the HUP, TERM, KILL escalation (#1788), cut to about 2 s at exit (#1910), so no child outlives
     // the editor. After the watchdog stood down (the decided exit holds its lock, so a signal arriving during
@@ -226,7 +226,10 @@ pub fn run() -> ExitCode {
         // `:cq [N]` ends the session normally but asks for a failing exit status (default 1).
         Ok(()) => ExitCode::from(crate::app::dispatch::exit_status()),
         Err(e) => {
-            eprintln!("ruse: {e}");
+            // Not `eprintln!`, which panics when the write fails: after a hang-up (`input_eof`, RFC-0030 R4)
+            // stderr is the terminal that went away, and the exit must stay status 1.
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "ruse: {e}");
             ExitCode::FAILURE
         }
     }

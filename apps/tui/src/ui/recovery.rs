@@ -454,13 +454,16 @@ fn archive(j: &journal::Journals, a: &Available, doc: Option<&Path>, c: Choice) 
 /// The next key press, typed-ahead keys first (the startup probe, or a command that was running); `None`
 /// when a fatal signal is pending.
 fn next_key() -> io::Result<Option<Option<KeyEvent>>> {
-    // The signal handler wakes a blocked read with a resize event, so this check runs.
+    // The signal handler rings the loop's doorbell, which ends a blocked read, so this check runs.
     if crate::signals::pending().is_some() {
         return Ok(None);
     }
     let ev = match crate::breakcheck::pop() {
         Some(ev) => ev,
-        None => crate::terminal::events::read()?,
+        None => match crate::terminal::events::read()? {
+            Some(ev) => ev,
+            None => return Ok(None),
+        },
     };
     Ok(Some(match ev {
         // Act on the press, not its release (kitty/Windows send both).

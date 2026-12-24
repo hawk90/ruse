@@ -1,6 +1,9 @@
-//! ruse's own Unix terminal input (D-071, RFC-0030 R1/R2). Slice 1 (#2667) delivers [`decode`], the pure
-//! decoder, and nothing reads through it yet: the reader (`reader.rs`) and the session's escape timer are slice
-//! 2a, the probe through the decoder slice 2b. Until then crossterm's reader serves the event loop
-//! (`terminal::events`), and this module is exercised by its tests and the `tty_decode` fuzz target only.
+//! ruse's own Unix terminal input (D-071, RFC-0030 R1-R4): [`decode`], the pure decoder (slice 1);
+//! [`deadline`], how long a held partial waits (R3); and [`reader`], the tty reader the event loop reads
+//! through (slice 2a), default-on, with `RUSE_INPUT=crossterm` as the rollback switch (`terminal::events`).
+//! The startup probe still reads the fd on its own and replays its typeahead (`caps::typeahead`) until slice
+//! 2b moves it onto the decoder (R5).
 
+pub(crate) mod deadline;
 pub(crate) mod decode;
+pub(crate) mod reader;

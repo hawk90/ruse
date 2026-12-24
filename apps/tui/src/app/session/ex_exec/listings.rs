@@ -61,6 +61,7 @@ impl Session {
             sync_output: term.sync_output,
             bracketed_paste: term.bracketed_paste,
             focus_events: term.focus_events,
+            input_reader: crate::terminal::events::input_source(),
             file_ext: files
                 .get(&ws.focused_buffer())
                 .and_then(|bf| bf.path.extension())

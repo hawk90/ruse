@@ -137,6 +137,21 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
+    // The escape deadline (RFC-0030 R3): profile-scoped (TUX-002).
+    key(
+        "input.ttimeoutlen",
+        int(0, 2147483647),
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
+    key(
+        "input.ttimeout",
+        Ty::Bool,
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
     keymap("keymap.normal"),
     keymap("keymap.operator_pending"),
     keymap("keymap.insert"),
@@ -883,6 +898,20 @@ pub const SCHEMA: &[KeyDef] = &[
     key(
         "emacs.auto_mode_case_fold",
         Ty::Bool,
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
+    key(
+        "emacs.read_key_delay",
+        int(0, 10000),
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
+    key(
+        "emacs.escape_sequence_timeout",
+        int(-1, 10000),
         Scope::User,
         Merge::Replace,
         false,
