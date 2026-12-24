@@ -55,7 +55,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The pin check and the binary choice are oracle.py's, imported, never copied: one rule for which nvim is
 # evidence (#2208).
-from oracle import OracleError, Unsettled, assert_pin, nvim_binary, nvim_version, read_pin  # noqa: E402
+from oracle import OracleError, Unsettled, assert_pin, keys_problem, nvim_binary, nvim_version, read_pin  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "screen"
@@ -153,10 +153,33 @@ if input.typed then
     n = n + 1
     if n <= #keys then vim.api.nvim_input(keys[n]) end
   end
+  local ctrl_c_due = false
+  local function next_is_ctrl_c()
+    local tc = vim.api.nvim_replace_termcodes(keys[n + 1], true, true, true)
+    return tc == '\3' or tc == '\128\252\4C'
+  end
+  local function in_prompt()
+    local m = vim.api.nvim_get_mode().mode
+    if m:sub(1, 1) == 'r' then return true end
+    if m:sub(1, 1) ~= 'c' then return false end
+    local t = vim.fn.getcmdtype()
+    return t ~= ':' and t ~= '/' and t ~= '?'
+  end
   local patience = (vim.o.timeout and vim.o.timeoutlen or 0) + 1000
   local since, escapes = nil, 0
+  local function give_up()
+    if not unsettled then
+      unsettled = true
+      answer({ unsettled = true })
+    end
+  end
   local timer = assert(vim.uv.new_timer())
   timer:start(0, 1, function()
+    if ctrl_c_due then
+      ctrl_c_due = false
+      type_next()
+      return
+    end
     if not vim.api.nvim_get_mode().blocking then
       since = nil
       return
@@ -174,18 +197,23 @@ if input.typed then
     end
     since = since or vim.uv.now()
     if vim.uv.now() - since >= patience then
-      unsettled = true
-      answer({ unsettled = true })
+      give_up()
     end
   end)
   local idle_since = nil
+  local armed, armed_since = nil, nil
   local function step()
     if unsettled then
       timer:stop()
       vim.cmd('qa!')
       return
     end
-    if vim.fn.getchar(1) ~= 0 then
+    if vim.fn.getchar(1) ~= 0 or ctrl_c_due then
+      vim.defer_fn(step, 1)
+      return
+    end
+    if n < #keys and next_is_ctrl_c() then
+      ctrl_c_due = true
       vim.defer_fn(step, 1)
       return
     end
@@ -195,20 +223,33 @@ if input.typed then
       return
     end
     local st = vim.fn.state()
-    if st == '' or st:find('o') then
+    local prompt = in_prompt()
+    if st == '' and not prompt then
       timer:stop()
       timer:close()
       observe()
       vim.cmd('qa!')
       return
     end
+    if st:find('o') and not prompt then
+      local now = table.concat({ vim.api.nvim_get_mode().mode, vim.b.changedtick,
+        unpack(vim.api.nvim_win_get_cursor(0)) }, ' ')
+      if now ~= armed then
+        armed, armed_since = now, vim.uv.now()
+      elseif vim.uv.now() - armed_since >= patience then
+        timer:stop()
+        timer:close()
+        observe()
+        vim.cmd('qa!')
+        return
+      end
+      vim.defer_fn(step, 1)
+      return
+    end
+    armed = nil
     idle_since = idle_since or vim.uv.now()
     if vim.uv.now() - idle_since >= patience then
-      unsettled = true
-      answer({ unsettled = true })
-      timer:stop()
-      vim.cmd('qa!')
-      return
+      give_up()
     end
     vim.defer_fn(step, 1)
   end
@@ -298,6 +339,8 @@ def fixture_problem(spec: object) -> str | None:
         return "`resize` is a list of [cols, rows]"
     if "feed" in spec and spec["feed"] not in FEEDS:
         return f"`feed` {spec['feed']!r} is not one of {', '.join(FEEDS)}"
+    if problem := keys_problem(spec["keys"]):
+        return problem
     if "|" in spec.get("set", ""):
         return "`set` is one :set line, without `|`"
     if held := sorted(set_option_names(spec.get("set", "")) & NORMALISED):

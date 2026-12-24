@@ -438,7 +438,8 @@ impl Session {
     /// 7. the special registers are refreshed, so a `"/p`, `C-r :`, `".p` or `"%p` reads the live values;
     /// 8. the command runs, with its report;
     /// 9. the 'indentkeys' re-indent;
-    /// 10. 'foldopen' opens the fold the cursor lands in.
+    /// 10. 'foldopen' opens the fold the cursor lands in;
+    /// 11. a Visual or Select mode the command started takes a closed fold at either end whole (#2555).
     ///
     /// The buffer is read as it is now, not as the frame saw it: an earlier command of the same key (a
     /// paste's `a`, `.`'s first) may have changed it. `false` when step 1 failed the command (a beep) and
@@ -537,6 +538,15 @@ impl Session {
             );
         }
         // 8. Run.
+        let starts_visual = steps.folds
+            && matches!(
+                cmd,
+                Command::EnterVisual { .. } | Command::EnterSelect { .. }
+            )
+            && !matches!(
+                ed.ws.focused().view.mode(),
+                ruse_core::Mode::Visual { .. } | ruse_core::Mode::Select { .. }
+            );
         let searches = is_search(&cmd);
         let needs_change = undoes_nothing_keeps_folds(&cmd);
         let revision = ed.ws.focused().doc.revision();
@@ -573,6 +583,10 @@ impl Session {
             let carry = steps.fold_opens && inserts && changed;
             self.open_fold_at_cursor(carry);
         }
+        if starts_visual {
+            let want = self.ed.ws.focused().view.curswant();
+            self.visual_over_folds(Some(want));
+        }
         true
     }
 
@@ -588,6 +602,45 @@ impl Session {
             let pane = self.ed.ws.focused();
             // The core's line index: this runs after every such key (RFC-0042 R1).
             crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
+        }
+    }
+
+    /// [`crate::app::fold_cmds::visual_over_folds`] where nvim runs it (#2555), never inside `:normal` or `.`.
+    /// `keep_want`: the wanted column to keep; `None` when the key set it (then the left column, `curs_columns`).
+    pub(super) fn visual_over_folds(&mut self, keep_want: Option<usize>) {
+        let pane = self.ed.ws.focused();
+        let selecting = matches!(
+            pane.view.mode(),
+            ruse_core::Mode::Visual { .. } | ruse_core::Mode::Select { .. }
+        );
+        let (true, Some(anchor)) = (selecting, pane.view.visual_anchor()) else {
+            return;
+        };
+        let (cursor, leftcol) = (pane.view.cursor().0, pane.view.leftcol());
+        let fv = crate::folds::for_view(&self.folds, self.ed.ws.focused_view());
+        let Some((a, c)) = crate::app::fold_cmds::visual_over_folds(fv, pane.doc, anchor.0, cursor)
+        else {
+            return;
+        };
+        let ed = &mut self.ed;
+        if a != anchor.0 {
+            ed.step(Step::SwapSelectionEnds);
+            crate::app::dispatch::place_cursor(&mut ed.ws, &mut ed.recorded, a);
+            ed.step(Step::SwapSelectionEnds);
+        }
+        if c != cursor {
+            crate::app::dispatch::place_cursor(&mut ed.ws, &mut ed.recorded, c);
+        }
+        let want = match keep_want {
+            Some(want) => Some(want),
+            None => (c != cursor).then_some(leftcol),
+        };
+        if let Some(want) = want {
+            crate::app::dispatch::run_ex(
+                ruse_core::ExCmd::Want(want),
+                &mut ed.ws,
+                &mut ed.recorded,
+            );
         }
     }
 

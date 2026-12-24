@@ -3,7 +3,8 @@
 
 Every parity check in `tools/parity/fixtures/nvim/` is a hand-chosen case. This tool writes SEEDED, random
 sessions from a grammar of commands ruse implements, captures their expectations with the oracle
-(`oracle.run_neovim`, the pinned nvim), replays them through ruse's real key path (the ignored
+(`oracle.run_neovim`, the pinned nvim; each under the feed a user's typing gives, #2558, see `capture_one`),
+replays them through ruse's real key path (the ignored
 `parity_generated_corpus_report` test in `apps/tui/tests/parity_compare.rs`), shrinks every divergent session
 to a minimal one and buckets the results by signature. Nothing here touches the committed corpus.
 
@@ -291,12 +292,11 @@ def _patch_oracle() -> None:
     oracle._nvim = fast
 
 
-def capture_one(spec: dict) -> dict:
-    try:
-        st = oracle.run_neovim(spec["lines"], spec["keys"], spec.get("setup", ""), "", False, False,
-                                spec.get("disk", ""))
-    except oracle.OracleError as exc:
-        return {**spec, "oracle_error": str(exc)}
+def expect_of(spec: dict, typed: bool) -> dict:
+    """The session's `expect` from the oracle, its keys fed in one batch or `typed` one per event-loop turn
+    (#1622). Raises `oracle.OracleError` (`oracle.Unsettled` for typed keys that end inside a command)."""
+    st = oracle.run_neovim(spec["lines"], spec["keys"], spec.get("setup", ""), "", False, False,
+                           spec.get("disk", ""), typed)
     expect = {k: st[k] for k in ("text", "cursor", "reg_unnamed", "reg0", "emsg", "failed", "mode")}
     if "marks" in spec.get("observe", []):
         expect["marks"], expect["vmode"] = st["marks"], st["vmode"]
@@ -304,7 +304,30 @@ def capture_one(spec: dict) -> dict:
         expect["regs"] = st["regs"]
     if "visual" in spec.get("observe", []):
         expect["visual"] = st["visual"]
-    return {**spec, "expect": expect}
+    return expect
+
+
+def capture_one(spec: dict) -> dict:
+    """The session with its `expect`, under the feed a user's typing gives (#2558). The batch answer stands
+    unless #1622's `feed_problems` finds it an oracle artifact; then the typed one does, with `"feed": "typed"`."""
+    spec = {k: v for k, v in spec.items() if k not in ("expect", "feed", "oracle_error")}
+    try:
+        batch = expect_of(spec, False)
+    except oracle.OracleError as exc:
+        return {**spec, "oracle_error": str(exc)}
+    seen: dict[str, dict] = {}
+
+    def typed_run(s: dict, typed: bool) -> dict:
+        seen["typed"] = expect_of(s, typed)
+        return seen["typed"]
+
+    try:
+        artifact = oracle.feed_problems([spec], {spec["name"]: batch}, {spec["name"]}, run=typed_run)
+    except oracle.OracleError as exc:
+        return {**spec, "oracle_error": f"typed: {exc}"}
+    if artifact:
+        return {**spec, "feed": "typed", "expect": seen["typed"]}
+    return {**spec, "expect": batch}
 
 
 def capture(specs: list[dict], jobs: int) -> list[dict]:
@@ -317,6 +340,7 @@ def write_corpus(path: Path, fixtures: list[dict]) -> None:
     good = [fx for fx in fixtures if "expect" in fx]
     doc = {"version": 1, "generator": "tools/parity/gen_sessions.py", "grammar": GRAMMAR_VERSION,
            "oracle": {"nvim_version": _VERSION[0] if _VERSION else "?"}, "fixtures": good,
+           "typed": [fx["name"] for fx in good if fx.get("feed") == "typed"],
            "oracle_errors": [fx for fx in fixtures if "oracle_error" in fx]}
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
@@ -328,8 +352,9 @@ def cmd_capture(args: argparse.Namespace) -> int:
     dt = time.monotonic() - t0
     write_corpus(Path(args.corpus), got)
     errs = sum("oracle_error" in fx for fx in got)
+    typed = sum(fx.get("feed") == "typed" for fx in got)
     print(f"captured {len(got) - errs}/{len(got)} in {dt:.1f}s ({1000 * dt / max(1, len(got)):.1f}s per 1,000;"
-          f" {errs} oracle errors, jobs {args.jobs})")
+          f" {errs} oracle errors, {typed} typed: the batch answer was an oracle artifact; jobs {args.jobs})")
     return 0
 
 

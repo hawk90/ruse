@@ -99,7 +99,17 @@ impl Session {
         // not, so it never continues a run the replay left open (#1650).
         self.ed.ws.set_typeahead(from_replay);
         self.stamp_buffer_use();
+        let want_before = (
+            self.ed.ws.focused_view(),
+            self.ed.ws.focused().view.curswant(),
+        );
         self.route_as(raw_key, from_replay, frame);
+        // `normal_check_folds` (#2555).
+        let want_now = (
+            self.ed.ws.focused_view(),
+            self.ed.ws.focused().view.curswant(),
+        );
+        self.visual_over_folds((want_now == want_before).then_some(want_now.1));
         self.ed
             .ws
             .set_typeahead(from_replay && self.macros.replay_pending());

@@ -283,6 +283,18 @@ fn zc_keeps_the_cursor_and_j_leaves_the_closed_fold() {
     assert_eq!(edit(&numbered(10), "zfjjzodd"), without(10, &[3]));
 }
 
+/// #2555: nvim 0.13.0, 'foldopen' empty: `vjj` lands on `[5, 1]`, `vjhj` on `[5, 0]`.
+#[test]
+fn a_visual_end_in_a_closed_fold_keeps_or_resets_its_wanted_column() {
+    let text = "L1\nL2\nL3\nL4xy\nabcdef\nL6\n";
+    for (keys, want) in [("jzf2jgglvjj", (5, 1)), ("jzf2jgglvjhj", (5, 0))] {
+        let mut h = Headless::vim(text);
+        h.set_options("foldopen=").expect("'foldopen' empty");
+        h.keys(keys);
+        assert_eq!(h.cursor_row_col(), want, "{keys}");
+    }
+}
+
 // ---- `[z`/`]z` fold navigation, and the engine's own bracket commands --------------------------------
 
 #[test]

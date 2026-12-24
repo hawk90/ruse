@@ -398,6 +398,36 @@ pub(crate) fn prepare(
     }
 }
 
+/// nvim's `foldAdjustVisual` (#2555): the Visual area's ends `(anchor, cursor)` with its start (the earlier
+/// end; the anchor when both are one) in a closed fold moved to the fold's first line start, and its end in
+/// one moved to the fold's last line's `\n`; `None` when neither moves.
+pub(crate) fn visual_over_folds(
+    folds: &[Fold],
+    doc: &ruse_core::Document,
+    anchor: usize,
+    cursor: usize,
+) -> Option<(usize, usize)> {
+    use ruse_core::BytePos;
+    let anchor_first = anchor <= cursor;
+    let (mut start, mut end) = if anchor_first {
+        (anchor, cursor)
+    } else {
+        (cursor, anchor)
+    };
+    if let Some((s, _)) = folds::closed_range(folds, doc.line_of(BytePos(start))) {
+        start = doc.nth_line_start(s).0;
+    }
+    if let Some((_, e)) = folds::closed_range(folds, doc.line_of(BytePos(end))) {
+        end = ruse_core::pos::line_end(doc.bytes(), doc.nth_line_start(e)).0;
+    }
+    let out = if anchor_first {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    (out != (anchor, cursor)).then_some(out)
+}
+
 /// Whether a shift, which opens the fold the cursor ends in whatever 'foldopen' holds and for keys not
 /// typed too (nvim's `op_shift`).
 pub(crate) fn shift_opens_fold(cmd: &Command) -> bool {
@@ -491,6 +521,32 @@ pub(crate) fn opens_fold(cmd: &Command, fdo: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2555: nvim's foldAdjustVisual.
+    #[test]
+    fn visual_over_folds_takes_a_closed_fold_at_either_end_whole() {
+        let doc = ruse_core::Document::new(
+            ruse_core::DocumentId::FIRST,
+            b"L1\nL2\nL3\nL4\nL5\nL6\n".to_vec(),
+        );
+        let closed = [Fold {
+            start: 1,
+            end: 3,
+            closed: true,
+            level: 1,
+        }];
+        let open = [Fold {
+            closed: false,
+            ..closed[0]
+        }];
+        assert_eq!(visual_over_folds(&closed, &doc, 0, 3), Some((0, 11)));
+        assert_eq!(visual_over_folds(&closed, &doc, 4, 0), Some((11, 0)));
+        assert_eq!(visual_over_folds(&closed, &doc, 7, 7), Some((3, 11)));
+        assert_eq!(visual_over_folds(&closed, &doc, 8, 12), Some((3, 12)));
+        assert_eq!(visual_over_folds(&closed, &doc, 0, 11), None);
+        assert_eq!(visual_over_folds(&open, &doc, 0, 3), None);
+        assert_eq!(visual_over_folds(&closed, &doc, 0, 12), None);
+    }
 
     #[test]
     fn foldopen_items_pick_the_commands() {

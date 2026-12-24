@@ -34,9 +34,24 @@ class OracleFixturesTest(unittest.TestCase):
         self.assertEqual(names, ["a", "b", "z", "c"])
 
     def test_strings_round_trip_exactly(self):
-        spec = {"name": "t", "lines": ["a\t \u0085  ", "\xff"], "keys": "\x16j\x1b", "bytes": True}
+        spec = {"name": "t", "lines": ["a\t \u0085  ", "\xff"], "keys": "\tj\x7f", "bytes": True}
         d = self._dir({"i1.jsonl": json.dumps(spec) + "\n"})
         self.assertEqual(oracle.load_fixtures(d), [spec])
+
+    def test_keys_with_a_raw_c0_byte_are_refused(self):
+        """#2556: a raw C0 byte but the tab, anywhere in the keys, is refused, naming the spelling to use."""
+        for raw, spelling in (("\x16", "<C-v>"), ("\x00", "<Nul>"), ("\x1b", "<Esc>"), ("\r", "<CR>"),
+                              ("\x01", "<C-a>"), ("\x08", "<BS>"), ("\x17", "<C-w>")):
+            for keys in (f"{raw}jjcX", f"jj{raw}x", f"jjcX{raw}"):
+                spec = {"name": "t", "lines": ["abc"], "keys": keys}
+                d = self._dir({"i1.jsonl": json.dumps(spec) + "\n"})
+                with self.assertRaisesRegex(oracle.OracleError, rf"i1\.jsonl:1: .*spell it {spelling}"):
+                    oracle.load_fixtures(d)
+        for b in range(0, 0x20):
+            self.assertEqual(oracle.keys_problem(f"j{chr(b)}j") is None, b == 0x09, hex(b))
+        for b in range(0x20, 0x100):
+            self.assertIsNone(oracle.keys_problem(f"j{chr(b)}j"), hex(b))
+        self.assertIsNone(oracle.keys_problem("<C-v>jjcX<Esc>"))
 
     def test_unknown_file_name_is_refused(self):
         d = self._dir({"fixtures.json": "{}\n"})
