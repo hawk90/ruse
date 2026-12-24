@@ -40,6 +40,8 @@ fn arb_input() -> impl Strategy<Value = Vec<u8>> {
         b"\x1b\\",
         b"\x1b[<0;10;5M",
         b"\x1b[M #!",
+        // An X10 prefix alone: it holds the next three bytes raw, escapes included (#2703).
+        b"\x1b[M",
         b"\x1b[32;10;5M",
         b"\x1b[97;1:2u",
         b"\x1b[97;1:3u",

@@ -37,6 +37,10 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 
 const ESC: u8 = 0x1b;
 
+/// The room a drained buffer keeps (`held` in bytes, the queues in entries): enough for any key or reply
+/// without a reallocation, small beside the bounds.
+const KEEP: usize = 256;
+
 /// What the decoder holds: the kind of partial sequence waiting for more bytes (R1 `Pending`). The session arms
 /// the escape deadline for `Escape` and `Reply` (R3); `Utf8` and `Paste` have no deadline.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -194,16 +198,50 @@ impl Decoder {
         for &b in bytes {
             self.byte(b);
         }
+        self.trim();
     }
 
-    /// The next decoded event, oldest first.
+    /// The next decoded event, oldest first. The queue drained, its room past [`KEEP`] is given back.
     pub(crate) fn pop(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        let e = self.events.pop_front();
+        if e.is_none() {
+            self.events.shrink_to(KEEP);
+        }
+        e
     }
 
-    /// The next reply to a query, oldest first (P6).
+    /// The next reply to a query, oldest first (P6). The queue drained, its room past [`KEEP`] is given back.
     pub(crate) fn pop_reply(&mut self) -> Option<Reply> {
-        self.replies.pop_front()
+        let r = self.replies.pop_front();
+        if r.is_none() {
+            self.replies.shrink_to(KEEP);
+        }
+        r
+    }
+
+    /// The capacity rule (#2703), after each read and each [`Decoder::expire`]: `held`'s room is at most twice
+    /// what it holds, or [`KEEP`], so a long sequence or a paste, once decided, leaves no buffer of its size
+    /// behind.
+    fn trim(&mut self) {
+        let room = KEEP.max(2 * self.held.len());
+        if self.held.capacity() > room {
+            self.held.shrink_to(room);
+        }
+    }
+
+    /// Hold `b`. Growth stops at the bound ([`Decoder::bound`]), so the room reserved never passes the most a
+    /// partial may hold (a doubling `Vec` would reserve twice [`MAX_PASTE`] for one full paste).
+    fn hold(&mut self, b: u8) {
+        if self.held.len() == self.held.capacity() {
+            let most = (self.max_held + 1).max(PASTE_START.len() + self.max_paste);
+            let more = self
+                .held
+                .len()
+                .max(8)
+                .min(most.saturating_sub(self.held.len()));
+            self.held.reserve_exact(more.max(1));
+        }
+        self.held.push(b);
     }
 
     /// What the decoder holds.
@@ -232,11 +270,20 @@ impl Decoder {
     ///   SS3 prefix gives Alt-`[` or Alt-`O` and then its bytes as typed, so a cut sequence costs no key (D2);
     /// - a paste whose end code never came is a paste of the rest, never keys (#1789, as `typeahead.rs`);
     /// - half a UTF-8 character is dropped, as is the rest of a bad CSI.
+    ///
+    /// Every pass of the loop consumes one piece of what is held (#2703): the bytes it feeds again are a strict
+    /// suffix of what it took, and they may hold a new partial of any kind, a string opener included, so each
+    /// kind has its arm and none is resolved only once before the loop.
+    ///
+    /// `after_esc` is left as it is until the loop ends: a held opener is refused with the flag it was held
+    /// with, so its bytes decode as with no query out (Emacs `ESC ESC ]` is Esc, Esc, `]`).
     pub(crate) fn expire(&mut self) {
-        self.resolve_opener();
-        self.after_esc = false;
         loop {
             if std::mem::take(&mut self.skip_csi) {
+                continue;
+            }
+            if self.opener.is_some() {
+                self.resolve_opener();
                 continue;
             }
             if let Some(st) = self.string.take() {
@@ -251,7 +298,11 @@ impl Decoder {
                 continue;
             }
             match self.pending() {
-                Pending::None => return,
+                Pending::None => {
+                    self.after_esc = false;
+                    self.trim();
+                    return;
+                }
                 Pending::Paste => {
                     let held = std::mem::take(&mut self.held);
                     self.overflow = None;
@@ -261,6 +312,14 @@ impl Decoder {
                 Pending::Utf8 => self.held.clear(),
                 Pending::Escape | Pending::Reply => {
                     let held = std::mem::take(&mut self.held);
+                    // Only the flags handled above report a partial with no bytes held; should another ever
+                    // do so, the loop still ends here rather than resolving nothing forever.
+                    debug_assert!(!held.is_empty(), "expire resolved an empty partial");
+                    if held.is_empty() {
+                        self.after_esc = false;
+                        self.trim();
+                        return;
+                    }
                     self.resolve_escape(&held);
                 }
             }
@@ -299,8 +358,10 @@ impl Decoder {
     /// with no query out.
     fn resolve_opener(&mut self) {
         if self.opener.take().is_some() {
-            let intro = self.held.pop().expect("an opener holds its introducer");
-            self.step(intro, false);
+            // An opener holds its introducer; the decoder never panics, so none is simply nothing to resolve.
+            if let Some(intro) = self.held.pop() {
+                self.step(intro, false);
+            }
         }
     }
 
@@ -334,7 +395,7 @@ impl Decoder {
                     self.held.remove(0);
                 }
                 self.after_esc = false;
-                self.held.push(b);
+                self.hold(b);
                 self.string = Some(Str {
                     kind,
                     kept: true,
@@ -357,7 +418,7 @@ impl Decoder {
                 _ => None,
             };
             if let Some(kind) = kind {
-                self.held.push(b);
+                self.hold(b);
                 self.opener = Some(kind);
                 return;
             }
@@ -373,7 +434,7 @@ impl Decoder {
         if interrupts(&self.held, b) {
             self.held.clear();
         }
-        self.held.push(b);
+        self.hold(b);
         // P7 and #1789: a paste behind `ESC ESC` is no key, so the first `ESC` is no Alt: it is a plain Esc, and
         // the paste is held as a paste (bounded as one, never resolved as keys).
         if self.held.len() == 1 + PASTE_START.len()
@@ -528,7 +589,7 @@ impl Decoder {
             self.end_string(st);
             return;
         } else if st.kept {
-            self.held.push(b);
+            self.hold(b);
             if self.held.len() > self.max_held {
                 self.held.clear();
                 st.kept = false;
