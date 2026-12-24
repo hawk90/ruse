@@ -41,3 +41,51 @@ pub fn lsp_frames(data: &[u8]) {
     }
     panic!("the frame reader did not reach EOF");
 }
+
+/// Terminal input bytes through ruse's decoder (RFC-0030 R2, #2667): the first byte picks the reader and the
+/// queries out, the second the read size; the rest is fed in reads of that size. Nothing panics, the held
+/// bytes stay bounded, `expire()` leaves nothing held, and the split gives what the whole input gives
+/// (`terminal::input::decode` proptests state the same).
+#[cfg(unix)]
+pub fn tty_decode(data: &[u8]) {
+    use crate::terminal::input::decode::{Decoder, Pending, Queries, Reader, MAX_HELD, MAX_PASTE};
+    let (head, rest) = data.split_at(data.len().min(2));
+    let flags = head.first().copied().unwrap_or(0);
+    let read = usize::from(head.get(1).copied().unwrap_or(0)) + 1;
+    let decoder = || {
+        let mut d = Decoder::new();
+        d.set_reader(if flags & 1 == 0 {
+            Reader::Other
+        } else {
+            Reader::EmacsEditing
+        });
+        d.set_queries(Queries {
+            any: flags & 2 != 0,
+            cursor_position: flags & 4 != 0,
+        });
+        d
+    };
+    let drain = |d: &mut Decoder| {
+        let events: Vec<_> = std::iter::from_fn(|| d.pop()).collect();
+        let replies: Vec<_> = std::iter::from_fn(|| d.pop_reply()).collect();
+        (events, replies)
+    };
+    let mut split = decoder();
+    let mut got = (Vec::new(), Vec::new());
+    for chunk in rest.chunks(read) {
+        split.feed(chunk);
+        assert!(split.held_len() <= MAX_HELD.max(6 + MAX_PASTE), "unbounded");
+        let (e, r) = drain(&mut split);
+        got.0.extend(e);
+        got.1.extend(r);
+    }
+    split.expire();
+    assert_eq!(split.pending(), Pending::None, "expire left a partial");
+    let (e, r) = drain(&mut split);
+    got.0.extend(e);
+    got.1.extend(r);
+    let mut whole = decoder();
+    whole.feed(rest);
+    whole.expire();
+    assert_eq!(got, drain(&mut whole), "a split changed the decoding");
+}
