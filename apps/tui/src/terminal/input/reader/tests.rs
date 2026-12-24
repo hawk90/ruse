@@ -1,11 +1,6 @@
-//! The reader's tests (RFC-0030 Tests, "Slice 2a"): the wait, the read and the session timer, over pipes
-//! standing in for the tty. The PTY tests (`apps/tui/tests/pty_input.rs`, `pty_tty_reader.rs`) cover the
-//! same rules end to end.
-
 use super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// A reader over pipes: the write ends of its tty, wake and signal pipes, and the state.
 struct Rig {
     tty: RawFd,
     wake: RawFd,
@@ -68,8 +63,6 @@ fn is_key(got: &Got, code: KeyCode) -> bool {
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
-/// R4: a read that leaves a partial held and decodes nothing says so (the session arms its timer); nothing
-/// ready is a timeout, not a block.
 #[test]
 fn a_held_partial_is_reported_and_a_zero_timeout_never_blocks() {
     let mut r = Rig::new();
@@ -80,8 +73,6 @@ fn a_held_partial_is_reported_and_a_zero_timeout_never_blocks() {
     assert!(matches!(r.next(), Got::TimedOut), "held, not decoded again");
 }
 
-/// R3: the deadline runs from the last read that left the partial held; a later byte restarts it; before it,
-/// the timers step resolves nothing, and at it the partial is read as keys (P5).
 #[test]
 fn the_deadline_runs_from_the_last_byte_and_resolves_the_partial_as_keys() {
     let mut r = Rig::new();
@@ -132,8 +123,6 @@ fn a_later_byte_restarts_the_timer() {
     );
 }
 
-/// R3: a deadline that changes while a partial is held (a picker opened by a reply) runs from the change, so
-/// the held partial resolves the new deadline after it, never at once; an Emacs-editing nil has no timer.
 #[test]
 fn a_deadline_change_while_held_runs_from_the_change() {
     let mut r = Rig::new();
@@ -155,7 +144,6 @@ fn a_deadline_change_while_held_runs_from_the_change() {
     assert!(is_key(&r.next(), KeyCode::Esc));
 }
 
-/// The same profile told again changes nothing (the session tells it before every wait).
 #[test]
 fn the_same_profile_again_does_not_restart_the_timer() {
     let mut r = Rig::new();
@@ -166,9 +154,7 @@ fn the_same_profile_again_does_not_restart_the_timer() {
     assert!(r.st.expire_due(since + MS(50)));
 }
 
-/// #2673 (the R2 P7 erratum): under the Emacs editing keymap an ESC after a released ESC is released plain
-/// too, so `ESC ESC ESC x` is Esc, Esc, Esc, `x`; elsewhere a doubled ESC is an Alt (Alt-Esc, then Alt-`x`
-/// behind the third).
+/// #2673.
 #[test]
 fn the_emacs_editing_keymap_reads_escapes_plain() {
     let mut r = Rig::new();
@@ -184,8 +170,6 @@ fn the_emacs_editing_keymap_reads_escapes_plain() {
     assert!(matches!(v.next(), Got::Event(e) if e == alt(KeyCode::Char('x'))));
 }
 
-/// INV-WAKE at the reader: a key and a wake ready in one wait give the key, and the wake stays for the
-/// next wait (level-triggered: neither hides the other).
 #[test]
 fn a_key_and_a_wake_together_give_the_key_then_the_wake() {
     let mut r = Rig::new();
@@ -196,7 +180,6 @@ fn a_key_and_a_wake_together_give_the_key_then_the_wake() {
     assert!(matches!(r.next(), Got::TimedOut), "the wake pipe drained");
 }
 
-/// A blocking wait ends on the doorbell.
 #[test]
 fn the_doorbell_ends_a_blocking_wait() {
     let mut r = Rig::new();
@@ -209,7 +192,6 @@ fn the_doorbell_ends_a_blocking_wait() {
     t.join().unwrap();
 }
 
-/// R4: while mode 2048 is on, a SIGWINCH is no resize (the in-band report is the source, as nvim).
 #[test]
 fn a_sigwinch_under_inband_resize_is_not_a_resize() {
     let mut r = Rig::new();
@@ -220,8 +202,6 @@ fn a_sigwinch_under_inband_resize_is_not_a_resize() {
     assert!(matches!(r.next(), Got::Event(Event::Resize(80, 24))));
 }
 
-/// R4: the tty's other side gone (EOF here; EIO and ENXIO take the same arm) is `UnexpectedEof`, never a
-/// spin of empty reads.
 #[test]
 fn a_hang_up_is_unexpected_eof() {
     let mut r = Rig::new();
@@ -233,8 +213,6 @@ fn a_hang_up_is_unexpected_eof() {
     assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
 }
 
-/// A timeout is honoured: the wait ends at it, not before (rounded up), with nothing ready, and also when
-/// something the reader ignores (a SIGWINCH under mode 2048) ends one wait early.
 #[test]
 fn a_timeout_ends_the_wait_not_before_its_time() {
     let mut r = Rig::new();
@@ -247,4 +225,17 @@ fn a_timeout_ends_the_wait_not_before_its_time() {
     let start = Instant::now();
     assert!(matches!(r.st.next(Some(MS(30))).unwrap(), Got::TimedOut));
     assert!(start.elapsed() >= MS(30));
+}
+
+#[test]
+fn a_read_is_classified_alike_on_every_platform() {
+    assert_eq!(classify(3, None), Read::Bytes(3));
+    assert_eq!(classify(0, None), Read::HangUp);
+    assert_eq!(classify(-1, Some(libc::EIO)), Read::HangUp);
+    assert_eq!(classify(-1, Some(libc::ENXIO)), Read::HangUp);
+    assert_eq!(classify(-1, Some(libc::EINTR)), Read::Retry);
+    assert_eq!(classify(-1, Some(libc::EAGAIN)), Read::Nothing);
+    assert_eq!(classify(-1, Some(libc::EWOULDBLOCK)), Read::Nothing);
+    assert_eq!(classify(-1, Some(libc::EBADF)), Read::Failed);
+    assert_eq!(classify(-1, None), Read::Failed);
 }

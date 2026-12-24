@@ -1,24 +1,4 @@
-//! ruse's Unix tty reader (RFC-0030 R1, R4): the one thing that turns the terminal's bytes into events on Unix,
-//! through the slice-1 [`Decoder`] (D-071). `terminal::events` stays the one entry (INV-WAKE, rung C) and
-//! dispatches here unless `RUSE_INPUT=crossterm` (the rollback switch, C8).
-//!
-//! - **One wait.** One `poll(2)` (macOS: `select(2)`, as crossterm's `use-dev-tty` source, since macOS `poll`
-//!   does not take every tty fd) on the tty ([`crate::terminal::tty::fd`], slice 0's private non-blocking
-//!   open), the wake pipe and the signal pipe, with the caller's timeout. Level-triggered: what one wait does
-//!   not take, the next reports.
-//! - **Once per readiness.** One `read` of at most [`READ_MAX`] bytes: `EAGAIN` ends it, `EINTR` retries. A
-//!   partial left held is the decoder's, never a blocked read (INV-WAKE).
-//! - **The escape deadline is the session's timer (R3).** The reader records when the last read left a partial
-//!   held ([`State::partial_since`], restarted on every such read, as nvim restarts its timer per read,
-//!   `tui/input.c:897-904`) and when the deadline changed while it was held; the session reads the time left
-//!   ([`escape_wake`], in `Session::poll_ms`) and at the timers step resolves it ([`expire_due`]). How long is
-//!   [`super::deadline::wait`]'s rule; the session sets the profile's part before each wait ([`set_profile`]).
-//! - **Hang-up.** `read` gives 0, `EIO` or `ENXIO`: [`io::ErrorKind::UnexpectedEof`], which ends the session
-//!   through the normal exit path (reason `input_eof`), never a spin (D7).
-//! - **Resize.** ruse's SIGWINCH handler writes the signal pipe (`signals::set_loop_pipes`); the reader returns
-//!   `Resize` at the size `crossterm::terminal::size` reads. While mode 2048 is on, SIGWINCH is ignored and the
-//!   in-band report (`CSI 48 ; … t`, P2) is the source, as nvim (`tui.c:822-830`).
-//! - **Wakes.** The doorbell (`signals::ring_loop`) writes the wake pipe: the wait ends with no event.
+//! ruse's Unix tty reader (RFC-0030 R1, R4; D-071).
 
 use std::io;
 use std::os::unix::io::RawFd;
@@ -30,19 +10,13 @@ use crossterm::event::Event;
 use super::deadline::{self, Modes, Profile};
 use super::decode::{Decoder, Pending};
 
-/// The most bytes one read takes.
 pub(crate) const READ_MAX: usize = 4096;
 
-/// What one call of [`next`] got.
 #[derive(Debug)]
 pub(crate) enum Got {
-    /// A decoded event.
     Event(Event),
-    /// A read left a partial held and decoded no event: the session arms its escape timer from it.
     Held,
-    /// The doorbell rang (a scheduler wake, a fatal signal, an external SIGTSTP).
     Woke,
-    /// The timeout passed.
     TimedOut,
 }
 
@@ -51,17 +25,12 @@ pub(crate) enum Got {
 struct State {
     tty: RawFd,
     decoder: Decoder,
-    /// The read ends of the wake and the signal pipes (their write ends are the doorbell's and
-    /// `signals::on_winch`'s).
     wake: RawFd,
     winch: RawFd,
     profile: Profile,
     modes: Modes,
-    /// The last read that left a partial held.
     partial_since: Option<Instant>,
-    /// When the profile's deadline changed while a partial was held: the timer then runs from the later of
-    /// this and the last byte (R3), so the held partial is resolved the new deadline after the change, never
-    /// at once and never unbounded.
+    /// R3: the timer runs from the later of this and the last byte.
     changed_at: Option<Instant>,
 }
 
@@ -71,8 +40,6 @@ fn state() -> MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Open the reader: its pipes, the doorbell and the SIGWINCH handler (once; a second call is a no-op). `Err`
-/// when a pipe cannot be made or there is no terminal: the caller falls back to crossterm's reader.
 pub(crate) fn open() -> io::Result<()> {
     let mut st = state();
     if st.is_some() {
@@ -94,8 +61,6 @@ pub(crate) fn open() -> io::Result<()> {
     Ok(())
 }
 
-/// The next event, or why the wait ended, waiting at most `timeout` (`None`: until something comes). A zero
-/// timeout looks once and does not block. Decoded events already queued come first.
 pub(crate) fn next(timeout: Option<Duration>) -> io::Result<Got> {
     match state().as_mut() {
         Some(st) => st.next(timeout),
@@ -173,38 +138,31 @@ impl State {
         true
     }
 
-    /// One read of the tty, fed to the decoder: true when it got bytes. `EAGAIN` (nothing after all) is false;
-    /// `EINTR` retries; EOF, `EIO` and `ENXIO` are the hang-up.
     fn read_once(&mut self) -> io::Result<bool> {
         let mut buf = [0u8; READ_MAX];
         loop {
             // SAFETY: `buf` is a writable buffer of the length given; `tty` is open for the process's life.
             let n = unsafe { libc::read(self.tty, buf.as_mut_ptr().cast(), buf.len()) };
-            if n > 0 {
-                let n = usize::try_from(n).unwrap_or(0);
-                self.decoder.feed(&buf[..n]);
-                if self.decoder.pending() == Pending::None {
-                    self.partial_since = None;
-                } else {
-                    self.partial_since = Some(Instant::now());
+            let err = (n < 0).then(io::Error::last_os_error);
+            match classify(n, err.as_ref().and_then(io::Error::raw_os_error)) {
+                Read::Bytes(n) => {
+                    self.decoder.feed(&buf[..n]);
+                    if self.decoder.pending() == Pending::None {
+                        self.partial_since = None;
+                    } else {
+                        self.partial_since = Some(Instant::now());
+                    }
+                    self.changed_at = None;
+                    return Ok(true);
                 }
-                self.changed_at = None;
-                return Ok(true);
-            }
-            if n == 0 {
-                return Err(hang_up());
-            }
-            let err = io::Error::last_os_error();
-            match err.raw_os_error() {
-                Some(libc::EINTR) => continue,
-                Some(libc::EIO | libc::ENXIO) => return Err(hang_up()),
-                _ if err.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-                _ => return Err(err),
+                Read::Retry => {}
+                Read::Nothing => return Ok(false),
+                Read::HangUp => return Err(hang_up()),
+                Read::Failed => return Err(err.unwrap_or_else(io::Error::last_os_error)),
             }
         }
     }
 
-    /// The time left before the held partial resolves, `None` without a deadline.
     fn escape_wake(&self, now: Instant) -> Option<Duration> {
         let wait = deadline::wait(
             self.profile,
@@ -220,7 +178,31 @@ impl State {
     }
 }
 
-/// The hang-up error: the terminal's other side is gone (RFC-0030 R4).
+#[derive(Debug, PartialEq, Eq)]
+enum Read {
+    Bytes(usize),
+    Retry,
+    Nothing,
+    /// RFC-0030 R4: EOF (macOS), `EIO` (Linux) or `ENXIO`: the other side is gone.
+    HangUp,
+    Failed,
+}
+
+fn classify(n: isize, errno: Option<i32>) -> Read {
+    if n > 0 {
+        return Read::Bytes(usize::try_from(n).unwrap_or(0));
+    }
+    if n == 0 {
+        return Read::HangUp;
+    }
+    match errno {
+        Some(libc::EINTR) => Read::Retry,
+        Some(libc::EIO | libc::ENXIO) => Read::HangUp,
+        Some(e) if e == libc::EAGAIN || e == libc::EWOULDBLOCK => Read::Nothing,
+        _ => Read::Failed,
+    }
+}
+
 fn hang_up() -> io::Error {
     io::Error::new(
         io::ErrorKind::UnexpectedEof,
@@ -228,7 +210,6 @@ fn hang_up() -> io::Error {
     )
 }
 
-/// Whether the decoder holds a partial (a debug build's input log, `terminal::events`).
 #[cfg(debug_assertions)]
 pub(crate) fn holds() -> bool {
     state()
@@ -236,37 +217,30 @@ pub(crate) fn holds() -> bool {
         .is_some_and(|st| st.decoder.pending() != Pending::None)
 }
 
-/// Whether a decoded event waits to be read.
 pub(crate) fn has_event() -> bool {
     state().as_ref().is_some_and(|st| st.decoder.has_event())
 }
 
-/// The reader that takes the next key and its profile's deadline (R3), set by the session before each wait.
-/// A change while a partial is held restarts the timer from now (or from the last byte, if later).
 pub(crate) fn set_profile(profile: Profile, now: Instant) {
     if let Some(st) = state().as_mut() {
         st.set_profile(profile, now);
     }
 }
 
-/// The modes the guard turned on (the pinned ledger's kitty encoding, 2004, 1002/1003, 1006, 2048).
 pub(crate) fn set_modes(modes: Modes) {
     if let Some(st) = state().as_mut() {
         st.modes = modes;
     }
 }
 
-/// How long until the held partial's deadline (`Some(0)`: due), `None` when nothing waits for one.
 pub(crate) fn escape_wake(now: Instant) -> Option<Duration> {
     state().as_ref().and_then(|st| st.escape_wake(now))
 }
 
-/// Resolve the held partial as keys when its deadline has passed (P5, R3); whether it did.
 pub(crate) fn expire_due(now: Instant) -> bool {
     state().as_mut().is_some_and(|st| st.expire_due(now))
 }
 
-/// A pipe, both ends non-blocking and close-on-exec, as (read, write).
 fn pipe() -> io::Result<(RawFd, RawFd)> {
     let mut fds = [-1; 2];
     // SAFETY: `fds` is a valid two-element out-array; fcntl only sets flags on the fds just created.
@@ -290,15 +264,12 @@ fn close(fd: RawFd) {
     }
 }
 
-/// Read a pipe until it is empty (non-blocking).
 fn drain(fd: RawFd) {
     let mut buf = [0u8; 64];
     // SAFETY: `buf` is a writable buffer of the length given; `fd` is this module's non-blocking read end.
     while unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
 }
 
-/// Wait until one of `fds` is readable (or hung up), at most `timeout`: which ones. A signal ending the wait
-/// (`EINTR`) reports none; the caller waits again for what is left.
 #[cfg(not(target_vendor = "apple"))]
 fn wait_ready(fds: [RawFd; 3], timeout: Option<Duration>) -> io::Result<[bool; 3]> {
     let mut pfds = fds.map(|fd| libc::pollfd {
