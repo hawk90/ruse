@@ -99,7 +99,19 @@ impl Session {
         // not, so it never continues a run the replay left open (#1650).
         self.ed.ws.set_typeahead(from_replay);
         self.stamp_buffer_use();
+        let want_before = (
+            self.ed.ws.focused_view(),
+            self.ed.ws.focused().view.curswant(),
+        );
         self.route_as(raw_key, from_replay, frame);
+        // nvim's main loop takes a closed fold at either end of the Visual area whole after each command it
+        // runs, typed or replayed from a macro (`normal_check_folds`, #2555); then it measures the wanted
+        // column from the adjusted cursor if the command set the column (`update_curswant`).
+        let want_now = (
+            self.ed.ws.focused_view(),
+            self.ed.ws.focused().view.curswant(),
+        );
+        self.visual_over_folds((want_now == want_before).then_some(want_now.1));
         self.ed
             .ws
             .set_typeahead(from_replay && self.macros.replay_pending());

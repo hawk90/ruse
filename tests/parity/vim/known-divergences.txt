@@ -241,3 +241,7 @@ i2519_pp_x # #2695: nvim never joins an ASCII char to a Prepend char before it (
 i2519_pp_l # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
 i2519_pp_dot # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
 i2519_pp_digit_l # #2695: nvim never joins an ASCII char to a Prepend char before it (UAX#29 GB9b does)
+
+# #2555: a Visual area started on a closed fold takes it whole (verifies); the charwise delete then leaves the
+# joined line in a one-line open fold in nvim, which ruse drops.
+i2555_fold_v_started_on_a_closed_fold # #2707: folds differ: nvim keeps a one-line fold on the line a charwise delete over a fold joins, ruse drops it

@@ -1,0 +1,26 @@
+# #2555: a Visual area whose start or end rests in a closed fold takes the whole fold, as nvim's
+# `foldAdjustVisual` does after each command its main loop runs (`normal_check_folds`): typed or replayed from
+# a macro, not between a `:normal`'s keys (the main loop adjusts after the `:` line). Fed in one batch
+# (`exec_normal`) nvim never adjusts, so these are typed. A start moves to the fold's first line, column 0; an
+# end to its last line, past the last char.
+{"name": "i2555_fold_V_count_j_onto_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jjzf2jggV2jd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_V_count_j_onto_a_closed_fold_area", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jjzf2jggV2j", "folds": true, "observe": ["visual"], "feed": "typed"}
+{"name": "i2555_fold_V_G_into_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggV3Gd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_V_gg_into_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jGV3ggd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_V_k_leaves_the_anchor_in_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jVkd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_V_k_anchor_area", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jVk", "folds": true, "observe": ["visual"], "feed": "typed"}
+{"name": "i2555_fold_v_k_anchor_yank", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jvky", "folds": true, "observe": ["marks"], "feed": "typed"}
+{"name": "i2555_fold_v_j_charwise_delete", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggvjd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_block_j_delete", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jgg<C-v>jd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_V_j_then_o", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggVjo", "folds": true, "observe": ["visual"], "feed": "typed"}
+{"name": "i2555_fold_V_j_then_esc_marks", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggVj<Esc>", "folds": true, "observe": ["marks"], "feed": "typed"}
+{"name": "i2555_fold_v_j_two_folds", "lines": ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"], "keys": "jzfj4Gzfjggvjjy", "folds": true, "observe": ["marks"], "feed": "typed"}
+{"name": "i2555_fold_v_j_multibyte_end", "lines": ["L1", "é2", "éé3", "L4"], "keys": "jzfjggvjy", "folds": true, "observe": ["marks"], "feed": "typed"}
+{"name": "i2555_fold_macro_V_j", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggqqVjqo<Esc>gg@qd", "folds": true, "feed": "typed"}
+{"name": "i2555_fold_normal_V_j_then_d", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jgg:normal Vj<CR>d", "folds": true, "feed": "typed"}
+# Batch: `V`/`v` started on a closed fold takes it whole in any feed (`n_start_visual_mode`).
+{"name": "i2555_fold_V_started_on_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jVd", "folds": true}
+{"name": "i2555_fold_V_started_on_a_closed_fold_area", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jV", "folds": true, "observe": ["visual"]}
+{"name": "i2555_fold_v_started_on_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jvd", "folds": true}
+# And inside a `:normal`, whose keys the main loop does not run between.
+{"name": "i2555_fold_normal_V_started_on_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2j:normal Vd<CR>", "folds": true}

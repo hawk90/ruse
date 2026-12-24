@@ -1971,7 +1971,7 @@
 {"name": "fold_visual_zf_folds_the_selection", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jVjjzf", "folds": true}
 # Known gap (tests/parity/vim/known-divergences.txt): an Ex range ending in a closed fold does not
 # take the fold whole in ruse yet. Visual `Vj` onto one: nvim deletes two lines.
-{"name": "fold_visual_line_j_onto_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggVjd", "folds": true}
+{"name": "fold_visual_line_j_onto_a_closed_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2jggVjd", "folds": true, "feed": "typed"}
 {"name": "fold_ex_range_takes_a_closed_fold_whole", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "jzf2j:2d<CR>", "folds": true}
 # A block `C` whose `<BS>` joins the top line onto the one above replicates nothing (session_fuzz).
 {"name": "vb_C_bs_joins_the_top_line_up", "lines": ["", "", "¡"], "keys": "k0<CR><C-v>jC<BS>é<Esc>"}

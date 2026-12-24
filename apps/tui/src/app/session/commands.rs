@@ -438,7 +438,8 @@ impl Session {
     /// 7. the special registers are refreshed, so a `"/p`, `C-r :`, `".p` or `"%p` reads the live values;
     /// 8. the command runs, with its report;
     /// 9. the 'indentkeys' re-indent;
-    /// 10. 'foldopen' opens the fold the cursor lands in.
+    /// 10. 'foldopen' opens the fold the cursor lands in;
+    /// 11. a Visual or Select mode the command started takes a closed fold at either end whole (#2555).
     ///
     /// The buffer is read as it is now, not as the frame saw it: an earlier command of the same key (a
     /// paste's `a`, `.`'s first) may have changed it. `false` when step 1 failed the command (a beep) and
@@ -537,6 +538,15 @@ impl Session {
             );
         }
         // 8. Run.
+        let starts_visual = steps.folds
+            && matches!(
+                cmd,
+                Command::EnterVisual { .. } | Command::EnterSelect { .. }
+            )
+            && !matches!(
+                ed.ws.focused().view.mode(),
+                ruse_core::Mode::Visual { .. } | ruse_core::Mode::Select { .. }
+            );
         let searches = is_search(&cmd);
         let needs_change = undoes_nothing_keeps_folds(&cmd);
         let revision = ed.ws.focused().doc.revision();
@@ -573,6 +583,12 @@ impl Session {
             let carry = steps.fold_opens && inserts && changed;
             self.open_fold_at_cursor(carry);
         }
+        // 11. A Visual or Select mode started in a closed fold takes the fold whole (#2555): nvim's
+        // `n_start_visual_mode`, in any feed and inside a `:normal` too. Starting one moves no wanted column.
+        if starts_visual {
+            let want = self.ed.ws.focused().view.curswant();
+            self.visual_over_folds(Some(want));
+        }
         true
     }
 
@@ -588,6 +604,54 @@ impl Session {
             let pane = self.ed.ws.focused();
             // The core's line index: this runs after every such key (RFC-0042 R1).
             crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
+        }
+    }
+
+    /// Take a closed fold at either end of the Visual (or Select) area whole, as nvim's `foldAdjustVisual`
+    /// does (#2555, [`crate::app::fold_cmds::visual_over_folds`]): the area's start moves to the fold's first
+    /// line, its end past the fold's last line. nvim runs it where a Visual mode starts
+    /// (`n_start_visual_mode`, at any depth: [`Session::dispatch_steps`]) and after each command its main
+    /// loop runs (`normal_check_folds`: a typed or macro-replayed key, [`Session::on_key`]), never between a
+    /// `:normal`'s keys or a `.` replay's commands. The moves are recorded (`o` around the anchor's), so a
+    /// replay needs no folds. `keep_want`: the wanted column to keep, as nvim's adjustment leaves
+    /// `w_curswant` alone (a vertical move's column rides on); `None` when the key set the column, which nvim
+    /// then measures where the adjusted cursor rests (`update_curswant` after `normal_check_folds`): on a
+    /// closed fold's line, whose virtual column is the window's left column (`curs_columns`; nvim 0.13.0,
+    /// `set foldopen=`, `jzf2jggvj0j` lands on column 0 of line 5, not 2).
+    pub(super) fn visual_over_folds(&mut self, keep_want: Option<usize>) {
+        let pane = self.ed.ws.focused();
+        let selecting = matches!(
+            pane.view.mode(),
+            ruse_core::Mode::Visual { .. } | ruse_core::Mode::Select { .. }
+        );
+        let (true, Some(anchor)) = (selecting, pane.view.visual_anchor()) else {
+            return;
+        };
+        let (cursor, leftcol) = (pane.view.cursor().0, pane.view.leftcol());
+        let fv = crate::folds::for_view(&self.folds, self.ed.ws.focused_view());
+        let Some((a, c)) = crate::app::fold_cmds::visual_over_folds(fv, pane.doc, anchor.0, cursor)
+        else {
+            return;
+        };
+        let ed = &mut self.ed;
+        if a != anchor.0 {
+            ed.step(Step::SwapSelectionEnds);
+            crate::app::dispatch::place_cursor(&mut ed.ws, &mut ed.recorded, a);
+            ed.step(Step::SwapSelectionEnds);
+        }
+        if c != cursor {
+            crate::app::dispatch::place_cursor(&mut ed.ws, &mut ed.recorded, c);
+        }
+        let want = match keep_want {
+            Some(want) => Some(want),
+            None => (c != cursor).then_some(leftcol),
+        };
+        if let Some(want) = want {
+            crate::app::dispatch::run_ex(
+                ruse_core::ExCmd::Want(want),
+                &mut ed.ws,
+                &mut ed.recorded,
+            );
         }
     }
 

@@ -8285,27 +8285,27 @@
         "def",
         "ghi"
       ],
-      "keys": "\u0016jjcX\u001b",
+      "keys": "<C-v>jjcX<C-[>",
       "expect": {
         "text": [
-          "abc",
-          "def",
-          "ghi"
+          "Xbc",
+          "Xef",
+          "Xhi"
         ],
         "cursor": [
-          3,
+          1,
           0
         ],
         "reg_unnamed": {
-          "text": "",
-          "type": ""
+          "text": "a\nd\ng",
+          "type": "blockwise"
         },
         "reg0": {
           "text": "",
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "visual": null
       }
@@ -8316,23 +8316,23 @@
         "abc",
         "def"
       ],
-      "keys": "\u0016jly$p",
+      "keys": "<C-v>jly$p",
       "expect": {
         "text": [
-          "abc",
-          "deeff"
+          "abcab",
+          "defde"
         ],
         "cursor": [
-          2,
+          1,
           3
         ],
         "reg_unnamed": {
-          "text": "ef",
-          "type": "charwise"
+          "text": "ab\nde",
+          "type": "blockwise"
         },
         "reg0": {
-          "text": "ef",
-          "type": "charwise"
+          "text": "ab\nde",
+          "type": "blockwise"
         },
         "emsg": "",
         "failed": false,
@@ -121035,10 +121035,9 @@
         "L6"
       ],
       "keys": "jzf2jggVjd",
+      "feed": "typed",
       "expect": {
         "text": [
-          "L3",
-          "L4",
           "L5",
           "L6"
         ],
@@ -121047,7 +121046,7 @@
           0
         ],
         "reg_unnamed": {
-          "text": "L1\nL2\n",
+          "text": "L1\nL2\nL3\nL4\n",
           "type": "linewise"
         },
         "reg0": {
@@ -121058,16 +121057,6 @@
         "failed": false,
         "mode": "n",
         "folds": [
-          [
-            1,
-            2,
-            1
-          ],
-          [
-            1,
-            2,
-            1
-          ],
           [
             -1,
             -1,
@@ -277217,6 +277206,1194 @@
         "emsg": "",
         "failed": false,
         "mode": "n"
+      }
+    },
+    {
+      "name": "i2555_fold_V_count_j_onto_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jjzf2jggV2jd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\nL5\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_count_j_onto_a_closed_fold_area",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jjzf2jggV2j",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          5,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "V",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            3,
+            5,
+            1
+          ],
+          [
+            3,
+            5,
+            1
+          ],
+          [
+            3,
+            5,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "visual": [
+          "linewise",
+          [
+            1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_G_into_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jggV3Gd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_gg_into_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jGV3ggd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L2\nL3\nL4\nL5\nL6\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_k_leaves_the_anchor_in_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jVkd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_k_anchor_area",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jVk",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "V",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "visual": [
+          "linewise",
+          [
+            4,
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_v_k_anchor_yank",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jvky",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            4,
+            2
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            4,
+            1
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2555_fold_v_j_charwise_delete",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jggvjd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_block_j_delete",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jgg<C-v>jd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "",
+          "",
+          "",
+          "",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_j_then_o",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jggVjo",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "V",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "visual": [
+          "linewise",
+          [
+            4,
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_j_then_esc_marks",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jggVj<Esc>",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          4,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            4,
+            -1
+          ]
+        },
+        "vmode": "linewise"
+      }
+    },
+    {
+      "name": "i2555_fold_v_j_two_folds",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6",
+        "L7",
+        "L8"
+      ],
+      "keys": "jzfj4Gzfjggvjjy",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6",
+          "L7",
+          "L8"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\nL5\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "L1\nL2\nL3\nL4\nL5\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            4,
+            5,
+            1
+          ],
+          [
+            4,
+            5,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            5,
+            2
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            5,
+            1
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2555_fold_v_j_multibyte_end",
+      "lines": [
+        "L1",
+        "é2",
+        "éé3",
+        "L4"
+      ],
+      "keys": "jzfjggvjy",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L1",
+          "é2",
+          "éé3",
+          "L4"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\né2\néé3\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "L1\né2\néé3\n",
+          "type": "charwise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            3,
+            5
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            4
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2555_fold_macro_V_j",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jggqqVjqo<Esc>gg@qd",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_normal_V_j_then_d",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jgg:normal Vj<CR>d",
+      "feed": "typed",
+      "expect": {
+        "text": [
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L1\nL2\nL3\nL4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_started_on_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jVd",
+      "expect": {
+        "text": [
+          "L1",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L2\nL3\nL4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_V_started_on_a_closed_fold_area",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jV",
+      "expect": {
+        "text": [
+          "L1",
+          "L2",
+          "L3",
+          "L4",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          4,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "V",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ],
+        "visual": [
+          "linewise",
+          [
+            2,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_v_started_on_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2jvd",
+      "expect": {
+        "text": [
+          "L1",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L2\nL3\nL4\n",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2555_fold_normal_V_started_on_a_closed_fold",
+      "lines": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6"
+      ],
+      "keys": "jzf2j:normal Vd<CR>",
+      "expect": {
+        "text": [
+          "L1",
+          "L5",
+          "L6"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "L2\nL3\nL4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
       }
     },
     {
