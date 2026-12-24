@@ -61,6 +61,7 @@ pub(crate) fn open() -> io::Result<()> {
     Ok(())
 }
 
+/// A zero timeout looks once and never blocks (`breakcheck::poll` relies on it).
 pub(crate) fn next(timeout: Option<Duration>) -> io::Result<Got> {
     match state().as_mut() {
         Some(st) => st.next(timeout),

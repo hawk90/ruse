@@ -2,6 +2,7 @@
 //! `clippy.toml` bans `crossterm::event::{poll, read}` everywhere else.
 //!
 //! Ruse's reader on Unix by default; `RUSE_INPUT=crossterm` is the rollback switch (RFC-0030 R1, C8).
+//! That fallback is crossterm built with `use-dev-tty`: level-triggered; its mio default lost the tty (#2288).
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};

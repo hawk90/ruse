@@ -4,7 +4,10 @@
 //!
 //! RFC-0030 R4: with the reader open the doorbell is the wake pipe, else a self-sent SIGWINCH.
 //!
-//! The watchdog (#897) covers a main thread that does not get back to the loop.
+//! The watchdog (#897) covers a main thread that does not get back to the loop: [`GRACE`] after the signal it
+//! journals every modified buffer, restores the terminal and re-raises itself.
+//!
+//! An external SIGTSTP (#1793) is not fatal: a flag, and the loop suspends through the guard.
 //!
 //! Every other signal whose default action ends the process (an `abort()`'s SIGABRT, a fault, `kill -QUIT`)
 //! runs no hook and no `Drop`: its handler ([`install_crash_restore`], #2527) hands the terminal back with

@@ -11,7 +11,7 @@ pub(crate) const NOT_A_KEY: Duration = Duration::from_millis(1000);
 
 /// The floor for a partial of two or more bytes (`ESC [`, `ESC O`, a longer CSI or SS3 prefix) under the
 /// Emacs profile outside the editing keymap: nvim's `ttimeoutlen` default, fixed, so an arrow key split by a
-/// slow link never reads as Esc (a cancel) and then `[B` (RFC-0030 R3, review round 4).
+/// slow link never reads as Esc (a cancel) and then `[B` (RFC-0030 R3).
 pub(crate) const LONGER_PARTIAL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

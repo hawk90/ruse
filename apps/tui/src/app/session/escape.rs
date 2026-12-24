@@ -121,6 +121,11 @@ mod tests {
         assert_eq!(h.session().input_profile(), other, "the find-file prompt");
         h.keys("<C-g>");
         assert_eq!(h.session().input_profile(), editing);
+        h.session_mut().overlay = Some(crate::ui::overlay::Overlay::Digraphs(
+            crate::ui::digraph_picker::open(),
+        ));
+        assert_eq!(h.session().input_profile(), other, "a picker");
+        h.session_mut().overlay = None;
         let s = h.session_mut();
         let mut vars = s.ed.files.write.emacs.clone().unwrap_or_default();
         vars.escape_sequence_timeout = Some(100);

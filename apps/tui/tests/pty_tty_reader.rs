@@ -211,7 +211,7 @@ fn a_lone_esc_cancels_the_minibuffer_after_read_key_delay() {
     assert_eq!(finish(ed, &dir, EMACS_SAVE_QUIT), "uone two\n");
 }
 
-/// R3 round 4: the 50 ms floor outside the editing keymap.
+/// RFC-0030 R3: the 50 ms floor outside the editing keymap.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "needs the editor's input log")]
 fn a_split_arrow_in_the_minibuffer_is_one_key() {
