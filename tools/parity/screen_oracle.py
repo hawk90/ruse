@@ -189,7 +189,6 @@ if input.typed then
       return
     end
     if unsettled then
-      -- Back out of the waiting command, so the main loop comes and quits.
       if escapes < 100 then
         escapes = escapes + 1
         vim.api.nvim_input('<Esc>')

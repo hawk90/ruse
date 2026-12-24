@@ -45,7 +45,8 @@ class ScreenFixturesTest(unittest.TestCase):
             {**OK, "set": "nu | set list"},
             {**OK, "lines": "x"},
             {**OK, "colour": True},
-            {**OK, "keys": "\x16jd"},        # a raw CTRL-V nvim_replace_termcodes drops (#2556)
+            {**OK, "keys": "jd\x16"},          # #2556
+            {**OK, "keys": "jd\x1bx"},
         ):
             self.assertIsNotNone(screen.fixture_problem(bad), bad)
 

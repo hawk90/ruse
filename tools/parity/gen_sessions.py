@@ -308,12 +308,8 @@ def expect_of(spec: dict, typed: bool) -> dict:
 
 
 def capture_one(spec: dict) -> dict:
-    """The session with its `expect`, under the feed that records what a user's typing does (#2558): fed in
-    one batch, nvim sees the keys after the current one as typeahead, which gives answers no user who types
-    sees (an Insert taken as one run, a mode left stale). Every session is checked as #1622's `feed_problems`
-    checks a listed fixture: when its typed run ends settled with another answer, the batch answer is an
-    oracle artifact and the session is recorded typed (`"feed": "typed"`); else it keeps the batch answer,
-    which is then the same, or one a typed run cannot give (it ends unsettled)."""
+    """The session with its `expect`, under the feed a user's typing gives (#2558). The batch answer stands
+    unless #1622's `feed_problems` finds it an oracle artifact; then the typed one does, with `"feed": "typed"`."""
     spec = {k: v for k, v in spec.items() if k not in ("expect", "feed", "oracle_error")}
     try:
         batch = expect_of(spec, False)

@@ -58,7 +58,6 @@ class CaptureFeedTest(unittest.TestCase):
         self.assertIn("nvim failed", got["oracle_error"])
         got = self.capture(state(["x"]), gen.oracle.OracleError("timed out"))
         self.assertIn("typed: timed out", got["oracle_error"])
-        # A shrink candidate carries its parent's capture; it is captured afresh.
         stale = {**SESSION, "feed": "typed", "expect": {"text": ["old"]}}
         got = self.capture(state(["x"]), state(["x"]), spec=stale)
         self.assertNotIn("feed", got)
