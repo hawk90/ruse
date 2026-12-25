@@ -27,6 +27,15 @@ def _run(msg: str) -> int:
 
 
 class TestCommitMsg(unittest.TestCase):
+    def test_allowed_types_are_exactly_the_section_8_table(self):
+        # §1's label table has the same `| `name` |` row shape; its labels must not become commit types.
+        self.assertEqual(lcm.allowed_types(),
+                         ["spec", "rfc", "feat", "fix", "refactor", "test", "bench", "docs", "build", "chore"])
+
+    def test_template_scope_placeholder_is_named(self):
+        self.assertIn("replace the template's <scope>", " ".join(lcm.subject_errors("fix(<scope>): x")))
+        self.assertTrue(lcm.subject_errors("fix(a<b>): x"))
+
     def test_allowed_types_sourced_from_doc(self):
         types = lcm.allowed_types()
         for t in ("spec", "rfc", "feat", "fix", "docs", "build", "chore"):

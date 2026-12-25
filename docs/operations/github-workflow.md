@@ -41,9 +41,13 @@ Two rules decide whether a label exists:
    Two homes for one fact disagree within weeks: before this rule (2026-12-25), 403 of 487 open issues had no
    `type/*` label, and `bug` and `type/bug` split one type between them.
 
+   One exception: `bug` stays beside the title's `fix(`, because GitHub's title search matches words anywhere
+   in the title (`in:title fix` finds "a fix for …" too) and cannot select a prefix, so "the open bugs" has no
+   other exact query. A title-derived label would remove the second home (#2774).
+
 | Label | Reader |
 | --- | --- |
-| `bug` | the bug and performance templates; `scheduled-failure.yml`; the `label:bug` triage query |
+| `bug` | the bug and performance templates; `scheduled-failure.yml` once #2773 lands; the `label:bug` query |
 | `needs/decision` | the maintainer's decisions queue, `label:needs/decision` |
 | `needs/design` | the design template; `label:needs/design`, issues not yet Ready |
 | `dependencies` | Renovate (`renovate.json`) and Dependabot |
@@ -59,8 +63,10 @@ table — without the 72-character cap. The issue templates prefill the type;
 not the diff, so it is run after filing, not by `verify`). Close a duplicate or rejected issue with GitHub's
 close reason (*duplicate*, *not planned*), not a label.
 
-**Not labels:** `type/*`, `area/*`, `impact/*`, `priority/*`, `status/*`, `size/*`, `target/*`. Labels retired
-by this rule stay on the closed issues and PRs that carry them (their history), and are no longer applied.
+**Not labels:** `type/*`, `area/*`, `impact/*`, `priority/*`, `status/*`, `size/*`, `target/*`, `parity`. A
+label retired by this rule stays on the issues and PRs it was applied to and is not applied again; a retired label
+that was never applied is deleted. `scheduled-failure.yml` still applies `type/bug`, `area/infra` and
+`impact/reliability` until #2773 points it at `bug`, so none of those is deleted before then.
 
 ## 2. State and Projects
 
@@ -78,7 +84,7 @@ as a field.
 
 Milestones are named by release version (`v0.1.0`, ...) and mirror `spec/phases.yaml` one-way through
 `ruse phase sync` (D-037, D-059). The phase goal is the exit condition. A milestone answers "which release",
-not "which feature" (use `area/*` for that).
+not "which feature" (the title's scope says that, §1).
 
 Intermediate version milestones between phases (`v0.1.1`, ...) keep each release a plannable size (D-060). They
 are created by hand, carry no `ruse-phase` marker, and hold issues only; `spec/phases.yaml` still owns features.
@@ -94,7 +100,7 @@ A **Slice** is the smallest mergeable behavior; a big Capability is a **parent**
 Slices (or GitHub native issue dependencies):
 
 ```md
-### Remote Workspace MVP  (parent, type/capability area/remote)
+### feat(remote): Remote Workspace MVP  (parent)
 - [ ] #NN Agent bootstrap
 - [ ] #NN Handshake
 - [ ] #NN Filesystem

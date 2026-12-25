@@ -26,12 +26,17 @@ SKIP_PREFIXES = ("Merge ", "Revert ", "fixup! ", "squash! ", "amend! ", "Reapply
 
 
 def allowed_types() -> list[str]:
-    """Parse the §8 table rows: `| \\`type\\` | meaning |`."""
+    """Parse the rows `| \\`type\\` | meaning |` of the table under §8's "Commit / PR-title types", and no other
+    table: §1's label table has the same row shape."""
     try:
         text = open(DOC, encoding="utf-8").read()
     except OSError:
         return FALLBACK
-    found = re.findall(r"^\|\s*`([a-z]+)`\s*\|", text, re.M)
+    start = text.find("**Commit / PR-title types**")
+    if start < 0:
+        return FALLBACK
+    table = re.search(r"(?:^\|.*\n)+", text[start:], re.M)
+    found = re.findall(r"^\|\s*`([a-z]+)`\s*\|", table.group(0) if table else "", re.M)
     return found or FALLBACK
 
 
@@ -48,17 +53,17 @@ def subject_errors(subject: str, max_len: int | None = MAX_SUBJECT) -> list[str]
     """What is wrong with a `type(scope): description` line; empty when it conforms. Issue titles share the
     rule without the length cap (tools/lint-issue-titles.py)."""
     types = allowed_types()
-    pattern = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[\w.\-/ <>]+)\))?!?: (?P<subject>.+)$")
+    pattern = re.compile(r"^(?P<type>[a-z]+)(?:\([\w.\-/ ]+\))?!?: (?P<subject>.+)$")
     m = pattern.match(subject)
 
     errors = []
-    if not m:
+    if re.match(r"^[a-z]+\(<scope>\)", subject):
+        errors.append("replace the template's <scope> with the area, e.g. vim, core, lsp")
+    elif not m:
         errors.append("subject must be  <type>(<scope>)?: <description>")
     else:
         if m.group("type") not in types:
             errors.append(f"unknown type '{m.group('type')}' — use one of: {' '.join(types)}")
-        if m.group("scope") == "<scope>":
-            errors.append("replace the template's <scope> with the area, e.g. vim, core, lsp")
         desc = m.group("subject").strip()
         if not desc:
             errors.append("empty description after ':'")

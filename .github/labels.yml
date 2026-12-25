@@ -4,21 +4,20 @@
 # comment beside it. A fact with another home is never a label: type and area are the issue title's
 # `type(scope):`, the release is the milestone, state is open/closed, feature status is spec/.
 # Quote a color made only of digits ("008672"): YAML would read it as a number.
-- { name: bug,            color: "d73a4a", description: A defect }                     # bug.yml, performance.yml templates; scheduled-failure.yml; `label:bug` triage query
+- { name: bug,            color: "d73a4a", description: A defect }                     # bug.yml, performance.yml templates; scheduled-failure.yml once #2773 lands; `label:bug` (title search cannot select `fix(`)
 - { name: needs/decision, color: "fbca04", description: Blocked on a maintainer decision }  # `label:needs/decision`: the decisions queue the maintainer works through
 - { name: needs/design,   color: "d4c5f9", description: Needs design before work }     # design.yml template; `label:needs/design`: issues not yet Ready
 - { name: dependencies,   color: "ededed", description: Dependency update }            # renovate.json `labels`; Dependabot's default
 - { name: source/audit-2026-12, color: "bfd4f2", description: Found by the 2026-12-25 root-cause audit }  # `label:source/audit-2026-12`: audit follow-through; delete once its issues are closed
-# Transitional, until #2773 removes the path labeler (.github/labeler.yml) that sets these on PRs. Nothing reads them;
-# a PR's area is its title scope.
-- { name: area/core,      color: "ededed", description: Editing core / kernel }
-- { name: area/document,  color: "ededed", description: Document / text / transaction }
-- { name: area/input,     color: "ededed", description: Input profiles / editing language }
-- { name: area/render,    color: "ededed", description: Render IR / frontends }
-- { name: area/terminal,  color: "ededed", description: Terminal input / capability }
-- { name: area/remote,    color: "ededed", description: Remote runtime / agent }
-- { name: area/language,  color: "ededed", description: LSP / tree-sitter / language packs }
-- { name: area/debug,     color: "ededed", description: Debug / DAP / GDB }
-- { name: area/plugin,    color: "ededed", description: Plugin protocol / ecosystem }
-- { name: area/infra,     color: "ededed", description: CI / tooling / repo }
-- { name: area/docs,      color: "ededed", description: Docs / spec }
+# Transitional: nothing reads area/*, a PR's area is its title scope; listed only while .github/labeler.yml sets them.
+- { name: area/core,      color: "ededed", description: Editing core / kernel }  # set by the path labeler until #2773
+- { name: area/document,  color: "ededed", description: Document / text / transaction }  # set by the path labeler until #2773
+- { name: area/input,     color: "ededed", description: Input profiles / editing language }  # set by the path labeler until #2773
+- { name: area/render,    color: "ededed", description: Render IR / frontends }  # set by the path labeler until #2773
+- { name: area/terminal,  color: "ededed", description: Terminal input / capability }  # set by the path labeler until #2773
+- { name: area/remote,    color: "ededed", description: Remote runtime / agent }  # set by the path labeler until #2773
+- { name: area/language,  color: "ededed", description: LSP / tree-sitter / language packs }  # set by the path labeler until #2773
+- { name: area/debug,     color: "ededed", description: Debug / DAP / GDB }  # set by the path labeler until #2773
+- { name: area/plugin,    color: "ededed", description: Plugin protocol / ecosystem }  # set by the path labeler until #2773
+- { name: area/infra,     color: "ededed", description: CI / tooling / repo }  # set by the path labeler until #2773
+- { name: area/docs,      color: "ededed", description: Docs / spec }  # set by the path labeler until #2773
