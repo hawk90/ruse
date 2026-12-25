@@ -35,8 +35,9 @@ row says which decision did it. Each RFC is in exactly one row below.
 
 A PR that ships a slice of an accepted RFC moves that slice from "Not yet shipped" to "Shipped" on the decision's
 line in [`spec/CONTEXT.md`](../../spec/CONTEXT.md), and marks it done in the `D-*` Rollout and the index row below.
-Name each unshipped slice by its issue: `gov context_digest` (R3) fails when a commit on `HEAD` closes an issue the
-digest still lists as not yet shipped.
+Name each unshipped slice by its issue: `gov context_digest` (R3) fails when a change on `HEAD` closed an issue the
+digest still lists as not yet shipped, by a closing keyword in its message or as the issue's closer on GitHub (a PR
+whose body says `Closes`, #2582).
 
 ## Proposed
 

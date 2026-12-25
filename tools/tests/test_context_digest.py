@@ -1,4 +1,7 @@
+import json
+import subprocess
 import unittest
+from unittest import mock
 
 from . import _support  # noqa: F401
 from rusekit.gov import context_digest as cd  # noqa: E402
@@ -61,22 +64,74 @@ class TestUnshipped(unittest.TestCase):
 
     def test_a_closed_issue_listed_as_unshipped_is_reported(self):
         log = "feat: slice 1\n\nCloses #10\n\nfeat: options\n\nCloses #20\n"
-        self.assertEqual(cd.shipped_but_unshipped(UNSHIPPED_DIGEST, log), [(2, "#20")])
+        self.assertEqual(judge(log), ([(2, "#20")], []))
 
     def test_a_squash_title_number_alone_does_not_close(self):
         # The PR number in a squash title is not the issue; only a closing keyword is.
-        self.assertEqual(cd.shipped_but_unshipped(UNSHIPPED_DIGEST, "feat: options (#20)\n"), [])
+        self.assertEqual(judge("feat: options (#20)\n"), ([], []))
 
     def test_issue_numbers_do_not_match_by_prefix(self):
-        self.assertEqual(cd.shipped_but_unshipped(UNSHIPPED_DIGEST, "Closes #200\nCloses #2\n"), [])
+        self.assertEqual(judge("Closes #200\nCloses #2\n"), ([], []))
+
+
+SQUASH = "a" * 40
+ELSEWHERE = "b" * 40
+
+
+def judge(log, closers=None):
+    return cd.judge(cd.unshipped_issues(UNSHIPPED_DIGEST), log, closers or {}, ancestor=lambda oid: oid == SQUASH)
+
+
+class TestCloser(unittest.TestCase):
+    def test_a_squash_commit_on_head_without_a_keyword_closes(self):
+        # #2582: the squash message is the PR title; the PR body's `Closes #40` never reaches the log.
+        log = "feat(x): the slice (#41)\n\n* feat(x): the slice\n"
+        self.assertEqual(judge(log, {"#40": (True, SQUASH)}), ([(4, "#40")], []))
+
+    def test_closed_by_nothing_on_head_is_only_warned(self):
+        closers = {"#20": (True, ELSEWHERE), "#30": (True, None), "#31": (False, None)}
+        self.assertEqual(judge("", closers), ([], [(2, "#20"), (2, "#30")]))
+
+    def test_no_history_still_reads_the_closer(self):
+        self.assertEqual(judge(None, {"#50": (True, SQUASH)}), ([(4, "#50")], []))
+
+    def test_graphql_reply_is_read(self):
+        reply = {"data": {"repository": {
+            "i20": {"__typename": "Issue", "state": "CLOSED", "timelineItems": {"nodes": [
+                {"closer": {"mergeCommit": {"oid": SQUASH}}}]}},
+            "i30": {"__typename": "Issue", "state": "CLOSED", "timelineItems": {"nodes": [
+                {"closer": {"oid": ELSEWHERE}}]}},
+            "i31": {"__typename": "Issue", "state": "CLOSED", "timelineItems": {"nodes": [{"closer": None}]}},
+            "i40": {"__typename": "Issue", "state": "OPEN", "timelineItems": {"nodes": []}},
+            "i50": {"__typename": "PullRequest", "state": "MERGED", "mergeCommit": {"oid": SQUASH}},
+            "i60": None}}}
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 1, json.dumps(reply), "Could not resolve"))
+        with mock.patch.object(cd.shutil, "which", return_value="/bin/gh"):
+            got = cd.gh_closers(["#20", "#30", "#31", "#40", "#50", "#60", "#20"], run=run)
+        self.assertEqual(got, {"#20": (True, SQUASH), "#30": (True, ELSEWHERE), "#31": (True, None),
+                               "#40": (False, None), "#50": (True, SQUASH)})
+        self.assertEqual(run.call_count, 1)
+
+    def test_gh_that_cannot_answer_is_unavailable(self):
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 4, "", "set the GH_TOKEN environment variable"))
+        with mock.patch.object(cd.shutil, "which", return_value="/bin/gh"):
+            with self.assertRaises(cd.Unavailable):
+                cd.gh_closers(["#20"], run=run)
+        with mock.patch.object(cd.shutil, "which", return_value=None):
+            with self.assertRaises(cd.Unavailable):
+                cd.gh_closers(["#20"])
+
+
+def offline(_issues):
+    raise cd.Unavailable("no network in unit tests")
 
 
 class TestRepo(unittest.TestCase):
     def test_real_digest_is_complete(self):
-        self.assertEqual(cd.main([]), 0)
+        self.assertEqual(cd.main([], closer_source=offline), 0)
 
-    def test_no_history_skips_r3(self):
-        self.assertEqual(cd.main([], log_source=lambda: None), 0)
+    def test_no_history_and_no_github_skip_r3(self):
+        self.assertEqual(cd.main([], log_source=lambda: None, closer_source=offline), 0)
 
     def test_a_closed_unshipped_issue_fails_the_gate(self):
         digest = cd._read(cd.DIGEST)
@@ -84,7 +139,20 @@ class TestRepo(unittest.TestCase):
         if not unshipped:
             self.skipTest("the digest lists no unshipped issue")
         _, issue = unshipped[0]
-        self.assertEqual(cd.main([], log_source=lambda: f"feat: done\n\nCloses {issue}\n"), 1)
+        self.assertEqual(cd.main([], log_source=lambda: f"feat: done\n\nCloses {issue}\n", closer_source=offline), 1)
+
+    def test_an_issue_a_squash_commit_closed_without_a_keyword_fails_the_gate(self):
+        digest = cd._read(cd.DIGEST)
+        unshipped = cd.unshipped_issues(digest)
+        if not unshipped:
+            self.skipTest("the digest lists no unshipped issue")
+        _, issue = unshipped[0]
+        self.assertEqual(cd.main([], log_source=lambda: "feat: done (#1)\n",
+                                 closer_source=lambda _issues: {issue: (True, SQUASH)},
+                                 ancestor=lambda oid: oid == SQUASH), 1)
+        self.assertEqual(cd.main([], log_source=lambda: "feat: done (#1)\n",
+                                 closer_source=lambda _issues: {issue: (True, ELSEWHERE)},
+                                 ancestor=lambda oid: oid == SQUASH), 0)
 
 
 if __name__ == "__main__":

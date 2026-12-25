@@ -11,17 +11,26 @@ copy:
       spec/CONTEXT.md as the token `D-<n>`. Open and superseded decisions are not required.
   R2  every invariant the registry defines (`- **INV-...**` in docs/invariants/reference-invariants.md) MUST
       appear in spec/CONTEXT.md as that exact token. A glob such as `INV-PLUGIN-*` does not cite an ID.
-  R3  an issue `#<n>` named after "not yet shipped" on a digest line MUST NOT have a commit on HEAD whose message
-      closes it (`Closes #<n>`, `Fixes #<n>`, `Resolves #<n>` and their tenses): a slice that ships moves to
-      "Shipped" in its own PR (#2107, #2108). Offline: it reads `git log` only. A shallow clone, or no git at
-      all, skips R3 with a warning instead of passing a history it never saw as clean.
+  R3  an issue `#<n>` named after "not yet shipped" on a digest line MUST NOT have been closed by a change on
+      HEAD: a slice that ships moves to "Shipped" in its own PR (#2107, #2108). The closing change is either a
+      commit whose message closes it (`Closes #<n>`, `Fixes #<n>`, `Resolves #<n>` and their tenses), or the
+      change GitHub records as the issue's closer (a PR's squash commit, read with `gh`), when that commit is
+      an ancestor of HEAD. A squash commit's message is the PR title, so a PR whose body alone says `Closes`
+      is seen only by the second (#2582). Both fail only on a change HEAD contains; an issue closed by nothing
+      on HEAD (by hand, or by a change this branch lacks) is outside the diff and only warned about. Without
+      `gh` (not installed, no token, no network) R3 reads the commit messages alone and warns; a shallow
+      clone, or no git at all, skips the message read with a warning instead of passing a history it never
+      saw as clean.
 
 FAILS on any missing ID or shipped issue. Retire it when the generator lands (#982). Auto-discovered into `ruse gov check`.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import shutil
+import subprocess
 import sys
 
 from rusekit import render, repo  # noqa: E402
@@ -73,9 +82,67 @@ def closed_in(log: str) -> set[str]:
     return {f"#{n}" for n in CLOSES.findall(log)}
 
 
-def shipped_but_unshipped(digest: str, log: str) -> list[tuple[int, str]]:
-    closed = closed_in(log)
-    return [(lineno, issue) for lineno, issue in unshipped_issues(digest) if issue in closed]
+class Unavailable(Exception):
+    """GitHub cannot be asked: no `gh`, no token, no network."""
+
+
+_ITEM = ("i{n}: issueOrPullRequest(number: {n}) {{ __typename "
+         "... on Issue {{ state timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {{ nodes {{ ... on ClosedEvent "
+         "{{ closer {{ ... on PullRequest {{ mergeCommit {{ oid }} }} ... on Commit {{ oid }} }} }} }} }} }} "
+         "... on PullRequest {{ state mergeCommit {{ oid }} }} }}")
+
+
+def _closer(node: dict) -> tuple[bool, str | None]:
+    if node.get("__typename") == "PullRequest":
+        merged = node.get("state") == "MERGED"
+        return node.get("state") != "OPEN", (node.get("mergeCommit") or {}).get("oid") if merged else None
+    if node.get("state") != "CLOSED":
+        return False, None
+    events = (node.get("timelineItems") or {}).get("nodes") or []
+    closer = (events[-1].get("closer") if events else None) or {}
+    return True, (closer.get("mergeCommit") or {}).get("oid") or closer.get("oid")
+
+
+def gh_closers(issues: list[str], run=subprocess.run) -> dict[str, tuple[bool, str | None]]:
+    """For each `#<n>`: (closed, the oid of the commit that closed it or None). Raises Unavailable."""
+    if not issues:
+        return {}
+    if shutil.which("gh") is None:
+        raise Unavailable("gh is not installed")
+    numbers = sorted({int(i.lstrip("#")) for i in issues})
+    query = ("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
+             + " ".join(_ITEM.format(n=n) for n in numbers) + " } }")
+    try:
+        proc = run(["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", f"query={query}"],
+                   capture_output=True, text=True, timeout=30, cwd=repo.ROOT)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Unavailable(f"gh failed: {e}") from e
+    try:
+        found = (json.loads(proc.stdout or "null") or {}).get("data", {}).get("repository")
+    except (ValueError, AttributeError):
+        found = None
+    if found is None:
+        raise Unavailable(f"gh api graphql: {(proc.stderr or '').strip() or proc.returncode}")
+    return {f"#{n}": _closer(found[f"i{n}"]) for n in numbers if found.get(f"i{n}")}
+
+
+def on_head(oid: str) -> bool:
+    code, _ = repo._git("merge-base", "--is-ancestor", oid, "HEAD")
+    return code == 0
+
+
+def judge(unshipped: list[tuple[int, str]], log: str | None, closers: dict[str, tuple[bool, str | None]],
+          ancestor=on_head) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """(closed by a change on HEAD, closed by nothing on HEAD) among the unshipped (line, issue) pairs."""
+    by_message = closed_in(log) if log is not None else set()
+    shipped, elsewhere = [], []
+    for lineno, issue in unshipped:
+        closed, oid = closers.get(issue, (False, None))
+        if issue in by_message or (closed and oid is not None and ancestor(oid)):
+            shipped.append((lineno, issue))
+        elif closed:
+            elsewhere.append((lineno, issue))
+    return shipped, elsewhere
 
 
 def history() -> str | None:
@@ -92,12 +159,17 @@ def _read(rel: str) -> str:
         return fh.read()
 
 
-def main(argv=None, log_source=history) -> int:
+def main(argv=None, log_source=history, closer_source=gh_closers, ancestor=on_head) -> int:
     argparse.ArgumentParser(prog="gov context_digest").parse_args(argv or [])
     digest, decisions, invariants = _read(DIGEST), _read(DECISIONS), _read(INVARIANTS)
     miss_d, miss_i = missing(digest, decisions, invariants)
     log = log_source()
-    shipped = shipped_but_unshipped(digest, log) if log is not None else []
+    unshipped = unshipped_issues(digest)
+    try:
+        closers, offline = closer_source([issue for _, issue in unshipped]), None
+    except Unavailable as e:
+        closers, offline = {}, str(e)
+    shipped, elsewhere = judge(unshipped, log, closers, ancestor)
 
     render.heading("gov context_digest (CONTEXT.md cites every decided D-* and INV-*, no closed issue unshipped)")
     render.field("Decided decisions", str(len(decided_decisions(decisions))))
@@ -108,10 +180,14 @@ def main(argv=None, log_source=history) -> int:
         render.bullet(f"{DIGEST}: {iid} is defined in {INVARIANTS} but the digest never cites it", mark="!")
 
     for lineno, issue in shipped:
-        render.bullet(f"{DIGEST}:{lineno}: {issue} is listed as not yet shipped, but a commit on HEAD closes it; "
+        render.bullet(f"{DIGEST}:{lineno}: {issue} is listed as not yet shipped, but a change on HEAD closed it; "
                       "move it to Shipped", mark="!")
+    for lineno, issue in elsewhere:
+        render.warn(f"{DIGEST}:{lineno}: {issue} is listed as not yet shipped but is closed, by no change on HEAD")
     if log is None:
-        render.warn("R3 skipped: no complete history here (shallow clone or no git); unshipped issues not checked")
+        render.warn("R3: no complete history here (shallow clone or no git); commit messages not read")
+    if offline is not None:
+        render.warn(f"R3: GitHub not asked ({offline}); only commit messages checked, not squashed PR bodies")
 
     if miss_d or miss_i or shipped:
         render.fail(f"{len(miss_d)} decision(s) and {len(miss_i)} invariant(s) missing from {DIGEST}; "
