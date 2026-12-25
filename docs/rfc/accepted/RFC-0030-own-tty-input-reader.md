@@ -603,7 +603,7 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
 | 2a | v0.2.17 | #2627 (closes; D2), new for D3, D5-D7, D9; TUX-002 | R1, R3, R4: the reader, default-on, with `RUSE_INPUT=crossterm` as the rollback switch, the session timer, the four profile-scoped keys (`input.ttimeoutlen`/`input.ttimeout`, `emacs.read_key_delay`/`emacs.escape_sequence_timeout`; a feature-freeze exception), hang-up, the signal and wake pipes, in-band resize, F3 | 1 |
 | 2b | per issue | #2680 (#1745-class) | R5: the probe through the decoder; `typeahead.rs` deleted | 2a |
 | 3 | per issue | #1118 (closes; moved from v0.2.18) | R6: request modifyOtherKeys; real-tmux test; `tmux` in the Linux test job | 2a |
-| 4 | per issue: one after 2a ships | #2765 | remove `RUSE_INPUT=crossterm` and crossterm's Unix event path (the maintainer's Q3: a rollback switch only); if a reader regression is open then, this slice decides whether the switch stays one more milestone | 2a shipped in v0.2.17 |
+| 4 | per issue: no earlier than one after 2a ships | #2765 | remove `RUSE_INPUT=crossterm` and crossterm's Unix event path (the maintainer's Q3: a rollback switch only); if a reader regression is open then, this slice decides whether the switch stays one more milestone | 2a shipped in v0.2.17 |
 
 **Milestone (the maintainer's Q1): slices 0-3 in v0.2.17, slice 4 (#2765) no earlier than one milestone after the reader ships.** v0.2.17 is the root-cause
 milestone ("one owner per rule"), and every slice up to 3 is the root fix of one rule, not an interim: slice 0 makes
