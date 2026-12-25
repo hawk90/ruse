@@ -250,6 +250,15 @@ class TestRepo(unittest.TestCase):
                       "records it closed, by no change on HEAD", out)
         self.assertIn("WARN R3: #9 is missing; only commit messages checked", out)
 
+    def test_a_closer_timeout_skips_the_pr_lookup(self):
+        def timed_out(_issues):
+            raise cd.Unavailable(f"gh: TimeoutExpired after {cd.GH_TIMEOUT:g}s")
+        asked = mock.Mock(return_value=set())
+        code, out = run_main(log_source=lambda: "", closer_source=timed_out, own_pr_source=asked)
+        self.assertEqual(code, 0)
+        asked.assert_not_called()
+        self.assertIn("GitHub not asked for this branch's PR (the closer lookup timed out)", out)
+
 
 if __name__ == "__main__":
     unittest.main()

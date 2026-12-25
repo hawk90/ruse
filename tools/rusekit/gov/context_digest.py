@@ -21,7 +21,7 @@ copy:
       not have (cannot tell whether HEAD holds it), or by no change on HEAD (by hand, or on another branch).
       A closer is not a failure: it exists only after its PR merged, so failing on it would turn every later
       push red for a line its own PR should have fixed (#2582). The deterministic fix is for `pr check` to
-      read the PR body's `Closes #<n>` before the first push (a merge-gate path, for the maintainer).
+      read the PR body's `Closes #<n>` before the first push (a merge-gate path, for the maintainer, #2777).
       The GitHub lookups run locally only (CI has no token, #2776), and their verdicts depend on GitHub's
       state at run time. Without `gh` (not installed, no token, no network), or when its answer has errors or
       lacks a named issue, R3 warns and reads the commit messages alone; a shallow clone, or no git at all,
@@ -217,14 +217,19 @@ def main(argv=None, log_source=history, closer_source=gh_closers, own_pr_source=
     unshipped = unshipped_issues(digest)
     closers, own_pr, gaps = {}, set(), []
     if unshipped:
+        timed_out = False
         try:
             closers, gaps = closer_source([issue for _, issue in unshipped])
         except Unavailable as e:
             gaps.append(f"GitHub not asked for issue closers ({e})")
-        try:
-            own_pr = own_pr_source()
-        except Unavailable as e:
-            gaps.append(f"GitHub not asked for this branch's PR ({e})")
+            timed_out = "TimeoutExpired" in str(e)
+        if timed_out:
+            gaps.append("GitHub not asked for this branch's PR (the closer lookup timed out)")
+        else:
+            try:
+                own_pr = own_pr_source()
+            except Unavailable as e:
+                gaps.append(f"GitHub not asked for this branch's PR ({e})")
     fails, warns = judge(unshipped, log, own_pr, closers, ancestor)
 
     render.heading("gov context_digest (CONTEXT.md cites every decided D-* and INV-*, no closed issue unshipped)")

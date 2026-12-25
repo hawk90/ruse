@@ -40,7 +40,7 @@ closes an issue the digest still lists as not yet shipped, or when the current b
 (`closingIssuesReferences`). It warns, naming the line, when GitHub records the issue as closed by another change:
 fix the line then. The GitHub lookups run locally only (CI has no token, #2776), and their result depends on
 GitHub's state at run time; `pr check` reading the PR body's `Closes #<n>` before the first push would make it
-deterministic (#2582).
+deterministic (#2777).
 
 ## Proposed
 
