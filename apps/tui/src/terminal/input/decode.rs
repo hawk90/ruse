@@ -665,9 +665,10 @@ impl Decoder {
     }
 }
 
-/// P6: `b`, after `ESC` and the introducer of `kind`, starts a reply's body: a digit, as every DCS and OSC reply
-/// ruse asks for (`ESC P 1 + r` XTGETTCAP, `ESC ] 11 ;` OSC 11; termkey's `termkey_response_pending`,
-/// `termkey.c:627-633`), or `G` after `ESC _` (a kitty graphics reply, `ESC _ G i = …`). Any other first byte
+/// P6: `b`, after `ESC` and the introducer of `kind`, starts a reply's body: a digit, as the DCS and OSC replies
+/// a query would bring do (`ESC P 1 + r` to XTGETTCAP, `ESC ] 11 ;` to OSC 11; termkey's
+/// `termkey_response_pending`, `termkey.c:627-633`), or `G` after `ESC _` (a kitty graphics reply,
+/// `ESC _ G i = …`). Any other first byte
 /// is keys even while a query is out, so it is the rule a new string query must meet ([`Queries`]).
 fn opens_reply(kind: StringKind, b: u8) -> bool {
     b.is_ascii_digit() || (kind == StringKind::Apc && b == b'G')

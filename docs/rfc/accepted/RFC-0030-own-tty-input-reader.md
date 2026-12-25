@@ -725,7 +725,8 @@ Slice 4 (#2765) lands no earlier than one milestone after the reader ships defau
 ## Security impact
 
 A paste stays one `Paste` event and never runs as keys (TERM-PASTE-2, SEC-5). Replies are taken only while a
-query is outstanding, so typed text is never mistaken for a reply. The decoder is total and its buffer bounded;
+query is outstanding, so typed text is never mistaken for a reply outside a query window (erratum, #2680: inside
+one, a user's `Alt-]`, a digit, text and `C-g` (BEL) is read as an OSC reply, declared in `Queries`). The decoder is total and its buffer bounded;
 fuzzed. The reopen uses `O_NOCTTY`, so it can never acquire a controlling terminal, and `O_CLOEXEC`.
 
 ## Performance impact
