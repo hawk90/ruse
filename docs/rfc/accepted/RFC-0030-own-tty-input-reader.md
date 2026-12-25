@@ -601,7 +601,7 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
 | **0** | **v0.2.17** | #2525 (closes) | R0: private non-blocking tty open (libuv's `uv_tty_init` rule), `RUSE_TTY_REOPEN=0` off switch; probe reads the fd directly; INV-WAKE and scheduler.md text. Behaviour: the loop never blocks on a partial; the partial still holds its key | merges after the #2527 PR (`terminal::tty`, INV-TERM-RESTORE's record); not D-071 |
 | 1 | v0.2.17 | new | R2: vendored decoder (and its pristine copy) + P1-P7, pure, no wiring; ported crossterm tests; the `typeahead.rs` tests; `tty_decode` fuzz target; split-invariance and never-panic proptests; the differential harness and corpus; `DEP-TERM-INPUT-PARSER` | D-071 accepted |
 | 2a | v0.2.17 | #2627 (closes; D2), new for D3, D5-D7, D9; TUX-002 | R1, R3, R4: the reader, default-on, with `RUSE_INPUT=crossterm` as the rollback switch, the session timer, the four profile-scoped keys (`input.ttimeoutlen`/`input.ttimeout`, `emacs.read_key_delay`/`emacs.escape_sequence_timeout`; a feature-freeze exception), hang-up, the signal and wake pipes, in-band resize, F3 | 1 |
-| 2b | v0.2.17 | #1745-class (new) | R5: the probe through the decoder; `typeahead.rs` deleted | 2a |
+| 2b | per issue | #2680 (#1745-class) | R5: the probe through the decoder; `typeahead.rs` deleted | 2a |
 | 3 | per issue | #1118 (closes; moved from v0.2.18) | R6: request modifyOtherKeys; real-tmux test; `tmux` in the Linux test job | 2a |
 | 4 | per issue: one after 2a ships | #2765 | remove `RUSE_INPUT=crossterm` and crossterm's Unix event path (the maintainer's Q3: a rollback switch only); if a reader regression is open then, this slice decides whether the switch stays one more milestone | 2a shipped in v0.2.17 |
 

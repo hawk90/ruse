@@ -426,7 +426,7 @@ history at equal cost. Platform-sensitive slices wait for `rust-macos` (AGENTS.m
 | 5 | INV-KEY-ROUTE | 6 | completion popup ignores a pending engine | M, 2 PRs | PTY intercept suites | v0.2.17 |
 | 6 | INV-ASYNC-ORDER consumption gate | 1 | code action with no origin | M | LSP tests | v0.2.17 |
 | 7 | INV-TXN clippy ban, INV-ORIGIN | 1 | none | S-M, S | Low | v0.2.17 (Q5) |
-| later | INV-BYTES (8, L), INV-ROWS (5, M), INV-FAIL-BOUNDED (2, M), INV-TEXT-TERMINATED (after Q2), INV-UNDO | | | | | v0.2.18+ |
+| later | INV-BYTES (8, L), INV-ROWS (5, M), INV-FAIL-BOUNDED (2, M), INV-TEXT-TERMINATED (after Q2), INV-UNDO | | | | | #2735 |
 
 The first draft ranked INV-ASYNC-ORDER third and INV-KEY-ROUTE fifth, on tag counts of 8 and 12. Recounted
 as fixes stopped, they are 1 and 6.
