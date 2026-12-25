@@ -436,6 +436,89 @@ mod hidden_snapshot_tests {
         assert_eq!(cursor_line(&s).0, 20 - dropped);
     }
 
+    /// #2533: the lines a full `'scrollback'` drops while a shown terminal's cursor sits on `30` arrive
+    /// split across passes, a lowered `'scrollback'` among them: each pass moves the cursor and the top
+    /// line up by that pass's drops only, so the cursor stays on `30` until its text drops, then line 1.
+    #[test]
+    fn drops_split_across_passes_keep_the_cursor_on_its_text() {
+        let line_text = |s: &Session| {
+            let p = s.ed.ws.focused();
+            let bytes = p.doc.bytes();
+            let start = p.doc.nth_line_start(p.doc.line_of(p.view.cursor())).0;
+            let end = ruse_core::pos::line_end(bytes, BytePos(start)).0;
+            String::from_utf8_lossy(&bytes[start..end]).into_owned()
+        };
+        // Each pass: the lines fed, and a lowered 'scrollback' before them.
+        let splits: [&[(usize, Option<usize>)]; 6] = [
+            &[(3, None)],
+            &[(1, None), (1, None), (1, None)],
+            &[(1, None), (2, None)],
+            &[(2, None), (0, None), (1, None)],
+            &[(1, Some(8)), (1, None)],
+            &[(2, None), (2, None), (2, None)],
+        ];
+        for split in splits {
+            let Some((mut s, _dir, _edit, id)) = session("i2533-split") else {
+                return; // no PTY available (sandbox)
+            };
+            let tx = s.terminals.get_mut(&id).expect("terminal").feed_from_test();
+            s.terminals
+                .get_mut(&id)
+                .expect("terminal")
+                .set_scrollback(10);
+            assert!(s.ed.ws.focus_buffer(id));
+            s.pre_frame(80, 24);
+            let feed = |s: &mut Session, lines: Vec<u8>| {
+                tx.send(lines).expect("feed");
+                let t = s.terminals.get_mut(&id).expect("terminal");
+                while t.drain() {}
+            };
+            let numbers = |from: usize, n: usize| -> Vec<u8> {
+                (from..from + n)
+                    .flat_map(|i| format!("{i}\r\n").into_bytes())
+                    .collect()
+            };
+            feed(&mut s, numbers(1, 50));
+            s.pre_frame(80, 24);
+            let line = (0..s.ed.ws.focused().doc.buffer_lines())
+                .find(|&l| {
+                    let at = s.ed.ws.focused().doc.nth_line_start(l);
+                    s.ed.ws.set_focused_cursor(at);
+                    line_text(&s) == "30"
+                })
+                .expect("`30` in the snapshot");
+            let focus = s.ed.ws.focus();
+            s.ed.ws.set_top(focus, line - 5);
+            let top = s.ed.ws.focused().view.top();
+            let (mut gone, mut next, mut scrollback) = (0, 100, 10);
+            for &(n, lower) in split {
+                // A full scrollback drops one line per line fed, and a lower limit the rows past it.
+                let mut dropped = n;
+                if let Some(rows) = lower {
+                    s.terminals
+                        .get_mut(&id)
+                        .expect("terminal")
+                        .set_scrollback(rows);
+                    dropped += scrollback - rows;
+                    scrollback = rows;
+                }
+                feed(&mut s, numbers(next, n));
+                next += n;
+                assert_eq!(s.terminals[&id].dropped_since_snapshot(), dropped);
+                s.pre_frame(80, 24);
+                gone += dropped;
+                let want = line.saturating_sub(gone);
+                assert_eq!(cursor_line(&s).0, want, "{split:?}: {gone} dropped");
+                if gone <= line {
+                    assert_eq!(line_text(&s), "30", "{split:?}: {gone} dropped");
+                }
+                let want_top = top.saturating_sub(gone);
+                assert_eq!(s.ed.ws.focused().view.top(), want_top, "{split:?}");
+            }
+            assert!(gone >= 3, "{split:?}: {gone} dropped");
+        }
+    }
+
     /// The unnamed register's text.
     fn yanked(s: &Session) -> String {
         String::from_utf8_lossy(s.ed.ws.registers().get(None).text()).into_owned()
