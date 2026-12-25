@@ -32,12 +32,15 @@ def allowed_types() -> list[str]:
         text = open(DOC, encoding="utf-8").read()
     except OSError:
         return FALLBACK
+    return parse_types(text) or FALLBACK
+
+
+def parse_types(text: str) -> list[str]:
     start = text.find("**Commit / PR-title types**")
     if start < 0:
-        return FALLBACK
+        return []
     table = re.search(r"(?:^\|.*\n)+", text[start:], re.M)
-    found = re.findall(r"^\|\s*`([a-z]+)`\s*\|", table.group(0) if table else "", re.M)
-    return found or FALLBACK
+    return re.findall(r"^\|\s*`([a-z]+)`\s*\|", table.group(0) if table else "", re.M)
 
 
 def subject_of(msg: str) -> str | None:

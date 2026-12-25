@@ -4,6 +4,8 @@ import os
 import re
 import unittest
 
+import yaml
+
 from . import _support  # noqa: F401  (sys.path side effect)
 from rusekit import repo  # noqa: E402
 
@@ -25,6 +27,12 @@ class TestLabelsFile(unittest.TestCase):
             m = re.search(r"\bcolor:\s*([^,}\s]+)", line)
             self.assertIsNotNone(m, f"labels.yml:{n} has no color")
             self.assertRegex(m.group(1), r'^"[0-9a-fA-F]{6}"$', f"labels.yml:{n} color must be a quoted hex string")
+
+    def test_every_label_is_one_flow_style_line(self):
+        # The two checks here read lines; a block-style entry would slip past both.
+        with open(PATH, encoding="utf-8") as f:
+            labels = yaml.safe_load(f)
+        self.assertEqual(len(labels), len(list(label_lines())), "write each label as one `- { ... }` line")
 
     def test_every_label_names_its_reader(self):
         for n, line in label_lines():
