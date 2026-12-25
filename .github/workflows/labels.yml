@@ -1,5 +1,6 @@
 # Applies .github/labels.yml to the repository's labels (#930). It creates missing labels and updates the color and
-# description of listed ones. It never deletes a label: labels not in the file (`bug`, `dependencies`, ...) stay.
+# description of listed ones. It never deletes a label: a label retired by docs/operations/github-workflow.md §1 stays
+# on the issues and PRs it was applied to.
 name: labels
 on:
   push:

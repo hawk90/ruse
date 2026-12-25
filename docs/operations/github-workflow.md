@@ -47,12 +47,11 @@ Two rules decide whether a label exists:
 
 | Label | Reader |
 | --- | --- |
-| `bug` | the bug and performance templates; `scheduled-failure.yml` once #2773 lands; the `label:bug` query |
+| `bug` | the bug and performance templates; `scheduled-failure.yml`; the `label:bug` query |
 | `needs/decision` | the maintainer's decisions queue, `label:needs/decision` |
 | `needs/design` | the design template; `label:needs/design`, issues not yet Ready |
 | `dependencies` | Renovate (`renovate.json`) and Dependabot |
 | `source/<audit>` | one audit's follow-through (`label:source/audit-2026-12`); deleted once its issues close |
-| `area/*` | none: set on PRs by the path labeler until #2773 removes it |
 
 A `source/*` label records where a batch of issues came from, for that batch's follow-through only; it lives
 until the batch is closed. A new label needs its reader first, in the same change to `labels.yml`.
@@ -60,13 +59,12 @@ until the batch is closed. A new label needs its reader first, in the same chang
 **Issue titles** follow the commit-subject rule of §8 — `type(scope): description` with a type from the §8
 table — without the 72-character cap. The issue templates prefill the type;
 [`tools/lint-issue-titles.py`](../../tools/lint-issue-titles.py) checks every open issue (it reads GitHub,
-not the diff, so it is run after filing, not by `verify`). Close a duplicate or rejected issue with GitHub's
+not the diff, so it runs after filing and weekly in the `issue-titles` workflow, not in `verify`). Close a duplicate or rejected issue with GitHub's
 close reason (*duplicate*, *not planned*), not a label.
 
 **Not labels:** `type/*`, `area/*`, `impact/*`, `priority/*`, `status/*`, `size/*`, `target/*`, `parity`. A
 label retired by this rule stays on the issues and PRs it was applied to and is not applied again; a retired label
-that was never applied is deleted. `scheduled-failure.yml` still applies `type/bug`, `area/infra` and
-`impact/reliability` until #2773 points it at `bug`, so none of those is deleted before then.
+that was never applied is deleted.
 
 ## 2. State and Projects
 
@@ -168,8 +166,8 @@ The repository Wiki is disabled (D-035).
 
 ## 7. Automation
 
-- Path-based `area/*` labels on PRs via [`.github/labeler.yml`](../../.github/labeler.yml): retired by §1 (a
-  PR's area is its title scope) and removed with the workflow (#2773).
+- Open issue titles checked weekly by the `issue-titles` workflow (`tools/lint-issue-titles.py`, §1); a failure
+  files an issue through `scheduled-failure.yml`.
 - Labels synced from [`.github/labels.yml`](../../.github/labels.yml) by the `labels` workflow (never deletes).
 - Release notes: [`.github/release.yml`](../../.github/release.yml) lists every merged PR in one group. It cannot
   group by title type and no label carries a PR's type, so the squash-merge title (`type(scope): …`) is what

@@ -1,4 +1,4 @@
-# Generated release notes (#930). Nothing applies `type/*` labels to PRs (the path labeler applies `area/*` only),
+# Generated release notes (#930). No label carries a PR's type or area (docs/operations/github-workflow.md §1),
 # and release.yml cannot group by the conventional PR-title type, so every merged PR is listed in one group. Each
 # entry is the squash-merge title, whose `type(scope):` prefix carries the type. See
 # docs/operations/github-workflow.md §7.
