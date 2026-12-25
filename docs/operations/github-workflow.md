@@ -59,8 +59,8 @@ until the batch is closed. A new label needs its reader first, in the same chang
 **Issue titles** follow the commit-subject rule of §8 — `type(scope): description` with a type from the §8
 table — without the 72-character cap. The issue templates prefill the type;
 [`tools/lint-issue-titles.py`](../../tools/lint-issue-titles.py) checks every open issue (it reads GitHub,
-not the diff, so it runs after filing and weekly in the `issue-titles` workflow, not in `verify`). Close a duplicate or rejected issue with GitHub's
-close reason (*duplicate*, *not planned*), not a label.
+not the diff, so it runs after filing and weekly in the `issue-titles` workflow, not in `verify`). Close a
+duplicate or rejected issue with GitHub's close reason (*duplicate*, *not planned*), not a label.
 
 **Not labels:** `type/*`, `area/*`, `impact/*`, `priority/*`, `status/*`, `size/*`, `target/*`, `parity`. A
 label retired by this rule stays on the issues and PRs it was applied to and is not applied again; a retired label
