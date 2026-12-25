@@ -87,7 +87,7 @@ Two steps, one direction.
 
 The decoder still produces `crossterm::event::Event`, so the 51 files that use crossterm's event types do not
 change. crossterm keeps raw mode, output, `terminal::size`, all input on Windows, and the whole Unix input path
-behind `RUSE_INPUT=crossterm`, a run-time rollback switch, never the default, that slice 4 (#2765) removes one milestone after the reader ships.
+behind `RUSE_INPUT=crossterm`, a run-time rollback switch, never the default, that slice 4 (#2765) removes no earlier than one milestone after the reader ships.
 
 ## Motivation / Problem
 
@@ -599,13 +599,13 @@ By grep of `apps/tui/src` at `84ed977f` (`crossterm::event::{poll,read}`, `io::s
 | Slice | Milestone | Issue | Content | Depends on |
 | --- | --- | --- | --- | --- |
 | **0** | **v0.2.17** | #2525 (closes) | R0: private non-blocking tty open (libuv's `uv_tty_init` rule), `RUSE_TTY_REOPEN=0` off switch; probe reads the fd directly; INV-WAKE and scheduler.md text. Behaviour: the loop never blocks on a partial; the partial still holds its key | merges after the #2527 PR (`terminal::tty`, INV-TERM-RESTORE's record); not D-071 |
-| 1 | v0.2.17 | new | R2: vendored decoder (and its pristine copy) + P1-P7, pure, no wiring; ported crossterm tests; the `typeahead.rs` tests; `tty_decode` fuzz target; split-invariance and never-panic proptests; the differential harness and corpus; `DEP-TERM-INPUT-PARSER` | D-071 accepted |
+| 1 | v0.2.17 | #2667 | R2: vendored decoder (and its pristine copy) + P1-P7, pure, no wiring; ported crossterm tests; the `typeahead.rs` tests; `tty_decode` fuzz target; split-invariance and never-panic proptests; the differential harness and corpus; `DEP-TERM-INPUT-PARSER` | D-071 accepted |
 | 2a | v0.2.17 | #2627 (closes; D2), new for D3, D5-D7, D9; TUX-002 | R1, R3, R4: the reader, default-on, with `RUSE_INPUT=crossterm` as the rollback switch, the session timer, the four profile-scoped keys (`input.ttimeoutlen`/`input.ttimeout`, `emacs.read_key_delay`/`emacs.escape_sequence_timeout`; a feature-freeze exception), hang-up, the signal and wake pipes, in-band resize, F3 | 1 |
 | 2b | per issue | #2680 (#1745-class) | R5: the probe through the decoder; `typeahead.rs` deleted | 2a |
 | 3 | per issue | #1118 (closes; moved from v0.2.18) | R6: request modifyOtherKeys; real-tmux test; `tmux` in the Linux test job | 2a |
 | 4 | per issue: one after 2a ships | #2765 | remove `RUSE_INPUT=crossterm` and crossterm's Unix event path (the maintainer's Q3: a rollback switch only); if a reader regression is open then, this slice decides whether the switch stays one more milestone | 2a shipped in v0.2.17 |
 
-**Milestone (the maintainer's Q1): slices 0-3 in v0.2.17, slice 4 (#2765) one milestone after the reader ships.** v0.2.17 is the root-cause
+**Milestone (the maintainer's Q1): slices 0-3 in v0.2.17, slice 4 (#2765) no earlier than one milestone after the reader ships.** v0.2.17 is the root-cause
 milestone ("one owner per rule"), and every slice up to 3 is the root fix of one rule, not an interim: slice 0 makes
 no read block (#2525), slices 1-2a make a partial never cost a key or wait unbounded (#2627, TUX-002), 2b leaves one
 decoder for the terminal's bytes (D8), and 3 lets ruse ask for the keys it can now decode (#1118, moved from v0.2.18).
@@ -618,7 +618,7 @@ length and TUX-002 makes it the profile's; #1118 is a key ruse drops today), so 
 exception, decided by the maintainer on 2026-12-22. Slices 2a and 3 are `feat` PRs (the four keys; the
 modifyOtherKeys request, #1118 is a `feat` issue) admitted to v0.2.17 by that recorded exception, with the spec
 entries of R8 in the same PRs; they are not relabelled `fix`. Slices 0, 1 and 2b are `fix`/`refactor`.
-Slice 4 (#2765) stays one milestone after the reader ships default-on.
+Slice 4 (#2765) lands no earlier than one milestone after the reader ships default-on.
 
 **Acceptance actions** (the coordinator's, when this RFC is accepted; also listed in D-071):
 1. Add one line to the v0.2.17 milestone description recording the feature-freeze exception: "Freeze exception
@@ -700,7 +700,7 @@ Slice 4 (#2765) stays one milestone after the reader ships default-on.
   from slice 2b it always reads through ruse's decoder (it runs before the event loop, on the fd directly), and the
   keys typed during it are queued as events for whichever reader the loop then uses; `typeahead.rs` is not
   restored. It is an env var, not a config key or Cargo feature (D-034; the D-079 precedent), and slice 4
-  (#2765) removes it one milestone after the reader ships (kept one more milestone only if a reader regression is open then). A full revert of slices 2a-3 restores `84ed977f`'s behaviour
+  (#2765) removes it no earlier than one milestone after the reader ships (kept one more milestone only if a reader regression is open then). A full revert of slices 2a-3 restores `84ed977f`'s behaviour
   (2b's revert brings `typeahead.rs` back); the vendored decoder can stay unused.
 
 ## Reference Invariants
@@ -822,7 +822,7 @@ No question is left open for the maintainer.
 - Strings (`ESC P`, `ESC ]`, `ESC _`) are decoded only while a query is outstanding (R2); otherwise `ESC P` is Alt-P
   at once, as crossterm reads it today.
 - Mouse: ruse turns on modes 1002, 1003 and 1006 (`caps/sequences.rs:35`) and drops every `Event::Mouse`
-  (`event_loop.rs:811`); the decoder keeps decoding mouse reports, and routing stays #1839.
+  (`event_loop.rs:811`); the decoder keeps decoding mouse reports, and routing stays #1839 (v0.2.18).
 - The residual ambiguity of a paste opener cut after `ESC` or `ESC [` under a legacy encoding is declared, not
   solved (R3; nvim `tui/input.c:549-551`; crossterm #993).
 
