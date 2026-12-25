@@ -842,8 +842,8 @@ complementary: a debounced sync diffs across several revisions and sends one cha
 | # | Issue | Milestone | Content | Spec and doc updates | Closes / touches |
 | --- | --- | --- | --- | --- | --- |
 | 1 | #1020 | v0.2.14 | R1-R5 and R7: sync kind read; `sent` per (document, client) with the unfocused drop; sync keyed on (revision, eol); A with 4b snapping; writer 2c with deferred full items (including `didOpen`); 2b-ii; the debug self-check and the in-session heal; kill-switch; counters; all R4 tests; acceptance includes a smoke run against at least rust-analyzer | `spec/PRD.yaml:1079` (F-014 "full-document didChange"); `lsp.md:58-63` (coalescing), `:142` (session sync), `:202` (slice list), `:301` (Later); `health-check.md` (counters, kill-switch WARN); `scheduler.md` (the LSP out-lane rule); D-079 amendment line | closes #1020; touches #783 (its `didClose` drops `sent`, its unfocused sync replaces the drop), #1015, #911, #963 (a restart drops the client's entries) |
-| 2 | #2307 | v0.3.0 | 1D: the core's per-revision bounds ring and fold API, read by R2 | `query-and-snapshot.md` (the hint), D-085 rollout | — |
-| 3 | #2308 | v0.3.0 | `general.positionEncodings` negotiation; every mapping parameterized; both encodings under test | `lsp.md`, F-014 | — |
+| 2 | #2307 | per issue | 1D: the core's per-revision bounds ring and fold API, read by R2 | `query-and-snapshot.md` (the hint), D-085 rollout | — |
+| 3 | #2308 | per issue | `general.positionEncodings` negotiation; every mapping parameterized; both encodings under test | `lsp.md`, F-014 | — |
 
 #1021 (debounce) is independent. Whichever of #1021 and slice 1 lands second adapts to the held `sent`.
 Filed at acceptance besides the slices: #2309, requests sent before `initialize` answers bypass the pending

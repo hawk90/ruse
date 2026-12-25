@@ -489,7 +489,7 @@ RFC-0038's question 5 is decided for a `sched` module in `apps/tui` (lead, 2026-
 | 2 | #972 | v0.2.13 | R2: `Stamped`, `Freshness`, `Lag`, `freshness`; the LSP coordinator's completion, resolve, origin, goto and references checks go through it (#948's freshness half, with goto's focus-and-cursor guard); out-of-order property test (highest `base` applied, `Exact` stale dropped, `Show` kept) | yes |
 | 3 | #975 | v0.2.13 | R3: inventory, complete keys for C1 and C4, `CacheStats` and `:checkhealth` section, the differential property test; CACHE-001/002/004/006 evidence and the CACHE-002 rewording in `spec/design-requirements.yaml` | yes |
 | 4 | #778 | v0.2.14 | diagnostics stamped by publish version, stored per document as anchors (frontend-owned, in the document's anchor store as fold anchors are, `folds/anchored.rs`), kept for unfocused buffers, released on wipe; `initialize` advertises `publishDiagnostics.versionSupport: true` (Q2) | needs 2; lands after RFC-0040's slices 1 and 6 |
-| 5 | RFC-0038 slice 5 | v0.2.14 or later | the off-loop parse reads a `DocumentSnapshot` and returns `Stamped<Tree>` with `Lag::Rebase` | needs 1, 2 and RFC-0038 slice 3 |
+| 5 | #2185 (RFC-0038 slice 5) | per issue | the off-loop parse reads a `DocumentSnapshot` and returns `Stamped<Tree>` with `Lag::Rebase` | needs 1, 2 and RFC-0038 slice 3 |
 | 6 | #971 (`kind`) | with #945 | `DocumentSnapshot` carries `BufferKind` | needs #945 (RFC-0040's slice 3) |
 
 **What v0.2.14 (LSP) needs from this RFC:** slice 1 (positions map against the snapshot's line starts, no

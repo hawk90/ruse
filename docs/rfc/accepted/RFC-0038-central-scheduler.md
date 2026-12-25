@@ -511,8 +511,8 @@ blocks editing." Moving the parse off the loop stays possible later behind the s
 | 2 | #968 | v0.2.13 | LSP reader becomes a bounded `LspIn` lane (B4); `LSP_TICK_MS` goes on Unix (kept elsewhere); a bench of one large diagnostics publish; task records for LSP requests (id, kind, document, base revision, cancel token) without yet sending `$/cancelRequest`; `:checkhealth` scheduler section | yes |
 | 3 | #968 | v0.2.13 | worker pool (1) and completion queue; the journal base hash (T5) is its first job; `seq`-ordered drain | yes |
 | 4 | #1021 | v0.2.14 | `$/cancelRequest` from cancelled LSP tasks (shipped with #1021); request deadlines (#2010, `executeCommand`). The `didChange` debounce on the `CoalesceLatest` lane and the other kinds' deadlines moved to #2362 (v0.2.15), to be measured first: the deadlines shipped there, the debounce was measured and not built | needs 2 |
-| 5 | new | v0.2.14 or later | tree-sitter parse as a pool job on a `DocumentSnapshot`, cancel through `progress_callback`, result through #972's freshness rule; needs RFC-0039 slices 1 (#971, a `DocumentSnapshot` with lines) and 2 (#972, a `Stamped<Tree>` held in the TUI) | needs 3, #971, #972 |
-| 6 | #1012 | v0.2.19 | the file watcher's events arrive on a `CoalesceLatest`/debounced lane (RFC-0043 slice 2, D-084) | needs 1, 2 |
+| 5 | #2185 | per issue | tree-sitter parse as a pool job on a `DocumentSnapshot`, cancel through `progress_callback`, result through #972's freshness rule; needs RFC-0039 slices 1 (#971, a `DocumentSnapshot` with lines) and 2 (#972, a `Stamped<Tree>` held in the TUI) | needs 3, #971, #972 |
+| 6 | #1012 | per issue | the file watcher's events arrive on a `CoalesceLatest`/debounced lane (RFC-0043 slice 2, D-084) | needs 1, 2 |
 
 Slices 1-3 make C-SCHEDULER exist for F-011 and F-014; slice 5 is the "duplicate parse coalesced, superseded
 cancelled" half of INV-SCHED-1.

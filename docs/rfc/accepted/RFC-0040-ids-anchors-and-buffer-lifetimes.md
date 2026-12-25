@@ -141,7 +141,7 @@ The premise check finds five facts that change the shape of the answer.
 | P13 | #949: `Transaction` holds base revision, edits, origin, group hint only | **mostly true** | also `cursor` and `undo_entry` now (`crates/core/src/transaction.rs:32-49`); no id, correlation, command id or timestamp. `TransactionOrigin` variants carry no payload (`:8-25`) |
 | P14 | #949: stability §5/:74 claims v0 records the metadata | **stale** | the v0 scope now says a `Transaction` carries "no id, correlation, command or timestamp" (`docs/design/stability-and-observability.md:88-89`) |
 | P15 | #949: no idle timer closes an undo group; LSP batches break by origin only | true | no idle path in `undo.rs`; persistence §6 promises "an idle timeout closes the group" and grouping "by correlation" (`persistence-and-recovery.md:654-660`) |
-| P16 | (found) every `:bd` leaks a hidden View | **true, measured** | `remove_buffer` repoints each window with `push_view(replacement)` (`buffers.rs:349-356`), not `view_for_buffer`, so the window's previous hidden View of the replacement stays. RFC-0037 lists this as C2 of slice 4 (#2079, v0.3.1) as a parity item; LEAK: 1,000 cycles leave 1,001 live Views |
+| P16 | (found) every `:bd` leaks a hidden View | **true, measured** | `remove_buffer` repoints each window with `push_view(replacement)` (`buffers.rs:349-356`), not `view_for_buffer`, so the window's previous hidden View of the replacement stays. RFC-0037 lists this as C2 of slice 4 (#2079) as a parity item; LEAK: 1,000 cycles leave 1,001 live Views |
 | P17 | (found) INV-BUFFER-KIND says the terminal keeps its grid outside any Document | **stale** | Terminal-Normal writes the grid into a Document by `replace_snapshot` (`session/term_normal.rs:20`, `:39`, `:54`, #1007) |
 | P18 | (found) #2137 says nvim clears every window's folds on a re-read | **partly false** | `view_folds.rs:97-100` drops the folds of hidden Views too. F1 and the review's re-probe F2: a window away from the buffer keeps its folds, except those past the new end [probed] |
 
@@ -579,9 +579,9 @@ reason for K-A.
 
 ### Interactions
 
-- **RFC-0034 slice 0** (#947, v0.2.18) needs a Scratch kind and the retirement signal: slices 2 and 3 provide
+- **RFC-0034 slice 0** (#947) needs a Scratch kind and the retirement signal: slices 2 and 3 provide
   both (`NoFile`, the drain). D-075's "Effect" and "Scratch" are reworded then.
-- **RFC-0037 slice 4** (#2079, v0.3.1): C2 moves to slice 2 here; its hide stamps and retention rule are
+- **RFC-0037 slice 4** (#2079): C2 moves to slice 2 here; its hide stamps and retention rule are
   unchanged. Retained hidden Views become `ViewRetired` events when the sweep retires them.
 - **RFC-0038** (D-079): `LaneKey::Pty(DocumentId)` and the view-scoped cancel read slice 2's events; a
   never-reused `DocumentId` cannot key a new terminal's lane by mistake.

@@ -68,6 +68,11 @@ not "which feature" (use `area/*` for that).
 Intermediate version milestones between phases (`v0.1.1`, ...) keep each release a plannable size (D-060). They
 are created by hand, carry no `ruse-phase` marker, and hold issues only; `spec/phases.yaml` still owns features.
 
+Intermediate milestones get renumbered, so a live doc names unshipped work by its issue (`slice 4 (#2765)`), never
+by a milestone version; shipped history and dated records keep the version they were written with. Renumbered on
+2026-12-25 (old → new): v0.2.18 → v0.2.22, v0.2.19 → v0.2.23, v0.2.20 → v0.2.24, v0.2.21 → v0.2.25,
+v0.2.22 → v0.2.26, v0.2.23 → v0.2.20, v0.2.24 → v0.2.21; v0.2.18 and v0.2.19 are new.
+
 ## 4. Issue dependencies
 
 A **Slice** is the smallest mergeable behavior; a big Capability is a **parent** issue with a tasklist of

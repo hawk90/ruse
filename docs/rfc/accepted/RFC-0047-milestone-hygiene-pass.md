@@ -94,7 +94,7 @@ its own `D-*`.
   from version-control history.
 - SonarQube, "Clean as You Code": quality is judged on new code; old code is not a backlog to clear.
 - revue #1833 and its `tools/dupfind`, `scripts/mutants.sh`: the per-unit tests-then-refactor rhythm.
-- Related work in ruse: #2401 (v0.2.17), a dictionary of word families for naming; Mysterious Name is left to it.
+- Related work in ruse: #2401, a dictionary of word families for naming; Mysterious Name is left to it.
 
 ## Guide-level explanation
 
@@ -406,7 +406,7 @@ reader decides. Patterns that answer a smell are in [Patterns](#patterns-toward-
 
 | Smell | Rust adaptation | Signal in ruse | Fowler refactorings | Mode |
 | --- | --- | --- | --- | --- |
-| Mysterious Name | a function, type or field whose name does not say what it does | none: **out of both layers**, deferred to #2401 (a dictionary of word families for naming, v0.2.17) | Change Function Declaration, Rename Variable, Rename Field | out of both layers |
+| Mysterious Name | a function, type or field whose name does not say what it does | none: **out of both layers**, deferred to #2401 (a dictionary of word families for naming) | Change Function Declaration, Rename Variable, Rename Field | out of both layers |
 | Duplicated Code | same logic, renamed identifiers | `dupfind` (whole, near, block; §1) | Extract Function, Slide Statements, Pull Up Method | report + fix small |
 | Long Function | a `fn` over 100 code lines or of high complexity | clippy `too_many_lines`, `cognitive_complexity`; `gov size_report` (§2) | Extract Function, Replace Temp with Query, Decompose Conditional, Split Loop | report; split = issue |
 | Long Parameter List | 7+ parameters | count of `#[allow(clippy::too_many_arguments)]` (33; §2) | Introduce Parameter Object, Preserve Whole Object, Remove Flag Argument | report |

@@ -59,7 +59,7 @@ related:
   `persistence-and-recovery.md` §5 and D-064's §8 sweep; amends nothing in D-034 (no new crate).
 - **Issues:** #1012. Touches #2219 (cheaper sweep, independent), #2217 (NFD filename tests, split from
   XPLAT-005), #968/#1870 (RFC-0038 slices 1-3), #2204 (thread gate, latency bench), #2220 (waker), #668
-  (remote watching, v0.3.7).
+  (remote watching).
 
 <!-- Hard-to-reverse: this fixes whether a dependency enters for file watching (its threads, licenses and fd
      use), the shape every later watcher consumer (remote agent, plugins, LSP didChangeWatchedFiles, a file
@@ -259,7 +259,7 @@ fixed in R1.
 
 ## Fit with ruse's long-horizon commitments
 
-**1. Remote runtime (F-017, CAP-REMOTE-RUNTIME, #668 in v0.3.7).** F-017's summary says the agent "supervises
+**1. Remote runtime (F-017, CAP-REMOTE-RUNTIME, #668).** F-017's summary says the agent "supervises
 remote fs/watch" (`spec/PRD.yaml:1247-1250`); REM-WATCH-1 asks for remote-side watching with exclusions and a
 polling fallback, REM-WATCH-2 for a full rescan after watcher gaps, REM-RESUME-1/2 for re-attach after
 disconnect (`docs/parity/remote.md:91-104`); `remote-runtime.md` says "watcher unavailable → polling +
@@ -1082,11 +1082,11 @@ statement that the sweep waits for an input pause, so a polled file can be late 
 
 | Slice | Issue | Milestone | Content | Ships alone? |
 | --- | --- | --- | --- | --- |
-| 0 | #1012 | v0.2.19 | this RFC, D-084 | — |
-| 1a | new (bug) | v0.2.19, first | **the bug fix, no watcher**: reproducers written against today's code (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain; `:normal`/`:g` with a nested `:checktime`; a replay ending in `:checktime`; a reload of a buffer in a window that is not focused and of a hidden buffer, whose marks today are only snapped); the deferral predicate per profile; the nested after-Ex check moved to the end of the top-level line; the reload-wanted set; the carry of every View's marks, cursor, anchor, mark and Insert positions with the re-seat, through today's single head/tail edit; the parity row for the deferral; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes |
-| 1b | new | v0.2.19 | **the reload feature**: the reload by hunks (`Workspace::reload_hunks`, `persist/diff.rs` with the byte cut, the 1 MiB loop bound), the viewport carry with `skipcol`, the message, the highlight layer with `files.reload_highlight_ms`, the overlap warning (`file.reload_overlap`, an injectable clock on `Session`); `[disk changed]` kept set while the file is gone, in every profile (today a `Gone` check clears it, `disk_watch.rs:79-83`); the sweep constants split from `journal::IDLE` (the config files keep the 4 s sweep in 1b: `WatchOwner` exists only from slice 2, which gives them their watch and periods); their parity rows and spec notes | needs 1a |
-| 2 | #1012 | v0.2.19 | `watch` module, trait, `Fake`, subscriptions, R5's priority and budget, per-document checks with the rate limit and still-moving re-check, the judged event, `files.watcher` wired; **FSEvents backend** (own FFI, one stream, restarts, `EVFILT_FS`); `spawn_pump`, `close_lane`, `MergeSet`, `LaneKey::Watch`; `:checkhealth` section; DEP-WATCH, CAP-WATCHER, platform-sensitive paths | needs 1 and RFC-0038 slices 1-2 (and #2220) |
-| 3 | #1012 | v0.2.19 | inotify backend: directory watches, the single-file bind mount case, `IN_Q_OVERFLOW` → sweep, `EMFILE`/`ENOSPC` → polled, `f_type` status; Linux CI jobs and measurements (Q1); XPLAT-005 evidence | needs 2 |
+| 0 | #1012 | v0.2.13 (#2244) | this RFC, D-084 | — |
+| 1a | #2233 | per issue, first | **the bug fix, no watcher**: reproducers written against today's code (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain; `:normal`/`:g` with a nested `:checktime`; a replay ending in `:checktime`; a reload of a buffer in a window that is not focused and of a hidden buffer, whose marks today are only snapped); the deferral predicate per profile; the nested after-Ex check moved to the end of the top-level line; the reload-wanted set; the carry of every View's marks, cursor, anchor, mark and Insert positions with the re-seat, through today's single head/tail edit; the parity row for the deferral; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes |
+| 1b | #2234 | per issue | **the reload feature**: the reload by hunks (`Workspace::reload_hunks`, `persist/diff.rs` with the byte cut, the 1 MiB loop bound), the viewport carry with `skipcol`, the message, the highlight layer with `files.reload_highlight_ms`, the overlap warning (`file.reload_overlap`, an injectable clock on `Session`); `[disk changed]` kept set while the file is gone, in every profile (today a `Gone` check clears it, `disk_watch.rs:79-83`); the sweep constants split from `journal::IDLE` (the config files keep the 4 s sweep in 1b: `WatchOwner` exists only from slice 2, which gives them their watch and periods); their parity rows and spec notes | needs 1a |
+| 2 | #1012 | per issue | `watch` module, trait, `Fake`, subscriptions, R5's priority and budget, per-document checks with the rate limit and still-moving re-check, the judged event, `files.watcher` wired; **FSEvents backend** (own FFI, one stream, restarts, `EVFILT_FS`); `spawn_pump`, `close_lane`, `MergeSet`, `LaneKey::Watch`; `:checkhealth` section; DEP-WATCH, CAP-WATCHER, platform-sensitive paths | needs 1 and RFC-0038 slices 1-2 (and #2220) |
+| 3 | #1012 | per issue | inotify backend: directory watches, the single-file bind mount case, `IN_Q_OVERFLOW` → sweep, `EMFILE`/`ENOSPC` → polled, `f_type` status; Linux CI jobs and measurements (Q1); XPLAT-005 evidence | needs 2 |
 | BSD | new | not scheduled | a FreeBSD `cargo check` in CI, then the kqueue backend (R2, R3, R5's fd budget, Q3c's `RLIMIT` question) | needs 2 and a CI runner |
 
 Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has its own RFC (R2).
