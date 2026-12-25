@@ -1,5 +1,6 @@
-"""Subprocess timeouts in the bench, phase_sync and parity fetch tools (#1325, RA-TOOL-017): a hung child is
-killed after the module's timeout and the tool fails with a message naming the command and the timeout.
+"""Subprocess timeouts in the bench, phase_sync, context_digest and parity fetch tools (#1325, RA-TOOL-017): a
+hung child is killed after the module's timeout and the tool fails with a message naming the command and the
+timeout (context_digest names the exception type instead of the command, #2582).
 
 Each test puts a fake `cargo` / `gh` that sleeps on PATH (or runs `sleep` directly), shrinks the timeout,
 and asserts the call returns well before the sleep would end."""
@@ -74,6 +75,19 @@ class PhaseSyncTimeoutTest(unittest.TestCase):
         msg = str(cm.exception.code)  # a str code: SystemExit prints it and exits 1
         self.assertIn("gh api repos/{owner}/{repo}/milestones", msg)
         self.assertIn(f"timed out after {TIMEOUT:g}s", msg)
+
+
+class ContextDigestTimeoutTest(unittest.TestCase):
+    def test_hung_gh_is_killed(self):
+        from rusekit.gov import context_digest as cd
+        for call in (lambda: cd.gh_closers(["#1"]), cd.gh_own_pr):
+            with _hanging("gh"), mock.patch.object(cd, "GH_TIMEOUT", TIMEOUT):
+                start = time.monotonic()
+                with self.assertRaises(cd.Unavailable) as cm:
+                    call()
+                elapsed = time.monotonic() - start
+            self.assertLess(elapsed, BOUND)
+            self.assertEqual(str(cm.exception), f"gh: TimeoutExpired after {TIMEOUT:g}s")
 
 
 class FetchTimeoutTest(unittest.TestCase):
