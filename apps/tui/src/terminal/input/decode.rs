@@ -101,6 +101,13 @@ pub(crate) enum StringKind {
 /// whichever comes first, so a terminal that never answers leaves no window in which keys read as a reply. While
 /// `any` is set, `ESC P`, `ESC ]` or `ESC _` followed by a reply's first byte ([`opens_reply`]) opens a control
 /// string; that is the one shape a user's Alt key can share with a reply, and only within that window.
+///
+/// Residues of that window (#2680, declared; RFC-0030 R2 gates strings on `any` alone):
+/// - A string reply must start with a byte [`opens_reply`] accepts, or it comes out as keys: XTVERSION
+///   (`DCS > |`) and DA3 (`DCS ! |`) do. ruse sends neither; a query whose reply starts otherwise widens
+///   [`opens_reply`] in the change that adds it (pinned: `p6_a_string_reply_opens_only_on_its_first_byte`).
+/// - A user's `Alt-]` then a digit, text and `C-g` typed while `any` is set is an OSC reply (BEL ends an OSC):
+///   those keys are lost. The sender's deadline above bounds the window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Queries {
     /// Some query is out (the probe's batch, a later XTGETTCAP or OSC query).
@@ -660,7 +667,8 @@ impl Decoder {
 
 /// P6: `b`, after `ESC` and the introducer of `kind`, starts a reply's body: a digit, as every DCS and OSC reply
 /// ruse asks for (`ESC P 1 + r` XTGETTCAP, `ESC ] 11 ;` OSC 11; termkey's `termkey_response_pending`,
-/// `termkey.c:627-633`), or `G` after `ESC _` (a kitty graphics reply, `ESC _ G i = …`).
+/// `termkey.c:627-633`), or `G` after `ESC _` (a kitty graphics reply, `ESC _ G i = …`). Any other first byte
+/// is keys even while a query is out, so it is the rule a new string query must meet ([`Queries`]).
 fn opens_reply(kind: StringKind, b: u8) -> bool {
     b.is_ascii_digit() || (kind == StringKind::Apc && b == b'G')
 }
