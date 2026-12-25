@@ -79,7 +79,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "the one helper: `TestDir`'s base (`/tmp` on Unix, the OS temp dir elsewhere)",
     ),
     (
-        "apps/tui/src/shell.rs",
+        "apps/tui/src/shell/temp.rs",
         1,
         "product: `'shelltemp'`'s own unique, owner-only temp dir under the user's temp dir",
     ),
