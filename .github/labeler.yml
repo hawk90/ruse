@@ -50,7 +50,6 @@
           - 'apps/tui/src/term_buffer.rs'
           - 'apps/tui/src/term_grid.rs'
           - 'apps/tui/src/shell.rs'
-          - 'apps/tui/src/shell/**'
           - 'apps/tui/src/signals.rs'
           - 'apps/tui/src/clipboard.rs'
 'area/remote':
