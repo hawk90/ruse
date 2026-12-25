@@ -16,11 +16,12 @@ and tool-agnostic: [ai-assisted-development.md](docs/contributing/ai-assisted-de
 
 1. **Idea.** Open a **[Discussion](https://github.com/hawk90/ruse/discussions)** (question / half-formed idea) or a **Feature/Bug issue** (actionable).
    Promote a Discussion to an issue once it is concrete. See "Discussions vs Issues" in the workflow doc.
-2. **Clarifying.** A maintainer may apply `type/*` labels and sets the release milestone; `area/*` labels on PRs
-   come from the path labeler. Titles carry *no* metadata beyond the conventional type prefix.
+2. **Clarifying.** The issue title is `type(scope): description` (the template prefills the type); a maintainer
+   sets the release milestone. Titles carry *no* metadata beyond that prefix, and labels are few: see
+   [github-workflow.md §1](docs/operations/github-workflow.md#1-labels-nature--only-what-has-a-reader-and-no-other-home).
 3. **Decide if PRD/design is needed.** If the change touches product scope or a hard-to-reverse boundary,
    it needs a spec update *before* code: update [`spec/PRD.yaml`](spec/PRD.yaml) (product) and/or open an
-   **RFC** (`type/rfc`). Small, obvious changes skip straight to Ready.
+   **RFC** (an `rfc(scope):` issue). Small, obvious changes skip straight to Ready.
 4. **Ready.** Issue has clear acceptance criteria and required spec in place → Status **Ready**.
 5. **Draft PR early.** Branch, push, open a **Draft PR** that references the issue with `Closes #NN`.
    Draft-early makes CI and discussion visible from the start.
@@ -35,7 +36,7 @@ and tool-agnostic: [ai-assisted-development.md](docs/contributing/ai-assisted-de
 
 ### Design changes (extra loop)
 
-An RFC (`type/rfc`) → decide → **update the spec**: record the choice in
+An RFC (`rfc(scope):` issue) → decide → **update the spec**: record the choice in
 [`spec/DECISIONS.md`](spec/DECISIONS.md) (a `D-*` record; add/refresh an RFC under
 [`spec/templates/rfc.md`](spec/templates/rfc.md) when hard to reverse) **and** the affected spec file
 (PRD / POLICY / capabilities / dependencies) → **split** the work into implementation issues → PRs.

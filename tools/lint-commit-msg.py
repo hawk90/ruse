@@ -44,6 +44,31 @@ def subject_of(msg: str) -> str | None:
     return None
 
 
+def subject_errors(subject: str, max_len: int | None = MAX_SUBJECT) -> list[str]:
+    """What is wrong with a `type(scope): description` line; empty when it conforms. Issue titles share the
+    rule without the length cap (tools/lint-issue-titles.py)."""
+    types = allowed_types()
+    pattern = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[\w.\-/ <>]+)\))?!?: (?P<subject>.+)$")
+    m = pattern.match(subject)
+
+    errors = []
+    if not m:
+        errors.append("subject must be  <type>(<scope>)?: <description>")
+    else:
+        if m.group("type") not in types:
+            errors.append(f"unknown type '{m.group('type')}' — use one of: {' '.join(types)}")
+        if m.group("scope") == "<scope>":
+            errors.append("replace the template's <scope> with the area, e.g. vim, core, lsp")
+        desc = m.group("subject").strip()
+        if not desc:
+            errors.append("empty description after ':'")
+        if desc.endswith("."):
+            errors.append("drop the trailing period")
+    if max_len is not None and len(subject) > max_len:
+        errors.append(f"subject is {len(subject)} chars; keep it <= {max_len}")
+    return errors
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print("lint-commit-msg: no message file given", file=sys.stderr)
@@ -58,24 +83,7 @@ def main(argv: list[str]) -> int:
     if subject is None or subject.startswith(SKIP_PREFIXES):
         return 0
 
-    types = allowed_types()
-    pattern = re.compile(r"^(?P<type>[a-z]+)(?:\([\w.\-/ ]+\))?!?: (?P<subject>.+)$")
-    m = pattern.match(subject)
-
-    errors = []
-    if not m:
-        errors.append("subject must be  <type>(<scope>)?: <description>")
-    else:
-        if m.group("type") not in types:
-            errors.append(f"unknown type '{m.group('type')}' — use one of: {' '.join(types)}")
-        desc = m.group("subject").strip()
-        if not desc:
-            errors.append("empty description after ':'")
-        if desc.endswith("."):
-            errors.append("drop the trailing period")
-    if len(subject) > MAX_SUBJECT:
-        errors.append(f"subject is {len(subject)} chars; keep it <= {MAX_SUBJECT}")
-
+    errors = subject_errors(subject)
     if not errors:
         return 0
 
@@ -83,7 +91,7 @@ def main(argv: list[str]) -> int:
     print(f"  subject: {subject}\n")
     for e in errors:
         print(f"  - {e}")
-    print("\n  types:  " + " ".join(types))
+    print("\n  types:  " + " ".join(allowed_types()))
     print("  good:   fix(core): reject transactions based on stale revisions")
     print("  good:   docs: document the change workflow\n")
     return 1

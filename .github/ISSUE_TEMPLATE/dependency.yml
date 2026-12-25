@@ -1,6 +1,6 @@
 name: Dependency add/replace
 description: Propose adding or replacing a dependency
-labels: [type/dependency]
+title: "build(deps): "
 body:
   - type: markdown
     attributes:

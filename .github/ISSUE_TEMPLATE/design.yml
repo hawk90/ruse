@@ -1,6 +1,7 @@
 name: Design change / RFC candidate
 description: Propose a structural or architectural change
-labels: [type/rfc, needs/design]
+title: "rfc(<scope>): "
+labels: [needs/design]
 body:
   - type: markdown
     attributes:

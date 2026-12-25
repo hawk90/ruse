@@ -1,6 +1,7 @@
 name: Bug report
 description: Report a defect in the ruse editor
-labels: [type/bug]
+title: "fix(<scope>): "
+labels: [bug]
 body:
   - type: markdown
     attributes:

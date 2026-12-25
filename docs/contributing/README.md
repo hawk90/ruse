@@ -42,7 +42,7 @@ big it feels.
 | Report reproducible incorrect behavior | **Bug report issue** |
 | Suggest an early / half-formed idea | **[GitHub Discussions](https://github.com/hawk90/ruse/discussions)** |
 | Implement a scoped capability | **GitHub Issue** (Slice) |
-| Change architecture or a public contract | **RFC** (`type/rfc`) |
+| Change architecture or a public contract | **RFC** (an `rfc(scope):` issue) |
 | Change normative project state | **Specification PR** (spec/) |
 | Report a security problem | **[SECURITY.md](../../SECURITY.md)** (private, never a public issue) |
 
@@ -62,7 +62,7 @@ You use ruse and want to interact, not (yet) build.
 You want your first merged change to succeed. **Start in the low-risk surface**, where feedback is fast and
 the blast radius is small:
 - docs, tests, error messages, validator improvements, small TUI behavior, reproducible bug fixtures.
-- Filter for labels: `community/good-first-issue`, `community/help-wanted`, `area/docs`, `area/infra`.
+- Look for open `docs(…)`, `test(…)` and `build(…)` issues, or ask in Discussions for a starter.
 - **Do NOT** start in `crates/core` or a public contract: those changes are contract-level and need an RFC
   path (see Design contributor).
 - Follow [quickstart.md](quickstart.md) to reach your first PR.

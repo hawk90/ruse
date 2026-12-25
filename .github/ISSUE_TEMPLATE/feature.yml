@@ -1,6 +1,6 @@
 name: Feature request
 description: Propose new functionality for the ruse editor
-labels: [type/capability]
+title: "feat(<scope>): "
 body:
   - type: markdown
     attributes:
