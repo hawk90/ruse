@@ -1746,11 +1746,11 @@ items:
     priority: P2
     status: partial
     acceptance:
-      - Good-first areas labeled
+      - Good-first areas signposted
       - Ownership map by area
     evidence:
       - .github/CODEOWNERS
-      - .github/labels.yml
+      - docs/contributing/README.md
     legacy_ids:
       - DR-CONTRIB-3
     source:

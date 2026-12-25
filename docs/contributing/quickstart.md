@@ -5,7 +5,7 @@ title: "ruse — Contributor Quickstart"
 summary: >
   Clone to first PR in a few steps: clone, validate the spec (python3 tools/spec-validate.py), run the
   required checks (CONTRIBUTING.md; python3 tools/ruse.py verify --full), pick a
-  community/good-first-issue, branch feat/<issue>-<name>, open a Draft PR early with Closes #NN, satisfy the Definition
+  low-risk docs/test/build issue, branch feat/<issue>-<name>, open a Draft PR early with Closes #NN, satisfy the Definition
   of Done, and squash merge. Intentionally short.
 audience: [maintainers, contributors, llm-agents]
 status: draft
@@ -30,9 +30,8 @@ From zero to your first PR. For *which* change to make, see [change-paths.md](ch
    [CONTRIBUTING.md § Required checks](../../CONTRIBUTING.md#required-checks); it should pass before you start.
    `tools/spec-validate.py` needs PyYAML (`pip install -e .` from the repo root declares it).
 
-3. **Pick a `community/good-first-issue`.** Filter Issues for `community/good-first-issue` /
-   `community/help-wanted` and the low-risk areas (`area/docs`, `area/infra`). See the First-time contributor persona in
-   [README.md](README.md).
+3. **Pick a low-risk issue.** Open `docs(…)`, `test(…)` and `build(…)` issues are the low-risk surface; ask in
+   Discussions if none fits. See the First-time contributor persona in [README.md](README.md).
 
 4. **Branch.** Use a short, prefixed name:
    ```bash

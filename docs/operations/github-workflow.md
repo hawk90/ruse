@@ -4,8 +4,8 @@ project: ruse
 title: "ruse — GitHub Operating Model"
 summary: >
   How ruse represents the Spec-Gated Iterative Development model on GitHub: the load-bearing principle
-  (Label = nature, Milestone = release, issue open/closed = state), a prefixed label taxonomy synced from
-  .github/labels.yml, milestones named by release version, no maintained Project field structure, issue
+  (Label = nature, Milestone = release, issue open/closed = state), a small label set synced from
+  .github/labels.yml in which every label has a reader, milestones named by release version, no maintained Project field structure, issue
   dependencies, Discussions-vs-Issues, automation, and branch/PR/commit conventions. The process definitions are
   canonical in development-model.md; this is the GitHub mechanics.
 audience: [maintainers, contributors, llm-agents]
@@ -26,26 +26,47 @@ The **process** (work-item types, Status meanings, stage gates, DoD) is defined 
 [development-model.md](development-model.md) — this doc only maps it onto GitHub. Labels are single-homed in
 [`.github/labels.yml`](../../.github/labels.yml). The [`labels`](../../.github/workflows/labels.yml) workflow
 applies that file on every push to `main` that changes it (and on manual dispatch): it creates missing labels and
-updates colors and descriptions, and it never deletes a label the file does not list (GitHub's defaults such as
-`bug`, and `parity`, stay). Add or change a label in the file, not in the UI.
+updates colors and descriptions, and it never deletes a label the file does not list. Add or change a label in the
+file, not in the UI.
 
-## 1. Labels (nature) — prefixed, per-axis
+## 1. Labels (nature) — only what has a reader and no other home
 
-| Prefix | Axis | Cardinality | Values |
-| --- | --- | --- | --- |
-| `type/` | Work-item type (see development-model.md) | at most one | `capability` `rfc` `spike` `slice` `bug` `debt` `chore` `dependency` |
-| `area/` | Subsystem(s) | one or more | `core` `document` `input` `render` `terminal` `remote` `language` `debug` `plugin` `infra` `docs` |
-| `impact/` | Quality affected | 0+ | `correctness` `performance` `reliability` `security` `compatibility` `readability` |
-| `community/` | Signposting | optional | `good-first-issue` `help-wanted` |
-| `needs/` | What blocks readiness | 0+ | `reproduction` `design` `benchmark` `decision` |
+Two rules decide whether a label exists:
 
-Who applies them: the path labeler ([`.github/labeler.yml`](../../.github/labeler.yml)) adds `area/*` to PRs from
-the `crates/core` and `apps/tui/src` paths each area owns (`area/plugin` and `area/debug` have no rule until that
-code exists; `tools/tests/test_labeler.py` checks every glob matches a tracked file);
-a maintainer may add `type/*`, `impact/*`, `community/*` and `needs/*` to issues by hand. Nothing applies `type/*`
-to PRs: a PR's type is the conventional prefix of its title (§8), which `tools/lint-commit-msg.py` enforces.
+1. **A label has a reader.** Something uses it: a template or workflow that sets it, or a query someone runs.
+   [`.github/labels.yml`](../../.github/labels.yml) names that reader beside each label. A label nothing reads
+   is not kept "in case": it drifts unapplied and makes every other label less trustworthy.
+2. **A label repeats no fact that has another home.** Type and area are the issue title's `type(scope):` (§8);
+   the release is the milestone (§3); state is open/closed (§2); feature and requirement status is `spec/`.
+   Two homes for one fact disagree within weeks: before this rule (2026-12-25), 403 of 487 open issues had no
+   `type/*` label, and `bug` and `type/bug` split one type between them.
 
-**Not labels:** `priority/*`, `status/*`, `size/*`, `target/*`.
+   One exception: `bug` stays beside the title's `fix(`, because GitHub's title search matches words anywhere
+   in the title (`in:title fix` finds "a fix for …" too) and cannot select a prefix, so "the open bugs" has no
+   other exact query. A title-derived label would remove the second home (#2774).
+
+| Label | Reader |
+| --- | --- |
+| `bug` | the bug and performance templates; `scheduled-failure.yml` once #2773 lands; the `label:bug` query |
+| `needs/decision` | the maintainer's decisions queue, `label:needs/decision` |
+| `needs/design` | the design template; `label:needs/design`, issues not yet Ready |
+| `dependencies` | Renovate (`renovate.json`) and Dependabot |
+| `source/<audit>` | one audit's follow-through (`label:source/audit-2026-12`); deleted once its issues close |
+| `area/*` | none: set on PRs by the path labeler until #2773 removes it |
+
+A `source/*` label records where a batch of issues came from, for that batch's follow-through only; it lives
+until the batch is closed. A new label needs its reader first, in the same change to `labels.yml`.
+
+**Issue titles** follow the commit-subject rule of §8 — `type(scope): description` with a type from the §8
+table — without the 72-character cap. The issue templates prefill the type;
+[`tools/lint-issue-titles.py`](../../tools/lint-issue-titles.py) checks every open issue (it reads GitHub,
+not the diff, so it is run after filing, not by `verify`). Close a duplicate or rejected issue with GitHub's
+close reason (*duplicate*, *not planned*), not a label.
+
+**Not labels:** `type/*`, `area/*`, `impact/*`, `priority/*`, `status/*`, `size/*`, `target/*`, `parity`. A
+label retired by this rule stays on the issues and PRs it was applied to and is not applied again; a retired label
+that was never applied is deleted. `scheduled-failure.yml` still applies `type/bug`, `area/infra` and
+`impact/reliability` until #2773 points it at `bug`, so none of those is deleted before then.
 
 ## 2. State and Projects
 
@@ -63,7 +84,7 @@ as a field.
 
 Milestones are named by release version (`v0.1.0`, ...) and mirror `spec/phases.yaml` one-way through
 `ruse phase sync` (D-037, D-059). The phase goal is the exit condition. A milestone answers "which release",
-not "which feature" (use `area/*` for that).
+not "which feature" (the title's scope says that, §1).
 
 Intermediate version milestones between phases (`v0.1.1`, ...) keep each release a plannable size (D-060). They
 are created by hand, carry no `ruse-phase` marker, and hold issues only; `spec/phases.yaml` still owns features.
@@ -79,7 +100,7 @@ A **Slice** is the smallest mergeable behavior; a big Capability is a **parent**
 Slices (or GitHub native issue dependencies):
 
 ```md
-### Remote Workspace MVP  (parent, type/capability area/remote)
+### feat(remote): Remote Workspace MVP  (parent)
 - [ ] #NN Agent bootstrap
 - [ ] #NN Handshake
 - [ ] #NN Filesystem
@@ -147,11 +168,11 @@ The repository Wiki is disabled (D-035).
 
 ## 7. Automation
 
-- Path-based `area/*` labels on PRs via [`.github/labeler.yml`](../../.github/labeler.yml) (advisory; it has no
-  `type/*` rules, because a path does not tell the change type).
+- Path-based `area/*` labels on PRs via [`.github/labeler.yml`](../../.github/labeler.yml): retired by §1 (a
+  PR's area is its title scope) and removed with the workflow (#2773).
 - Labels synced from [`.github/labels.yml`](../../.github/labels.yml) by the `labels` workflow (never deletes).
 - Release notes: [`.github/release.yml`](../../.github/release.yml) lists every merged PR in one group. It cannot
-  group by title type and no `type/*` labels reach PRs, so the squash-merge title (`type(scope): …`) is what
+  group by title type and no label carries a PR's type, so the squash-merge title (`type(scope): …`) is what
   tells a reader the kind of change.
 
 > "Proven" is a human/CI transition (evidence obtained), not an automated one — a PR merges only after its
