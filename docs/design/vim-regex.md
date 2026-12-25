@@ -129,7 +129,7 @@ today is the first half, and the amendment records it.
   `[ð-ÿ]`, `[ÿ]`, `[\x80-\xff]` and `[Ÿ]\c` take byte 0xFF and `[^ÿ]` does not (a collection is never a start char, so `[ÿ]b` finds a leading byte).
   So do the `[:lower:]`/`[:upper:]` classes (#1269): `[:lower:]` takes the bytes whose Latin-1 char nvim's
   `utf_islower` calls lowercase (0xB5, 0xDF-0xF6, 0xF8-0xFF), `[:upper:]` 0xC0-0xD6 and 0xD8-0xDE.
-- **Owned engine: still the plan, scheduled later (#1128, v0.3.2).** The Pike VM and bounded backtracker of §3 are for the
+- **Owned engine: still the plan, scheduled later (#1128).** The Pike VM and bounded backtracker of §3 are for the
   residual: lookaround, backrefs, position atoms, mid-pattern `\<`/`\>`, `\&` and `~`. When it lands, the IR and
   router of §1 and §7 arrive with it, and the oracle classes above become the router's allow-list for
   `DefaultEngine`.

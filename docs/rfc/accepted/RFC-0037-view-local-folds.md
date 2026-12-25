@@ -35,9 +35,8 @@ related:
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-07
 - **Decision link:** [D-078](../../../spec/DECISIONS.md) (decided)
-- **Issues:** Refs #881 (v0.2.11: acceptance, slices 1 and 2); slice 3 #2078 (v0.2.12), slice 4 #2079 (v0.3.1),
-  the per-window global option copy #2080 (v0.3.1), indent-fold open state #2081 (v0.2.12), `:new`/`:vnew` #2082
-  (v0.3.1); touches #1003, #820, #841. The window-local fold options were first raised in #1151 (no longer open)
+- **Issues:** Refs #881 (v0.2.11: acceptance, slices 1 and 2); slice 3 #2078 (v0.2.12), slice 4 #2079,
+  the per-window global option copy #2080, indent-fold open state #2081 (v0.2.12), `:new`/`:vnew` #2082; touches #1003, #820, #841. The window-local fold options were first raised in #1151 (no longer open)
 - **Revision:** 4, after three independent reviews (slices 1-3 and the keying judged ready at revision 3) ([§ Changes since review](#changes-since-review))
 
 <!-- Hard-to-reverse: this fixes where fold state lives (TUI keyed by ViewId vs a new WindowId vs a shared
@@ -383,7 +382,7 @@ folds: HashMap<ViewId, FoldState>,
 | **1** (#881, v0.2.11) | `FoldState` keyed by `ViewId`; the copy rule at all five split sites; a fresh View copies the first window showing its buffer; retire pass; invariant walker per view. Options stay per buffer and render stays focused-pane-only (interim semantics below). Fixes the repro (P3), split copy (P5a, Q1a, W4), independence (Q1b-e, P2, P13), cross-window edits (P4, Q6), and P5c when one window shows the buffer. H1, H2, S3, W1 and W3 stay divergent until slice 4 | `app/session.rs`, `session/{frame,keys,normal_keys,normal_keys/z_fold,commands,nested,ex_line,event_loop,ex_exec/files}.rs`, `app/fold_cmds.rs`, `folds.rs`, `headless.rs`; core `Workspace::view_is_live` | M (mechanical) | **after #841 merges** (or rebased onto it): `fix/841-fold-index` changes `folds.rs` and `normal_keys.rs` |
 | **2** (#881 with #1003, v0.2.11) | every pane paints and scrolls with its own folds | core pane-to-`ViewId` accessor, `session/frame.rs` (scroll pass), `ui/render/window.rs`, `ui/window_view.rs` | S-M | after #820 and #841; coordinate with #1003 (below) |
 | **3** (#2078, v0.2.12) | fold options into `WindowOptions`; `:setlocal`/`:setglobal` honoured; per-view indent recompute with each View's own `'foldlevel'`; `zr`/`zm` local | `crates/core/src/window_options.rs`, `app/set_exec{,/fold,/values}.rs`, `session/frame.rs`, `normal_keys/z_fold.rs`, `cmdline_ctx.rs`; spec: `spec/PRD.yaml` (F-026 comment "the fold options stay per buffer", F-007 comment), `spec/parity/inventory/neovim/option.yaml` (`nvim.opt.foldenable`/`foldlevel`/`foldmethod` are `scope: win`, unclassified, so classify them), `docs/parity/vim.md` VIM-FOLD; `spec/config-schema.yaml` unchanged (no keys, out of scope) | M | after 1 |
-| **4** (#2079, v0.3.1) | which View a window gets on `:e`/`:b`, for cursor and folds: `Window.last_views: Vec<…>` (`Window` loses `Copy`); hide stamps set where the core hides a View; `view_for_buffer` order (own, else a clone of the most recent, else fresh); the retention rule (Q6; nothing kept on the wipe path, never the docked cmdwin; C1 never-shown View kept, sweep after the pick); C2 `remove_buffer` repoints through `view_for_buffer`; `buffer_cursor_line` reads the own View, else the most recent; `most_recent_view` for the TUI fold copy. See "Which View" under option A. Fixes H1, H2, S3, Z1, Z2, W1, W3, L1-L3; F2 stays a recorded divergence | `crates/core/src/workspace/{mod,buffers,windows}.rs`, `app/session/frame.rs` (copy source) | M (core) | after 1; its own core issue (Q3) |
+| **4** (#2079) | which View a window gets on `:e`/`:b`, for cursor and folds: `Window.last_views: Vec<…>` (`Window` loses `Copy`); hide stamps set where the core hides a View; `view_for_buffer` order (own, else a clone of the most recent, else fresh); the retention rule (Q6; nothing kept on the wipe path, never the docked cmdwin; C1 never-shown View kept, sweep after the pick); C2 `remove_buffer` repoints through `view_for_buffer`; `buffer_cursor_line` reads the own View, else the most recent; `most_recent_view` for the TUI fold copy. See "Which View" under option A. Fixes H1, H2, S3, Z1, Z2, W1, W3, L1-L3; F2 stays a recorded divergence | `crates/core/src/workspace/{mod,buffers,windows}.rs`, `app/session/frame.rs` (copy source) | M (core) | after 1; its own core issue (Q3) |
 
 **Interim semantics after slice 1, before slice 3.** Folds are per view, but `'foldmethod'`, `'foldlevel'` and
 `'foldenable'` are still one value per buffer. `zR`/`zM`/`zr`/`zm`/`zn`/`zN` and `:set fdl` in w2 change the
@@ -392,8 +391,8 @@ next time they are re-applied: at once for a level change, and at the next edit 
 changes this again, when each View applies its own level. The slice-1 fixtures avoid these cases.
 
 Out of scope, filed separately: indent folds keeping per-fold open/closed state across edits (Q2d-f; #2081,
-v0.2.12); the per-window global option copy for every window option (Q5; #2080, v0.3.1); `:new`/`:vnew`/`C-w n`
-(#2082, v0.3.1). Option C's shared provider stays deferred with no issue.
+v0.2.12); the per-window global option copy for every window option (Q5; #2080); `:new`/`:vnew`/`C-w n`
+(#2082). Option C's shared provider stays deferred with no issue.
 
 ### Interaction with #1003 (unfocused panes lose syntax, conceal and image blocks)
 
