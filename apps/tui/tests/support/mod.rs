@@ -1411,8 +1411,8 @@ pub fn open_pty() -> (File, File) {
     }
     // SAFETY: openpty returned two fresh fds that nothing else owns; `fcntl` only sets their fd flags.
     unsafe {
-        libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
+        assert_eq!(libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        assert_eq!(libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC), 0);
         (File::from_raw_fd(master), File::from_raw_fd(slave))
     }
 }
