@@ -1,18 +1,7 @@
 //! Text objects, tag objects included. Split from `editor/tests.rs` (#1397).
 
+use crate::editor::tests::{run, text};
 use crate::editor::*;
-
-fn run(initial: &str, cmds: &[Command]) -> EditorState {
-    let mut st = EditorState::new(initial.as_bytes().to_vec());
-    for c in cmds {
-        apply_command(&mut st, c);
-    }
-    st
-}
-
-fn text(st: &EditorState) -> String {
-    String::from_utf8(st.bytes().to_vec()).expect("utf8")
-}
 
 #[test]
 fn counted_word_objects() {
@@ -329,6 +318,7 @@ mod tag_text_object_tests {
     //! Vim `it`/`at` — HTML/XML tag text objects (`dit`/`dat`/`cit`/`yat`/`vit`…). Every `assert` is
     //! pinned to nvim v0.12.4 (probed directly; the `dit_*`/`dat_*`/`cit_*`/`vat_*`/`nit_*` oracle
     //! fixtures in tests/parity/vim/fixtures/corpus.yaml carry the machine-captured ground truth).
+    use crate::editor::tests::text;
     use crate::editor::*;
 
     fn at(initial: &str, cur: usize, cmds: &[Command]) -> EditorState {
@@ -338,9 +328,6 @@ mod tag_text_object_tests {
             apply_command(&mut st, c);
         }
         st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
     }
     fn dit() -> Command {
         Command::Delete(1, Motion::Tag { around: false })

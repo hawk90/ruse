@@ -1,15 +1,8 @@
 //! Search. Split from `editor/tests.rs` (#1397).
 
 use crate::command::SearchOp;
+use crate::editor::tests::run;
 use crate::editor::*;
-
-fn run(initial: &str, cmds: &[Command]) -> EditorState {
-    let mut st = EditorState::new(initial.as_bytes().to_vec());
-    for c in cmds {
-        apply_command(&mut st, c);
-    }
-    st
-}
 
 fn search(pattern: &str) -> Command {
     Command::Search {

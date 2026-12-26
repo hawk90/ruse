@@ -2,19 +2,8 @@
 
 #[cfg(test)]
 mod single_key_edit_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn replace_char_keeps_the_cursor() {
@@ -1470,15 +1459,8 @@ mod single_key_edit_tests {
 
 #[cfg(test)]
 mod shift_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     fn run_indent(initial: &str, tw: usize, style: IndentStyle, cmds: &[Command]) -> EditorState {
         let mut st = EditorState::new(initial.as_bytes().to_vec());
@@ -1487,10 +1469,6 @@ mod shift_tests {
             apply_command(&mut st, c);
         }
         st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
     }
 
     #[test]
@@ -1704,6 +1682,7 @@ mod shift_tests {
 
 #[cfg(test)]
 mod format_tests {
+    use crate::editor::tests::text;
     use crate::editor::*;
 
     fn run_tw(initial: &str, tw: usize, cmds: &[Command]) -> EditorState {
@@ -1713,10 +1692,6 @@ mod format_tests {
             apply_command(&mut st, c);
         }
         st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
     }
 
     #[test]
@@ -1864,29 +1839,22 @@ mod format_tests {
 /// Operator spans and their cursor rules (#693, #696, #706, #711, #712), beside the oracle rows.
 mod operator_span_tests {
     use crate::command::{ForcedWise, OpKind, WordCase};
+    use crate::editor::tests::run_bytes;
     use crate::editor::*;
-
-    fn run(initial: &[u8], cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     /// #2517: an operator's edge placement, nvim v0.13.0 (fixtures `i2517_*`).
     #[test]
     fn an_inclusive_end_on_an_empty_line_makes_the_delete_linewise() {
         // `d2$` onto an empty line: nvim's end is on that line's NUL, so the delete takes both lines.
-        let st = run(b"bar\n\n", &[Command::Delete(2, Motion::LineEnd)]);
+        let st = run_bytes(b"bar\n\n", &[Command::Delete(2, Motion::LineEnd)]);
         assert_eq!(st.register().text(), b"bar\n\n");
         assert!(st.register().is_linewise());
         // `de` onto an empty last line.
-        let st = run(b"x\n\n", &[Command::Delete(1, Motion::WordEnd)]);
+        let st = run_bytes(b"x\n\n", &[Command::Delete(1, Motion::WordEnd)]);
         assert_eq!(st.register().text(), b"x\n\n");
         assert!(st.register().is_linewise());
         // Not when the start is past the indent: `ld2$` stays charwise.
-        let st = run(
+        let st = run_bytes(
             b"abar\n\n",
             &[Command::MoveRight, Command::Delete(2, Motion::LineEnd)],
         );
@@ -1898,19 +1866,19 @@ mod operator_span_tests {
         // nvim v0.13.0: an inclusive span whose last char is an empty line ends on its NUL, so the line
         // break after it stays (#2517). `dge` from the empty line of `foo||bar` deletes `o\n`.
         let down = Command::Move(1, Motion::Down);
-        let st = run(
+        let st = run_bytes(
             b"foo\n\nbar\n",
             &[down.clone(), Command::Delete(1, Motion::WordEndBack)],
         );
         assert_eq!(st.bytes(), b"fo\nbar\n");
         assert_eq!(st.register().text(), b"o\n");
-        let st = run(
+        let st = run_bytes(
             b"foo\n\nbar\n",
             &[down.clone(), Command::Yank(1, Motion::BigWordEndBack)],
         );
         assert_eq!(st.register().text(), b"o\n");
         // `dv}` onto the empty line: exclusive made inclusive, through the NUL only.
-        let st = run(
+        let st = run_bytes(
             b"foo\n\nbar\n",
             &[Command::OpForced {
                 op: OpKind::Delete,
@@ -1921,7 +1889,7 @@ mod operator_span_tests {
         );
         assert_eq!(st.bytes(), b"\nbar\n");
         // `ye` onto an empty last line yanks up to its NUL.
-        let st = run(
+        let st = run_bytes(
             b"foo\n\n",
             &[
                 Command::Move(2, Motion::Right),
@@ -1932,14 +1900,14 @@ mod operator_span_tests {
         // The operator span lands each `e` step as the bare motion does (R2): `$de` on `foo||` reaches the
         // empty LAST line and deletes up to its NUL, keeping its break.
         let end = Command::Move(1, Motion::LineEnd);
-        let st = run(
+        let st = run_bytes(
             b"foo\n\n\n",
             &[end.clone(), Command::Delete(1, Motion::WordEnd)],
         );
         assert_eq!(st.bytes(), b"fo\n");
         assert_eq!(st.register().text(), b"o\n\n");
         // ... and `']` is on that empty line (nvim's inclusive `oap->end`).
-        let st = run(
+        let st = run_bytes(
             b"foo\n\n\n",
             &[
                 end,
@@ -1954,7 +1922,7 @@ mod operator_span_tests {
     fn o_v_on_an_inclusive_end_on_an_empty_line_leaves_that_line() {
         // nvim v0.13.0: `jjdvge` on `foo|||bar` makes `ge` (ending on the empty line's NUL) exclusive: the
         // span stops before that NUL, so only the line between goes (register `\n`), #2517.
-        let st = run(
+        let st = run_bytes(
             b"foo\n\n\nbar\n",
             &[
                 Command::Move(2, Motion::Down),
@@ -1975,36 +1943,36 @@ mod operator_span_tests {
         let space = |count| Command::Delete(count, Motion::WrapRight);
         // On a last char: one step takes it, the next goes to the next line's start, which the
         // exclusive-linewise rule pulls back (`d2<Space>` still deletes only `b`); a third takes `c`.
-        let st = run(b"ab\ncd\n", &[Command::MoveRight, space(2)]);
+        let st = run_bytes(b"ab\ncd\n", &[Command::MoveRight, space(2)]);
         assert_eq!(st.bytes(), b"a\ncd\n");
-        let st = run(b"ab\ncd\n", &[Command::MoveRight, space(3)]);
+        let st = run_bytes(b"ab\ncd\n", &[Command::MoveRight, space(3)]);
         assert_eq!(st.bytes(), b"ad\n");
-        let st = run(b"ab\ncd\n", &[Command::MoveRight, space(1)]);
+        let st = run_bytes(b"ab\ncd\n", &[Command::MoveRight, space(1)]);
         assert_eq!(st.bytes(), b"a\ncd\n");
         // On the last line it takes the last char and stops.
-        let st = run(b"ab\n", &[Command::MoveRight, space(5)]);
+        let st = run_bytes(b"ab\n", &[Command::MoveRight, space(5)]);
         assert_eq!(st.bytes(), b"a\n");
         // From an empty line it goes to the next line's start: the empty line goes, linewise.
-        let st = run(b"\n \n", &[space(1)]);
+        let st = run_bytes(b"\n \n", &[space(1)]);
         assert_eq!(st.bytes(), b" \n");
         assert!(st.register().is_linewise());
     }
 
     #[test]
     fn e_stops_on_an_empty_last_line() {
-        let st = run(b"x\n\n", &[Command::Move(1, Motion::WordEnd)]);
+        let st = run_bytes(b"x\n\n", &[Command::Move(1, Motion::WordEnd)]);
         assert_eq!(st.cursor().0, 2);
-        let st = run(b"x\n\n\n", &[Command::Move(2, Motion::BigWordEnd)]);
+        let st = run_bytes(b"x\n\n\n", &[Command::Move(2, Motion::BigWordEnd)]);
         assert_eq!(st.cursor().0, 3);
         // A last line with text: its last char.
-        let st = run(b"x\n  \n", &[Command::Move(1, Motion::WordEnd)]);
+        let st = run_bytes(b"x\n  \n", &[Command::Move(1, Motion::WordEnd)]);
         assert_eq!(st.cursor().0, 3);
     }
 
     #[test]
     fn recase_keeps_invalid_utf8_bytes() {
         // #706: `gUU` and `~` over a stray byte recase the letters around it instead of panicking.
-        let st = run(
+        let st = run_bytes(
             b"a\xffb\n",
             &[Command::CaseMotion {
                 count: 1,
@@ -2014,27 +1982,27 @@ mod operator_span_tests {
             }],
         );
         assert_eq!(st.bytes(), b"A\xffB\n");
-        let st = run(b"a\xffb\n", &[Command::ToggleCase(3)]);
+        let st = run_bytes(b"a\xffb\n", &[Command::ToggleCase(3)]);
         assert_eq!(st.bytes(), b"A\xffB\n");
     }
 
     #[test]
     fn x_and_r_take_a_whole_grapheme() {
         // #696: a base with its combining mark and a ZWJ emoji sequence are one char.
-        let st = run("e\u{301}x\n".as_bytes(), &[Command::DeleteUnder(1)]);
+        let st = run_bytes("e\u{301}x\n".as_bytes(), &[Command::DeleteUnder(1)]);
         assert_eq!(st.bytes(), b"x\n");
         assert_eq!(st.register().text(), "e\u{301}".as_bytes());
-        let st = run(
+        let st = run_bytes(
             "\u{1F469}\u{200D}\u{1F4BB}x\n".as_bytes(),
             &[Command::DeleteUnder(1)],
         );
         assert_eq!(st.bytes(), b"x\n");
-        let st = run("e\u{301}b\n".as_bytes(), &[Command::ReplaceChar(1, 'Z')]);
+        let st = run_bytes("e\u{301}b\n".as_bytes(), &[Command::ReplaceChar(1, 'Z')]);
         assert_eq!(st.bytes(), b"Zb\n");
-        let st = run("e\u{301}b\n".as_bytes(), &[Command::ReplaceChar(2, 'Z')]);
+        let st = run_bytes("e\u{301}b\n".as_bytes(), &[Command::ReplaceChar(2, 'Z')]);
         assert_eq!(st.bytes(), b"ZZ\n");
         // Deleting the last char leaves the cursor at the start of the cluster before it, not inside it.
-        let st = run(
+        let st = run_bytes(
             "e\u{301}b".as_bytes(),
             &[Command::Move(1, Motion::Right), Command::DeleteUnder(1)],
         );
@@ -2046,19 +2014,19 @@ mod operator_span_tests {
         // #693: `cj` on the last line and `3cc` there fail like `dj`; `cc` on an empty buffer still enters
         // Insert.
         let down = Command::Move(1, Motion::Down);
-        let st = run(b"a\nb", &[down.clone(), Command::Change(1, Motion::Down)]);
+        let st = run_bytes(b"a\nb", &[down.clone(), Command::Change(1, Motion::Down)]);
         assert_eq!(st.mode(), Mode::Normal);
         assert_eq!(st.bytes(), b"a\nb");
-        let st = run(b"a\nb", &[down, Command::Change(3, Motion::Line)]);
+        let st = run_bytes(b"a\nb", &[down, Command::Change(3, Motion::Line)]);
         assert_eq!(st.mode(), Mode::Normal);
-        let st = run(b"", &[Command::Change(1, Motion::Line)]);
+        let st = run_bytes(b"", &[Command::Change(1, Motion::Line)]);
         assert_eq!(st.mode(), Mode::Insert);
     }
 
     #[test]
     fn linewise_yank_and_delete_keep_the_wanted_column() {
         // #712: `wyy` stays on `d`; `jwyk` rests on line 1 at the same column.
-        let st = run(
+        let st = run_bytes(
             b"abc def\nghi jkl\n",
             &[
                 Command::Move(1, Motion::WordFwd),
@@ -2066,7 +2034,7 @@ mod operator_span_tests {
             ],
         );
         assert_eq!(st.cursor().0, 4);
-        let st = run(
+        let st = run_bytes(
             b"abc def\nghi jkl\n",
             &[
                 Command::Move(1, Motion::Down),
@@ -2076,7 +2044,7 @@ mod operator_span_tests {
         );
         assert_eq!(st.cursor().0, 4);
         // `ldd` on an indented line keeps column 1 on the line that moves up ('nostartofline').
-        let st = run(
+        let st = run_bytes(
             b"  x\n  abc\n",
             &[
                 Command::Move(1, Motion::Right),
@@ -2096,12 +2064,12 @@ mod operator_span_tests {
             motion: m,
             wise,
         };
-        let st = run(
+        let st = run_bytes(
             b"abc  ",
             &[forced(Motion::LineLastNonBlank, ForcedWise::Charwise)],
         );
         assert_eq!(st.bytes(), b"c  ");
-        let st = run(
+        let st = run_bytes(
             b"ab\ncd",
             &[
                 Command::Move(1, Motion::Right),
@@ -2109,7 +2077,7 @@ mod operator_span_tests {
             ],
         );
         assert_eq!(st.bytes(), b"ad");
-        let st = run(
+        let st = run_bytes(
             b"abc\ndef",
             &[forced(Motion::WordFwd, ForcedWise::Linewise)],
         );

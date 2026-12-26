@@ -2,19 +2,8 @@
 
 #[cfg(test)]
 mod register_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn yy_then_p_duplicates_the_line_below() {
@@ -647,12 +636,9 @@ mod register_tests {
 /// (`nvim -u NONE`, `writefile(getline(1,'$'))` + `line('.')` / `col('.')`).
 #[cfg(test)]
 mod put_lines_tests {
+    use crate::editor::tests::text;
     use crate::editor::*;
     use crate::register::Register;
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.doc.bytes().to_vec()).unwrap()
-    }
 
     /// The cursor's 0-based (line, column).
     fn cursor_line_col(st: &EditorState) -> (usize, usize) {

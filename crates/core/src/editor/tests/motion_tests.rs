@@ -43,19 +43,8 @@ mod lazy_wanted_column_tests {
 
 #[cfg(test)]
 mod word_class_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn small_word_stops_at_punctuation() {
@@ -207,19 +196,8 @@ mod word_class_tests {
 
 #[cfg(test)]
 mod bracket_match_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     fn pct() -> Command {
         Command::Move(1, Motion::MatchBracket)
@@ -285,19 +263,8 @@ mod bracket_match_tests {
 
 #[cfg(test)]
 mod line_jump_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn gg_keeps_the_wanted_column() {
@@ -609,6 +576,7 @@ mod line_jump_tests {
 
 #[cfg(test)]
 mod find_char_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
 
     fn find(ch: char, forward: bool, till: bool) -> Motion {
@@ -618,18 +586,6 @@ mod find_char_tests {
             till,
             repeat: false,
         }
-    }
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
     }
 
     #[test]
@@ -691,15 +647,8 @@ mod find_char_tests {
 
 #[cfg(test)]
 mod curswant_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     // The char column of the cursor on its line.
     fn col(st: &EditorState) -> usize {
@@ -777,10 +726,6 @@ mod curswant_tests {
         assert_eq!(st.cursor().0, 10); // the 'n' in "lmnop" (col 2), proving curswant = 2 not MAXCOL
     }
 
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
-
     // Insert-mode append column (Vim i_CTRL-O at EOL). A one-shot CTRL-O routes the next Normal command
     // through the engine while core mode STAYS Insert, so at the core level it is just that Normal command
     // executed in Insert mode; these tests drive that command sequence directly.
@@ -843,18 +788,8 @@ mod section_motion_tests {
     //! Vim section motions `]]` / `[[` / `][` / `[]` — forward/backward to a `{`/`}` (or form-feed) in
     //! column 0. Every `assert` here is pinned to nvim v0.12.4 (see the `section_*` oracle fixtures in
     //! tests/parity/vim/fixtures/corpus.yaml).
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     // Buffer with two brace sections: line starts 0,2,6,10,12,16,18.
     // "{\n  a\n  b\n}\n{\n  c\n}"  (lines: {, "  a", "  b", }, {, "  c", })
@@ -1003,18 +938,8 @@ mod section_motion_tests {
 mod unmatched_bracket_motion_tests {
     //! Vim `[(` / `])` / `[{` / `]}` — jump to the enclosing UNMATCHED paren/brace. Every `assert` is pinned
     //! to nvim v0.12.4 (see the `unmatched_*` oracle fixtures in tests/parity/vim/fixtures/corpus.yaml).
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     // "(abcdef)": ( a b c d e f )  = bytes 0 1 2 3 4 5 6 7. Cursor placed on 'c' (byte 3) via 3 x MoveRight.
     fn on_c(brackets: &str) -> Vec<Command> {
@@ -1199,18 +1124,9 @@ mod method_motion_tests {
     //! Vim `]m`/`[m`/`]M`/`[M` under operators. Every expected buffer/register is pinned to nvim v0.12.4.
     //! The motions are exclusive charwise and take the shared exclusive-linewise reduction, so a target on a
     //! column-0 brace deletes whole lines.
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
 
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
     // Line 3's first non-blank is `x` (byte 35), inside method a's body.
     const CLASS: &str =
         "class Foo {\n    void a() {\n        x;\n    }\n    void b() {\n        y;\n    }\n}\n";
@@ -1356,15 +1272,8 @@ mod counted_line_jump_tests {
 /// (nvim v0.13.0, `i2519.jsonl`).
 #[cfg(test)]
 mod cluster_step_tests {
+    use crate::editor::tests::run;
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     /// A batch edit (LSP, `nvim_buf_set_text`) settles the cursor as a typed edit does (#2519): on
     /// "eZ◌́a" with the cursor on `Z`, deleting `Z` leaves it on the head of "é" (nvim v0.13.0: [1,0]),

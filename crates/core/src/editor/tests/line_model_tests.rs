@@ -4,19 +4,8 @@
 /// buffer shapes the Neovim oracle fixtures cannot express (they replay an UNTERMINATED buffer).
 #[cfg(test)]
 mod final_newline_slot_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     fn mv(n: u32, m: Motion) -> Command {
         Command::Move(n, m)
@@ -272,15 +261,8 @@ mod final_newline_slot_tests {
 /// `e_combining_*`, `de_combining`, `insert_bs_*`, `esc_after_combining_typed`).
 #[cfg(test)]
 mod cluster_tests {
+    use crate::editor::tests::run;
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     #[test]
     fn word_end_lands_on_the_base_of_a_composed_char() {
