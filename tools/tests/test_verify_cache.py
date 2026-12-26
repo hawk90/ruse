@@ -182,9 +182,10 @@ class TestWhatKeysHold(KeyCase):
     def test_a_job_count(self):
         self.assert_key_holds(lambda: self.env.update(CARGO_BUILD_JOBS="2", CARGO_TERM_COLOR="never"))
 
-    def test_the_repo_locators_a_hook_exports(self):
-        self.assert_key_holds(lambda: self.env.update(GIT_DIR="/r/.git/worktrees/w", GIT_INDEX_FILE="/i",
-                                                      GIT_WORK_TREE="/w"))
+    def test_what_git_exports_to_a_hook(self):
+        self.assert_key_holds(lambda: self.env.update(
+            GIT_DIR="/r/.git/worktrees/w", GIT_INDEX_FILE="/i", GIT_WORK_TREE="/w", GIT_PREFIX="sub/",
+            GIT_EDITOR="true", GIT_EXEC_PATH=cache.git_exec_path()))
 
     def test_an_ignored_rust_file_under_target_or_a_dot_dir(self):
         self.write(".gitignore", "dist/\ntarget/\n.hidden/\n")
@@ -234,7 +235,8 @@ class TestWhatReruns(KeyCase):
     def test_a_changed_key_env_var(self):
         for var, value in (("RUST_TEST_THREADS", "1"), ("PROPTEST_CASES", "10"), ("RUSE_SCHED", "x"),
                            ("RUSTFLAGS", "-Cdebuginfo=0"), ("HOME", "/other"), ("PATH", "/opt/bin:/usr/bin"),
-                           ("GIT_CONFIG_PARAMETERS", "'core.autocrlf=true'"), ("XDG_CONFIG_HOME", "/x"),
+                           ("GIT_CONFIG_PARAMETERS", "'core.autocrlf=true'"),
+                           ("GIT_EXEC_PATH", "/elsewhere/git-core"), ("XDG_CONFIG_HOME", "/x"),
                            ("CLIPPY_CONF_DIR", "/c"), ("COLORTERM", "truecolor"), ("SSH_TTY", "/dev/ttys1"),
                            ("DISPLAY", ":0")):
             with self.subTest(var=var):
@@ -336,14 +338,28 @@ class TestWhatIsStored(CacheRepo):
         self.write("src/lib.rs", "pub fn f() {}\n")
         self.assertIn("build", self.verify()[1])
 
+    def _pre_push_env(self, wt: str) -> dict[str, str]:
+        """The GIT_* variables a real pre-push hook receives in the linked worktree `wt`."""
+        base = os.path.dirname(self.root)
+        dump = os.path.join(base, "hook-env")
+        hook = os.path.join(self.root, ".git", "hooks", "pre-push")
+        self.write_abs(hook, f'#!/bin/sh\nenv | grep "^GIT_" > "{dump}"\nexit 0\n')
+        os.chmod(hook, 0o755)
+        _git(base, "init", "-q", "--bare", "remote.git")
+        subprocess.run(["git", "push", "-q", os.path.join(base, "remote.git"), "HEAD:refs/heads/w"],
+                       cwd=wt, check=True, capture_output=True)
+        with open(dump, encoding="utf-8") as fh:
+            return dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
+
     def test_a_hook_run_in_a_linked_worktree_shares_a_manual_run_of_the_same_tree(self):
-        self.verify()
         wt = os.path.join(os.path.dirname(self.root), "wt")
         _git(self.root, "worktree", "add", "-q", "--detach", wt)
-        gitdir = os.path.join(self.root, ".git", "worktrees", "wt")
-        self.assertTrue(os.path.isdir(gitdir))
-        self.env["GIT_DIR"] = gitdir
-        with mock.patch.dict(os.environ, {"GIT_DIR": gitdir}):
+        hook_env = self._pre_push_env(wt)
+        self.assertEqual(hook_env.get("GIT_DIR"), os.path.realpath(os.path.join(self.root, ".git", "worktrees", "wt")))
+        self.assertTrue({"GIT_PREFIX", "GIT_EXEC_PATH"} <= set(hook_env), hook_env)
+        self.verify()
+        self.env.update(hook_env)
+        with mock.patch.dict(os.environ, hook_env):
             code, ran, out = self.verify(root=wt)
         self.assertNotIn("build", ran, out)
         self.assertNotIn("history", ran, out)

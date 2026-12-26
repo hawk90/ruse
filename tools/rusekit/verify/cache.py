@@ -39,9 +39,12 @@ MAX_AGE_S = 30 * 24 * 3600
 
 # Variables that change only how fast or how verbosely a step runs, never whether it passes.
 ENV_IGNORED = {"CARGO_BUILD_JOBS"}
-# Hooks export these to locate the repository; the tree and its tracked flags are read from the located repo,
-# so keying them would only split one tree's key between worktrees and between a hook run and a manual run.
-ENV_LOCATORS = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}
+# git exports these to every hook (captured from a real pre-push, in a main checkout and a linked worktree:
+# GIT_PREFIX= and GIT_EXEC_PATH=<git --exec-path>, plus GIT_DIR in a worktree; a commit hook adds
+# GIT_INDEX_FILE). The locators only find the repository, whose tree and tracked flags the key already reads;
+# GIT_PREFIX is the hook's cwd prefix. GIT_EDITOR (an agent harness sets it to `true`) answers an
+# interactive prompt no step opens. Keying them would split one tree's key between a hook run and a manual run.
+ENV_HOOK = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_EDITOR"}
 ENV_IGNORED_PREFIXES = ("CARGO_TERM_",)
 ENV_PREFIXES = ("RUST", "CARGO_", "CLIPPY_", "PROPTEST_", "RUSE_", "PYTHON", "LC_", "GIT_", "XDG_")
 ENV_NAMES = ("PATH", "HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR", "COLORTERM", "TERM_PROGRAM",
@@ -50,11 +53,25 @@ ENV_NAMES = ("PATH", "HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR", "COL
 ENV_PRESENCE = ("TMUX",)
 
 
-def result_env(environ: dict[str, str] | None = None) -> list[str]:
+def git_exec_path() -> str | None:
+    """The PATH git's own exec path, read with GIT_EXEC_PATH unset (git echoes that variable otherwise)."""
+    env = {k: v for k, v in os.environ.items() if k != "GIT_EXEC_PATH"}
+    try:
+        p = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, env=env, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def result_env(environ: dict[str, str] | None = None, exec_path: str | None = None) -> list[str]:
+    """The result-changing variables. GIT_EXEC_PATH is keyed only when it differs from `exec_path`, the
+    exec path of the git on PATH (which PATH already keys): a hook sets it to exactly that."""
     env = os.environ if environ is None else environ
     out = []
     for k in sorted(env):
-        if k in ENV_IGNORED or k in ENV_LOCATORS or k.startswith(ENV_IGNORED_PREFIXES):
+        if k in ENV_IGNORED or k in ENV_HOOK or k.startswith(ENV_IGNORED_PREFIXES):
+            continue
+        if k == "GIT_EXEC_PATH" and exec_path is not None and env[k] == exec_path:
             continue
         if k in ENV_NAMES or k.startswith(ENV_PREFIXES):
             out.append(f"{k}={env[k]}")
@@ -231,12 +248,13 @@ def tool_versions(step: dict, root: str, run_probe=probe, environ: dict[str, str
 class Keyer:
     """Computes step keys over one snapshot of the tree; tool probes are run once per argv."""
 
-    def __init__(self, root: str, run_probe=probe, environ: dict[str, str] | None = None, head=None):
+    def __init__(self, root: str, run_probe=probe, environ: dict[str, str] | None = None, head=None,
+                 exec_path=git_exec_path):
         self.root = root
         self._probe_cache: dict[tuple[str, ...], str | None] = {}
         self._run_probe = run_probe
         self.environ = dict(os.environ if environ is None else environ)
-        self.env = result_env(self.environ)
+        self.env = result_env(self.environ, exec_path() if "GIT_EXEC_PATH" in self.environ else None)
         self._head = head
         self.entries = tree_entries(root)
         self._stale = False

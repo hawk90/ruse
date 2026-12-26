@@ -234,8 +234,10 @@ Both are wired into `verify`.
   the root and every directory above it;
 - the environment: `PATH`, `HOME`, `SHELL`, `TERM`, `LANG`, `TMPDIR`, `NO_COLOR`, `COLORTERM`, `TERM_PROGRAM`,
   `DISPLAY`, `WAYLAND_DISPLAY`, `SSH_TTY`, `SSH_CONNECTION`, every `RUST*`, `CARGO_*`, `CLIPPY_*`, `PROPTEST_*`,
-  `RUSE_*`, `PYTHON*`, `LC_*`, `GIT_*` and `XDG_*` variable except `CARGO_BUILD_JOBS`, `CARGO_TERM_*` and the
-  repository locators a hook exports (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`), and whether `TMUX` is set;
+  `RUSE_*`, `PYTHON*`, `LC_*`, `GIT_*` and `XDG_*` variable except `CARGO_BUILD_JOBS`, `CARGO_TERM_*` and what git
+  exports to a hook (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_PREFIX`, and `GIT_EXEC_PATH` when it is the exec
+  path of the git on `PATH`) and `GIT_EDITOR`, so a manual run and a hook run share hits; and whether `TMUX`
+  is set;
 - HEAD, for a `cache_head` step. A `no_cache` step always runs.
 
 Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by every worktree, and
