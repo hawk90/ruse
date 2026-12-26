@@ -369,7 +369,9 @@ impl Headless {
     }
 
     /// Feed one key event, then drain the keys it queued (a split Alt chord's tail, a macro replay), a
-    /// frame per key, as the binary does.
+    /// painted frame's work before each: a pre-frame laid out as painted, the syntax refresh and the
+    /// post-render. The binary's replay passes lay out unpainted and skip the refresh, painting only now
+    /// and then (#2798).
     /// Keys after the session quit are ignored. Returns whether the session is still running.
     pub fn key(&mut self, key: KeyEvent) -> bool {
         if self.s.ed.quit {
@@ -421,7 +423,7 @@ impl Headless {
 
     /// How many keys a macro replay (`@{reg}`, `@:`, `Q`) has fed through the session's queue, as the
     /// binary's loop reads them: the work a replay did, in keys. A `:normal`'s keys run inside its command
-    /// and are not counted.
+    /// and are not counted, though they spend the cap's budget ([`crate::keys::MACRO_KEY_CAP`]).
     #[must_use]
     pub fn replayed_keys(&self) -> u64 {
         self.replayed

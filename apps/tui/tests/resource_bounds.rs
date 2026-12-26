@@ -221,6 +221,11 @@ const PER_KEY_SLACK: u128 = 3;
 /// The keys of the short replay a capped one is compared with.
 const REFERENCE_KEYS: u64 = 10_000;
 
+/// The most CPU time one replayed key may take, whatever the short replay took: a backstop for a slowdown
+/// that hits both replays alike. A debug key took at most 29 µs locally (12 runs side by side) and an
+/// estimated 103 µs on the 4-vCPU CI runner (10.28 s for 100,000 keys, #2786): ~34x and ~10x below it.
+const KEY_CEILING: Duration = Duration::from_millis(1);
+
 /// Record `body` into register `a`, type `keys`, and return the keys the replay ran and their CPU time.
 fn replay(body: &str, keys: &str) -> (Headless, u64, Duration) {
     let mut h = Headless::vim("abc\n");
@@ -234,10 +239,11 @@ fn replay(body: &str, keys: &str) -> (Headless, u64, Duration) {
 #[test]
 fn a_self_invoking_macro_whose_length_divides_the_cap_stops() {
     // `0@a` is 3 keys, `00@a` 4: 4 divides the 100,000-key cap, which used to reseed the budget forever.
-    // The cap counts keys, so the replay is checked in keys. Its CPU is not held to `BOUNDED`: 100,000
-    // keys of a debug build take seconds, near the bound on a slow runner (#2786). Each key is held instead
-    // to what a key of the same body costs in a short replay that ends by its count (`@z` is empty), which
-    // scales with the build and the machine: a key whose cost grows with the keys run before it fails.
+    // The exact key count is what holds the cap (#787). Its CPU is not held to `BOUNDED`: 100,000 keys of
+    // a debug build take seconds, near the bound on a slow runner (#2786). Each key is held to what a key
+    // of the same body costs in a short replay that ends by its count (`@z` is empty), which scales with
+    // the build and the machine. That ratio catches only a long replay at least `PER_KEY_SLACK` times the
+    // short one's cost per key; `KEY_CEILING` bounds a slowdown both share.
     for body in ["0@a", "00@a", "000@a"] {
         let short = body.replace("@a", "@z");
         let n = REFERENCE_KEYS / short.len() as u64;
@@ -250,6 +256,10 @@ fn a_self_invoking_macro_whose_length_divides_the_cap_stops() {
             cpu.as_nanos() * u128::from(ref_ran)
                 <= PER_KEY_SLACK * ref_cpu.as_nanos() * u128::from(ran),
             "{body}: {ran} keys took {cpu:?}, {ref_ran} keys of {short} {ref_cpu:?}"
+        );
+        assert!(
+            cpu <= KEY_CEILING * MACRO_KEY_CAP,
+            "{body}: {ran} keys took {cpu:?}"
         );
     }
 }
