@@ -423,7 +423,7 @@ def resolve(rows: list[tuple[int, str, str]], files: list[str], untracked: list[
             pass  # `x.rs` beside `x/`: the self-named form, legal until the module-form phase
     for dst in sorted(set(resolved.values())):
         stem = posixpath.basename(dst)[:-3] if dst.endswith(".rs") else None
-        if stem in RUST_KEYWORDS:
+        if stem in RUST_KEYWORDS and stem != "mod":
             errs.append(f"`{dst}`: `{stem}` is a Rust keyword and cannot name a module")
     order = _move_order(resolved)
     if order is None:
