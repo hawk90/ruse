@@ -47,6 +47,7 @@ deterministic (#2777).
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
+| [RFC-0053](proposed/RFC-0053-workspace-tests-under-nextest.md) | Run the workspace tests under nextest | D-096 | the maintainer's decision (#2791); the implementation PR is merge-gated (`.github/workflows/**`) | [testing-and-benchmarks](../operations/testing-and-benchmarks.md) |
 
 RFC-0031 and D-072 are reserved by an unmerged draft (colour depth and dumb terminals, #1011), on the local branch
 `rfc/1011-colour-depth-and-dumb-terminals` (not pushed); it is not listed until it merges.

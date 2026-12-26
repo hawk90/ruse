@@ -2740,3 +2740,32 @@ related:
   width rule) and #637 (drop the `'foldtext'`); on each nvim repin (D-088), as for the vim corpus.
 - Refs: D-034, D-043, D-088, [RFC-0052](../docs/rfc/accepted/RFC-0052-screen-differential-oracle.md), #634, #637,
   #1622, #2092, #2103, #2572, #2573, #2574, #2575, #2576, #2579.
+
+## D-096 — The workspace tests run under cargo-nextest; the doctests keep a `cargo test --doc` step · open
+- **Context:** #2791 (v0.2.18). `cargo test --workspace` runs its 129 test binaries in series, so the run is
+  the sum of each binary's slowest wait. Measured on one warm tree (macOS, 12 cores): 343 s against nextest's
+  152-154 s at 6 threads, 252 s against 84.5 s at 12; CI run 51812376367: 307 s (Linux) and 484 s (macOS, in
+  a 15-min job) of test run. Options, measurements and every site:
+  [RFC-0053](../docs/rfc/proposed/RFC-0053-workspace-tests-under-nextest.md).
+- **Proposed (awaiting the maintainer):**
+  - `cargo nextest run --workspace` in the `cargo-test` step of `spec/verification.yaml` (`needs:
+    cargo-nextest`) and in CI `rust`, `rust-macos`, `rust-release` (`--release`) and fuzz.yml
+    `deep-properties` (`--profile deep`); a new `cargo-doctest` step, `cargo test --doc --workspace` (12
+    doctests, 10 `compile_fail` type guards, 1.96 s).
+  - `.config/nextest.toml`: `retries = 0` everywhere, no exception; `fail-fast = false`; `slow-timeout` 60 s
+    with `terminate-after = 6` (360 s, past the longest in-test hang guard, 300 s); `leak-timeout =
+    { period = "1s", result = "fail" }` as a run-time net for "no test child outlives its test" (#2562,
+    #2610, #2792), not its choke point; no test groups until a measured overlap failure names one;
+    `nextest-version` required at the CI pin.
+  - CI pins `cargo-nextest@0.9.152` through the SHA-pinned `taiki-e/install-action` (hash-checked assets);
+    `test_ci_registry.py` checks that every CI pin equals `nextest-version`. A missing local nextest fails
+    verify loudly; there is no fallback to `cargo test`. The agent load cap moves from `RUST_TEST_THREADS`
+    to `NEXTEST_TEST_THREADS` (`NEXTEST_*` joins `step_env.pass`).
+  - JUnit output (RFC-0029 3C) is out of scope; this decision is D-070's reopen trigger.
+- **Rejected:** `cargo test` with more threads (27 % at double the threads; the series stays); merging the
+  integration-test binaries (shared process state for every PTY test, 234 path references, ~7 s link saving
+  estimated); leaving the tests to CI only (breaks RA-RUSE-006); retries; a fallback runner.
+- **Re-evaluate if:** the test build, not the run, dominates the `rust` job; libtest gains stable JSON and a
+  cross-binary scheduler; a nextest release breaks the required check twice in a milestone.
+- Refs: [RFC-0053](../docs/rfc/proposed/RFC-0053-workspace-tests-under-nextest.md), D-034, D-070, RA-RUSE-006,
+  #2791, #2792, #2786, #2562, #2610, #2783.

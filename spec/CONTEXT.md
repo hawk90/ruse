@@ -235,6 +235,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The spec-context generator that will replace this digest. (D-022, #982)
 - Remote protocol version-skew policy. (D-024)
 - Debugger backend detail. (D-032)
+- The test runner: the workspace tests under cargo-nextest, the doctests as their own step (RFC-0053, #2791). (D-096)
 - Open details inside decided records: keymap provenance order (D-008), per-owner scheduler budgets, fairness and
   aging (D-079; D-079 settled D-018's v0 budgets), editing grammar details (D-025).
 
