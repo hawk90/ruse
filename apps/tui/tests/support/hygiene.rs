@@ -1,4 +1,4 @@
-//! What a test leaves behind: nothing (#2023, #2311, #2552, #2553). The one owner of three rules, shared by
+//! What a test leaves behind: nothing (#2023, #2311, #2552, #2553). The one owner of four rules, shared by
 //! the lib's unit tests (`crate::TestDir`), the integration tests (`support::TestDir`, or this file alone by
 //! `#[path]`) and the benches:
 //!
@@ -15,6 +15,10 @@
 //! - **A grandchild watches the test too**: the PTY harness gives the editor [`TEST_PID_ENV`], which the
 //!   editor's children (language servers, `:!` shells) inherit, so [`ALIVE`] ends them with the test even
 //!   if the editor between them lingered.
+//! - **No test child reaches the runner's terminal** (#2794): the binary under test is started
+//!   [`detached`] (`support::ruse`) or forked on a pty of its own (`support::Editor`), so a pty a test
+//!   gives it is its whole world and a test that gives it none leaves it no `/dev/tty`. The same guard
+//!   fails a test that names the binary anywhere else.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -108,6 +112,31 @@ pub fn spawn_tethered(cmd: &mut std::process::Command) -> std::io::Result<std::p
         panic!("the tether's watcher did not start (the copy was ended): {e}");
     }
     Ok(child)
+}
+
+/// Start `cmd`'s child in a session of its own with no controlling terminal (`setsid`, #2794), so it never
+/// reaches the test runner's terminal: `/dev/tty` fails to open (`ENXIO`), and a pty a test gives it as
+/// stdio is the only terminal it has. `process_group` is not enough, since the group stays in the runner's
+/// session. No `TIOCSCTTY` follows: a pty given this way is not the child's controlling terminal, so its
+/// hang-up sends no SIGHUP. A child that opens a terminal without `O_NOCTTY` acquires it on Linux (not on
+/// macOS); the editor opens its terminal `O_NOCTTY` (`terminal/tty.rs`).
+#[cfg(unix)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: a test's child leaves the runner's session (`pre_exec`, `setsid`)"
+)]
+pub fn detached(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the hook runs in the forked child before exec and makes one async-signal-safe call
+    // (`setsid`); building the error from errno allocates nothing.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
 }
 
 /// [`spawn_tethered`] `cmd` with its stdin null and its stdout and stderr captured, as `output` does, and

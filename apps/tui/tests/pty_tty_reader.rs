@@ -290,3 +290,69 @@ fn a_sigwinch_is_the_resize_without_mode_2048() {
         assert_eq!(read, b".", "the resize is the one event read");
     }
 }
+
+/// Set in the copy of this binary that [`the_editor_on_a_slave_never_reaches_the_runners_terminal`] starts.
+const UNDER_CTTY: &str = "RUSE_TEST_UNDER_CTTY";
+
+/// #2794: the [`OnSlave`] tests, run in a copy of this binary that has a controlling terminal, as a run from
+/// a developer's terminal has (CI's has none). The editor they start must not reach it: through `/dev/tty`
+/// it would read that terminal's size (crossterm's `terminal::size` opens `/dev/tty` first), never the
+/// slave's, and keep that session. The copy's terminal is 50x132, the slave 24x80.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: a copy of the test binary in a session whose controlling terminal is a test pty"
+)]
+fn the_editor_on_a_slave_never_reaches_the_runners_terminal() {
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    if std::env::var_os(UNDER_CTTY).is_some() {
+        return;
+    }
+    let (master, slave) = support::open_pty();
+    let size = libc::winsize {
+        ws_row: 50,
+        ws_col: 132,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads.
+    assert_eq!(
+        unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size) },
+        0
+    );
+    let tests = [
+        "a_hang_up_without_sighup_ends_the_session",
+        "the_inband_resize_report_is_the_source_under_mode_2048",
+        "a_sigwinch_is_the_resize_without_mode_2048",
+    ];
+    let mut copy = Command::new(std::env::current_exe().expect("the test binary"));
+    copy.args(tests)
+        .args(["--exact", "--test-threads=1"])
+        .env(UNDER_CTTY, "1")
+        .stdin(Stdio::from(slave))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: the hook runs in the forked child before exec and makes only async-signal-safe calls
+    // (`setsid`, `ioctl`); building the error from errno allocates nothing.
+    unsafe {
+        copy.pre_exec(|| {
+            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let out = support::hygiene::spawn_tethered(&mut copy)
+        .expect("start the copy on its own terminal")
+        .wait_with_output()
+        .expect("the copy ends");
+    drop(master);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("3 passed"),
+        "under a controlling terminal:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -13,7 +13,6 @@
 mod support;
 
 use std::path::Path;
-use std::process::Command;
 
 use support::{Editor, Scratch};
 
@@ -31,7 +30,7 @@ fn replays_to_the_written_file(text: &[u8], keys: &str) {
     assert_eq!(ed.exit_status(), 0, "{keys:?}");
     let written = std::fs::read(&file).expect("the session wrote the file");
     let orig = dir.file("orig.txt", text);
-    let out = Command::new(env!("CARGO_BIN_EXE_ruse"))
+    let out = support::ruse()
         .arg("--replay")
         .arg(dir.path("t.tr"))
         .arg(&orig)

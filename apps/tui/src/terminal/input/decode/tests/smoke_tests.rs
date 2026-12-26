@@ -67,7 +67,7 @@ fn crossterm_events(bytes: &[u8]) -> Vec<String> {
     writer.write_all(bytes).expect("write to the pty");
     let exe = std::env::current_exe().expect("test binary path");
     let child = crate::spawn_tethered(
-        std::process::Command::new(exe)
+        crate::detached(&mut std::process::Command::new(exe))
             .args([
                 "terminal::input::decode::tests::smoke_tests::smoke_child",
                 "--exact",

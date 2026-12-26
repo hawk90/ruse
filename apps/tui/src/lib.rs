@@ -152,7 +152,7 @@ pub(crate) fn thread_cpu() -> std::time::Duration {
 #[path = "../tests/support/hygiene.rs"]
 mod hygiene;
 #[cfg(all(test, unix))]
-pub(crate) use hygiene::{output_tethered, spawn_tethered};
+pub(crate) use hygiene::{detached, output_tethered, spawn_tethered};
 #[cfg(test)]
 pub(crate) use hygiene::{TestDir, ALIVE, UNTIL_ORPHANED};
 

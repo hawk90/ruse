@@ -1304,6 +1304,15 @@ impl Editor {
     }
 }
 
+/// `ruse`, the binary under test, as a command started [`hygiene::detached`]: every test that spawns it
+/// with `Command` starts it here, so it never reaches the runner's terminal (#2794). [`Editor`] forks it on
+/// a pty of its own instead (`forkpty`: a new session, the pty its controlling terminal).
+pub fn ruse() -> std::process::Command {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ruse"));
+    hygiene::detached(&mut cmd);
+    cmd
+}
+
 /// The outcome of a run of the binary with no terminal: exit status and stderr.
 pub struct Detached {
     pub status: i32,
@@ -1328,9 +1337,9 @@ pub fn run_detached_env(
     stdin: std::process::Stdio,
     stdout: std::process::Stdio,
 ) -> Detached {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let scratch = Scratch::new();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ruse"))
+    let mut child = ruse()
         .args(args)
         .current_dir(&scratch.0)
         .env_clear()
@@ -1422,7 +1431,9 @@ impl Editor {
 }
 
 /// The editor on a pty slave that is not its controlling terminal, so dropping the master hangs up with no
-/// SIGHUP: EOF (macOS) or EIO (Linux). DA1 is answered after confirming the given DEC private modes.
+/// SIGHUP: EOF (macOS) or EIO (Linux). Started [`ruse`], it has no controlling terminal at all, so the slave
+/// is its only terminal, never the runner's (#2794). DA1 is answered after confirming the given DEC private
+/// modes.
 pub struct OnSlave {
     master: Option<File>,
     child: std::process::Child,
@@ -1438,7 +1449,7 @@ impl OnSlave {
         confirm: &[u16],
     ) -> OnSlave {
         use std::os::unix::io::AsRawFd;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let (master, slave) = open_pty();
         let size = libc::winsize {
             ws_row: 24,
@@ -1453,7 +1464,7 @@ impl OnSlave {
             libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
         }
         let home = scratch.0.join("home");
-        let child = Command::new(env!("CARGO_BIN_EXE_ruse"))
+        let child = ruse()
             .args(args)
             .current_dir(&scratch.0)
             .env_clear()
