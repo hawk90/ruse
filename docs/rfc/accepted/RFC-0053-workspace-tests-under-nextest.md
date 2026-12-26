@@ -9,7 +9,7 @@ summary: >
   side by side), keeps the 12 doctests as their own `cargo test --doc` step, sets the timeout, leak and
   retry policy, pins nextest in CI and locally, and lists every site the switch changes.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../../spec/DECISIONS.md
   - ../../../spec/verification.yaml
@@ -18,16 +18,17 @@ related:
   - ../../../.github/workflows/fuzz.yml
   - ../../../tools/tests/test_ci_registry.py
   - ../../../apps/tui/tests/support/hygiene.rs
-  - ../accepted/RFC-0029-spec-test-links.md
+  - RFC-0029-spec-test-links.md
   - ../../operations/testing-and-benchmarks.md
 ---
 
 # RFC-0053: Run the workspace tests under nextest
 
-- **Status:** proposed
+- **Status:** accepted — D-096 decided, accepted by the maintainer 2026-12-26 with every recommendation
+  (Q1-Q7); Q8, a run from a real terminal, gates slice 2
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-26
-- **Decision link:** D-096 (open)
+- **Decision link:** D-096
 - **Issue:** #2791 (v0.2.18); related #2792 (the leaky test), #2786 (`resource_bounds` CPU bound)
 
 <!-- Hard-to-reverse: the runner sets the execution model every test is written against (a process per
@@ -129,7 +130,7 @@ day.
 ### Why `cargo test` was kept until now
 
 RFC-0029 (D-070) weighed nextest for per-test pass evidence and deferred it as "a new tool (nextest) …;
-redundant with `cargo test` failing the build" ([RFC-0029 l. 295](../accepted/RFC-0029-spec-test-links.md)).
+redundant with `cargo test` failing the build" ([RFC-0029 l. 295](RFC-0029-spec-test-links.md)).
 The reason was the cost of a new tool against a benefit that the build failure already gave. #2791 adds a
 benefit that cargo cannot give: the wall time, plus per-test hang and leak reports. It also names D-070's
 reopen trigger ("nextest … is adopted"). The cost side has not changed: one tier-0 tool.
@@ -207,7 +208,7 @@ The sites that hold process state, and what changes for each:
 | `child/reap.rs:684-690` (`INBOX`, `PENDING`, `HURRY`: the reaper thread), `child/groups.rs:34` (`LIVE`) | one reaper and one group list per binary | one per test | none: the fd/thread/child baseline tests already re-run in a fresh `--exact` copy, because the shared reaper made their counts unreliable |
 | `lsp/mod.rs:29-30` (`KEEP`, `KEPT`: detached pump threads kept for a join) | `keep_from_now` in one test keeps every later test's threads in the same binary | per test | none: its only user (`supervisor/lifecycle_tests.rs`) runs in its own `--exact` copy |
 | `terminal/events.rs:20` (`SOURCE`), `terminal/tty.rs:22` (`DEV_TTY`) | set once per binary | once per test | none: set before use; see the controlling-terminal row |
-| the controlling terminal | tests inherit the caller's foreground process group | each test leads a background process group | **untested from a real terminal.** Every measured run came from an agent shell with no controlling tty. A human's pre-push from a terminal has one. A test that reached `tty::fd()`'s `/dev/tty` fallback (`tty.rs:28`; used by `guard.rs:198`, `events.rs:293`, `input/reader.rs:48`, `capabilities.rs:129`) and called `tcsetattr` or `read` on it would be stopped by SIGTTOU or SIGTTIN until the 360 s kill. By grep, these paths run only inside the editor child under a test's PTY, whose controlling terminal is that PTY, so none is expected. `shell/tests.rs:716` reads `/dev/tty` from a `setsid` child with no controlling terminal, which fails at once (harmless). The scripted LSP fixture's `write_tty` also runs inside a PTY session. One run from a real terminal settles it before READY (Q8) |
+| the controlling terminal | tests inherit the caller's foreground process group | each test leads a background process group | **untested from a real terminal.** Every measured run came from an agent shell with no controlling tty. A human's pre-push from a terminal has one. A test that reached `tty::fd()`'s `/dev/tty` fallback (`tty.rs:28`; used by `guard.rs:198`, `events.rs:293`, `input/reader.rs:48`, `capabilities.rs:129`) and called `tcsetattr` or `read` on it would be stopped by SIGTTOU or SIGTTIN until the 360 s kill. By grep, these paths run only inside the editor child under a test's PTY, whose controlling terminal is that PTY, so none is expected. `shell/tests.rs:716` reads `/dev/tty` from a `setsid` child with no controlling terminal, which fails at once (harmless). The scripted LSP fixture's `write_tty` also runs inside a PTY session. One run from a real terminal by the maintainer settles it; it gates slice 2 (Q8) |
 
 None of these sites changes meaning. The baseline guards (fds, threads, children) already re-run in a
 fresh `--exact` copy, and `no_unregistered_threads` is a source scan, not a run-time count. The suites
@@ -216,7 +217,7 @@ on running in the same process as another, and none fails because of it.
 
 The remaining risk runs the other way: a new test that touches process-wide state without the lock passes
 under nextest but would race under a hand-run `cargo test`. Once such tests exist, the in-process model is
-no longer exercised and rollback stops being free. § Rollback weighs keeping one `cargo test` job (Q6).
+no longer exercised and rollback stops being free. The weekly `cargo test --workspace` job (§ Rollback, Q6) keeps it exercised.
 
 ### R3. Concurrency across binaries and test groups
 
@@ -298,10 +299,10 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 - **#2792 stays open** to name its test: rerun under load with `period = "100ms"` to make it show itself,
   then fix the site and every site of the same spawn pattern.
 - **The accepted risk, or a stage.** With `result = "fail"` in the switch, an intermittent leak that #2792 has
-  not yet named can turn the required `rust` check red on an unrelated PR. The alternative is to stage it:
-  `result = "pass"` (nextest marks the test `LEAK` and passes it) until #2792 is closed, then `"fail"`. This RFC
-  recommends `"fail"` from the switch, because a red check names the leaking test, which is what #2792 needs,
-  and the 1 s window removes the likely cause. The maintainer decides (Q7).
+  not yet named can turn the required `rust` check red on an unrelated PR. The alternative was to stage it:
+  `result = "pass"` (nextest marks the test `LEAK` and passes it) until #2792 is closed, then `"fail"`. The
+  maintainer chose `"fail"` from the switch (Q7), because a red check names the leaking test, which is what
+  #2792 needs, and the 1 s window removes the likely cause. The risk is accepted.
 
 ### R6. Retries: 0, with no exception
 
@@ -387,7 +388,11 @@ in the suite is a known flake kept on purpose, and a quarantined one is `#[ignor
   `tool: cargo-nextest@X` in `ci.yml` and `fuzz.yml` equals `nextest-version.required`. Its `WORKFLOWS`
   (l. 21) holds only the PR workflows (`ci.yml`, `spec-check.yml`), so the pin check reads its own list,
   with `fuzz.yml` added; the CI-equals-local match keeps `WORKFLOWS` as it is. The same pattern can cover
-  `cargo-deny@0.22.3`, but that is out of scope. Renovate does not bump `tool:` pins (no custom manager),
+  `cargo-deny@0.22.3`, but that is out of scope. Renovate does not bump `tool:` pins today (no custom
+  manager). At acceptance (Q4) later nextest bumps were assigned to Renovate, so the switch adds a
+  `customManagers` regex over `tool: cargo-nextest@<v>` in the workflows and `nextest-version` in
+  `.config/nextest.toml`, as one dependency, so both move in one PR that the pin test checks.
+  `renovate.json` is a merge-gate path, which the switch PR already is. Until then,
   so they are bumped by hand, as for cargo-deny and cargo-fuzz.
 - **Verify cache** (#2783): `tools/rusekit/verify/cache.py` `TOOL_PROBES` gains
   `"cargo-nextest": [["cargo", "nextest", "--version"]]`, and the cargo-step rule counts `cargo-nextest`.
@@ -437,6 +442,8 @@ Every site that changes in the implementation PR. Paths are from the repo root.
 | `.github/workflows/ci.yml:203` (`rust-release`) | install step + the 2× cores env step + `--release` forms of both |
 | `.github/workflows/ci.yml` header comment (l. 9) | names the new commands |
 | `.github/workflows/fuzz.yml:31` (`deep-properties`) | install step + `cargo nextest run --workspace --profile deep` |
+| `.github/workflows/ci.yml` (new job, weekly schedule only) | the non-required `cargo test --workspace` job (Q6), a `ci_only` line in `spec/verification.yaml` |
+| `renovate.json` | a `customManagers` regex for `cargo-nextest` over the workflows and `.config/nextest.toml` (Q4); merge-gated |
 | `.github/workflows/README.md` (l. 11, 16) | the job descriptions |
 | `tools/tests/test_ci_registry.py` | the pin-equality check over `ci.yml` and `fuzz.yml`, and the no-override check (no `NEXTEST_*` but `NEXTEST_TEST_THREADS`, no `--retries`, no `--profile` but `deep-properties`' line) (R8). The command match itself needs no change: nextest's lines are one-line `cargo` runs |
 | `tools/rusekit/verify/run.py` | `failure_excerpt`, `_failed_targets` (R9); the `RUST_TEST_THREADS` without `NEXTEST_TEST_THREADS` refusal (R7) |
@@ -630,9 +637,9 @@ exercised, so a reliance on isolation shows up the week it is introduced, not at
 - **On push to `main`:** the same 6 min, on each merge. The reliance is found one merge after it lands.
 - **Neither:** zero cost. The rollback cost is unbounded, and review is the only guard.
 
-This RFC recommends the weekly job. It is cheap, and it turns an unbounded rollback cost into a weekly
+**Decided (Q6): the weekly job.** It is cheap, and it turns an unbounded rollback cost into a weekly
 check. It is a `ci_only` line ("the in-process model, kept exercised: RFC-0053 § Rollback"), with no local
-counterpart. The maintainer decides (Q6).
+counterpart.
 
 **A slower fallback.** If nextest has to go for supply-chain reasons and the serial 343 s is too slow,
 option (f), a parallel libtest driver, is the fallback.
@@ -852,8 +859,8 @@ It is worth revisiting if the test build, not the test run, comes to dominate th
   - one external tool to install and pin;
   - 10 % more CPU, in a shorter, denser burst;
   - a verify parser to maintain;
-  - in-process interference between tests is no longer exercised by any required gate. Q6 asks whether one
-    scheduled `cargo test` job should keep it exercised (§ Rollback).
+  - in-process interference between tests is no longer exercised by any required gate; the weekly
+    non-required `cargo test --workspace` job keeps it exercised (§ Rollback, Q6).
 
 ## Re-evaluation conditions
 
@@ -866,25 +873,24 @@ It is worth revisiting if the test build, not the test run, comes to dominate th
   own binary or a `cargo test` step.
 - JUnit gets a consumer: RFC-0029 3C (R10).
 
-## Open questions
+## Decisions at acceptance
 
-1. **Leak window.** Is 1 s the right `leak-timeout` period (R5)? It could instead be 500 ms, measured under
-   load once #2792 names its test.
-2. **Fuzz workflow.** Should `deep-properties` (fuzz.yml) switch in the same PR, as proposed, or stay on
-   `cargo test` until the PR jobs have run under nextest for one milestone?
-3. **Stale cap.** Should verify **fail** when `RUST_TEST_THREADS` is set without `NEXTEST_TEST_THREADS`
-   (proposed, R7), only warn, or copy the value across? Failing is loud but stops a run. Copying is quiet
-   but hides the rename.
-4. **Version.** Pin 0.9.152 now with the current install-action SHA, or bump the action first to reach
-   0.9.154?
-5. **Slots above the core count in CI** (option a′): adopt 2× the cores in `rust`, `rust-macos` and `rust-release`, as measured
-   and recommended (R7)? Or keep the core count, at 1.2-1.4× instead of 2-2.6×?
-6. **Keeping the in-process model exercised** (§ Rollback): a weekly `cargo test --workspace` job
-   (recommended, about 6 min a week), one on each push to `main`, or none?
-7. **Leak enforcement before #2792 is closed** (R5): `result = "fail"` from the switch (recommended), at the
-   risk of an unrelated red `rust` check, or `"pass"` (report `LEAK`) until #2792 closes?
-8. **A run from a real terminal:** run `verify --full` once from the maintainer's terminal, so a test that
-   reaches the controlling terminal from a background process group (R2) would show, before READY.
+The maintainer accepted the RFC on 2026-12-26 and took the recommended answer to each question:
+
+1. **Leak window:** `leak-timeout` period 1 s (R5); revisited after #2792 names its test.
+2. **Fuzz workflow:** `deep-properties` (fuzz.yml) switches in the same PR as the PR jobs, at the core
+   count (R7).
+3. **Stale cap:** verify fails the `cargo-test` step when `RUST_TEST_THREADS` is set without
+   `NEXTEST_TEST_THREADS` (R7).
+4. **Version:** pin `cargo-nextest@0.9.152` now, with the current install-action SHA. Later bumps go
+   through Renovate (R8: the switch adds the custom manager).
+5. **Slots:** 2× the cores in `rust`, `rust-macos` and `rust-release` (option a′, R7).
+6. **In-process model:** a weekly, non-required `cargo test --workspace` job in `ci.yml`'s weekly schedule
+   (§ Rollback), a `ci_only` line.
+7. **Leak enforcement:** `result = "fail"` from the switch on (R5).
+8. **A run from a real terminal (still open; gates slice 2):** the maintainer runs `verify --full` once
+   from a real terminal before the switch PR, so a test that reaches the controlling terminal from a
+   background process group (R2) would show. Slice 2 does not open its PR until that run passes.
 
 ## Slice plan
 
@@ -895,9 +901,10 @@ It is worth revisiting if the test build, not the test run, comes to dominate th
    not a test group, a retry or a skip. Done when the test passes under nextest at 2× the cores on Linux
    debug CI.
 2. **The switch** (one PR to the maintainer, since it is merge-gated), after slice 1:
-   - all of R11, plus the 2× cores env step (R7) and the `cargo test` job Q6 chooses;
+   - all of R11, plus the 2× cores env step (R7), the weekly `cargo test --workspace` job (Q6) and the
+     Renovate custom manager (Q4);
    - before the PR, a `workflow_dispatch` run of the branch on both platforms, with every job green;
-   - one `verify --full` from a real terminal (Q8, still open: not yet run).
-3. **#2792:** name the leaky test, fix its spawn pattern at every site, and keep (or turn on, per Q7)
-   `result = "fail"`.
+   - **gate:** one `verify --full` from a real terminal by the maintainer, passed (Q8; not yet run).
+3. **#2792:** name the leaky test, fix its spawn pattern at every site, keep `result = "fail"` (Q7), and
+   revisit the 1 s window (Q1).
 4. **Later, with RFC-0029's 3B/3C slice:** JUnit in a CI profile, plus its consumer.
