@@ -32,7 +32,7 @@ use ruse_core::{
 };
 
 use crate::app::messages::Status;
-use crate::highlight;
+use crate::syntax::highlight;
 
 /// The per-buffer syntax-highlighter registry (F-007 / F-015), keyed by [`DocumentId`]. Shared by the
 /// session loop and the LSP coordinator (both open buffers that need a highlighter).
@@ -44,7 +44,8 @@ pub(crate) type Highlighters = HashMap<DocumentId, highlight::CachedHighlight>;
 pub(crate) fn is_ctrl(key: KeyEvent, c: char) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL)
         && (key.code == KeyCode::Char(c)
-            || crate::keys::legacy_ctrl_alias(c).is_some_and(|a| key.code == KeyCode::Char(a)))
+            || crate::input::keys::legacy_ctrl_alias(c)
+                .is_some_and(|a| key.code == KeyCode::Char(a)))
 }
 
 /// `gq` under `'formatprg'` and `=` under `'equalprg'` (#617, #618): instead of formatting or reindenting,
@@ -128,7 +129,7 @@ pub(crate) fn run_prg_operator(
     } else {
         input
     };
-    match crate::shell::filter(&buffers.shell, &prg, &input) {
+    match crate::platform::shell::filter(&buffers.shell, &prg, &input) {
         Ok(out) => {
             let ex = ExCmd::FilterReplace {
                 first: first + 1,

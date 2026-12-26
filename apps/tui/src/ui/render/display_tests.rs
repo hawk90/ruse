@@ -3,7 +3,7 @@
 //! #616 left open.
 
 use super::*;
-use crate::ui::window_view::DisplayGlobals;
+use crate::ui::window::view::DisplayGlobals;
 
 /// One window to paint: the buffer, its size and scroll, and what the frame overlays.
 struct Win<'a> {
@@ -13,7 +13,7 @@ struct Win<'a> {
     top: usize,
     cursor: usize,
     globals: DisplayGlobals,
-    folds: Vec<crate::folds::Fold>,
+    folds: Vec<crate::ui::window::folds::Fold>,
     textwidth: usize,
     leftcol: usize,
     /// Rows of the top line scrolled out (`'smoothscroll'`).
@@ -69,7 +69,7 @@ impl<'a> Win<'a> {
         let cline = idx.line_of(self.cursor);
         win.cursor = Some((
             self.cursor,
-            crate::ui::window_view::cursor_place(
+            crate::ui::window::view::cursor_place(
                 &win,
                 text,
                 cline,
@@ -94,7 +94,7 @@ impl<'a> Win<'a> {
             cursor_line: cline,
             virt: &[],
             folds: &self.folds,
-            fold_index: &crate::folds::FoldIndex::new(&self.folds),
+            fold_index: &crate::ui::window::folds::FoldIndex::new(&self.folds),
             signs: &self.signs,
             visual: false,
             graphics_on: false,
@@ -186,7 +186,7 @@ fn the_cursor_sits_on_a_control_chars_first_cell_like_nvim() {
     };
     let win = WinView::plain(20, 8);
     let vcol = |line: usize, byte: usize| {
-        crate::ui::window_view::cursor_place(&win, pt, line, byte, true).2
+        crate::ui::window::view::cursor_place(&win, pt, line, byte, true).2
     };
     let cases: &[(usize, &[(usize, usize)])] = &[
         (0, &[(0, 0), (1, 1), (2, 3), (3, 4), (4, 6), (5, 7), (6, 9)]),
@@ -345,7 +345,8 @@ fn cursorline_marks_the_cursor_lines_rows_like_nvim() {
 fn cursorline_under_cpo_n_lights_the_later_rows_from_the_edge() {
     let paint = |culopt: &str| {
         let mut w = Win::new(CUL, 20, 8);
-        w.globals.cpoptions = crate::input::cpoptions::Cpoptions::parse("aABceFs_n").unwrap();
+        w.globals.cpoptions =
+            crate::input::options::cpoptions::Cpoptions::parse("aABceFs_n").unwrap();
         let culopt = culopt.to_string();
         let scr = w.paint(move |o| {
             o.cursorline = true;
@@ -389,7 +390,7 @@ fn cursorline_leaves_a_visual_selection_alone() {
         cursor_line: 0,
         virt: &[],
         folds: &[],
-        fold_index: crate::folds::FoldIndex::empty(),
+        fold_index: crate::ui::window::folds::FoldIndex::empty(),
         signs: &[],
         visual: true,
         graphics_on: false,
@@ -467,8 +468,8 @@ fn colorcolumn_marks_virtual_columns_like_nvim() {
 
 // ---- #616: 'fillchars', 'foldcolumn' ----
 
-fn fold(start: usize, end: usize, closed: bool) -> crate::folds::Fold {
-    crate::folds::Fold {
+fn fold(start: usize, end: usize, closed: bool) -> crate::ui::window::folds::Fold {
+    crate::ui::window::folds::Fold {
         start,
         end,
         closed,
@@ -564,8 +565,8 @@ fn foldcolumn_repeats_on_a_wrapped_lines_rows() {
 #[test]
 fn foldcolumn_draws_a_closed_one_line_fold_open() {
     let mut w = Win::new("a\n  b\n    c\nd\n", 20, 4);
-    w.folds = crate::folds::compute_indent_folds(b"a\n  b\n    c\nd\n", 2, 2);
-    crate::folds::apply_foldlevel(&mut w.folds, 1);
+    w.folds = crate::ui::window::folds::compute_indent_folds(b"a\n  b\n    c\nd\n", 2, 2);
+    crate::ui::window::folds::apply_foldlevel(&mut w.folds, 1);
     let rows = w.rows(|o| o.foldcolumn = "3".into());
     assert_eq!(heads(&rows, 3), ["   ", "-  ", "\u{2502}- ", "   "]);
 }

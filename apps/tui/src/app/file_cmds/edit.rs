@@ -59,7 +59,7 @@ pub(super) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, args: F
             msg
         }
         Err(e) => {
-            crate::log::open_failed("reload", &path, &e);
+            crate::observe::log::open_failed("reload", &path, &e);
             Msg::error(format!("E484: can't open {}: {e}", path.display()))
         }
     }

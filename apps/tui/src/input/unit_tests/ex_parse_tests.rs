@@ -355,7 +355,7 @@ fn parse_time_travel() {
 }
 
 /// The `:set` arguments `line` parses to, and the error that stopped it.
-fn set_args(line: &str) -> (Vec<crate::input::set_cmd::SetArg>, Option<String>) {
+fn set_args(line: &str) -> (Vec<crate::input::options::set::SetArg>, Option<String>) {
     match parse_ex(line) {
         Ex::SetOptions(l) => (l.args.into_iter().map(|(a, _)| a).collect(), l.error),
         other => panic!("{line}: {other:?}"),
@@ -364,7 +364,7 @@ fn set_args(line: &str) -> (Vec<crate::input::set_cmd::SetArg>, Option<String>) 
 
 #[test]
 fn parse_set_options() {
-    use crate::input::set_cmd::{AssignOp, Opt, RawVal, SetArg};
+    use crate::input::options::set::{AssignOp, Opt, RawVal, SetArg};
     let one = |line: &str| {
         let (args, err) = set_args(line);
         assert_eq!(err, None, "{line}");
@@ -466,7 +466,7 @@ fn parse_sort_flags() {
 
 #[test]
 fn set_textwidth_parses() {
-    use crate::input::set_cmd::{AssignOp, Opt, RawVal, SetArg};
+    use crate::input::options::set::{AssignOp, Opt, RawVal, SetArg};
     let tw = |n| SetArg::Assign {
         opt: Opt::TextWidth,
         op: AssignOp::Set,

@@ -241,7 +241,7 @@ fn a_new_file_under_a_missing_directory_of_a_location_is_protected() {
         !p.holds(&home.join("proj/new/f.rs")),
         "outside every location"
     );
-    let placed = |q: &Path| crate::trust::PlacedPath::local(q).unwrap();
+    let placed = |q: &Path| crate::config::trust::PlacedPath::local(q).unwrap();
     assert!(p.under(&placed(&home.join(".cargo"))), "holds the registry");
     assert!(p.under(&placed(&reg)), "is the registry");
     assert!(

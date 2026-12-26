@@ -84,7 +84,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "the one helper: `TestDir`'s base (`/tmp` on Unix, the OS temp dir elsewhere)",
     ),
     (
-        "apps/tui/src/shell/temp.rs",
+        "apps/tui/src/platform/shell/temp.rs",
         1,
         "product: `'shelltemp'`'s own unique, owner-only temp dir under the user's temp dir",
     ),
@@ -100,7 +100,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
          tests' glob patterns are strings",
     ),
     (
-        "apps/tui/src/shell/tests.rs",
+        "apps/tui/src/platform/shell/tests.rs",
         1,
         "checks that the product's shelltemp dir is under the user's temp dir",
     ),
@@ -120,7 +120,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "a path string in a record, never touched on disk",
     ),
     (
-        "apps/tui/src/org.rs",
+        "apps/tui/src/syntax/highlight/org.rs",
         3,
         "link target strings, never touched on disk",
     ),
@@ -130,12 +130,12 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "an SSH argument string the transport refuses, never run",
     ),
     (
-        "apps/tui/src/app/ex_more.rs",
+        "apps/tui/src/app/ex/more.rs",
         1,
         "a `:cd -` target string, never touched on disk",
     ),
     (
-        "apps/tui/src/child/env/tests.rs",
+        "apps/tui/src/platform/child/env/tests.rs",
         1,
         "an environment value string, never touched on disk",
     ),
@@ -181,22 +181,22 @@ const LIFELINES: &[&str] = &["UNTIL_ORPHANED", "ALIVE", "kill -0"];
 /// lifeline (#2552's class P). A count that changes fails, so a new site is judged, not waved through.
 const HUNG_UP: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/src/app/session/ex_exec/shell.rs",
+        "apps/tui/src/app/session/ex/exec/shell.rs",
         1,
         "the `:terminal` name test: `sleep 30` is the terminal's shell, on a PTY",
     ),
     (
-        "apps/tui/src/pty/lifecycle_tests.rs",
+        "apps/tui/src/platform/pty/lifecycle_tests.rs",
         6,
         "`UnixPty::spawn_detached` children, hung up when the test's master closes",
     ),
     (
-        "apps/tui/src/pty.rs",
+        "apps/tui/src/platform/pty.rs",
         1,
         "a `UnixPty::spawn` child and its background `sleep`, in the PTY's group",
     ),
     (
-        "apps/tui/src/term_buffer.rs",
+        "apps/tui/src/vterm/buffer.rs",
         2,
         "`Terminal::spawn_detached` children on a PTY, hung up when the test's master closes",
     ),
@@ -223,7 +223,7 @@ const LONG_SLEEP: f64 = 10.0;
 /// The files that may change a process's working directory (rule 4), with how many sites and why.
 const CWD_CHANGERS: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/src/app/ex_more.rs",
+        "apps/tui/src/app/ex/more.rs",
         1,
         "product: `:cd` (`change_dir`); a headless session refuses it (`Session::cwd_pinned`, `CD_PINNED`)",
     ),

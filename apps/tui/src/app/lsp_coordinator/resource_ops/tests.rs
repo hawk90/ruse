@@ -1201,7 +1201,7 @@ fn hostile_edits_are_declined_and_touch_nothing() {
     file_at(&mut files, a, &cwd.join("src/a.rs"));
     let edited = vec![(BytePos(0), BytePos(0), "// ".to_string())];
     assert!(ws.apply_edits(&edited, TransactionOrigin::UserInput));
-    let c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
+    let c = LspCoordinator::new(cwd.clone(), crate::config::trust::Trusted::test(true));
     let before = (snapshot(&dir), ws.document(a).unwrap().bytes().to_vec());
     let u = |p: &Path| crate::lsp::path_to_uri(p);
     let ops = |c: Vec<serde_json::Value>| -> Vec<Change> {
@@ -1282,7 +1282,7 @@ fn hostile_edits_are_declined_and_touch_nothing() {
             format!("declined a server edit: {reason}"),
             "{status}"
         );
-        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        assert_eq!(status.code(), Some(crate::ui::codes::LSP_EDIT_REFUSED));
         assert_eq!(
             (snapshot(&dir), ws.document(a).unwrap().bytes().to_vec()),
             before,
@@ -1331,7 +1331,7 @@ fn the_planner_refuses_every_text_target_the_text_path_refuses() {
     link(&out.join("o.rs"), "away.rs");
     link(&ws.join("a.rs"), "in.rs");
     link(&out, "outdir");
-    let c = LspCoordinator::new(ws.clone(), crate::trust::Trusted::test(true));
+    let c = LspCoordinator::new(ws.clone(), crate::config::trust::Trusted::test(true));
     let scope = c.edit_scope();
     let protected = Protected::default();
     let fresh = |_: &Path, _: i64| true;
@@ -1361,7 +1361,7 @@ fn the_planner_refuses_every_text_target_the_text_path_refuses() {
         let today = text_target_in(&uri, &scope, &LocalFs).is_ok();
         assert_eq!(today, allowed, "today's text path on {uri}");
         let bufs = crate::lsp::uri_to_path(&uri)
-            .and_then(|p| crate::trust::PlacedPath::local(&p).ok())
+            .and_then(|p| crate::config::trust::PlacedPath::local(&p).ok())
             .map(|p| Buf {
                 loc: p.as_path().to_path_buf(),
                 modified: false,

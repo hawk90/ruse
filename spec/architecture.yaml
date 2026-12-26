@@ -54,7 +54,7 @@ forbidden_module_edges:
     scan:
       # The owners offered a key before the engine. clippy cannot ban a method by caller module (RFC-0049 R3).
       paths: ["apps/tui/src/app/session/intercepts/**/*.rs", apps/tui/src/app/session/intercepts.rs,
-              apps/tui/src/app/session/emacs_files/view_mode.rs, apps/tui/src/app/session/snippet_keys.rs]
+              apps/tui/src/app/session/emacs_files/view_mode.rs, apps/tui/src/app/session/keys/snippet.rs]
       forbid: ['\.run\(', '\.run_reported\(', '\bdispatch_resolved\(', '\bdispatch_repeat\(',
                '\brun_resolved_cmd\(', '\bfinish_owned\(', '\bfeed_engine\(']
   # Renderer/plugin edges return with the deferred render-model / plugin-protocol boundaries (D-039).

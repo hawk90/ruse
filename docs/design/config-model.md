@@ -227,7 +227,7 @@ re-confirms (for example `:trust` again), which records the new hash. Content bi
 layer; the D-058 language-server gate stays root-bound. Full rationale:
 [RFC-0021](../rfc/accepted/RFC-0021-workspace-config-boundary.md).
 
-The loader (#614, `apps/tui/src/trust.rs`, `apps/tui/src/config.rs`) settles the details:
+The loader (#614, `apps/tui/src/config/trust.rs`, `apps/tui/src/config.rs`) settles the details:
 
 - **Hash** — SHA-256 (DEP-CRYPTO-HASH, RustCrypto `sha2`), recorded as `sha256:<hex>`.
 - **File set** — every entry under `<root>/.ruse/`, walked recursively and sorted by relative path

@@ -7,7 +7,7 @@ from . import _support  # noqa: F401
 from rusekit.arch import exemptions  # noqa: E402
 
 IDS = {"INV-CHILD", "INV-TXN"}
-PROD = "apps/tui/src/clipboard.rs"
+PROD = "apps/tui/src/platform/clipboard.rs"
 ROOT = "apps/tui/src/lib.rs"
 TEST = "apps/tui/tests/pty_suspend.rs"
 OK = 'reason = "INV-CHILD: self-signal"'
@@ -68,7 +68,7 @@ class TestAllow(unittest.TestCase):
 
     def test_an_allow_in_a_test_file_passes(self):
         src = f"#[allow(clippy::disallowed_methods, {OK})]\nfn f() {{}}\n"
-        self.assertEqual(rules("apps/tui/src/pty/lifecycle_tests.rs", src), [])
+        self.assertEqual(rules("apps/tui/src/platform/pty/lifecycle_tests.rs", src), [])
 
     def test_a_cfg_attr_test_allow_passes(self):
         src = f"#[cfg_attr(test, allow(clippy::disallowed_methods, {OK}))]\nfn f() {{}}\n"

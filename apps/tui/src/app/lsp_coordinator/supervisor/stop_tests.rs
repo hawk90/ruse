@@ -106,7 +106,7 @@ fn held_rig(name: &str) -> (Rig, ruse_core::DocumentId) {
 fn a_restart_waits_for_the_old_stop_and_starts_once() {
     let (mut r, _) = held_rig("stop-restart");
     let old = pid(&r);
-    let lines = crate::log::tests::Capture::run(|| {
+    let lines = crate::observe::log::tests::Capture::run(|| {
         assert_eq!(run(&mut r, LspSub::Restart, &[]).text(), "");
         assert!(r.c.lsp.is_empty() && r.c.held(RA));
         for _ in 0..3 {
@@ -137,7 +137,7 @@ fn a_restart_waits_for_the_old_stop_and_starts_once() {
         run_without_keys(&mut r, "the restart never ran", ready);
     });
     assert!(
-        crate::child::reap::peek(old).is_err(),
+        crate::platform::child::reap::peek(old).is_err(),
         "the old server was reaped first"
     );
     let got = methods(&r, old);
@@ -258,7 +258,7 @@ fn untrust_cuts_the_server_off_in_its_pass() {
 #[test]
 fn a_load_during_a_stop_starts_the_kind_once_it_is_done() {
     let (mut r, a) = held_rig("stop-load");
-    let lines = crate::log::tests::Capture::run(|| {
+    let lines = crate::observe::log::tests::Capture::run(|| {
         assert_eq!(run(&mut r, LspSub::Stop, &[]).text(), "");
         r.reload(a);
         for _ in 0..3 {
@@ -421,9 +421,16 @@ fn a_second_stop_hurries_the_first() {
     );
     run_without_keys(&mut r, "the hurried stop never ended", |r| !r.c.held(RA));
     assert_eq!(methods(&r, server).last().map(String::as_str), Some("exit"));
-    assert!(crate::child::reap::peek(server).is_err(), "reaped");
+    assert!(
+        crate::platform::child::reap::peek(server).is_err(),
+        "reaped"
+    );
     let shown = run(&mut r, LspSub::Stop, &[]);
-    assert_eq!(shown.code(), Some(crate::codes::E5805), "now none is left");
+    assert_eq!(
+        shown.code(),
+        Some(crate::ui::codes::E5805),
+        "now none is left"
+    );
     hold_shutdown(None);
 }
 
@@ -489,7 +496,7 @@ fn quit_finishes_a_stop_in_flight_and_the_live_servers() {
     );
     for pid in [first, second] {
         assert!(
-            crate::child::reap::peek(pid).is_err(),
+            crate::platform::child::reap::peek(pid).is_err(),
             "{pid} reaped at quit"
         );
         let got = methods(&r, pid);

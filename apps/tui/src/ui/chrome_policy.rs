@@ -1,5 +1,5 @@
 //! Which window chrome a profile draws (#2571): the one owner of the per-profile decision. The painter
-//! (`ui::render::window`) knows no profile; [`crate::ui::window_view::WinView::resolve`] folds this policy
+//! (`ui::render::window`) knows no profile; [`crate::ui::window::view::WinView::resolve`] folds this policy
 //! into the window's display, and the painter reads that.
 //!
 //! The Vim and Native profiles draw nvim's chrome (Native reuses the Vim text grammar, NAT-1). The Emacs

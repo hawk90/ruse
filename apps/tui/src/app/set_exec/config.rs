@@ -4,7 +4,7 @@
 use ruse_core::OptionLevel;
 
 use super::{default_of, OptSource, OptionHost};
-use crate::input::set_cmd::{assign_value, opt_def, Opt, OptKind, OptVal, OPTIONS};
+use crate::input::options::set::{assign_value, opt_def, Opt, OptKind, OptVal, OPTIONS};
 use crate::input::InputEngine;
 
 /// The config key an option persists as (`spec/config-schema.yaml`), if any.
@@ -133,24 +133,24 @@ fn option_value(opt: Opt, v: &crate::config::Value) -> Option<OptVal> {
             .ok()
             .map(|e| OptVal::Text(e.name().into())),
         // A `'cpoptions'` its owner does not take is ignored, as `:set cpo=` refuses it (#2573).
-        (Opt::CpOptions, Value::Str(s)) => crate::input::cpoptions::Cpoptions::parse(s)
+        (Opt::CpOptions, Value::Str(s)) => crate::input::options::cpoptions::Cpoptions::parse(s)
             .map(|c| OptVal::Text(c.value().to_string().into())),
         // `editor.wildchar = "<C-z>"`: a key as `:set wc=` takes it, or a number (#613).
         (Opt::WildChar | Opt::WildCharM, Value::Str(s)) => {
-            let code = match crate::input::key_option::parse_key(s) {
+            let code = match crate::input::options::key::parse_key(s) {
                 Ok(Some(code)) => code,
                 Ok(None) => s.parse().ok()?,
                 Err(_) => return None,
             };
-            crate::input::key_option::wildchar_allowed(code).then_some(OptVal::Num(code))
+            crate::input::options::key::wildchar_allowed(code).then_some(OptVal::Num(code))
         }
         (_, Value::Str(s)) if matches!(opt_def(opt).kind, OptKind::Text { .. }) => {
             let def = opt_def(opt);
-            let raw = crate::input::set_cmd::RawVal::Str(s.clone());
+            let raw = crate::input::options::set::RawVal::Str(s.clone());
             assign_value(
                 def,
                 def.default.clone(),
-                crate::input::set_cmd::AssignOp::Set,
+                crate::input::options::set::AssignOp::Set,
                 &raw,
             )
             .ok()

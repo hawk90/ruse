@@ -3,12 +3,12 @@
 //! trigger). `highlight_incremental` is the cost AFTER F-015 #3: reuse the previous tree and reparse only
 //! the edited span. The gap between the two groups is the win.
 //!
-//! The highlighter lives in the `ruse-tui` library, so this bench imports it (`use ruse_tui::highlight`)
+//! The highlighter lives in the `ruse-tui` library, so this bench imports it (`use ruse_tui::syntax::highlight`)
 //! rather than re-compiling the module — the frontend-lib split removed the old `#[path]` include.
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use ruse_core::Revision;
-use ruse_tui::highlight;
+use ruse_tui::syntax::highlight;
 
 fn source(lines: usize) -> Vec<u8> {
     "    let value = compute(x, y) + offset; // note\n"

@@ -312,8 +312,8 @@ mod tests {
         assert_eq!(bounds(t, 10), (8, 10)); // the buffer end
         assert_eq!(bounds(t, 99), (8, 10)); // past it, clamped
         assert_eq!(bounds(b"x\n", 2), (2, 2)); // after a final `\n`: the empty slot
-        assert_eq!(raw::line_start(t, 6), 4);
-        assert_eq!(raw::line_end(t, 6), 6);
+        assert_eq!(crate::pos::raw::line_start(t, 6), 4);
+        assert_eq!(crate::pos::raw::line_end(t, 6), 6);
     }
 
     #[test]

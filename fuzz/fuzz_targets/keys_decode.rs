@@ -6,5 +6,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = ruse_tui::keys::decode(data);
+    let _ = ruse_tui::input::keys::decode(data);
 });

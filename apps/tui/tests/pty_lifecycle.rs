@@ -1,6 +1,6 @@
 //! Signal, exit and crash lifecycle of the real binary on a real PTY, through a real restart (#897): what a
 //! signal or a hard kill leaves on disk and on the terminal, and what the next start in the same directory
-//! offers back. Fatal-signal handling itself is #857 (`apps/tui/src/signals.rs`); `pty_e2e.rs` covers the
+//! offers back. Fatal-signal handling itself is #857 (`apps/tui/src/platform/signals.rs`); `pty_e2e.rs` covers the
 //! journal contents right after SIGTERM / SIGHUP, and these tests add the restart.
 //!
 //! nvim v0.12.6, probed on the same PTY setup, preserves its swap file and exits with status 1 on SIGTERM,
@@ -624,7 +624,10 @@ fn ruse_log_gets_the_panic_event() {
         "{panic}"
     );
     assert!(panic.contains("message_id=\""), "{panic}");
-    assert!(panic.contains("location=\"apps/tui/src/log.rs:"), "{panic}");
+    assert!(
+        panic.contains("location=\"apps/tui/src/observe/log.rs:"),
+        "{panic}"
+    );
     assert!(panic.contains("recovered=1"), "{panic}");
     assert!(
         log.contains("event=\"recover.written\" reason=\"panic\""),

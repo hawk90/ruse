@@ -16,8 +16,8 @@
 
 use ruse_core::{Command, Motion, RegKind, Workspace};
 
-use crate::folds::{self, Fold};
-use crate::line_index::LineIndex;
+use crate::ui::window::folds::{self, Fold};
+use crate::ui::window::line_index::LineIndex;
 
 /// What to run for a command typed over closed folds.
 #[derive(Debug, PartialEq, Eq)]
@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn foldopen_items_pick_the_commands() {
-        let def = crate::input::set_cmd::FOLDOPEN;
+        let def = crate::input::options::set::FOLDOPEN;
         let l = Command::Move(1, Motion::Right);
         let g = Command::Move(3, Motion::GotoLine);
         assert!(opens_fold(&l, def));
@@ -565,7 +565,7 @@ mod tests {
         ));
         assert!(opens_fold(&Command::Undo, "undo"));
         assert!(shift_opens_fold(&Command::ShiftRight(1)));
-        assert!(crate::input::set_cmd::foldopen_valid("hor,,jump"));
-        assert!(!crate::input::set_cmd::foldopen_valid("hor,xyz"));
+        assert!(crate::input::options::set::foldopen_valid("hor,,jump"));
+        assert!(!crate::input::options::set::foldopen_valid("hor,xyz"));
     }
 }

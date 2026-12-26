@@ -62,7 +62,7 @@ pub use client::LspClient;
 pub use model::{counts, Diag};
 pub use protocol::{Opaque, RpcError};
 
-use crate::child::Spec;
+use crate::platform::child::Spec;
 use std::path::{Path, PathBuf};
 
 use percent_encoding::{percent_decode_str, percent_encode, AsciiSet, NON_ALPHANUMERIC};

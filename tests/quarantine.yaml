@@ -24,7 +24,7 @@ quarantine:
     issue: 910
     owner: maintainer
     expires: 2027-03-01
-  - test: apps/tui/src/indent.rs::indent_tree_cost
+  - test: apps/tui/src/syntax/indent.rs::indent_tree_cost
     reason: Manual timing probe (indent tree on big files, run in release); prints timings, asserts nothing.
     issue: 910
     owner: maintainer

@@ -12,7 +12,7 @@
 use crossterm::style::Color;
 use proptest::prelude::*;
 use ruse_tui::screen::CellStyle;
-use ruse_tui::term_grid::{ChunkParser, Grid};
+use ruse_tui::vterm::grid::{ChunkParser, Grid};
 
 fn feed(rows: u16, cols: u16, bytes: &[u8]) -> Grid {
     let mut g = Grid::new(rows, cols);
@@ -622,7 +622,7 @@ fn rep_copies_take_the_current_pen() {
 fn decstr_resets_the_pen_and_the_key_modes() {
     let g = feed(1, 2, b"\x1b[1;2;31;44m\x1b[?1h\x1b=\x1b[!px");
     assert_eq!(*g.cell(0, 0).unwrap().1, CellStyle::default());
-    assert_eq!(g.key_modes(), ruse_tui::term_grid::KeyModes::default());
+    assert_eq!(g.key_modes(), ruse_tui::vterm::grid::KeyModes::default());
     assert!(feed(1, 2, b"\x1b[?5h\x1b[!p").reverse_screen());
 }
 

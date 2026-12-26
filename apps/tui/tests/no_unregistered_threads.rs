@@ -25,33 +25,33 @@ use source_scan::{blank_literals, blank_tests, is_test_file, rust_files};
 /// or go with the change that removed the site.
 const ALLOWED: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/src/pty.rs",
+        "apps/tui/src/platform/pty.rs",
         2,
         "a terminal's PTY reader and writer: lane pumps, each handed a `sched::Pump` and registered \
          through `Scheduler::register_pty` (RFC-0038 slice 1)",
     ),
     (
-        "apps/tui/src/signals.rs",
+        "apps/tui/src/platform/signals.rs",
         1,
         "the signal watchdog: process infrastructure, out of INV-SCHED-1's v0 scope (D-079)",
     ),
     (
-        "apps/tui/src/child/reap.rs",
+        "apps/tui/src/platform/child/reap.rs",
         1,
         "the child reaper: process infrastructure, out of INV-SCHED-1's v0 scope (D-079)",
     ),
     (
-        "apps/tui/src/shell/run.rs",
+        "apps/tui/src/platform/shell/run.rs",
         1,
         "the shell filter's stdin feeder: command-scoped, ended before `:!`/`:{range}!` returns (D-079)",
     ),
     (
-        "apps/tui/src/shell/pump.rs",
+        "apps/tui/src/platform/shell/pump.rs",
         1,
         "the shell-out's output reader: command-scoped, ended before `:!`/`:{range}!` returns (D-079)",
     ),
     (
-        "apps/tui/src/clipboard.rs",
+        "apps/tui/src/platform/clipboard.rs",
         1,
         "the non-Unix clipboard tool reader: command-scoped, abandoned at its deadline (D-079)",
     ),
@@ -146,7 +146,9 @@ fn no_thread_starts_outside_the_scheduler_and_the_allowed_sites() {
         })
         .collect();
     assert!(
-        files.iter().any(|(rel, _)| rel == "apps/tui/src/pty.rs"),
+        files
+            .iter()
+            .any(|(rel, _)| rel == "apps/tui/src/platform/pty.rs"),
         "the scan found the sources"
     );
     let bad = violations(&files);
@@ -289,10 +291,13 @@ fn ctx() -> U {
     assert_eq!(violations(&[file("apps/tui/src/new.rs", one)]).len(), 1);
     assert!(violations(&[file("apps/tui/src/sched.rs", one)]).is_empty());
     assert!(violations(&[file("apps/tui/src/sched/pool.rs", one)]).is_empty());
-    assert!(violations(&[file("apps/tui/src/pty/lifecycle_tests.rs", one)]).is_empty());
+    assert!(violations(&[file("apps/tui/src/platform/pty/lifecycle_tests.rs", one)]).is_empty());
     // An allowed file may hold its count, not one more.
-    assert!(violations(&[file("apps/tui/src/child/reap.rs", one)]).is_empty());
-    let over = violations(&[file("apps/tui/src/child/reap.rs", two)]);
+    assert!(violations(&[file("apps/tui/src/platform/child/reap.rs", one)]).is_empty());
+    let over = violations(&[file("apps/tui/src/platform/child/reap.rs", two)]);
     assert_eq!(over.len(), 1);
-    assert!(over[0].contains("apps/tui/src/child/reap.rs:2"), "{over:?}");
+    assert!(
+        over[0].contains("apps/tui/src/platform/child/reap.rs:2"),
+        "{over:?}"
+    );
 }

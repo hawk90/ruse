@@ -58,7 +58,7 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     let doc = ws.focused_buffer();
     let mut c = LspCoordinator::new(
         PathBuf::from("/nonexistent-ruse-exit"),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
     );
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
     // `initialize` is request 1. The server cancels completion 2 and still answers hover 4, once it read
@@ -241,7 +241,7 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     let doc = ws.focused_buffer();
     let mut c = LspCoordinator::new(
         PathBuf::from("/nonexistent-ruse-exit"),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
     );
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
     // The server records its input and keeps its stdout open, so it has not ended.

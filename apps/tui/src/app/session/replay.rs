@@ -27,8 +27,9 @@ impl Session {
     /// whether input is ready, the CTRL-C check's read-ahead first, then `tty` (RFC-0038's #2237
     /// amendment, rule 1).
     pub(crate) fn arm_scheduler(&mut self, tty: fn() -> bool) {
-        self.sched
-            .arm(Box::new(move || crate::breakcheck::input_ready(tty)));
+        self.sched.arm(Box::new(move || {
+            crate::platform::terminal::breakcheck::input_ready(tty)
+        }));
     }
 
     /// The [`crate::sched::Cut`] for this pass's ingest, taking the typed-key mark (rule 2). Neither rule

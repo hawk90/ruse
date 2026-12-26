@@ -88,7 +88,7 @@ fn the_quote_redir_and_temp_defaults_are_nvims() {
     ] {
         assert_eq!(status_after(&format!(":set {q}?<CR>")), want, "{q}");
     }
-    let redir = ruse_tui::shell::default_redir(&shell);
+    let redir = ruse_tui::platform::shell::default_redir(&shell);
     assert_eq!(
         status_after(":set srr?<CR>"),
         format!("  shellredir={redir}")

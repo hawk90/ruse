@@ -26,6 +26,7 @@ pub mod disk;
 pub mod encoding;
 pub mod fenc;
 pub mod journal;
+pub(crate) mod recover;
 pub mod retention;
 pub mod rj01;
 pub mod rjs0;

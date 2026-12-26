@@ -990,7 +990,7 @@ are ruse workspace ARCHITECTURE (census-N/A → backlog), like F-002/005/008. De
 ### Deferred to post-MVP (explicit)
 
 Full layout tree · tab pages · resize/sizing constraints + `winfix*` · the full `C-w` command set ·
-folds in the core View (folds are frontend state, `apps/tui/src/folds.rs`) · session/undo persistence across restart ·
+folds in the core View (folds are frontend state, `apps/tui/src/ui/window/folds.rs`) · session/undo persistence across restart ·
 multi-client render pinning. None require re-opening the model above.
 
 ## Reference Invariants

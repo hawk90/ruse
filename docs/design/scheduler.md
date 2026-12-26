@@ -102,7 +102,7 @@ through the `filedescriptor` crate, which avoids macOS `poll(2)` on character de
 at every wait, level-triggered, so whatever a wait leaves unread the next wait reports. One more crate
 (`filedescriptor`, with `thiserror`; DEP-CROSSTERM); the wake path, the flag protocol and the event types are
 unchanged. That source never polls at a zero timeout, so every terminal-event call goes through
-`apps/tui/src/terminal/events.rs` (`clippy.toml` bans `crossterm::event::{poll, read}` elsewhere), which asks
+`apps/tui/src/platform/terminal/events.rs` (`clippy.toml` bans `crossterm::event::{poll, read}` elsewhere), which asks
 a non-blocking check with 50 µs instead. The ingest's input check (every 250 µs) and the typeahead paint hold
 read the tty's `FIONREAD` first and ask crossterm (50 µs) only while a read may have left decoded events
 behind it, so an idle check costs one `ioctl`.
@@ -455,12 +455,12 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    (below). *Shipped today, before the scheduler:* the synchronous commands that can run long on the main
    thread (a macro or `:normal` replay, a counted repeat, the `:g` marking pass, the `:s` scan, `:earlier` /
    `:later`) call the user-interrupt checkpoint `ruse_core::interrupt::breakcheck` once per step; the TUI's
-   hook (`apps/tui/src/breakcheck.rs`) polls the terminal for CTRL-C (`C-g` under Emacs) at most every
+   hook (`apps/tui/src/platform/terminal/breakcheck.rs`) polls the terminal for CTRL-C (`C-g` under Emacs) at most every
    20 ms, as nvim's `got_int` (#898). It is the `UserAbort` path in miniature.
 2. **External processes** (LSP, git, formatters, `=`/`!` filter operators from D-025) — cancel closes stdin /
    sends the cancel request / on grace-timeout `SIGTERM` then `SIGKILL`. The process's CPU is metered and its
    slot freed. *Shipped today, before the scheduler:* the blocking shell-outs (`:!`, `:r !`, `:w !`, the
-   `:{range}!` / `!` / `gq` / `=` filters, `apps/tui/src/shell.rs`) poll the same user-interrupt checkpoint
+   `:{range}!` / `!` / `gq` / `=` filters, `apps/tui/src/platform/shell.rs`) poll the same user-interrupt checkpoint
    while they wait; the shell runs in its own session, so in its own process group with no controlling
    terminal (`setsid`, as in nvim: a read of `/dev/tty` fails at once with ENXIO, #1837); CTRL-C sends
    `SIGTERM` to that group, then `SIGKILL` if the shell is still there after 2 s (nvim's `proc_stop` and
@@ -484,7 +484,7 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    races the buffer. Their output is capped (4 MiB, or 8× a filter's input), past which the command is ended
    the same way and the output reported truncated (a filter refuses it instead) (#855). The caps stay
    constants, not options: nvim has no cap at all, and an option would need the config loader, which does
-   not exist yet (#1748). The wait-signal-kill-reap steps live in one helper, `apps/tui/src/child/reap.rs`,
+   not exist yet (#1748). The wait-signal-kill-reap steps live in one helper, `apps/tui/src/platform/child/reap.rs`,
    shared with the terminal's PTY child and the clipboard tools (#1774). It signals a child only while
    `waitid(WNOWAIT)` still finds it unreaped (running or a zombie), and ruse puts SIGCHLD back to its
    default action at startup, so an ignored SIGCHLD handed down by a parent cannot make the kernel reap

@@ -708,7 +708,7 @@ features:
     # #2567: each window keeps its size from frame to frame (frontend state, ui/layout.rs Tiling): a terminal
     # resize or a 'cmdheight' change goes to the last window, down to one row or column, then the one before
     # it (nvim's frame_new_width/height); a split or a close re-tiles evenly, as nvim's 'equalalways'.
-    # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
+    # #1141 folds (frontend; apps/tui/src/ui/window/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
     # (D-078, RFC-0037; #881): a split copies them with their open/closed state, each window folds alone, an
     # edit through any window moves every View's manual folds, and every pane paints and scrolls with its
     # own. The fold options are window options (#2078), each pane folding by its own; View reuse on `:b` is #2079.
@@ -739,7 +739,7 @@ features:
       # F-002/005/008). Chain closes via parity_na (gov implementable F-007 = READY).
       parity: []
       design: [../docs/design/view-window-workspace.md, ../docs/architecture/architecture.md#7, ../docs/design/render-and-frontends.md]
-      verify: [../crates/core/src/workspace/mod.rs, ../apps/tui/src/ui/window_view.rs, ../apps/tui/tests/session_intercepts.rs, ../apps/tui/tests/scenarios.rs]
+      verify: [../crates/core/src/workspace/mod.rs, ../apps/tui/src/ui/window/view.rs, ../apps/tui/tests/session_intercepts.rs, ../apps/tui/tests/scenarios.rs]
     acceptance:
       - Splitting shows two views of one document with independent cursors and scroll.
       - View-local state (cursor, folds, selection) stays in the view, not the buffer.
@@ -944,7 +944,7 @@ features:
     title: Terminal capability detection
     stage: mvp
     priority: must   # promoted: F-006 (must) depends on the capability ledger (V-18)
-    # done (#92): apps/tui/src/caps/ — a DA1-fenced probe (probe.rs: query_batch ends with the DA1
+    # done (#92): apps/tui/src/platform/terminal/caps/ — a DA1-fenced probe (probe.rs: query_batch ends with the DA1
     # fence, ProbeParser stops at it, no per-cap timeout) feeding the {value,source,confidence}
     # ledger (ledger.rs: Source precedence Default<EnvHint<Probed<UserOverride, override always
     # wins) with enter/exit push-pop (sequences.rs: exit reverses enter). Wired in the session's TermGuard
@@ -977,15 +977,15 @@ features:
                nvim.termmode.mouseanyevent, nvim.termmode.synchronizedoutput, nvim.termmode.resizeevents,
                nvim.keyenc.kitty, nvim.keyenc.xterm, nvim.keyenc.legacy, nvim.key.normal.c_Z]
       # The escape deadline (RFC-0030 R3, slice 2a, acceptance #5): ruse's own Unix tty reader
-      # (apps/tui/src/terminal/input/) with a session timer. 'ttimeout'/'ttimeoutlen' are the Vim and Native
+      # (apps/tui/src/platform/terminal/) with a session timer. 'ttimeout'/'ttimeoutlen' are the Vim and Native
       # profiles' keys (input.ttimeout, input.ttimeoutlen); the Emacs profile reads emacs.read_key_delay (Emacs
       # read-key-delay) and ruse's own emacs.escape_sequence_timeout (TUX-002). Census items nvim.opt.ttimeout
       # and nvim.opt.ttimeoutlen stay unclassified (the option surface's whole-surface lock, as #613's
       # nvim.opt.wild*), so they are cited here, not in trace.parity (RFC-0030 R8 proposed the latter).
       design: [../docs/architecture/architecture.md#6, ../docs/rfc/accepted/RFC-0030-own-tty-input-reader.md]
-      verify: [../apps/tui/src/caps/ledger.rs, ../apps/tui/src/caps/probe.rs, ../apps/tui/tests/caps_probe.rs,
+      verify: [../apps/tui/src/platform/terminal/caps/ledger.rs, ../apps/tui/src/platform/terminal/caps/probe.rs, ../apps/tui/tests/caps_probe.rs,
                ../apps/tui/tests/pty_suspend.rs, ../apps/tui/tests/suspend.rs,
-               ../apps/tui/src/terminal/input/deadline.rs, ../apps/tui/src/terminal/input/reader/tests.rs,
+               ../apps/tui/src/platform/terminal/deadline.rs, ../apps/tui/src/platform/terminal/reader/tests.rs,
                ../apps/tui/tests/pty_tty_reader.rs]
     acceptance:
       - Capabilities are probed via queries fenced by DA1 (no arbitrary timeouts), not judged by TERM alone.
@@ -999,7 +999,7 @@ features:
     stage: post-mvp
     priority: should
     # progress (slices 1+2): async seam + real VT grid. Slice 1 (#290): `:terminal` spawns 'shell' on a unix
-    # PTY (`apps/tui/src/pty.rs`, forkpty via libc, reader thread → mpsc), the loop multiplexes PTY output via
+    # PTY (`apps/tui/src/platform/pty.rs`, forkpty via libc, reader thread → mpsc), the loop multiplexes PTY output via
     # `event::poll` (gated so no-terminal stays a blocking read), per-view Terminal/Terminal-Normal modes,
     # determinism boundary honored. Slice 2: a real VT screen — `term_grid::Grid` driven by the `vte` parser
     # (colors incl. truecolor, cursor addressing, erase, alt-screen, resize via TIOCSWINSZ), so full-screen
@@ -1042,7 +1042,7 @@ features:
     trace:
       parity: [TERM-PTY-1, TERM-PTY-2, WS-5, EMACS-PROC-2, VIM-JOB-1, EMACS-PROC-1, nvim.mapmode.term]   # VIM-MODE-9 -> map_mode census (D-043)
       design: [../docs/architecture/architecture.md#8]
-      verify: [../apps/tui/src/pty/lifecycle_tests.rs, ../apps/tui/src/term_buffer.rs, ../apps/tui/tests/pty_terminal_keys.rs, ../apps/tui/tests/pty_sched.rs, ../apps/tui/tests/term_grid_conformance.rs]
+      verify: [../apps/tui/src/platform/pty/lifecycle_tests.rs, ../apps/tui/src/vterm/buffer.rs, ../apps/tui/tests/pty_terminal_keys.rs, ../apps/tui/tests/pty_sched.rs, ../apps/tui/tests/term_grid_conformance.rs]
     acceptance:
       - A shell runs in an ordinary workspace buffer with Terminal and Terminal-Normal modes.
       - Resize is driven via the platform API (TIOCSWINSZ/SIGWINCH on Unix, ResizePseudoConsole on Windows).
@@ -1293,7 +1293,7 @@ features:
     # token_tree -> Rust) and JavaScript (template literals / embedded) ship injections queries today; a
     # grammar without one is a no-op. Stays `planned`: the QUERY-DRIVEN folds/indents (the rest of #4) are
     # unbuilt — NO bundled grammar ships a folds.scm/indents.scm query. (The downstream editor features DO
-    # exist: manual folds in apps/tui/src/folds.rs and node-depth auto-indent in apps/tui/src/indent.rs are
+    # exist: manual folds in apps/tui/src/ui/window/folds.rs and node-depth auto-indent in apps/tui/src/syntax/indent.rs are
     # built, wired, and unit-tested — they are just not yet DRIVEN by tree-sitter queries.) The parity chain
     # (legacy NVIM-TS-*) is also not yet repointed.
     # #1205/#1206 (oracle-verified vs nvim v0.12.6 with `filetype indent on`): a Python buffer is indented

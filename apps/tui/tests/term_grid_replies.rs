@@ -5,7 +5,7 @@
 
 #![cfg(unix)]
 
-use ruse_tui::term_grid::{ChunkParser, Grid};
+use ruse_tui::vterm::grid::{ChunkParser, Grid};
 
 fn replies(rows: u16, cols: u16, input: &[u8]) -> Vec<u8> {
     let mut g = Grid::new(rows, cols);

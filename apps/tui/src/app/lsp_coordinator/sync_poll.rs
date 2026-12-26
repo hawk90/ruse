@@ -310,7 +310,7 @@ impl LspCoordinator {
                     format!(
                         "command timed out: no reply from {key} in {secs} s; a later edit from it is declined"
                     ),
-                    crate::codes::LSP_REQUEST_TIMEOUT,
+                    crate::ui::codes::LSP_REQUEST_TIMEOUT,
                 ));
                 continue;
             }
@@ -325,7 +325,7 @@ impl LspCoordinator {
             status.give(Msg::coded(
                 Kind::Warning,
                 format!("{label} timed out: no reply from {key} in {secs} s"),
-                crate::codes::LSP_REQUEST_TIMEOUT,
+                crate::ui::codes::LSP_REQUEST_TIMEOUT,
             ));
         }
     }

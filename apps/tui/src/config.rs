@@ -13,7 +13,7 @@
 //!   value of the wrong type or out of range falls back to the layer below (`config.invalid_value`), and a
 //!   file that does not parse is quarantined whole (`config.layer_quarantined`);
 //! - the workspace layer is merged only while the workspace is trusted and the trust record's content
-//!   hash still matches `.ruse/` (D-062, [`crate::trust`]); otherwise it is `untrusted` or `stale`, and
+//!   hash still matches `.ruse/` (D-062, [`crate::config::trust`]); otherwise it is `untrusted` or `stale`, and
 //!   inert. Keymaps are `scope: user`, so a workspace never binds keys;
 //! - a key under a name an older schema version used is migrated ([`MIGRATIONS`], CFG-MIG-001): a rename
 //!   loads under the new name, a removed key stays inert with a warning; the file is never rewritten.
@@ -33,6 +33,8 @@ mod parse;
 mod paths;
 mod reload;
 mod schema;
+// Workspace trust (INV-TRUST-1, D-058): gates language-server spawning until the user trusts the workspace.
+pub(crate) mod trust;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -88,7 +90,7 @@ pub struct Source {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diagnostic {
     /// `config.unknown_key`, `config.invalid_value`, `config.layer_quarantined`, `config.locked_key_ignored`,
-    /// `config.workspace_inert` or `config.migrated`: a `crate::codes` constant's spelling (D-082).
+    /// `config.workspace_inert` or `config.migrated`: a `crate::ui::codes` constant's spelling (D-082).
     pub code: &'static str,
     pub message: String,
 }

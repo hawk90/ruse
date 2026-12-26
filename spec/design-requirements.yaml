@@ -108,7 +108,7 @@ items:
       - Optimized paths are separable from, and checked against, a reference path
     evidence:
       - docs/design/vim-regex.md
-      - apps/tui/src/line_index.rs::reuses_the_snapshot_on_unchanged_revision
+      - apps/tui/src/ui/window/line_index.rs::reuses_the_snapshot_on_unchanged_revision
     legacy_ids:
       - DR-SPEC-6
     source:
@@ -567,7 +567,7 @@ items:
     evidence:
       - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
       - apps/tui/src/app/lsp_coordinator/cancel_tests.rs
-      - apps/tui/src/highlight/cache.rs::CachedHighlight
+      - apps/tui/src/syntax/highlight/cache.rs::CachedHighlight
     legacy_ids:
       - DR-SCHED-3
     source:
@@ -614,9 +614,9 @@ items:
       - Each cache documents its source and invalidation trigger
     evidence:
       - docs/design/query-and-snapshot.md
-      - apps/tui/src/cache.rs::CacheStats
-      - apps/tui/src/highlight/cache.rs::CachedHighlight
-      - apps/tui/src/line_index.rs::LineIndex
+      - apps/tui/src/observe/cache.rs::CacheStats
+      - apps/tui/src/syntax/highlight/cache.rs::CachedHighlight
+      - apps/tui/src/ui/window/line_index.rs::LineIndex
       - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
     legacy_ids:
       - DR-CACHE-1
@@ -634,9 +634,9 @@ items:
       - Keys include revision
       - Keys include every input the value reads, named
     evidence:
-      - apps/tui/src/highlight/tests.rs::cache_recomputes_only_on_revision_change
-      - apps/tui/src/highlight/markdown_tests.rs::the_image_height_is_part_of_the_key
-      - apps/tui/src/folds/indent.rs::IndentKey
+      - apps/tui/src/syntax/highlight/tests.rs::cache_recomputes_only_on_revision_change
+      - apps/tui/src/syntax/highlight/markdown_tests.rs::the_image_height_is_part_of_the_key
+      - apps/tui/src/ui/window/folds/indent.rs::IndentKey
       - apps/tui/src/app/session/cache_tests.rs::indent_folds_follow_shiftwidth_and_tabstop
     legacy_ids:
       - DR-CACHE-2
@@ -656,7 +656,7 @@ items:
       - Deleting a cache never loses data
       - Corruption triggers regeneration
     evidence:
-      - apps/tui/src/line_index.rs::reuses_the_snapshot_on_unchanged_revision
+      - apps/tui/src/ui/window/line_index.rs::reuses_the_snapshot_on_unchanged_revision
     legacy_ids:
       - DR-CACHE-3
     source:
@@ -671,8 +671,8 @@ items:
       - Cached and uncached computation give the same result, under test
     evidence:
       - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
-      - apps/tui/src/highlight/search.rs::cached_search_matches_and_bounds_to_viewport
-      - apps/tui/src/highlight/tests.rs::incremental_matches_full_parse_across_edits
+      - apps/tui/src/syntax/highlight/search.rs::cached_search_matches_and_bounds_to_viewport
+      - apps/tui/src/syntax/highlight/tests.rs::incremental_matches_full_parse_across_edits
     legacy_ids:
       - DR-CACHE-4
     source:
@@ -704,9 +704,9 @@ items:
       - Cache size/eviction is observable
       - Palette/syntax/LSP-position caches are managed independently
     evidence:
-      - apps/tui/src/cache.rs::CacheStats
-      - apps/tui/src/health.rs::the_cache_section_lists_each_cache_and_reply_kind
-      - apps/tui/src/log.rs::cache_stats
+      - apps/tui/src/observe/cache.rs::CacheStats
+      - apps/tui/src/app/health.rs::the_cache_section_lists_each_cache_and_reply_kind
+      - apps/tui/src/observe/log.rs::cache_stats
     legacy_ids:
       - DR-CACHE-6
     source:
@@ -1122,8 +1122,8 @@ items:
       - Status transitions are logged with reason and cause event
     evidence:
       - spec/DECISIONS.md
-      - apps/tui/src/health.rs::report
-      - apps/tui/src/shell.rs::ShellError
+      - apps/tui/src/app/health.rs::report
+      - apps/tui/src/platform/shell.rs::ShellError
     legacy_ids:
       - DR-STAB-1
     source:
@@ -1138,14 +1138,14 @@ items:
       - Error codes are layered
       - User-facing message differs from the developer diagnostic
     evidence:
-      - apps/tui/src/shell.rs::ShellError
+      - apps/tui/src/platform/shell.rs::ShellError
       - apps/tui/src/app/dispatch/save.rs::save
       - tools/rusekit/gov/rust_discipline.py
     legacy_ids:
       - DR-STAB-2
     source:
       - design-requirements.md §11 Extended Error / Log / Status
-    notes: Typed errors render Vim-style status messages and log once via tracing; D-082 (RFC-0041) slice 1 (#2207) adds the error-code scheme (crates/core/src/code.rs, apps/tui/src/codes.rs) - Vim numbers where nvim gives one, dotted ruse names otherwise; Vim error chains and core error types gain codes in slices 3-4 (#2239, #2240).
+    notes: Typed errors render Vim-style status messages and log once via tracing; D-082 (RFC-0041) slice 1 (#2207) adds the error-code scheme (crates/core/src/code.rs, apps/tui/src/ui/codes.rs) - Vim numbers where nvim gives one, dotted ruse names otherwise; Vim error chains and core error types gain codes in slices 3-4 (#2239, #2240).
   - id: STAB-003
     title: Fields that must never be logged, by default
     area: stab
@@ -1155,13 +1155,13 @@ items:
       - A default never-log field list exists and is enforced
     evidence:
       - docs/design/stability-and-observability.md
-      - apps/tui/src/log.rs
+      - apps/tui/src/observe/log.rs
     legacy_ids:
       - DR-STAB-3
     source:
       - design-requirements.md §11 Extended Error / Log / Status
     notes: >-
-      D-017 (PII/redaction) open. Logging is off unless RUSE_LOG is set. Since #966 every event goes through one facade (apps/tui/src/log.rs) that never logs buffer text, message text, environment variables or paths (a file is a hash of its path), checked by a unit test; the field list is not yet a D-017 decision.
+      D-017 (PII/redaction) open. Logging is off unless RUSE_LOG is set. Since #966 every event goes through one facade (apps/tui/src/observe/log.rs) that never logs buffer text, message text, environment variables or paths (a file is a hash of its path), checked by a unit test; the field list is not yet a D-017 decision.
   - id: STAB-004
     title: Per-component ring buffer of recent logs; trace sampling
     area: stab
@@ -1176,7 +1176,7 @@ items:
       - DR-STAB-4
     source:
       - design-requirements.md §11 Extended Error / Log / Status
-    notes: Designed only; apps/tui/src/log.rs writes to a file.
+    notes: Designed only; apps/tui/src/observe/log.rs writes to a file.
   - id: STAB-005
     title: Minimal crash path on fatal invariant failure
     area: stab
@@ -1186,7 +1186,7 @@ items:
       - A dedicated crash path saves state on fatal failure
       - It depends minimally on allocation and locks
     evidence:
-      - apps/tui/src/recover.rs::install_hook
+      - apps/tui/src/persist/recover.rs::install_hook
       - clippy.toml
     legacy_ids:
       - DR-STAB-5
@@ -1202,7 +1202,7 @@ items:
     acceptance:
       - Each health row shows when it was last checked
     evidence:
-      - apps/tui/src/health.rs::report
+      - apps/tui/src/app/health.rs::report
     legacy_ids:
       - DR-STAB-6
     source:
@@ -1240,7 +1240,7 @@ items:
       - DR-TRUST-2
     source:
       - design-requirements.md §12 Security & Trust Boundary
-    notes: 'remote.trust_prompt declared but not wired. LSP spawns are gated by workspace trust (apps/tui/src/trust.rs, D-058). A library file (Cargo, rustup, Go caches) outside the trusted roots goes to its kind''s running server only, never starting one (RFC-0045 R3, D-086 Q1). `ruse
+    notes: 'remote.trust_prompt declared but not wired. LSP spawns are gated by workspace trust (apps/tui/src/config/trust.rs, D-058). A library file (Cargo, rustup, Go caches) outside the trusted roots goes to its kind''s running server only, never starting one (RFC-0045 R3, D-086 Q1). `ruse
       ssh` runs whatever `ruse` is on the remote PATH without checking it.'
   - id: TRUST-003
     title: Terminal escapes sanitized into a semantic model; env forwarding policy
@@ -1251,9 +1251,9 @@ items:
       - PTY output is parsed into a semantic grid, not passed through
       - An env-forwarding policy exists
     evidence:
-      - apps/tui/src/term_grid.rs::Grid
-      - apps/tui/src/pty.rs
-      - apps/tui/src/child/env.rs::build_workspace
+      - apps/tui/src/vterm/grid.rs::Grid
+      - apps/tui/src/platform/pty.rs
+      - apps/tui/src/platform/child/env.rs::build_workspace
       - apps/tui/src/lsp/client.rs::a_server_gets_its_environment_from_the_policy
     legacy_ids:
       - DR-TRUST-3
@@ -1354,7 +1354,7 @@ items:
       - Signal/termination semantics abstracted
     evidence:
       - docs/design/persistence-and-recovery.md
-      - apps/tui/src/pty.rs
+      - apps/tui/src/platform/pty.rs
     legacy_ids:
       - DR-XPLAT-3
     source:
@@ -1371,7 +1371,7 @@ items:
     evidence:
       - apps/tui/src/remote/transport.rs::ssh_command
       - apps/tui/src/persist/encoding.rs
-      - apps/tui/src/clipboard.rs
+      - apps/tui/src/platform/clipboard.rs
     legacy_ids:
       - DR-XPLAT-4
     source:
@@ -1400,8 +1400,8 @@ items:
     acceptance:
       - Build-time (cfg) and runtime-probed capability are distinct
     evidence:
-      - apps/tui/src/caps/ledger.rs::Source
-      - apps/tui/src/term_grid.rs
+      - apps/tui/src/platform/terminal/caps/ledger.rs::Source
+      - apps/tui/src/vterm/grid.rs
     legacy_ids:
       - DR-XPLAT-6
     source:
@@ -1417,8 +1417,8 @@ items:
       - User override wins
       - Capabilities are negotiated at startup, never auto-switched mid-session
     evidence:
-      - apps/tui/src/caps/ledger.rs::Source
-      - apps/tui/src/caps/mod.rs
+      - apps/tui/src/platform/terminal/caps/ledger.rs::Source
+      - apps/tui/src/platform/terminal/caps/mod.rs
       - apps/tui/tests/caps_probe.rs
       - docs/rfc/accepted/RFC-0005-terminal-capability.md
     legacy_ids:
@@ -1434,11 +1434,11 @@ items:
       - CTRL-\ CTRL-N leaves a terminal buffer
       - Ambiguity timeout configurable per profile
     evidence:
-      - apps/tui/src/app/session/keys.rs
+      - apps/tui/src/app/session/keys/mod.rs
       - apps/tui/src/app/session/intercepts/terminal.rs
-      - apps/tui/src/terminal/input/decode.rs
-      - apps/tui/src/terminal/input/deadline.rs
-      - apps/tui/src/terminal/input/reader.rs
+      - apps/tui/src/platform/terminal/decode.rs
+      - apps/tui/src/platform/terminal/deadline.rs
+      - apps/tui/src/platform/terminal/reader.rs
       - apps/tui/src/app/session/escape.rs
       - apps/tui/tests/pty_tty_reader.rs
     legacy_ids:
@@ -1458,7 +1458,7 @@ items:
       - Escape sequences wrapped per nesting depth
       - IME policy during mode transitions
     evidence:
-      - apps/tui/src/graphics.rs
+      - apps/tui/src/ui/image/graphics.rs
       - docs/design/input-engine.md
     legacy_ids:
       - DR-TUX-3
@@ -1476,7 +1476,7 @@ items:
       - State never conveyed by color alone
       - Core commands usable on dumb terminals
     evidence:
-      - apps/tui/src/graphics.rs
+      - apps/tui/src/ui/image/graphics.rs
     legacy_ids:
       - DR-TUX-4
     source:
@@ -1541,7 +1541,7 @@ items:
       - Resources referenced by stable handles, not raw paths
       - Image/font/binary lifecycle specified
     evidence:
-      - apps/tui/src/graphics.rs
+      - apps/tui/src/ui/image/graphics.rs
       - docs/rfc/accepted/RFC-0009-render-model.md
     legacy_ids:
       - DR-RIR-4

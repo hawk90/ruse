@@ -5,7 +5,7 @@
 mod support;
 use support::hygiene::{TestDir, TestFile};
 
-use ruse_tui::child::Spec;
+use ruse_tui::platform::child::Spec;
 use ruse_tui::remote::client::AgentClient;
 
 #[test]

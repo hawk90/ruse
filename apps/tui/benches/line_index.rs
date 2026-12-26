@@ -11,10 +11,10 @@
 )]
 
 // The line index lives in the `ruse-tui` library, so this bench imports it rather than re-compiling the
-// module via `#[path]` — the frontend-lib split made `ruse_tui::line_index` reachable.
+// module via `#[path]` — the frontend-lib split made `ruse_tui::ui::window::line_index` reachable.
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 use ruse_core::{BytePos, Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
-use ruse_tui::line_index::LineIndex;
+use ruse_tui::ui::window::line_index::LineIndex;
 
 fn source(lines: usize) -> Vec<u8> {
     "    let value = compute(x, y) + offset;\n"

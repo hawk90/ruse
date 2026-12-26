@@ -28,7 +28,8 @@ impl Session {
                     bytes: p.doc.bytes(),
                     idx: &idx,
                 };
-                let folds = crate::folds::for_view(&self.folds, self.ed.ws.window_view(i));
+                let folds =
+                    crate::ui::window::folds::for_view(&self.folds, self.ed.ws.window_view(i));
                 WinView::resolve(
                     p.view,
                     &self.ui_opts.display,
@@ -56,7 +57,7 @@ impl Session {
         }
         let line = ruse_core::pos::line_of(pane.doc.bytes(), pane.view.cursor());
         if let Some(fv) = self.folds.get_mut(&self.ed.ws.focused_view()) {
-            crate::folds::open_at(fv, line);
+            crate::ui::window::folds::open_at(fv, line);
         }
     }
 
@@ -292,7 +293,7 @@ impl Session {
         keys: &str,
         frame: &FrameCtx,
     ) {
-        let events = crate::keys::parse_normal_keys(keys);
+        let events = crate::input::keys::parse_normal_keys(keys);
         self.as_normal(GroupKind::Normal, |s| match range {
             None => s.normal_pass(&events, frame),
             Some(range) => {
@@ -314,7 +315,7 @@ impl Session {
     /// Execute `:[range]g/pat/normal {keys}` (`:help :g`) over the lines PASS 1 marked: `{keys}` run as a
     /// `:normal` at column 0 of each marked line that still exists ([`Self::over_global_marks`]).
     pub(super) fn ex_global_normal(&mut self, marks: &[usize], keys: &str, frame: &FrameCtx) {
-        let events = crate::keys::parse_normal_keys(keys);
+        let events = crate::input::keys::parse_normal_keys(keys);
         self.over_global_marks(marks, |s| {
             s.normal_pass(&events, frame);
             true
@@ -389,7 +390,7 @@ impl Session {
                 marks.iter().map(|&l| (start(l - 1), start(l))).collect();
             // One index rebuild for all of them, not one per anchor.
             let ids = doc.create_anchors_in(
-                crate::anchor_ns::GLOBAL,
+                crate::ui::window::anchor_ns::GLOBAL,
                 spans.iter().flat_map(|&(s, e)| {
                     [
                         (BytePos(s), Bias::After, AnchorPolicy::Clamp),

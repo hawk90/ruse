@@ -113,7 +113,7 @@ impl LspCoordinator {
                         {
                             let root = Folder::of(&d.root);
                             if !folders.contains(&root) {
-                                crate::log::lsp_folder_added(key, d.group, root.path());
+                                crate::observe::log::lsp_folder_added(key, d.group, root.path());
                                 folders.push(root);
                             }
                         }
@@ -145,7 +145,7 @@ impl LspCoordinator {
             .filter(|d| nested || !client.folder_holds(d.root.path()))
         {
             if client.add_folder(Folder::of(&d.root), !nested) {
-                crate::log::lsp_folder_added(key, d.group, d.root.path());
+                crate::observe::log::lsp_folder_added(key, d.group, d.root.path());
             }
         }
         self.open_doc(ws, id, key, lang, bf, doc)
@@ -249,7 +249,7 @@ impl LspCoordinator {
     pub(in crate::app::lsp_coordinator) fn spawn_server(
         &mut self,
         key: &'static str,
-        cmd: crate::child::Spec,
+        cmd: crate::platform::child::Spec,
         folders: Option<Vec<Folder>>,
         status: &mut Status,
         sched: &mut Scheduler,
@@ -258,13 +258,13 @@ impl LspCoordinator {
         // (D-087: one live process per kind; its lanes are still registered). The gates before this one
         // (`Supervised::due`, the sync's check) keep any caller from getting here.
         if self.held(key) {
-            crate::log::lsp_spawn_held(key);
+            crate::observe::log::lsp_spawn_held(key);
             self.note_then_start(key, crate::app::dispatch::last_load());
             return;
         }
         #[cfg(test)]
         let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
-            let mut fake = crate::child::Spec::new("sh");
+            let mut fake = crate::platform::child::Spec::new("sh");
             fake.args(["-c", &script.replace("{key}", key)]);
             fake
         });
@@ -272,7 +272,7 @@ impl LspCoordinator {
         let cmd = self
             .fake_program
             .as_ref()
-            .map_or(cmd, crate::child::Spec::new);
+            .map_or(cmd, crate::platform::child::Spec::new);
         let mut cmd = cmd;
         let program = Path::new(cmd.get_program())
             .file_name()
@@ -303,7 +303,7 @@ impl LspCoordinator {
                         "language server {key} failed to start: {program} is not installed, not on \
                          PATH, or not executable"
                     ),
-                    crate::codes::LSP_SPAWN_FAILED,
+                    crate::ui::codes::LSP_SPAWN_FAILED,
                 ));
             }
             return;
@@ -321,7 +321,7 @@ impl LspCoordinator {
     pub(in crate::app::lsp_coordinator) fn note_env(
         &mut self,
         key: &str,
-        report: crate::child::env::EnvReport,
+        report: crate::platform::child::env::EnvReport,
         status: &mut Status,
     ) {
         if !report.received.is_empty() && !self.env_acknowledged && !self.env_notice_shown {

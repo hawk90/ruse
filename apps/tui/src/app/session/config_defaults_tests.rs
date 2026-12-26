@@ -13,7 +13,7 @@ use crate::app::set_exec::{config_key, default_of, OptSource, OptionHost};
 use crate::app::write_opts::EmacsFiles;
 use crate::config::tests::spec_settings;
 use crate::config::{key_def, Config, ConfigPaths, KeyDef, Merge, Ty};
-use crate::input::set_cmd::{OptVal, OPTIONS};
+use crate::input::options::set::{OptVal, OPTIONS};
 
 /// Spec keys whose default is known to differ from the runtime default, each with the follow-up that
 /// settles it. The test fails when a listed key starts matching, so the list can only shrink.
@@ -116,7 +116,7 @@ fn host(s: &mut Session) -> OptionHost<'_> {
 }
 
 /// `opt`'s value in `s`: the global copy, and the focused window's.
-fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) {
+fn option(s: &mut Session, opt: crate::input::options::set::Opt) -> (OptVal, OptVal) {
     let host = host(s);
     (host.get(opt, true), host.get(opt, false))
 }
@@ -132,7 +132,7 @@ fn an_unchecked_fileencoding_is_never_utf8_by_default() {
     let mut s = session(&dir);
     let mut h = host(&mut s);
     h.put(
-        crate::input::set_cmd::Opt::FileEncoding,
+        crate::input::options::set::Opt::FileEncoding,
         ruse_core::OptionLevel::Local,
         OptVal::Text("LATIN1".into()),
     );
@@ -147,7 +147,7 @@ fn an_unchecked_fileformat_is_never_unix_by_default() {
     let mut s = session(&dir);
     let mut h = host(&mut s);
     h.put(
-        crate::input::set_cmd::Opt::FileFormat,
+        crate::input::options::set::Opt::FileFormat,
         ruse_core::OptionLevel::Local,
         OptVal::Str("amiga"),
     );
@@ -158,7 +158,7 @@ fn an_unchecked_fileformat_is_never_unix_by_default() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn an_unchecked_fileencoding_is_never_utf8_by_default() {
-    use crate::input::set_cmd::Opt;
+    use crate::input::options::set::Opt;
     let dir = crate::TestDir::new("fenc-unchecked");
     let mut s = session(&dir);
     let mut h = host(&mut s);
@@ -182,7 +182,7 @@ fn an_unchecked_fileencoding_is_never_utf8_by_default() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn an_unchecked_fileformat_is_never_unix_by_default() {
-    use crate::input::set_cmd::Opt;
+    use crate::input::options::set::Opt;
     let dir = crate::TestDir::new("ff-unchecked");
     let mut s = session(&dir);
     let mut h = host(&mut s);
@@ -206,12 +206,12 @@ fn a_checked_fileencoding_is_the_files() {
     let mut s = session(&dir);
     let mut h = host(&mut s);
     h.put(
-        crate::input::set_cmd::Opt::FileEncoding,
+        crate::input::options::set::Opt::FileEncoding,
         ruse_core::OptionLevel::Local,
         OptVal::Text("latin1".into()),
     );
     assert_eq!(
-        h.get(crate::input::set_cmd::Opt::FileEncoding, false),
+        h.get(crate::input::options::set::Opt::FileEncoding, false),
         OptVal::Text("latin1".into())
     );
 }
@@ -372,8 +372,8 @@ fn every_spec_default_is_the_runtime_default() {
         let got = match ENV_TEMPLATES.contains(&key) {
             // 'shellredir' follows the shell's name (#1815): the spec's default is the Bourne shells'.
             _ if key == "editor.shellredir" => {
-                let shell = crate::shell::default_program();
-                let v = OptVal::Text(crate::shell::default_redir(&shell).into());
+                let shell = crate::platform::shell::default_program();
+                let v = OptVal::Text(crate::platform::shell::default_redir(&shell).into());
                 (v.clone(), v)
             }
             true => {
@@ -424,7 +424,7 @@ fn every_spec_default_is_the_runtime_default() {
     for key in ["lsp.env.drop", "lsp.env.pass"] {
         own(
             key,
-            policy == crate::child::env::EnvPolicy::default(),
+            policy == crate::platform::child::env::EnvPolicy::default(),
             format!("{policy:?}"),
         );
     }
@@ -505,7 +505,7 @@ fn every_spec_default_is_the_runtime_default() {
 /// value startup derived.
 #[test]
 fn shellredir_follows_the_configured_shell() {
-    use crate::input::set_cmd::Opt;
+    use crate::input::options::set::Opt;
     let dir = crate::TestDir::new("config-shellredir");
     let start = |toml: &str| {
         let machine = dir.join("machine.toml");
@@ -535,7 +535,7 @@ fn shellredir_follows_the_configured_shell() {
 /// and a `'wildmode'` nvim refuses, leave the option at its default.
 #[test]
 fn wild_keys_load_as_set_takes_them() {
-    use crate::input::set_cmd::Opt;
+    use crate::input::options::set::Opt;
     let dir = crate::TestDir::new("config-wild");
     let start = |toml: &str| {
         let machine = dir.join("machine.toml");

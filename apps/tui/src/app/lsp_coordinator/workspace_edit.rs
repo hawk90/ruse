@@ -131,12 +131,12 @@ pub(super) fn report_workspace_edit(verb: &str, done: &TextOutcome, status: &mut
         }) => status.give(Msg::coded(
             Kind::Error,
             format!("{verb}: {edits} edit(s) across {files} file(s), then stopped: {r}"),
-            crate::codes::LSP_EDIT_REFUSED,
+            crate::ui::codes::LSP_EDIT_REFUSED,
         )),
         Err(r) => status.give(Msg::coded(
             Kind::Warning,
             format!("{DECLINED}: {r}"),
-            crate::codes::LSP_EDIT_REFUSED,
+            crate::ui::codes::LSP_EDIT_REFUSED,
         )),
     }
     warn_read_only(done, status);
@@ -278,7 +278,12 @@ pub(super) fn text_target_in(
     let canon = |p: &std::path::Path| probe.canonicalize(p);
     let target = canon(&path).unwrap_or(path);
     let is_link = |p: &std::path::Path| probe.entry(p) == Some(Entry::Link);
-    if !crate::trust::file_in_roots_with(&target, scope.roots.iter().cloned(), &canon, &is_link) {
+    if !crate::config::trust::file_in_roots_with(
+        &target,
+        scope.roots.iter().cloned(),
+        &canon,
+        &is_link,
+    ) {
         return Err(Cause::Outside);
     }
     if scope.protected.holds_with(&target, &canon) {

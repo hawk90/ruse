@@ -144,7 +144,7 @@ const RESOLVE_WAIT: Duration = Duration::from_millis(500);
 /// end-to-end test holds the accept on its server's reply free of how loaded the machine is. Not in a
 /// release build.
 fn resolve_wait() -> Duration {
-    crate::debug_env::duration("RUSE_DEBUG_RESOLVE_WAIT_MS", RESOLVE_WAIT)
+    crate::observe::debug_env::duration("RUSE_DEBUG_RESOLVE_WAIT_MS", RESOLVE_WAIT)
 }
 
 /// Completion's trigger-character and accept-wait state (#1018).
@@ -734,7 +734,7 @@ impl LspCoordinator {
             status.give(Msg::coded(
                 Kind::Warning,
                 COMPLETION_MALFORMED,
-                crate::codes::LSP_EDIT_REFUSED,
+                crate::ui::codes::LSP_EDIT_REFUSED,
             ));
             return;
         };
@@ -796,7 +796,7 @@ impl LspCoordinator {
                 status.give(Msg::coded(
                     Kind::Warning,
                     COMPLETION_REFUSED,
-                    crate::codes::LSP_EDIT_REFUSED,
+                    crate::ui::codes::LSP_EDIT_REFUSED,
                 ));
                 return;
             }
@@ -1008,7 +1008,10 @@ mod tests {
         let mut ws = Workspace::new(text.as_bytes());
         ws.apply(&ruse_core::Command::EnterInsert);
         ws.place_focused_cursor(BytePos(text.len()));
-        let c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
+        let c = LspCoordinator::new(
+            PathBuf::from("/"),
+            crate::config::trust::Trusted::test(true),
+        );
         (ws, c)
     }
 

@@ -8,8 +8,8 @@ use ruse_core::Workspace;
 use super::{Editing, FrameCtx, Step};
 use crate::app::dispatch::{is_ctrl, place_cursor};
 use crate::input::{Feed, InputEngine};
-use crate::line_index;
-use crate::ui::window_view::{PaneLines, PaneText, WinView};
+use crate::ui::window::line_index;
+use crate::ui::window::view::{PaneLines, PaneText, WinView};
 
 /// The rows of context a window keeps (`'scrolloff'`, #1151): its own value when it has one that is not
 /// negative (nvim's `get_scrolloff_value`), else the global one; a negative global keeps none.
@@ -107,8 +107,10 @@ impl super::Session {
         else {
             return ScrollDecor::default();
         };
-        let index =
-            crate::folds::FoldIndex::new(crate::folds::for_view(&self.folds, ws.focused_view()));
+        let index = crate::ui::window::folds::FoldIndex::new(crate::ui::window::folds::for_view(
+            &self.folds,
+            ws.focused_view(),
+        ));
         let last = self.line_idx.line_of(f.doc.bytes().len());
         // A row is at least one line, a closed fold all of its lines.
         let mut start = at;
@@ -128,7 +130,8 @@ impl super::Session {
         let range = self.line_idx.nth_line_start(start)..self.line_idx.nth_line_start(end);
         h.set_image_rows(self.image_rows);
         h.refresh(f.doc.revision(), &f.doc.text_arc(), &[range]);
-        let (virt, conceal) = super::frame_gather::row_decor(h, self.ui_opts.conceal);
+        let (virt, conceal) =
+            crate::app::session::frame::gather::row_decor(h, self.ui_opts.conceal);
         ScrollDecor { virt, conceal }
     }
 }
@@ -156,14 +159,14 @@ pub(super) fn run_scroll(
     ed: &mut Editing,
     frame: &FrameCtx,
     line_idx: &line_index::LineIndex,
-    folds: &[crate::folds::Fold],
+    folds: &[crate::ui::window::folds::Fold],
     decor: &ScrollDecor,
     so: usize,
     height: usize,
     screen_want: &mut Option<(usize, usize)>,
     valid: &mut Option<ScrollValid>,
 ) -> bool {
-    use crate::scroll::Scroll;
+    use crate::ui::window::scroll::Scroll;
     let Some(win) = frame.wins.get(ed.ws.focus()) else {
         return false;
     };
@@ -178,7 +181,7 @@ pub(super) fn run_scroll(
             text,
             win,
             folds,
-            fold_index: &crate::folds::FoldIndex::new(folds),
+            fold_index: &crate::ui::window::folds::FoldIndex::new(folds),
             virt: &decor.virt,
             conceal: &decor.conceal,
             reveal: Some(pos.line),
@@ -230,14 +233,14 @@ pub(super) fn run_scroll(
 }
 
 /// Where a scroll key starts in the focused window: its top line, skipped columns (when it wraps) and
-/// cursor as a [`crate::scroll::ViewPos`], with the wanted column `screen_want` keeps while the cursor
+/// cursor as a [`crate::ui::window::scroll::ViewPos`], with the wanted column `screen_want` keeps while the cursor
 /// stays where a `gj` / `gk` left it, and the mode.
 fn scroll_start(
     ws: &Workspace,
     win: &WinView,
     line_idx: &line_index::LineIndex,
     screen_want: Option<(usize, usize)>,
-) -> (crate::scroll::ViewPos, usize, ruse_core::Mode) {
+) -> (crate::ui::window::scroll::ViewPos, usize, ruse_core::Mode) {
     let f = ws.focused();
     let bytes = f.doc.bytes();
     let text = PaneText {
@@ -251,7 +254,7 @@ fn scroll_start(
         _ => f.view.curswant(),
     };
     (
-        crate::scroll::ViewPos {
+        crate::ui::window::scroll::ViewPos {
             top: f.view.top(),
             skipcol: if win.wrap { f.view.skipcol() } else { 0 },
             line,
@@ -276,7 +279,7 @@ pub(super) fn viewport_line(
     ws: &Workspace,
     frame: &FrameCtx,
     line_idx: &line_index::LineIndex,
-    folds: &[crate::folds::Fold],
+    folds: &[crate::ui::window::folds::Fold],
     focused_h: usize,
 ) -> usize {
     use super::viewport;
@@ -303,7 +306,7 @@ pub(super) fn viewport_line(
                 },
                 win,
                 folds,
-                fold_index: &crate::folds::FoldIndex::new(folds),
+                fold_index: &crate::ui::window::folds::FoldIndex::new(folds),
                 // The blocks and conceal in view, as the frame counted them (#2071, #2087): `H` / `M` /
                 // `L` stay in it.
                 virt: pane.map_or(&[][..], |p| &p.virt_rows),
@@ -350,10 +353,10 @@ pub(super) fn resolve_screen_motion(
     engine: &mut InputEngine,
     frame: &FrameCtx,
     line_idx: &line_index::LineIndex,
-    folds: &[crate::folds::Fold],
+    folds: &[crate::ui::window::folds::Fold],
     want: &mut Option<(usize, usize)>,
 ) -> Feed {
-    use crate::ui::window_view::{screen_motion, Resolved};
+    use crate::ui::window::view::{screen_motion, Resolved};
     let Some(win) = frame.wins.get(ws.focus()) else {
         return engine.screen_motion_fail();
     };
@@ -397,7 +400,7 @@ pub(super) fn resolve_screen_motion(
             if landing.want == Some(usize::MAX)
                 && landing.line >= line
                 && !(line..=landing.line)
-                    .any(|l| crate::folds::closed_range(folds, l).is_some())
+                    .any(|l| crate::ui::window::folds::closed_range(folds, l).is_some())
                 && ruse_core::cells::last_glyph(text.line(landing.line))
                     .is_none_or(|i| i == landing.byte) =>
         {

@@ -192,7 +192,7 @@ operation (for example "Create module" on an unresolved `mod m;`) with JSON-RPC 
 Language servers execute workspace code (rust-analyzer runs `build.rs` + proc-macros), so the coordinator
 spawns **nothing** until the workspace (the working directory) is trusted — INV-TRUST-1. Trust is user-owned:
 `RUSE_TRUSTED_WORKSPACES` (an OS path list of absolute roots — the runtime stand-in for the user-scope
-`workspace.trusted_roots` key; `apps/tui/src/trust.rs`) decides at startup, and `:trust` grants it for the
+`workspace.trusted_roots` key; `apps/tui/src/config/trust.rs`) decides at startup, and `:trust` grants it for the
 session. Untrusted: focusing a code buffer shows a one-time status notice, LSP commands (`:fmt`, `:rename`,
 …) report the untrusted state, and no `spawn`/`didOpen` happens. The spawn itself needs the decision as a
 value (#2477): `child::Spec::spawn_workspace` takes a `trust::Trusted`, which only `trust.rs` builds, at the

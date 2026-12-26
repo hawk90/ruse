@@ -1,7 +1,7 @@
-use super::super::set_cmd::{Opt, SetArg, SetScope};
 use super::*;
+use crate::input::options::set::{Opt, SetArg, SetScope};
 
-fn set(line: &str) -> super::super::set_cmd::SetLine {
+fn set(line: &str) -> crate::input::options::set::SetLine {
     match parse_ex(line) {
         Ex::SetOptions(l) => l,
         other => panic!("{line}: {other:?}"),

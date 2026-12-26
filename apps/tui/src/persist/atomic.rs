@@ -381,7 +381,7 @@ pub fn write_with(path: &Path, bytes: &[u8], opts: &Opts<'_>) -> Result<Written,
         };
         match super::backup::make(policy, &target, in_place) {
             Ok(m) => *made = m,
-            Err(e) if force => crate::log::backup_failed(&target, &e.err),
+            Err(e) if force => crate::observe::log::backup_failed(&target, &e.err),
             Err(e) => return Err(SaveError::Backup(e)),
         }
         Ok(())

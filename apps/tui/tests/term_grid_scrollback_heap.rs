@@ -7,7 +7,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ruse_tui::term_grid::{ChunkParser, Grid, SCROLLBACK_DEFAULT};
+use ruse_tui::vterm::grid::{ChunkParser, Grid, SCROLLBACK_DEFAULT};
 
 struct Counting;
 

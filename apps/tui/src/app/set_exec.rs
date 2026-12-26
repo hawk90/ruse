@@ -27,12 +27,12 @@ use std::collections::HashMap;
 
 use ruse_core::{Command, DocumentId, ExCmd, OptionLevel, Workspace};
 
-use crate::input::set_cmd::{
+use crate::input::options::set::{
     assign_value, listing, opt_def, show_one, AssignOp, Locality, Opt, OptDef, OptKind, OptVal,
     RawVal, SetArg, SetLine, SetScope, OPTIONS,
 };
 use crate::input::InputEngine;
-use crate::ui::window_view::DisplayGlobals;
+use crate::ui::window::view::DisplayGlobals;
 
 #[cfg(test)]
 pub(crate) use config::config_key;
@@ -63,15 +63,15 @@ pub(crate) struct OptionHost<'a> {
     pub search_hl: &'a mut Option<String>,
     pub incsearch_on: &'a mut bool,
     pub scrolloff: &'a mut i64,
-    pub folds: &'a mut HashMap<ruse_core::ViewId, Vec<crate::folds::Fold>>,
-    pub fold_rev: &'a mut HashMap<ruse_core::ViewId, crate::folds::IndentKey>,
+    pub folds: &'a mut HashMap<ruse_core::ViewId, Vec<crate::ui::window::folds::Fold>>,
+    pub fold_rev: &'a mut HashMap<ruse_core::ViewId, crate::ui::window::folds::IndentKey>,
     pub sources: &'a mut HashMap<Opt, OptSource>,
     pub ui: &'a mut UiOptions,
     /// The buffers' files and `'readonly'` (#1211).
     pub files: &'a mut crate::app::dispatch::Files,
     pub readonly: &'a mut crate::app::dispatch::ReadOnly,
     /// The terminals: `'scrollback'` sizes theirs (#1847).
-    pub terminals: &'a mut HashMap<DocumentId, crate::term_buffer::Terminal>,
+    pub terminals: &'a mut HashMap<DocumentId, crate::vterm::buffer::Terminal>,
     /// The focused window's text rows: `'scroll'` reads and checks against it (0 when unknown).
     pub win_height: usize,
     /// The screen's rows: `'cmdheight'` is clamped to leave the windows one (0 when unknown).
@@ -129,13 +129,13 @@ impl UiOptions {
 
     /// The `:messages` history size `'messagesopt'` gives (its value was checked when it was set).
     pub(crate) fn message_history(&self) -> usize {
-        crate::input::set_cmd::messagesopt_history(&self.messagesopt)
+        crate::input::options::set::messagesopt_history(&self.messagesopt)
             .unwrap_or(crate::app::messages::HISTORY_DEFAULT)
     }
 
     /// `'messagesopt'` `wait:{n}` without `hit-enter` (RFC-0027 §5): how long output shows with no prompt.
     pub(crate) fn message_wait(&self) -> Option<std::time::Duration> {
-        crate::input::set_cmd::messagesopt_wait(&self.messagesopt)
+        crate::input::options::set::messagesopt_wait(&self.messagesopt)
             .map(std::time::Duration::from_millis)
     }
 }
@@ -146,8 +146,8 @@ impl Default for UiOptions {
             showmode: true,
             verbose: 0,
             display: DisplayGlobals::default(),
-            messagesopt: crate::input::set_cmd::MESSAGESOPT.to_string(),
-            foldopen: crate::input::set_cmd::FOLDOPEN.to_string(),
+            messagesopt: crate::input::options::set::MESSAGESOPT.to_string(),
+            foldopen: crate::input::options::set::FOLDOPEN.to_string(),
             conceal: true,
             report: crate::app::report::REPORT_DEFAULT,
             cmdheight: CMDHEIGHT_DEFAULT,
@@ -293,7 +293,7 @@ impl OptionHost<'_> {
     /// since a window option's write is not recorded.
     pub(crate) fn put(&mut self, opt: Opt, level: OptionLevel, val: OptVal) {
         self.put_value(opt, level, val);
-        if crate::input::set_cmd::invalidates_curswant(opt) {
+        if crate::input::options::set::invalidates_curswant(opt) {
             if let Some(col) = self.ws.refresh_focused_curswant() {
                 crate::app::dispatch::note_ex(ExCmd::Want(col), self.recorded);
             }
@@ -531,7 +531,7 @@ fn assign(
     op: AssignOp,
     val: &RawVal,
     text: &str,
-) -> Result<Option<String>, crate::input::set_cmd::ValueError> {
+) -> Result<Option<String>, crate::input::options::set::ValueError> {
     let def = opt_def(opt);
     let value = assign_value(def, host.read(opt, scope), op, val);
     // 'scroll' above the window's height is nvim's E49.
@@ -541,7 +541,7 @@ fn assign(
                 && host.win_height > 0
                 && usize::try_from(n).unwrap_or(usize::MAX) > host.win_height =>
         {
-            Err(crate::input::set_cmd::ValueError::Message(
+            Err(crate::input::options::set::ValueError::Message(
                 "E49: Invalid scroll size".into(),
             ))
         }
@@ -550,7 +550,7 @@ fn assign(
             if (opt == Opt::BackupExt && *t == host.files.write.patchmode)
                 || (opt == Opt::PatchMode && *t == host.files.write.backupext) =>
         {
-            Err(crate::input::set_cmd::ValueError::Message(
+            Err(crate::input::options::set::ValueError::Message(
                 "E589: 'backupext' and 'patchmode' are equal".into(),
             ))
         }
@@ -589,8 +589,8 @@ fn fenc_value(
     host: &OptionHost<'_>,
     scope: SetScope,
     name: &str,
-) -> Result<OptVal, crate::input::set_cmd::ValueError> {
-    use crate::input::set_cmd::ValueError;
+) -> Result<OptVal, crate::input::options::set::ValueError> {
+    use crate::input::options::set::ValueError;
     let enc =
         crate::persist::codec::FileEncoding::from_name(name).map_err(|_| ValueError::Invalid)?;
     if scope != SetScope::Global && matches!(host.get(Opt::Modifiable, false), OptVal::Bool(false))
@@ -615,10 +615,11 @@ pub(crate) fn default_of(def: &OptDef) -> OptVal {
         Opt::BackupDir => OptVal::Text(crate::persist::backup::default_backupdir().into()),
         Opt::Directory => OptVal::Text(journal_dir().into()),
         Opt::BackupSkip => OptVal::Text(crate::persist::backup::default_backupskip().into()),
-        Opt::Shell => OptVal::Text(crate::shell::default_program().into()),
-        Opt::ShellRedir => {
-            OptVal::Text(crate::shell::default_redir(&crate::shell::default_program()).into())
-        }
+        Opt::Shell => OptVal::Text(crate::platform::shell::default_program().into()),
+        Opt::ShellRedir => OptVal::Text(
+            crate::platform::shell::default_redir(&crate::platform::shell::default_program())
+                .into(),
+        ),
         _ => def.default.clone(),
     }
 }
@@ -663,7 +664,7 @@ fn supported(def: &OptDef, value: &str) -> bool {
 /// default flags and `n`, #2573) and `'verbosefile'` only empty (#1151; see `input/set_cmd.rs`).
 fn text_supported(opt: Opt, t: &str) -> bool {
     match opt {
-        Opt::CpOptions => crate::input::cpoptions::Cpoptions::parse(t).is_some(),
+        Opt::CpOptions => crate::input::options::cpoptions::Cpoptions::parse(t).is_some(),
         Opt::VerboseFile => t.is_empty(),
         // The journal directory is where the next session looks for unsaved work: it is not moved (#619).
         Opt::Directory => t == journal_dir(),

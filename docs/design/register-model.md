@@ -405,7 +405,7 @@ Behavior:
 - **Write** (`"+y`, `"*y`, or `clipboard=unnamed`/`unnamedplus`; Emacs `select-enable-clipboard`): push the
   produced slot's text to the sink. OSC-52 **write is always attempted** (works over SSH/tmux where OS APIs
   don't) with tmux passthrough wrapping (TERM-PROBE-3); on OS-native availability, prefer it and use OSC-52 as
-  fallback. Landed (#625 slice 1, `apps/tui/src/clipboard.rs`): a write goes out as `OSC 52 ; c ; <base64>
+  fallback. Landed (#625 slice 1, `apps/tui/src/platform/clipboard.rs`): a write goes out as `OSC 52 ; c ; <base64>
   ST` (nvim's `vim.ui.clipboard.osc52` form) when no tool can write the clipboard or ruse runs over SSH
   (`SSH_TTY`/`SSH_CONNECTION`); inside tmux it is sent plain and again in tmux's passthrough DCS, so either
   `set-clipboard on` or `allow-passthrough on` forwards it. The OSC body is bounded at 1 MiB (tmux's OSC

@@ -746,7 +746,7 @@ WALKERS = {
     "crates/core/tests/no_usize_coords.rs": [("crates/core/src/", "rs")],
     "crates/core/src/trace.rs": [("crates/core/src/command/", "rs")],
     "apps/tui/tests/no_process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
-    "apps/tui/src/input/ex_cmd/resolver_tests.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),
+    "apps/tui/src/input/ex/cmd/resolver_tests.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),
                                                     ("tools/parity/fixtures/nvim/", None)],
     "apps/tui/tests/file_roundtrip.rs": [("apps/tui/tests/fixtures/files/", None)],
     "apps/tui/src/input/ex/blank.rs": [("apps/tui/src/", None)],

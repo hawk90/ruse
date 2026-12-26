@@ -262,7 +262,7 @@ fn paint_pane_collapses_a_closed_fold() {
         h: 5,
     };
     // Fold lines 1..=3 closed: line 1 shows the summary, lines 2/3 hidden, line 4 paints on row 2.
-    let folds = [crate::folds::Fold {
+    let folds = [crate::ui::window::folds::Fold {
         start: 1,
         end: 3,
         closed: true,
@@ -312,8 +312,8 @@ fn paint_pane_collapses_a_closed_fold() {
 fn paint_pane_collapses_computed_indent_folds() {
     // 0:a0  1:·b  2:··c  3:··d  4:·e  5:f  (sw=4). Folds: outer [1,4] L1, inner [2,3] L2.
     let bytes = b"a0\n    b\n        c\n        d\n    e\nf";
-    let mut folds = crate::folds::compute_indent_folds(bytes, 4, 4);
-    crate::folds::apply_foldlevel(&mut folds, 0); // foldlevel=0 → close all outermost
+    let mut folds = crate::ui::window::folds::compute_indent_folds(bytes, 4, 4);
+    crate::ui::window::folds::apply_foldlevel(&mut folds, 0); // foldlevel=0 → close all outermost
     let no_style: &[screen::CellStyle] = &[];
     let rect = Rect {
         x: 0,
@@ -532,7 +532,7 @@ fn paint_image_block(
     w: u16,
     graphics_on: bool,
     path: &str,
-    probe: Option<crate::image_files::ImageProbe>,
+    probe: Option<crate::ui::image::files::ImageProbe>,
 ) -> ([String; 2], Vec<graphics::ImageBlock>) {
     paint_resolved_image_block(w, graphics_on, (None, path), probe)
 }
@@ -542,7 +542,7 @@ fn paint_resolved_image_block(
     w: u16,
     graphics_on: bool,
     (written, path): (Option<&str>, &str),
-    probe: Option<crate::image_files::ImageProbe>,
+    probe: Option<crate::ui::image::files::ImageProbe>,
 ) -> ([String; 2], Vec<graphics::ImageBlock>) {
     let virt = [highlight::VirtLine {
         after_line: 0,
@@ -592,10 +592,10 @@ fn paint_resolved_image_block(
 }
 
 fn image_info(
-    format: crate::image_files::ImageFormat,
+    format: crate::ui::image::files::ImageFormat,
     dims: Option<(u32, u32)>,
-) -> crate::image_files::ImageProbe {
-    Ok(crate::image_files::ImageInfo {
+) -> crate::ui::image::files::ImageProbe {
+    Ok(crate::ui::image::files::ImageInfo {
         format,
         dims,
         generation: 7,
@@ -606,7 +606,7 @@ fn image_info(
 /// size and format on its bottom one, or why there is no image (#839); read on every terminal.
 #[test]
 fn the_plain_placeholder_is_a_box_with_the_label_and_the_size() {
-    use crate::image_files::{ImageFault, ImageFormat};
+    use crate::ui::image::files::{ImageFault, ImageFormat};
     let (rows, images) = paint_image_block(
         22,
         false,
@@ -635,7 +635,7 @@ fn the_plain_placeholder_is_a_box_with_the_label_and_the_size() {
 /// #839: a graphics terminal names why it shows no image: the fault, or a format it cannot send.
 #[test]
 fn a_graphics_terminal_says_why_an_image_is_not_shown() {
-    use crate::image_files::{ImageFault, ImageFormat};
+    use crate::ui::image::files::{ImageFault, ImageFormat};
     let band = |probe| paint_image_block(60, true, "x.jpg", probe);
     let (rows, images) = band(Some(image_info(ImageFormat::Jpeg, Some((8, 6)))));
     assert_eq!(
@@ -663,7 +663,7 @@ fn a_graphics_terminal_says_why_an_image_is_not_shown() {
 /// terminal's band and on the plain terminal's box, which named no path before.
 #[test]
 fn a_placeholder_names_the_path_as_written() {
-    use crate::image_files::{ImageFault, ImageFormat};
+    use crate::ui::image::files::{ImageFault, ImageFormat};
     let written = (Some("x.png"), "sub/x.png");
     let (rows, _) = paint_resolved_image_block(60, true, written, Some(Err(ImageFault::Missing)));
     assert_eq!(

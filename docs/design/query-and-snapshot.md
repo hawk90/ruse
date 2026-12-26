@@ -675,7 +675,7 @@ tracked there.
 `crates/core/src/snapshot.rs` and `document.rs`. Sequencing for the rest:
 
 1. Done (RFC-0039 slice 1, #971): the snapshot carries the core's line starts, and the frontend's
-   `LineIndex` (`apps/tui/src/line_index.rs`) and the LSP position mapping read them; the substrate for
+   `LineIndex` (`apps/tui/src/ui/window/line_index.rs`) and the LSP position mapping read them; the substrate for
    `Q-U16`.
 2. Land the `Query` trait + `QueryEngine` and the six catalog entries; wire `C-RENDER` to
    `get_render_snapshot` (C-RENDER `depends_on: [C-QUERY]` in [PRD.yaml](../../spec/PRD.yaml)).

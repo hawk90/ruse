@@ -127,7 +127,7 @@ impl Supervised {
             .unwrap_or(Duration::ZERO);
         self.state = if failed {
             ServerState::Failed {
-                code: crate::codes::LSP_SERVER_DISABLED,
+                code: crate::ui::codes::LSP_SERVER_DISABLED,
             }
         } else {
             ServerState::Recovering {
@@ -228,7 +228,7 @@ impl LspCoordinator {
             .or_insert_with(|| Supervised::new(ServerState::Starting));
         if !started {
             s.state = ServerState::Failed {
-                code: crate::codes::LSP_SPAWN_FAILED,
+                code: crate::ui::codes::LSP_SPAWN_FAILED,
             };
             s.program = program.to_string();
             return;
@@ -267,7 +267,7 @@ impl LspCoordinator {
             Some(ServerState::Recovering { .. } | ServerState::Stopped | ServerState::Disabled) => {
                 true
             }
-            Some(ServerState::Failed { code }) => code == crate::codes::LSP_SERVER_DISABLED,
+            Some(ServerState::Failed { code }) => code == crate::ui::codes::LSP_SERVER_DISABLED,
             Some(ServerState::Starting | ServerState::Ready { .. }) | None => false,
         }
     }
@@ -482,19 +482,19 @@ impl LspCoordinator {
         let first = crash.is_some_and(|c| c.first);
         let failed = crash.is_some_and(|c| c.failed);
         let shown_crash = match &cause {
-            Cause::InitError { .. } => crate::codes::LSP_REQUEST_FAILED,
-            Cause::Exit(_) | Cause::Silent => crate::codes::LSP_SERVER_CRASHED,
-            Cause::Malformed => crate::codes::LSP_FRAME_ERROR,
+            Cause::InitError { .. } => crate::ui::codes::LSP_REQUEST_FAILED,
+            Cause::Exit(_) | Cause::Silent => crate::ui::codes::LSP_SERVER_CRASHED,
+            Cause::Malformed => crate::ui::codes::LSP_FRAME_ERROR,
         };
         // The one record carries the code it was shown with (D-082): the failing crash's is the disable.
         let record = if failed {
-            Some(crate::codes::LSP_SERVER_DISABLED)
+            Some(crate::ui::codes::LSP_SERVER_DISABLED)
         } else {
             first.then_some(shown_crash)
         };
         let (text, kind) = match &cause {
             Cause::Exit(exit) => {
-                crate::log::lsp_exited(key, *exit, record);
+                crate::observe::log::lsp_exited(key, *exit, record);
                 let (code, signal) = exit_parts(*exit);
                 (
                     format!("language server {key} quit with exit code {code} and signal {signal}"),
@@ -502,21 +502,21 @@ impl LspCoordinator {
                 )
             }
             Cause::Silent => {
-                crate::log::lsp_exited_silent(key, record);
+                crate::observe::log::lsp_exited_silent(key, record);
                 (
                     format!("language server {key} closed its output and did not exit"),
                     Kind::Warning,
                 )
             }
             Cause::Malformed => {
-                crate::log::lsp_frame_error(key, record);
+                crate::observe::log::lsp_frame_error(key, record);
                 (
                     format!("language server {key} sent a malformed message"),
                     Kind::Warning,
                 )
             }
             Cause::InitError { rpc_code, message } => {
-                crate::log::lsp_request_failed(key, "lsp.initialize", *rpc_code, record);
+                crate::observe::log::lsp_request_failed(key, "lsp.initialize", *rpc_code, record);
                 (
                     format!("language server {key} failed to initialize: {message}"),
                     Kind::Error,
@@ -534,7 +534,7 @@ impl LspCoordinator {
                     "language server {key} disabled after {FAIL_AT} crashes; :lsp restart {key} to \
                      retry"
                 ),
-                crate::codes::LSP_SERVER_DISABLED,
+                crate::ui::codes::LSP_SERVER_DISABLED,
             ));
         }
         links
@@ -599,7 +599,7 @@ impl LspCoordinator {
         self.spawn_server(key, cmd, folders, status, sched);
         // Logged once it started: a spawn that failed is `lsp.spawn_failed` and `Failed`.
         if self.lsp.contains_key(key) {
-            crate::log::lsp_restarted(key, attempt, delay, manual);
+            crate::observe::log::lsp_restarted(key, attempt, delay, manual);
         }
     }
 
@@ -700,8 +700,8 @@ impl LspCoordinator {
 
     /// `:checkhealth`'s server rows (RFC-0046 R9): per kind with state, its state against the clock
     /// `now`, and whether it warns.
-    pub(crate) fn server_health(&self, now: Instant) -> Vec<crate::health::LspServer> {
-        let mut rows: Vec<crate::health::LspServer> = self
+    pub(crate) fn server_health(&self, now: Instant) -> Vec<crate::app::health::LspServer> {
+        let mut rows: Vec<crate::app::health::LspServer> = self
             .supervised
             .iter()
             .map(|(key, s)| {
@@ -733,7 +733,7 @@ impl LspCoordinator {
                         format!("disabled by :lsp disable; :lsp enable {key}"),
                         false,
                     ),
-                    ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED => (
+                    ServerState::Failed { code } if code == crate::ui::codes::LSP_SPAWN_FAILED => (
                         format!(
                             "failed: {} is not installed, not on PATH, or not executable \
                              (lsp.spawn_failed)",
@@ -755,7 +755,7 @@ impl LspCoordinator {
                 } else {
                     detail
                 };
-                crate::health::LspServer {
+                crate::app::health::LspServer {
                     server: key.clone(),
                     detail,
                     warn,
@@ -765,7 +765,7 @@ impl LspCoordinator {
         // A kind being stopped with no state left (`:untrust` cleared it).
         for key in self.stopping_kinds() {
             if !self.supervised.contains_key(&key) {
-                rows.push(crate::health::LspServer {
+                rows.push(crate::app::health::LspServer {
                     server: key,
                     detail: "stopping".to_string(),
                     warn: false,

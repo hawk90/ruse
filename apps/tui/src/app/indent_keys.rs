@@ -1,8 +1,8 @@
 //! Python indenting on the key path (#1205, #1206): `=`, `o`/`O`/`<CR>`, `cc`/`S` and the keys of nvim's
-//! Python 'indentkeys' run [`crate::indent::python`] the way nvim runs `python#GetIndent`, after the edit
+//! Python 'indentkeys' run [`crate::syntax::indent::python`] the way nvim runs `python#GetIndent`, after the edit
 //! that triggers it. Other languages keep the node-depth indent of `resolve_tree_aware`, and the word and
 //! character keys of their own 'indentkeys' (C, JavaScript, Go, sh, Rust, CSS:
-//! [`crate::indent::key_reindent`])
+//! [`crate::syntax::indent::key_reindent`])
 //! re-indent the line by its depth in the tree parsed after the key.
 //!
 //! The frontend owns the tree, so it computes the indent and runs a [`Command::SetIndentCols`] after the
@@ -14,9 +14,9 @@ use std::collections::HashMap;
 use ruse_core::pos::{line_end, line_of, line_start};
 use ruse_core::{BytePos, CinKey, Command, DocumentId, EditorOption, Mode, Workspace};
 
-use crate::highlight::CachedHighlight;
-use crate::indent::python::{self, Buf, Opts};
-use crate::indent::{IndentTree, KeyReindent};
+use crate::syntax::highlight::CachedHighlight;
+use crate::syntax::indent::python::{self, Buf, Opts};
+use crate::syntax::indent::{IndentTree, KeyReindent};
 
 /// The focused buffer's tree lined up with `bytes`, when the buffer is Python.
 fn python_tree(
@@ -26,13 +26,13 @@ fn python_tree(
 ) -> Option<tree_sitter::Tree> {
     let hl = highlighters.get(&ws.focused_buffer())?;
     hl.tree()
-        .is_some_and(crate::indent::is_python)
+        .is_some_and(crate::syntax::indent::is_python)
         .then(|| hl.tree_matching(bytes))
         .flatten()
 }
 
 /// The language of the focused buffer's tree when it is indented by node depth and has 'indentkeys' of
-/// its own ([`crate::indent::key_reindent`], #1206): not Python, Markdown or a `'lisp'` buffer.
+/// its own ([`crate::syntax::indent::key_reindent`], #1206): not Python, Markdown or a `'lisp'` buffer.
 fn depth_keys_lang(
     ws: &Workspace,
     highlighters: &HashMap<DocumentId, CachedHighlight>,
@@ -66,7 +66,11 @@ pub(crate) fn is_cindent(
         .and_then(CachedHighlight::tree)
     {
         Some(t) if t.language().name() == Some("c") => true,
-        Some(t) if crate::indent::uses_node_depth(t) || crate::indent::is_python(t) => false,
+        Some(t)
+            if crate::syntax::indent::uses_node_depth(t) || crate::syntax::indent::is_python(t) =>
+        {
+            false
+        }
         _ => view.cindent(),
     }
 }
@@ -92,7 +96,7 @@ pub(crate) fn is_python(
     highlighters
         .get(&ws.focused_buffer())
         .and_then(CachedHighlight::tree)
-        .is_some_and(crate::indent::is_python)
+        .is_some_and(crate::syntax::indent::is_python)
 }
 
 /// The focused view's indent settings, as the script reads them.
@@ -158,7 +162,7 @@ pub(crate) enum After {
 }
 
 /// Whether nvim's `cindent_on()` holds for the focused buffer (#1650): `'cindent'` is set, or its
-/// filetype's indent script sets `'indentexpr'` or `'cindent'` ([`crate::highlight::nvim_has_indenter`]).
+/// filetype's indent script sets `'indentexpr'` or `'cindent'` ([`crate::syntax::highlight::nvim_has_indenter`]).
 /// `'lisp'` does not change it, as in nvim.
 pub(crate) fn has_indenter(
     ws: &Workspace,
@@ -167,7 +171,7 @@ pub(crate) fn has_indenter(
     let script = highlighters
         .get(&ws.focused_buffer())
         .and_then(CachedHighlight::tree)
-        .is_some_and(|t| crate::highlight::nvim_has_indenter(&t.language()));
+        .is_some_and(|t| crate::syntax::highlight::nvim_has_indenter(&t.language()));
     script || ws.focused().view.cindent()
 }
 
@@ -336,7 +340,7 @@ fn depth_key_reindent(
     let cur = pane.view.cursor();
     let ls = line_start(b, cur).0;
     let le = line_end(b, cur).0;
-    let key = crate::indent::key_reindent(lang, ch, &b[ls..cur.0], white)?;
+    let key = crate::syntax::indent::key_reindent(lang, ch, &b[ls..cur.0], white)?;
     let row = line_of(b, BytePos(ls));
     let ts = pane.view.tabs();
     let sw = pane.view.shift_width();
@@ -359,7 +363,8 @@ fn depth_key_reindent(
             };
             // A keyword that still waits for its statement (`else`, `elif`) breaks the tree by itself:
             // ask again with a statement filled in after the caret.
-            let fill = crate::indent::key_placeholder(lang, b[ls..cur.0].trim_ascii_start());
+            let fill =
+                crate::syntax::indent::key_placeholder(lang, b[ls..cur.0].trim_ascii_start());
             let level = level(b, le).or_else(|| {
                 (!fill.is_empty())
                     .then(|| level(&[&b[..cur.0], fill, &b[cur.0..]].concat(), le + fill.len()))

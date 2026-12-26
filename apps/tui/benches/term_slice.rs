@@ -12,7 +12,7 @@
 #[cfg(unix)]
 mod unix {
     use criterion::{criterion_group, BatchSize, Criterion};
-    use ruse_tui::term_grid::{ChunkParser, Grid, SLICE_CELLS};
+    use ruse_tui::vterm::grid::{ChunkParser, Grid, SLICE_CELLS};
 
     /// The scheduler's slice (`term_buffer::DRAIN_SLICE`).
     const SLICE: usize = 256;

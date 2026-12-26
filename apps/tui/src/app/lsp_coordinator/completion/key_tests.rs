@@ -55,7 +55,7 @@ impl Live {
         ws.place_focused_cursor(BytePos(at));
         let mut c = LspCoordinator::new(
             std::path::PathBuf::from("/"),
-            crate::trust::Trusted::test(true),
+            crate::config::trust::Trusted::test(true),
         );
         let doc = ws.focused_buffer();
         let mut files = Files::new();

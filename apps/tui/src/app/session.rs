@@ -21,7 +21,7 @@ use crate::app::dispatch::{
     may_quit, note_ex, place_cursor, quit_window, record_register_writes, regex_error_msg, run_ex,
     Files, Highlighters,
 };
-use crate::app::ex_range::ExRange;
+use crate::app::ex::range::ExRange;
 use crate::app::lsp_coordinator::LspCoordinator;
 use crate::app::messages::{Msg, Silence, Status};
 use crate::app::report;
@@ -29,21 +29,33 @@ use crate::input::{
     parse_ex, BufTarget, EditSpec, Ex, Feed, InputEngine, Pending, ReadSource, WriteSpec,
     WriteTarget,
 };
-use crate::terminal::guard::TermGuard;
+use crate::platform::terminal::guard::TermGuard;
 use crate::ui::overlay::{Accepted, Overlay};
 use crate::ui::palette::focused_context;
 use crate::ui::picker::PickOutcome;
 use crate::ui::prompts::{confirm_key, confirm_prompt, Confirm};
 use crate::ui::render::{render, search_pattern};
-use crate::ui::window_view::{HScroll, PaneLines, PaneText, WinView};
+use crate::ui::window::view::{HScroll, PaneLines, PaneText, WinView};
 use crate::ui::{
-    action_picker, buffer_picker, diag_picker, file_picker,
     layout::{window_rects, Rect},
-    line_picker, marks_picker, palette, pos_picker, ref_picker, register_picker,
+    palette,
+    picker::{
+        action as action_picker, buffer as buffer_picker, diag as diag_picker, file as file_picker,
+        line as line_picker, marks as marks_picker, pos as pos_picker, refs as ref_picker,
+        register as register_picker,
+    },
 };
-use crate::{graphics, health, highlight, indent, line_index, persist, recover, viewport};
+use crate::{
+    app::health,
+    persist::{self, recover},
+    syntax::{highlight, indent},
+    ui::{
+        image::graphics,
+        window::{line_index, viewport},
+    },
+};
 #[cfg(unix)]
-use crate::{pty, term_buffer};
+use crate::{platform::pty, vterm::buffer as term_buffer};
 
 /// Rows of context kept above and below the cursor when scrolling (Vim's `scrolloff`): ruse's default
 /// (`editor.scrolloff`), until `:set so` changes [`Session::scrolloff`].
@@ -106,7 +118,7 @@ pub(crate) struct FrameCtx {
 /// scrolls over, and the index of those folds' closed ranges.
 pub(crate) struct PaneFrame {
     pub(crate) view: ViewId,
-    pub(crate) fold_index: crate::folds::FoldIndex,
+    pub(crate) fold_index: crate::ui::window::folds::FoldIndex,
     /// `(after_line, rows)` of the image blocks its buffer's highlighter finds in view, which its scroll
     /// counts (#820, every window since #1003); filled between the two scroll passes.
     pub(crate) virt_rows: Vec<(usize, usize)>,
@@ -135,7 +147,7 @@ pub(crate) struct SessionInit {
     pub(crate) term: TermInfo,
     pub(crate) cwd: PathBuf,
     /// The user's trust in the workspace, decided at startup (INV-TRUST-1).
-    pub(crate) trusted: Option<crate::trust::Trusted>,
+    pub(crate) trusted: Option<crate::config::trust::Trusted>,
     /// Publish every recoverable buffer to the crash-rescue store and journal file buffers each frame. The
     /// terminal session does; a headless test session does not touch that process-global state.
     pub(crate) rescue: bool,
@@ -210,20 +222,20 @@ pub(crate) struct Session {
     /// `foldmethod=manual` (default) edits shift/drop them; under `foldmethod=indent` they are RECOMPUTED
     /// from indentation on edit. A split copies its source's ([`view_folds::ViewFolds::split`]); a
     /// retired View's are dropped ([`view_folds::ViewFolds::retire`]).
-    pub(crate) folds: HashMap<ViewId, Vec<crate::folds::Fold>>,
+    pub(crate) folds: HashMap<ViewId, Vec<crate::ui::window::folds::Fold>>,
     /// The line anchors that carry each View's manual folds through the edits of its buffer (#819), made
     /// through any window, also while the View is hidden (RFC-0037 Q2), with that buffer.
-    fold_anchors: HashMap<ViewId, (DocumentId, crate::folds::Anchored)>,
+    fold_anchors: HashMap<ViewId, (DocumentId, crate::ui::window::folds::Anchored)>,
     /// What each View's indent folds were last computed from: the buffer, its revision and the options
     /// the indent level reads (recompute when any changes; inventory row C4).
-    fold_rev: HashMap<ViewId, crate::folds::IndentKey>,
+    fold_rev: HashMap<ViewId, crate::ui::window::folds::IndentKey>,
     /// How the indent-fold lookups went (hits: the key held; misses and rebuilds: a recompute).
-    fold_counts: crate::cache::Counters,
+    fold_counts: crate::observe::cache::Counters,
     /// The key half of a Vim-profile Alt chord, delivered on the next turn after its `<Esc>` (#896).
     meta_tail: Option<KeyEvent>,
     /// Vim macros (D-055): `q{a-z}` records the raw keystroke stream into a register, `@{a-z}` replays it.
     /// The whole record/replay state machine lives in `keys::MacroState` (unit-tested end to end).
-    macros: crate::keys::MacroState,
+    macros: crate::input::keys::MacroState,
     /// The buffer whose undo block a running macro replay holds open (#939): the keys of one `@{reg}` are
     /// not typed, so Vim records all their changes as one undo step. Closed once the replay drains.
     macro_undo: Option<DocumentId>,
@@ -277,13 +289,13 @@ pub(crate) struct Session {
     pub(super) ingest_repaint: crate::app::repaint::Repaint,
     /// The caches the painter keeps (search spans, image files), as of its last paint: it lives in the
     /// event loop, so it leaves their stats here for `:checkhealth` (RFC-0039 R3).
-    pub(crate) painter_caches: crate::cache::Report,
+    pub(crate) painter_caches: crate::observe::cache::Report,
     /// When the `cache.stats` events were last logged (at most once a minute).
     caches_logged: Option<std::time::Instant>,
     /// The `keymap.lang` pairs the config installed, so a reload can take them back (#1151).
     config_lmaps: Vec<(char, char)>,
     /// Where each option's value came from, for `:verbose set opt?` (#614).
-    opt_sources: HashMap<crate::input::set_cmd::Opt, crate::app::set_exec::OptSource>,
+    opt_sources: HashMap<crate::input::options::set::Opt, crate::app::set_exec::OptSource>,
     /// The command being run came after `:verbose`.
     ex_verbose: bool,
     /// The loaded config layers (#614), for `:inspect config`; empty in a headless session.
@@ -297,7 +309,7 @@ pub(crate) struct Session {
     pub(crate) boot_record: Option<crate::config::boot::BootRecord>,
     /// The last `:s` (pattern, replacement, every flag) — recorded on every substitute so `&`, `:&&` and
     /// `g&` can repeat it (F-009, #1648).
-    last_substitute: Option<ex_exec::LastSubstitute>,
+    last_substitute: Option<crate::app::session::ex::exec::LastSubstitute>,
     /// The last executed Ex command-line (WITHOUT the leading `:`) — Vim's `":` register (`:help quote_:`),
     /// read by `C-r :`. Recorded on every `Feed::ExecuteEx`.
     last_ex_line: Option<String>,
@@ -342,7 +354,7 @@ pub(crate) struct Session {
     /// #609); the headless harness reads and clears it.
     pub(crate) silenced_error: Option<crate::app::messages::Msg>,
     /// The alternate file name a `:w {file}`, `:sav` or `:file {name}` left (#610).
-    alt_file: Option<crate::app::ex_more::AltFile>,
+    alt_file: Option<crate::app::ex::more::AltFile>,
     /// The working directory before the last `:cd` (`:cd -`, #610).
     prev_dir: Option<PathBuf>,
     /// The process's working directory is not this session's to change: a headless session runs in a
@@ -420,7 +432,7 @@ fn profile_engine(profile: &str) -> InputEngine {
 fn start_ui_opts(emacs_profile: bool) -> crate::app::set_exec::UiOptions {
     crate::app::set_exec::UiOptions {
         // The window chrome follows the profile (#2571, `ui::chrome_policy`).
-        display: crate::ui::window_view::DisplayGlobals {
+        display: crate::ui::window::view::DisplayGlobals {
             chrome: crate::ui::chrome_policy::Chrome::for_profile(emacs_profile),
             ..Default::default()
         },
@@ -490,9 +502,9 @@ impl Session {
             folds: HashMap::new(),
             fold_anchors: HashMap::new(),
             fold_rev: HashMap::new(),
-            fold_counts: crate::cache::Counters::default(),
+            fold_counts: crate::observe::cache::Counters::default(),
             meta_tail: None,
-            macros: crate::keys::MacroState::new(),
+            macros: crate::input::keys::MacroState::new(),
             macro_undo: None,
             confirm: None,
             swap: None,
@@ -513,7 +525,7 @@ impl Session {
             screen_want: None,
             scroll_valid: None,
             tiling: crate::ui::layout::Tiling::default(),
-            image_rows: crate::highlight::IMAGE_PLACEHOLDER_ROWS,
+            image_rows: crate::syntax::highlight::IMAGE_PLACEHOLDER_ROWS,
             ingest_repaint: crate::app::repaint::Repaint::Settled,
             painter_caches: Vec::new(),
             caches_logged: None,
@@ -572,38 +584,33 @@ mod emacs_files;
 #[cfg(unix)]
 mod escape;
 mod event_loop;
+mod ex;
 pub(crate) use event_loop::run;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
 mod config_defaults_tests;
-mod ex_exec;
 #[cfg(test)]
-pub(crate) use ex_exec::CD_PINNED;
-mod ex_helpers;
-mod ex_line;
+pub(crate) use crate::app::session::ex::exec::CD_PINNED;
 mod frame;
-mod frame_gather;
-pub(crate) use frame_gather::PaintState;
+pub(crate) use crate::app::session::frame::gather::PaintState;
 mod intercepts;
 mod keys;
 mod lifecycle;
 mod nested;
 mod replay;
-mod route;
 mod scroll;
-mod snippet_keys;
 #[cfg(unix)]
 mod term_normal;
 mod view_folds;
+use crate::app::session::ex::report::{
+    give_report, goto_line, read_text, runs_external, to_i64, with_shell_failure, SwapPrompt, E35,
+    E350,
+};
 use cmdline_ctx::{sync_special_registers, ExCompletion};
 use commands::*;
 use disk_watch::*;
 pub(crate) use editing::Editing;
-use ex_helpers::{
-    give_report, goto_line, read_text, runs_external, to_i64, with_shell_failure, SwapPrompt, E35,
-    E350,
-};
 pub(crate) use scroll::ScrollValid;
 use scroll::{
     insert_page_key, page_key, resolve_screen_motion, run_scroll, scrolloff_for, viewport_line,
@@ -754,7 +761,7 @@ mod journal_tests {
     #[test]
     fn the_journal_skips_a_buffer_that_is_not_normal() {
         // `rescue` syncs the process-global rescue store: one test at a time.
-        let _serial = crate::recover::STORE_TEST
+        let _serial = crate::persist::recover::STORE_TEST
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut s, j, file, _dir) = journaled("kind", b"a\n");
@@ -777,7 +784,7 @@ mod journal_tests {
             .set_kind(ruse_core::BufferKind::Normal);
         s.pre_frame(80, 24);
         assert!(s.journal_writers.contains_key(&id), "journaled once Normal");
-        crate::recover::sync(Vec::new());
+        crate::persist::recover::sync(Vec::new());
     }
 
     /// #2446, INV-REPAINT: a reply applied after the paint (here format edits) makes `post_render` ask for

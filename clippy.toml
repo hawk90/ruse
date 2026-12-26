@@ -16,7 +16,7 @@ disallowed-methods = [
     { path = "std::panic::catch_unwind", reason = "swallows panics + hides corruption; use the recovery hook (STAB-6, D-041)" },
     # INV-CHILD (RFC-0049 R3, slice 1a #2468): spawning, signalling and reaping a child. Each sanctioned site
     # carries `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` on its function; one canary per
-    # path (`apps/tui/src/child/canary.rs`) fails the build if a path stops resolving. `libc::vfork`,
+    # path (`apps/tui/src/platform/child/canary.rs`) fails the build if a path stops resolving. `libc::vfork`,
     # `clone`, `execvpe`, `fexecve`, `sigqueue` and `daemon` resolve on Linux only, and `libc::execvP` on
     # macOS only: `allow-invalid` keeps the other OS from warning, and each canary is cfg'd to its OS, where a
     # path that stops resolving still fails the build.
@@ -74,7 +74,7 @@ disallowed-methods = [
     # sites that only ask `is_terminal` or serve `ruse agent` over stdio carry the `#[expect]`; one canary in
     # `terminal/tty.rs`.
     { path = "std::io::stdin", reason = "INV-WAKE: the terminal is read only through tty::fd() (#2525, #2633)" },
-    # INV-TERM-RESTORE (#2527): the terminal guard (`apps/tui/src/terminal/guard.rs`) is the one owner of raw mode
+    # INV-TERM-RESTORE (#2527): the terminal guard (`apps/tui/src/platform/terminal/guard.rs`) is the one owner of raw mode
     # and the alternate screen, so the restore it arms covers every mode it set, on every exit path. One canary
     # per path in `guard.rs`.
     { path = "crossterm::terminal::enable_raw_mode", reason = "INV-TERM-RESTORE: enter and leave raw mode only through terminal::guard, the one owner of the restore (#2527)" },
@@ -109,9 +109,9 @@ disallowed-methods = [
     { path = "ruse_core::document::DocumentMut::unguarded", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
     # INV-TRUST-1 (RFC-0049 slice 1f, #2477): a `Trusted` token, which every workspace child needs
     # (`child::Spec::spawn_workspace`), is built only at the user's two decisions: the startup check
-    # (`load_startup`) and `:trust` (`grant_trust`). Canaries in `apps/tui/src/trust.rs`.
-    { path = "ruse_tui::trust::Trusted::at_startup", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
-    { path = "ruse_tui::trust::Trusted::by_command", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
+    # (`load_startup`) and `:trust` (`grant_trust`). Canaries in `apps/tui/src/config/trust.rs`.
+    { path = "ruse_tui::config::trust::Trusted::at_startup", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
+    { path = "ruse_tui::config::trust::Trusted::by_command", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
     # INV-CMD-PATH (RFC-0049 slice 7, #2502): a resolved `Command` reaches the editor only through the command
     # path in `app/session/commands.rs` (`Session::dispatch_resolved`, `dispatch_repeat`, `Editing::step`),
     # whose private `Editing::run` calls these executors. Each sanctioned site carries

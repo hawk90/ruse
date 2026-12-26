@@ -5,7 +5,7 @@
 use ruse_core::{OptionLevel, WindowOptions};
 
 use super::OptionHost;
-use crate::input::set_cmd::{Opt, OptVal};
+use crate::input::options::set::{Opt, OptVal};
 
 impl OptionHost<'_> {
     /// The value of a display-family option; `local` is the focused window's options unless `global`.
@@ -96,7 +96,7 @@ impl OptionHost<'_> {
             (Opt::BreakAt, _) => self.ui.display.breakat = text,
             // `:set` checked the value against the owner (`text_supported`); a refused one never reaches here.
             (Opt::CpOptions, _) => {
-                if let Some(c) = crate::input::cpoptions::Cpoptions::parse(&text) {
+                if let Some(c) = crate::input::options::cpoptions::Cpoptions::parse(&text) {
                     self.ui.display.cpoptions = c;
                 }
             }

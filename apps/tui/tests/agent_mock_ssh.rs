@@ -14,7 +14,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 
-use ruse_tui::child::Spec;
+use ruse_tui::platform::child::Spec;
 
 use ruse_tui::remote::client::AgentClient;
 use ruse_tui::remote::transport;

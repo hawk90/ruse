@@ -9,8 +9,8 @@ use ruse_core::{BytePos, Command, DocumentId, ExCmd, Workspace};
 
 use super::{note_ex, run_ex, BufferFile, Files, Highlighters};
 use crate::app::messages::Msg;
-use crate::highlight;
 use crate::persist;
+use crate::syntax::highlight;
 
 /// What [`open_file_into_buffer`] did: the status line to show, and the buffer now focused on `file`
 /// (`None` when nothing was opened — a read error, or the user kept a recovery journal and backed out).
@@ -79,7 +79,7 @@ pub(crate) fn open_file_with(
             (Vec::new(), true)
         }
         Err(e) => {
-            crate::log::open_failed("edit", &p, &e);
+            crate::observe::log::open_failed("edit", &p, &e);
             return Opened {
                 status: Msg::error(format!("E484: can't open {file}: {e}")),
                 id: None,

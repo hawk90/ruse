@@ -28,7 +28,7 @@ pub(crate) struct Shortmess(String);
 
 impl Default for Shortmess {
     fn default() -> Shortmess {
-        Shortmess(crate::input::set_cmd::SHORTMESS.to_string())
+        Shortmess(crate::input::options::set::SHORTMESS.to_string())
     }
 }
 
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn every_nvim_flag_is_taken_and_any_other_char_is_e539() {
-        use crate::input::set_cmd::shortmess_check as check;
+        use crate::input::options::set::shortmess_check as check;
         assert!(check("lmrwaoOstTWAIcqFSCfinx").is_ok());
         assert!(check("").is_ok());
         assert_eq!(

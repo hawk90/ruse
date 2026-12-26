@@ -1,7 +1,7 @@
 //! The central scheduler (C-SCHEDULER, D-079, RFC-0038 slice 1): plain state the main loop owns, no lock
 //! (INV-NO-GLOBAL-STATE; only the waker's flags are shared with the pumps). It owns every background producer
 //! as a **lane**: an owner, a direction, a bound, an overflow policy (scheduler.md §10's names) and a cancel
-//! token. The blocking fd pumps stay std threads (the PTY reader and writer, `crate::pty`; a language
+//! token. The blocking fd pumps stay std threads (the PTY reader and writer, `crate::platform::pty`; a language
 //! server's `lsp-reader` and `lsp-writer`, started by [`Pump::spawn`]), each handed a [`Pump`] when it is
 //! spawned; the loop feeds their output to its consumer within one shared per-pass
 //! budget instead of a budget per producer, and is woken when a lane fills instead of polling a tick.
@@ -144,7 +144,7 @@ impl Waker {
 
 #[cfg(unix)]
 fn signal() {
-    crate::signals::ring_loop();
+    crate::platform::signals::ring_loop();
 }
 
 #[cfg(not(unix))]
@@ -443,7 +443,7 @@ impl Scheduler {
             "lane {key} ({}) registered while one is open (one producer per key)",
             dir.name()
         );
-        crate::log::sched_lane_opened(key.kind(), dir.name(), policy.name());
+        crate::observe::log::sched_lane_opened(key.kind(), dir.name(), policy.name());
         self.lanes.push(Lane {
             key,
             dir,
@@ -458,12 +458,12 @@ impl Scheduler {
     #[cfg(unix)]
     pub(crate) fn register_pty(&mut self, doc: DocumentId, pump: &Pump) {
         let out = Bound::Chunks {
-            count: crate::pty::CHANNEL_CHUNKS,
-            size: crate::pty::READ_CHUNK,
+            count: crate::platform::pty::CHANNEL_CHUNKS,
+            size: crate::platform::pty::READ_CHUNK,
         };
         let key = LaneKey::Pty(doc);
         self.register_lane(key, Dir::Ingest, Overflow::NeverDrop, out, pump);
-        let keys = Bound::Bytes(crate::pty::WRITE_QUEUE);
+        let keys = Bound::Bytes(crate::platform::pty::WRITE_QUEUE);
         self.register_lane(key, Dir::Egress, Overflow::RejectNewest, keys, pump);
     }
 
@@ -553,7 +553,7 @@ impl Scheduler {
                 }),
                 None => {
                     self.stale += 1;
-                    crate::log::sched_completion_stale("cancelled");
+                    crate::observe::log::sched_completion_stale("cancelled");
                 }
             }
         }
@@ -581,7 +581,7 @@ impl Scheduler {
             let keep = l.key.owner() != Some(doc);
             if !keep {
                 l.cancel.cancel();
-                crate::log::sched_lane_closed(l.key.kind(), l.dir.name(), "owner_gone");
+                crate::observe::log::sched_lane_closed(l.key.kind(), l.dir.name(), "owner_gone");
             }
             keep
         });
@@ -596,7 +596,7 @@ impl Scheduler {
             let keep = !matches!(l.key, LaneKey::Lsp(s) if s == server);
             if !keep {
                 l.cancel.cancel();
-                crate::log::sched_lane_closed(l.key.kind(), l.dir.name(), "server_gone");
+                crate::observe::log::sched_lane_closed(l.key.kind(), l.dir.name(), "server_gone");
             }
             keep
         });

@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use proptest::prelude::*;
 use ruse_core::Mode;
 use ruse_tui::headless::Headless;
-use ruse_tui::keys::MACRO_KEY_CAP;
+use ruse_tui::input::keys::MACRO_KEY_CAP;
 
 /// The work bound, in CPU time on the test thread: generous for a debug build on a slow runner; every case
 /// here is milliseconds when it is bounded (the largest, `1000000ix`, ~0.4 s), and the regressions it

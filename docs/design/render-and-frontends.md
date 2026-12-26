@@ -262,7 +262,7 @@ second frontend is what would force more of it into a shared crate (D-039).
 
 > Sections 1–7 describe the **deferred** multi-frontend render-IR architecture (paused per RFC-0012 until a
 > second frontend is actually started). This section is the **live v0**: the single `ruse` TUI binary
-> renders a plain `Document` directly, with no IR. Folds (`apps/tui/src/folds.rs`) and virtual rows
+> renders a plain `Document` directly, with no IR. Folds (`apps/tui/src/ui/window/folds.rs`) and virtual rows
 > ([rich-rendering.md](rich-rendering.md)) adjust the row walk on top of this model.
 
 **The frontend computes the viewport.** The core stays IO-free (INV-DOC-VIEW): it knows nothing of columns,

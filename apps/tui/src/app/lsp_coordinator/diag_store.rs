@@ -27,9 +27,9 @@ use ruse_core::{
     Workspace,
 };
 
-use crate::anchor_ns::DIAGNOSTICS;
 use crate::lsp::protocol::Converted;
 use crate::lsp::Diag;
+use crate::ui::window::anchor_ns::DIAGNOSTICS;
 
 /// How a stored diagnostic reads back from its anchors.
 #[derive(Clone, Copy, PartialEq, Eq)]

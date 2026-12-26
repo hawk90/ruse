@@ -15,7 +15,7 @@ pub(crate) fn cursor_screen(
     text: PaneText<'_>,
     win: &WinView,
     top: usize,
-    folds: &crate::folds::FoldIndex,
+    folds: &crate::ui::window::folds::FoldIndex,
     virt: &[highlight::VirtLine],
     conceal: &[(usize, usize, Option<&str>)],
     pos: usize,
@@ -34,7 +34,7 @@ pub(crate) fn cursor_screen(
             } else {
                 // A line above the caret's is concealed as the paint lays it out (#2087).
                 let limit = win.widths().start(win.skip + 1 + (1 << 12));
-                crate::ui::window_view::line_rows(text, win, l, limit, conceal)
+                crate::ui::window::view::line_rows(text, win, l, limit, conceal)
             };
             row += rows - if l == top { win.skip.min(rows - 1) } else { 0 };
             row += virt
@@ -52,7 +52,7 @@ pub(crate) fn cursor_screen(
     let v = match win.cursor {
         Some((at, v)) if at == pos => v,
         _ => {
-            crate::ui::window_view::cursor_place(
+            crate::ui::window::view::cursor_place(
                 win,
                 text,
                 cline,
@@ -82,8 +82,8 @@ pub(crate) fn cursor_cell(
     pos: usize,
     top: usize,
     virt: &[highlight::VirtLine],
-    folds: &[crate::folds::Fold],
-    line_idx: &crate::line_index::LineIndex,
+    folds: &[crate::ui::window::folds::Fold],
+    line_idx: &crate::ui::window::line_index::LineIndex,
     tab: u16,
 ) -> (u16, u16) {
     let win = WinView::plain(1 << 20, usize::from(tab));
@@ -94,7 +94,7 @@ pub(crate) fn cursor_cell(
         },
         &win,
         top,
-        &crate::folds::FoldIndex::new(folds),
+        &crate::ui::window::folds::FoldIndex::new(folds),
         virt,
         &[],
         pos,

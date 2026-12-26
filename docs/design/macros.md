@@ -48,9 +48,9 @@ A private, frontend-only macro store would be simpler but would break this ident
 (D-055). The frontend writes a named register through `EditorState::set_register_raw(name, bytes)` (a charwise
 `Register`), with a `Workspace` passthrough. Reads use `registers().get(name)`.
 
-## 3. The key codec (`apps/tui/src/keys.rs`)
+## 3. The key codec (`apps/tui/src/input/keys.rs`)
 
-Recording serializes each `KeyEvent` to bytes; replay parses them back. (`apps/tui/src/pty.rs::encode_key` is
+Recording serializes each `KeyEvent` to bytes; replay parses them back. (`apps/tui/src/platform/pty.rs::encode_key` is
 one-way and lossy, so it is not usable here.)
 
 The byte alphabet mirrors what a terminal actually delivers, so a recorded macro is also legible when pasted:
@@ -71,8 +71,8 @@ stays backward-compatible. Fn, Alt, and Shift-specials have no encoding yet (#81
 
 ## 4. Frontend flow (session)
 
-The state machine is `keys::MacroState` (`apps/tui/src/keys.rs`), so the record→stop→replay cycle is unit-testable
-off the terminal. The session key path (`apps/tui/src/app/session/keys.rs`) calls it for every key and keeps the
+The state machine is `keys::MacroState` (`apps/tui/src/input/keys.rs`), so the record→stop→replay cycle is unit-testable
+off the terminal. The session key path (`apps/tui/src/app/session/keys/mod.rs`) calls it for every key and keeps the
 register I/O, which lives in the core `Workspace`:
 
 - **State:** the recording buffer (`Option<(char, Vec<KeyEvent>)>`), the `q`/`@` prefix flags, the replay queue,

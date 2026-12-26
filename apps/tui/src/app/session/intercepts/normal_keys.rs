@@ -15,10 +15,10 @@ mod z_fold;
 
 /// The focused View's folds.
 pub(in crate::app::session) fn focused_folds<'a>(
-    folds: &'a HashMap<ruse_core::ViewId, Vec<crate::folds::Fold>>,
+    folds: &'a HashMap<ruse_core::ViewId, Vec<crate::ui::window::folds::Fold>>,
     ws: &Workspace,
-) -> &'a [crate::folds::Fold] {
-    crate::folds::for_view(folds, ws.focused_view())
+) -> &'a [crate::ui::window::folds::Fold] {
+    crate::ui::window::folds::for_view(folds, ws.focused_view())
 }
 
 impl Session {
@@ -58,16 +58,16 @@ impl Session {
                 return true; // cancelled — the `zf` prefix is already cleared
             };
             buf.push(c);
-            match crate::folds::parse_fold_motion(&buf) {
-                crate::folds::FoldMotionParse::More => {
+            match crate::ui::window::folds::parse_fold_motion(&buf) {
+                crate::ui::window::folds::FoldMotionParse::More => {
                     *prefix = Prefix::Zf(buf); // still accumulating (a count or a multi-key motion)
                 }
-                crate::folds::FoldMotionParse::Cancel => {} // not a fold motion — drop it
-                crate::folds::FoldMotionParse::Ready { motion, count } => {
+                crate::ui::window::folds::FoldMotionParse::Cancel => {} // not a fold motion — drop it
+                crate::ui::window::folds::FoldMotionParse::Ready { motion, count } => {
                     // A one-line fold is a fold too (nvim): it never shows closed ('foldminlines').
                     if let Some((start, end)) = ws.reindent_range(motion, count) {
                         let fv = folds.entry(ws.focused_view()).or_default();
-                        crate::folds::insert_closed_fold(fv, start, end);
+                        crate::ui::window::folds::insert_closed_fold(fv, start, end);
                         place_cursor(ws, recorded, line_idx.nth_line_start(start));
                         status.echo(format!("folded {} lines", end - start + 1));
                     }
@@ -151,7 +151,7 @@ impl Session {
                     },
                     win,
                     folds: fv,
-                    fold_index: &crate::folds::FoldIndex::new(fv),
+                    fold_index: &crate::ui::window::folds::FoldIndex::new(fv),
                     virt: &decor.virt,
                     conceal: &decor.conceal,
                     reveal: Some(row),
@@ -268,8 +268,8 @@ impl Session {
             let lay = win.lay(text.line(line));
             let folded = folds
                 .get(&ws.focused_view())
-                .is_some_and(|fv| crate::folds::closed_range(fv, line).is_some());
-            let scrolled = crate::ui::window_view::hscroll(
+                .is_some_and(|fv| crate::ui::window::folds::closed_range(fv, line).is_some());
+            let scrolled = crate::ui::window::view::hscroll(
                 win,
                 &lay,
                 cursor.saturating_sub(start),

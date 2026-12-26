@@ -11,7 +11,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::trust::PlacedPath;
+use crate::config::trust::PlacedPath;
 
 const RUST: &str = "rust-analyzer";
 const GO: &str = "gopls";

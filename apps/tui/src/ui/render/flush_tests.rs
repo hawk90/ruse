@@ -254,7 +254,7 @@ fn a_resized_frame_puts_the_cursor_back() {
 /// #905: redraw equals repaint. A terminal that shows a full paint of `prev` and then takes the bytes
 /// `flush_diff(next, prev)` writes shows exactly `next`, cell by cell (text and style), and so does a
 /// full repaint of `next` onto a fresh terminal. The terminal is ruse's own VT emulator
-/// ([`crate::term_grid::Grid`]), which is property-tested on its own. Frames are built with the
+/// ([`crate::vterm::grid::Grid`]), which is property-tested on its own. Frames are built with the
 /// painters' API (`put_styled`, `set_bg`), so overlapping wide glyphs (#2054, which this property
 /// found), combining marks, transcribed control bytes and every style field are covered. ZWJ emoji
 /// sequences are left out: the emulator
@@ -263,7 +263,7 @@ fn a_resized_frame_puts_the_cursor_back() {
 #[cfg(unix)]
 mod redraw_equals_repaint {
     use super::*;
-    use crate::term_grid::{ChunkParser, Grid};
+    use crate::vterm::grid::{ChunkParser, Grid};
     use proptest::prelude::*;
 
     /// One painter call on a frame.

@@ -7,7 +7,7 @@ use std::path::Path;
 use super::migrate::{Change, Migration, SCHEMA_VERSION};
 use super::parse::parse_layer_in;
 use super::*;
-use crate::trust::{ruse_dir_hash, TrustStore};
+use crate::config::trust::{ruse_dir_hash, TrustStore};
 
 struct Dirs {
     base: crate::TestDir,
@@ -295,7 +295,7 @@ fn the_snapshot_holds_the_config_bytes_it_hashed() {
     let root = d.base.join("ws");
     d.write("ws/.ruse/config.toml", "[editor]\ntab_width = 3\n");
     d.write("ws/.ruse/other.txt", "x");
-    let snap = crate::trust::ruse_dir_snapshot(&root).unwrap();
+    let snap = crate::config::trust::ruse_dir_snapshot(&root).unwrap();
     assert_eq!(snap.hash, ruse_dir_hash(&root).unwrap());
     assert_eq!(
         snap.config.as_deref(),
@@ -303,7 +303,7 @@ fn the_snapshot_holds_the_config_bytes_it_hashed() {
     );
     // No config.toml: the hash still covers the directory, and there is nothing to parse.
     std::fs::remove_file(root.join(".ruse/config.toml")).unwrap();
-    assert!(crate::trust::ruse_dir_snapshot(&root)
+    assert!(crate::config::trust::ruse_dir_snapshot(&root)
         .unwrap()
         .config
         .is_none());

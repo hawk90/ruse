@@ -1,7 +1,7 @@
 //! The session-UI family: search highlighting, the input engine's options and the message options.
 
 use super::OptionHost;
-use crate::input::set_cmd::{Opt, OptVal};
+use crate::input::options::set::{Opt, OptVal};
 
 impl OptionHost<'_> {
     /// The value of a session-UI option.

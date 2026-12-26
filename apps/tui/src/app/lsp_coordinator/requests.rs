@@ -292,7 +292,7 @@ impl LspCoordinator {
         let consumer = self.consumers.entry(kind.consumer()).or_default();
         let admitted = reply.admit(ws, kind.lag(), &mut consumer.latest, &mut consumer.counts);
         if let Admitted::Drop(_, why) = &admitted {
-            crate::log::query_stale_dropped(kind.consumer(), why.reason());
+            crate::observe::log::query_stale_dropped(kind.consumer(), why.reason());
         }
         admitted
     }
@@ -308,7 +308,7 @@ impl LspCoordinator {
             .counts
             .record(freshness, verdict);
         if verdict == Verdict::Drop {
-            crate::log::query_stale_dropped(kind.consumer(), "behind");
+            crate::observe::log::query_stale_dropped(kind.consumer(), "behind");
         }
         verdict == Verdict::Apply
     }
@@ -321,7 +321,7 @@ impl LspCoordinator {
             .or_default()
             .counts
             .record(freshness, Verdict::Drop);
-        crate::log::query_stale_dropped(kind.consumer(), reason);
+        crate::observe::log::query_stale_dropped(kind.consumer(), reason);
     }
 
     /// Hold `reply` of `kind` in its `slot` for the apply after render, keeping the newer of it and one

@@ -16,8 +16,8 @@ use super::workspace_edit::{holder, version_matches, FILE_OPS_EDIT, FILE_OPS_REA
 use super::LspCoordinator;
 use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
+use crate::config::trust::{PlacedPath, Unplaced};
 use crate::lsp::{self, protocol::Change};
-use crate::trust::{PlacedPath, Unplaced};
 
 /// The most entries a directory delete may remove (R3, Q3: refused above; an unmeasured default).
 pub(super) const DIR_DELETE_CAP: usize = 10_000;
@@ -839,7 +839,7 @@ impl LspCoordinator {
                 status.give(Msg::coded(
                     Kind::Warning,
                     format!("declined a server edit: {reason}"),
-                    crate::codes::LSP_EDIT_REFUSED,
+                    crate::ui::codes::LSP_EDIT_REFUSED,
                 ));
                 lsp::protocol::apply_edit_failed(&reason, refusal.index)
             }
@@ -847,7 +847,7 @@ impl LspCoordinator {
                 status.give(Msg::coded(
                     Kind::Warning,
                     format!("{FILE_OPS_EDIT} ({})", ops.join("; ")),
-                    crate::codes::LSP_EDIT_REFUSED,
+                    crate::ui::codes::LSP_EDIT_REFUSED,
                 ));
                 lsp::protocol::apply_edit_result(Some(FILE_OPS_REASON))
             }

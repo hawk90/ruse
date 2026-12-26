@@ -47,7 +47,7 @@ swap-trick (`crates/core/src/workspace/mod.rs`) only ever reconstitutes the **fo
 
 This blocks: uppercase/global marks (`mA`-`mZ`), the `"#` register, an editable `q:`, and cross-buffer
 keyword completion. (`:ls`/`:bnext`/`:bprev`/`:bd` work, and the buffer and file pickers ship as overlays in
-`apps/tui/src/ui/buffer_picker.rs` and `file_picker.rs`.)
+`apps/tui/src/ui/picker/buffer.rs` and `file_picker.rs`.)
 
 ## Goals
 

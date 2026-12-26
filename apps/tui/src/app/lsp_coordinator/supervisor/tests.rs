@@ -52,7 +52,7 @@ pub(super) fn wait(mut done: impl FnMut() -> bool, what: &str) {
 fn rig(name: &str) -> (LspCoordinator, Workspace, Scheduler) {
     let c = LspCoordinator::new(
         PathBuf::from(format!("/nonexistent-ruse-{name}")),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
     );
     (
         c,
@@ -107,8 +107,14 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
     assert_eq!(c.tasks().running().count(), 0);
     // The group is ended by its stop record, which runs on after the pass (RFC-0050).
     c.settle_stops(&mut sched);
-    assert!(!crate::child::groups::is_live(pid), "its group was ended");
-    assert!(crate::child::reap::peek(pid).is_err(), "and reaped");
+    assert!(
+        !crate::platform::child::groups::is_live(pid),
+        "its group was ended"
+    );
+    assert!(
+        crate::platform::child::reap::peek(pid).is_err(),
+        "and reaped"
+    );
     let shown: Vec<&str> = status.history().last(None).collect();
     assert_eq!(
         shown
@@ -191,7 +197,7 @@ fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
         assert!(!c.lsp[RA].exit_seen(), "the server waits for its cue");
         std::fs::write(&go, b"").expect("write");
         wait(
-            || matches!(crate::child::reap::peek(pid), Ok(Some(_))),
+            || matches!(crate::platform::child::reap::peek(pid), Ok(Some(_))),
             "the server never exited",
         );
         let half = crate::lsp::client::EXIT_GRACE / 2;
@@ -205,7 +211,7 @@ fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
             );
             assert_eq!(
                 status.history().codes(),
-                [Some(crate::codes::LSP_SERVER_CRASHED)]
+                [Some(crate::ui::codes::LSP_SERVER_CRASHED)]
             );
             assert!(matches!(
                 c.supervised[RA].state,
@@ -251,7 +257,7 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
     assert!(c.lsp.contains_key(RA), "within the grace it stays");
     assert!(sched.lanes().is_empty(), "retired at the EOF");
     assert!(status.history().last(None).next().is_none());
-    let lines = crate::log::tests::Capture::run(|| {
+    let lines = crate::observe::log::tests::Capture::run(|| {
         pass_at(
             &mut c,
             &mut ws,
@@ -264,20 +270,20 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
     assert!(c.lsp.is_empty(), "ended at the grace");
     c.settle_stops(&mut sched);
     // Logged once, as `lsp.exited`: the stop that ends it adds no `lsp.stopped`.
-    assert!(crate::log::tests::line(&lines, "lsp.exited").contains("crashed=true"));
+    assert!(crate::observe::log::tests::line(&lines, "lsp.exited").contains("crashed=true"));
     assert!(
         !lines.iter().any(|l| l.contains("event=\"lsp.stopped\"")),
         "{lines:#?}"
     );
     assert!(
-        crate::child::reap::peek(pid).is_err(),
+        crate::platform::child::reap::peek(pid).is_err(),
         "its group was ended and reaped"
     );
     assert_eq!(
         status.text(),
         "language server rust-analyzer closed its output and did not exit"
     );
-    assert_eq!(status.code(), Some(crate::codes::LSP_SERVER_CRASHED));
+    assert_eq!(status.code(), Some(crate::ui::codes::LSP_SERVER_CRASHED));
 }
 
 /// RFC-0046 test 1: the schedule. Each crash of a run is restarted after its backoff (the next pass, 1 s,
@@ -316,7 +322,7 @@ fn the_schedule_restarts_after_its_backoff_and_fails_at_the_fifth() {
     assert_eq!(
         s.state,
         ServerState::Failed {
-            code: crate::codes::LSP_SERVER_DISABLED
+            code: crate::ui::codes::LSP_SERVER_DISABLED
         }
     );
     assert_eq!((s.crashes, s.session_crashes), (5, 5));
@@ -325,7 +331,7 @@ fn the_schedule_restarts_after_its_backoff_and_fails_at_the_fifth() {
     // The coordinator's timer is zero for a restart due, and the backoff's for one waiting.
     let mut c = LspCoordinator::new(
         PathBuf::from("/nonexistent-ruse-schedule"),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
     );
     let mut s = Supervised::new(ServerState::Starting);
     s.on_crash(t);
@@ -384,7 +390,7 @@ fn the_checkhealth_row_names_each_state() {
     let t = Instant::now();
     let mut c = LspCoordinator::new(
         PathBuf::from("/nonexistent-ruse-health"),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
     );
     let mut put = |key: &str, state: ServerState, crashes: u32, session: u32| {
         let mut s = Supervised::new(state);
@@ -393,8 +399,8 @@ fn the_checkhealth_row_names_each_state() {
         s.program = "gopls".to_string();
         c.supervised.insert(key.to_string(), s);
     };
-    let disabled = crate::codes::LSP_SERVER_DISABLED;
-    let spawn = crate::codes::LSP_SPAWN_FAILED;
+    let disabled = crate::ui::codes::LSP_SERVER_DISABLED;
+    let spawn = crate::ui::codes::LSP_SPAWN_FAILED;
     let in_1s = Some(t + Duration::from_secs(181));
     put("a", ServerState::Starting, 0, 0);
     put("b", ServerState::Ready { since: t }, 2, 7);
@@ -455,7 +461,7 @@ impl Rig {
     pub(super) fn new(name: &str) -> Rig {
         let dir = crate::TestDir::new(name);
         let cwd = std::fs::canonicalize(&*dir).expect("canonical");
-        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
+        let mut c = LspCoordinator::new(cwd.clone(), crate::config::trust::Trusted::test(true));
         c.root_switch = false;
         // The credential notice is not the subject.
         c.env_acknowledged = true;
@@ -730,7 +736,7 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     // Both the EOF and the exit are in before the pass that settles the crash, so it is settled in one
     // pass with the hover it failed, whatever the machine's load.
     wait(
-        || r.c.lsp[RA].ended() && matches!(crate::child::reap::peek(old), Ok(Some(_))),
+        || r.c.lsp[RA].ended() && matches!(crate::platform::child::reap::peek(old), Ok(Some(_))),
         "the server never exited",
     );
     r.pass();
@@ -745,7 +751,7 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     // The process is ended by its stop record, which runs on after the pass (RFC-0050).
     r.c.settle_stops(&mut r.sched);
     assert!(
-        crate::child::reap::peek(old).is_err(),
+        crate::platform::child::reap::peek(old).is_err(),
         "the old process was reaped"
     );
     // One report (#2326): the line shows the crash alone, one row, and `:messages` keeps the hover it
@@ -895,8 +901,8 @@ fn five_crashes_fail_the_kind(r: &mut Rig, a: DocumentId) {
     assert_eq!(
         r.status.history().codes(),
         [
-            Some(crate::codes::LSP_SERVER_CRASHED),
-            Some(crate::codes::LSP_SERVER_DISABLED)
+            Some(crate::ui::codes::LSP_SERVER_CRASHED),
+            Some(crate::ui::codes::LSP_SERVER_DISABLED)
         ]
     );
     assert_eq!(
@@ -950,7 +956,7 @@ fn an_initialize_error_is_a_crash_shown_once_a_run() {
     );
     assert_eq!(
         r.status.history().codes()[0],
-        Some(crate::codes::LSP_REQUEST_FAILED)
+        Some(crate::ui::codes::LSP_REQUEST_FAILED)
     );
 }
 
@@ -985,14 +991,17 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     let pid = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     r.touch("cue");
     wait(|| r.c.lsp[RA].ended(), "the malformed frame was never read");
-    assert!(crate::child::groups::is_live(pid), "the server runs on");
+    assert!(
+        crate::platform::child::groups::is_live(pid),
+        "the server runs on"
+    );
     let t = Instant::now();
-    let lines = crate::log::tests::Capture::run(|| r.pass_at(t));
+    let lines = crate::observe::log::tests::Capture::run(|| r.pass_at(t));
     assert!(r.c.lsp.is_empty(), "ended in the pass that saw it");
     assert!(r.c.pending.is_empty());
     r.c.settle_stops(&mut r.sched);
     assert!(
-        crate::child::reap::peek(pid).is_err(),
+        crate::platform::child::reap::peek(pid).is_err(),
         "its group was ended and reaped"
     );
     assert_eq!(
@@ -1009,11 +1018,11 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     assert_eq!(
         r.status.history().codes(),
         [
-            Some(crate::codes::LSP_FRAME_ERROR),
-            Some(crate::codes::LSP_REQUEST_FAILED)
+            Some(crate::ui::codes::LSP_FRAME_ERROR),
+            Some(crate::ui::codes::LSP_REQUEST_FAILED)
         ]
     );
-    let logged = crate::log::tests::line(&lines, "lsp.frame_error");
+    let logged = crate::observe::log::tests::line(&lines, "lsp.frame_error");
     assert!(
         logged.contains("server=\"rust-analyzer\"")
             && logged.contains("error_code=\"lsp.frame_error\""),
@@ -1097,7 +1106,7 @@ fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
     r.until("the restart never failed", |r| {
         matches!(
             r.c.supervised[RA].state,
-            ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED
+            ServerState::Failed { code } if code == crate::ui::codes::LSP_SPAWN_FAILED
         )
     });
     let n9: Vec<String> = r
@@ -1124,7 +1133,7 @@ fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
     assert!(
         matches!(
             r.c.supervised[RA].state,
-            ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED
+            ServerState::Failed { code } if code == crate::ui::codes::LSP_SPAWN_FAILED
         ),
         "opening `b` spawned nothing"
     );
@@ -1258,11 +1267,11 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     assert_eq!(hover, Some(2));
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     let mut status = Status::default();
-    let lines = crate::log::tests::Capture::run(|| {
+    let lines = crate::observe::log::tests::Capture::run(|| {
         r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
     });
     assert_eq!(status.text(), "", "nothing shown: {:?}", status.text());
-    let failed = crate::log::tests::line(&lines, "lsp.request_failed");
+    let failed = crate::observe::log::tests::line(&lines, "lsp.request_failed");
     assert!(
         !failed.contains("error_code"),
         "logged, not shown: {failed}"
@@ -1271,7 +1280,7 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty());
     assert!(
-        crate::child::reap::peek(old).is_err(),
+        crate::platform::child::reap::peek(old).is_err(),
         "the old process was reaped"
     );
     r.until("the restart never reopened the document", |r| {
@@ -1340,7 +1349,7 @@ fn lsp_restart_errors_give_their_codes() {
         status.text(),
         "E5806: No active clients matching name: gopls"
     );
-    assert_eq!(status.code(), Some(crate::codes::E5806));
+    assert_eq!(status.code(), Some(crate::ui::codes::E5806));
     let txt = r.ws.add_buffer(&b"x\n"[..], None);
     let bf = crate::app::dispatch::BufferFile {
         path: r.cwd.join("notes.txt"),
@@ -1359,11 +1368,11 @@ fn lsp_restart_errors_give_their_codes() {
         status.text(),
         "E5805: No clients attached to current buffer"
     );
-    assert_eq!(status.code(), Some(crate::codes::E5805));
+    assert_eq!(status.code(), Some(crate::ui::codes::E5805));
     let mut status = Status::default();
     LspCoordinator::bad_subcommand("foo", &mut status);
     assert_eq!(status.text(), "E5800: Invalid :lsp subcommand: foo");
-    assert_eq!(status.code(), Some(crate::codes::E5800));
+    assert_eq!(status.code(), Some(crate::ui::codes::E5800));
     r.c.revoke_trust(&mut r.sched);
     r.c.settle_stops(&mut r.sched);
     let notice = super::super::UNTRUSTED_NOTICE;
@@ -1378,7 +1387,7 @@ fn lsp_restart_errors_give_their_codes() {
              E5806: No active clients matching name: gopls"
         )
     );
-    assert_eq!(status.code(), Some(crate::codes::E5806));
+    assert_eq!(status.code(), Some(crate::ui::codes::E5806));
     assert_eq!(status.history().len(), 3, "one :messages entry per row");
     let mut status = Status::default();
     r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
@@ -1386,7 +1395,7 @@ fn lsp_restart_errors_give_their_codes() {
         status.text(),
         format!("{notice}\nE5805: No clients attached to current buffer")
     );
-    assert_eq!(status.code(), Some(crate::codes::E5805));
+    assert_eq!(status.code(), Some(crate::ui::codes::E5805));
     assert_eq!(r.spawns(), 1, "nothing started");
 }
 
@@ -1563,7 +1572,7 @@ fn a_wiped_buffer_leaves_no_reopen_behind() {
     let id = ws.add_buffer(&b"fn main() {}\n"[..], None);
     let mut c = LspCoordinator::new(
         PathBuf::from("/nonexistent-ruse-trust"),
-        crate::trust::Trusted::test(false),
+        crate::config::trust::Trusted::test(false),
     );
     let mut s = Supervised::new(ServerState::Starting);
     s.reopen.push(id);

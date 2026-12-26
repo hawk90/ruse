@@ -1,15 +1,22 @@
 use super::{GlobalCmd, LineAddr, SubRange};
 use blank::{is_blank, Blanks};
 // The children name these in code as `super::PrintFlags`, `super::ex_cmd::…` and `super::ex_extra::…`.
-use super::{ex_cmd, ex_extra, PrintFlags};
+use {
+    super::PrintFlags,
+    crate::input::ex::{cmd as ex_cmd, extra as ex_extra},
+};
 
 pub(crate) mod blank;
+pub(super) mod cmd;
 mod expand;
+pub(super) mod extra;
 mod file;
 mod last_search;
 mod lines;
+pub(super) mod resolve;
 mod split;
 mod substitute;
+pub(super) mod table;
 
 pub use expand::*;
 use file::*;
@@ -211,7 +218,7 @@ pub enum Ex {
     },
     /// `:set` / `:setlocal` / `:setglobal` and its arguments (#614, `set_cmd.rs`). The session runs it
     /// against the option values it and the core hold.
-    SetOptions(super::set_cmd::SetLine),
+    SetOptions(crate::input::options::set::SetLine),
     /// `:earlier [N]` / `:ea` — go back N changes in chronological (branch-aware) undo time (F-005 #3).
     Earlier(u32),
     /// `:later [N]` / `:lat` — go forward N changes in chronological undo time (F-005 #3).
@@ -658,7 +665,7 @@ const INVALID_RANGE: &str = "E16: Invalid range";
 pub fn parse_ex(line: &str) -> Ex {
     // Any accepted abbreviation of the command word becomes the one spelling the parsers below match
     // (`:wr` → `:w`, `:del` → `:delete`, #609).
-    parse_resolved(&super::ex_cmd::resolve_command_word(line))
+    parse_resolved(&crate::input::ex::cmd::resolve_command_word(line))
 }
 
 /// [`parse_ex`] after the command word has been rewritten to its canonical spelling.
@@ -722,7 +729,7 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
         // `:sign` with no argument (nvim reads `:sig` as `:sign`, not as `:s` with the `ig` flags): a `STUB`
         // command whose table row needs an argument. ruse has no signs, so every other `:sign` line stays
         // unknown.
-        l if super::ex_cmd::is_bare_stub(l) => Ex::Fail(ARGUMENT_REQUIRED.into()),
+        l if crate::input::ex::cmd::is_bare_stub(l) => Ex::Fail(ARGUMENT_REQUIRED.into()),
         // `:lmap`/`:lunmap` (F-027), then `:b {n}`, `:trace save`, `:[range]s///`, `:[range]g//` — each
         // returns `None`/falls through to the next so an unrecognised line lands on `Ex::Unknown`.
         _ => {
@@ -742,7 +749,7 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
                 ex
             } else if let Some(ex) = parse_bang(line) {
                 ex
-            } else if let Some(ex) = super::ex_extra::parse(line) {
+            } else if let Some(ex) = crate::input::ex::extra::parse(line) {
                 ex
             } else if let Some(rest) = line
                 .strip_prefix("trace save")
@@ -778,14 +785,14 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
                 put
             } else if let Some(ex) = parse_sort(line) {
                 ex
-            } else if let Some(set) = super::set_cmd::parse_set_command(line) {
+            } else if let Some(set) = crate::input::options::set::parse_set_command(line) {
                 Ex::SetOptions(set)
             } else if let Some(rest) = line.strip_prefix("options") {
                 // `:options` (#1151): nvim opens its option window; ruse lists every option it honours
                 // with its value, as `:set all` does.
                 match rest.trim_blanks() {
-                    "" => Ex::SetOptions(super::set_cmd::parse_args(
-                        super::set_cmd::SetScope::Both,
+                    "" => Ex::SetOptions(crate::input::options::set::parse_args(
+                        crate::input::options::set::SetScope::Both,
                         "all",
                     )),
                     t => Ex::Fail(format!("E488: Trailing characters: {t}")),

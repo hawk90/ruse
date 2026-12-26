@@ -241,16 +241,16 @@ impl LspCoordinator {
     ) -> Option<Msg> {
         let Some(label) = kind.label() else {
             if self.quiet_failures.insert(kind.consumer()) {
-                crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
+                crate::observe::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
             }
             return None;
         };
         if !show || rpc_code.is_some_and(|c| BENIGN_RPC_CODES.contains(&c)) {
-            crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
+            crate::observe::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
             return None;
         }
-        let code = crate::codes::LSP_REQUEST_FAILED;
-        crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, Some(code));
+        let code = crate::ui::codes::LSP_REQUEST_FAILED;
+        crate::observe::log::lsp_request_failed(key, kind.consumer(), rpc_code, Some(code));
         let text = match (message, rpc_code) {
             ("", Some(n)) => format!("{label} failed: error {n}"),
             ("", None) => format!("{label} failed"),

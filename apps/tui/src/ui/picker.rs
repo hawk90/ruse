@@ -3,6 +3,16 @@
 //! selection, and a transient keymap. The command palette, line picker, buffer picker, and file picker
 //! are all `Picker<T>` over different payloads (`Command` / byte offset / `DocumentId` / `PathBuf`) and
 //! different accept-actions — the caller performs the payload-specific action when a row is accepted.
+pub(crate) mod action;
+pub(crate) mod buffer;
+pub(crate) mod diag;
+pub(crate) mod digraph;
+pub(crate) mod file;
+pub(crate) mod line;
+pub(crate) mod marks;
+pub(crate) mod pos;
+pub(crate) mod refs;
+pub(crate) mod register;
 
 use crossterm::event::{KeyCode, KeyEvent};
 

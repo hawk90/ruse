@@ -13,7 +13,7 @@ fn window_rows(
     cursor: usize,
     leftcol: usize,
     opts: impl FnMut(&mut ruse_core::WindowOptions),
-    globals: &crate::ui::window_view::DisplayGlobals,
+    globals: &crate::ui::window::view::DisplayGlobals,
 ) -> Vec<String> {
     let mut ws = Workspace::new(lines);
     ws.set_option_in(
@@ -49,7 +49,7 @@ fn window_rows(
         cursor_line: cursor,
         virt: &[],
         folds: &[],
-        fold_index: crate::folds::FoldIndex::empty(),
+        fold_index: crate::ui::window::folds::FoldIndex::empty(),
         signs: &[],
         visual: false,
         graphics_on: false,
@@ -79,7 +79,7 @@ const PROBE_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbb
 
 #[test]
 fn number_relativenumber_showbreak_and_lastline_match_nvim() {
-    let g = crate::ui::window_view::DisplayGlobals {
+    let g = crate::ui::window::view::DisplayGlobals {
         showbreak: ">>".into(),
         ..Default::default()
     };
@@ -112,7 +112,7 @@ fn number_relativenumber_showbreak_and_lastline_match_nvim() {
 
 #[test]
 fn listchars_match_nvim() {
-    let g = crate::ui::window_view::DisplayGlobals {
+    let g = crate::ui::window::view::DisplayGlobals {
         listchars: "tab:>-,trail:~,eol:$,space:.,nbsp:+".into(),
         ..Default::default()
     };
@@ -134,7 +134,7 @@ fn listchars_match_nvim() {
 
 #[test]
 fn nowrap_shows_the_columns_from_leftcol_like_nvim() {
-    let g = crate::ui::window_view::DisplayGlobals::default();
+    let g = crate::ui::window::view::DisplayGlobals::default();
     let rows = window_rows(PROBE_A, 20, 8, 0, 0, 6, |o| o.wrap = false, &g);
     assert_eq!(
         rows[..6],
@@ -158,7 +158,7 @@ fn sign_column_and_numberwidth_match_nvim() {
         "{}\u{4e2d}yy\nabcdefghijklmnopqrstuvwxyz\tTAB\n    indented words go on and on and on until wrap\n a  b   \nend\n",
         "x".repeat(29)
     );
-    let g = crate::ui::window_view::DisplayGlobals::default();
+    let g = crate::ui::window::view::DisplayGlobals::default();
     let yes = |o: &mut ruse_core::WindowOptions| {
         o.number = true;
         o.signcolumn = "yes".into();

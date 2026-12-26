@@ -363,7 +363,7 @@ impl LspCoordinator {
                         let text = String::from_utf8_lossy(&new[s.a..s.new_end]).into_owned();
                         #[cfg(debug_assertions)]
                         if !sync::self_check(old, new, start, end, &text) {
-                            crate::log::lsp_sync_mismatch(d.server);
+                            crate::observe::log::lsp_sync_mismatch(d.server);
                             #[cfg(test)]
                             panic!("lsp.sync_mismatch: {start:?}..{end:?} {text:?}");
                         }
@@ -437,7 +437,7 @@ impl LspCoordinator {
                 let bit = 1u16 << reason.index();
                 if d.logged & bit == 0 {
                     d.logged |= bit;
-                    crate::log::lsp_sync_full(d.server, reason.name());
+                    crate::observe::log::lsp_sync_full(d.server, reason.name());
                 }
                 d.sent = Some(SentText {
                     snap: snap.clone(),
@@ -592,7 +592,7 @@ impl LspCoordinator {
             let bit = 1u16 << Reason::Folders.index();
             if d.logged & bit == 0 {
                 d.logged |= bit;
-                crate::log::lsp_sync_full(d.server, Reason::Folders.name());
+                crate::observe::log::lsp_sync_full(d.server, Reason::Folders.name());
             }
             d.sent = Some(SentText {
                 snap,
@@ -605,13 +605,13 @@ impl LspCoordinator {
     }
 
     /// `:checkhealth`'s sync rows: per started server, how it takes `didChange` and the counters.
-    pub(crate) fn sync_health(&self) -> Vec<crate::health::LspSync> {
-        let mut rows: Vec<crate::health::LspSync> = self
+    pub(crate) fn sync_health(&self) -> Vec<crate::app::health::LspSync> {
+        let mut rows: Vec<crate::app::health::LspSync> = self
             .lsp
             .iter()
             .map(|(key, c)| {
                 let (built, bytes, pinned) = c.writer_stats();
-                crate::health::LspSync {
+                crate::app::health::LspSync {
                     server: key.clone(),
                     kind: c.sync_kind(),
                     kill_switch: self.sync_full,

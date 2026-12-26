@@ -5,7 +5,7 @@
 use ruse_core::editor::EditorOption;
 use ruse_core::WindowOptions;
 
-use crate::input::set_cmd::{Opt, OptVal};
+use crate::input::options::set::{Opt, OptVal};
 
 /// A window-local display or fold option's value in `o` (#615, #616, #2078), `None` for any other option.
 pub(super) fn window_value(o: &WindowOptions, opt: Opt) -> Option<OptVal> {
@@ -25,7 +25,7 @@ pub(super) fn window_value(o: &WindowOptions, opt: Opt) -> Option<OptVal> {
         Opt::ColorColumn => OptVal::Text(o.colorcolumn.clone().into()),
         Opt::FoldColumn => OptVal::Text(o.foldcolumn.clone().into()),
         Opt::SmoothScroll => OptVal::Bool(o.smoothscroll),
-        Opt::FoldMethod => OptVal::Str(match crate::folds::method(o) {
+        Opt::FoldMethod => OptVal::Str(match crate::ui::window::folds::method(o) {
             crate::input::FoldMethod::Indent => "indent",
             crate::input::FoldMethod::Manual => "manual",
         }),

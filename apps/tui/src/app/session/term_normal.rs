@@ -1,5 +1,5 @@
 //! Terminal-Normal over a terminal's lines (#1007 slice 1): entering it fills the terminal's read-only
-//! document with the grid's scrollback and screen ([`crate::term_buffer::snapshot`]), so motions, counts,
+//! document with the grid's scrollback and screen ([`crate::vterm::buffer::snapshot`]), so motions, counts,
 //! yanks and `/` run over them as in nvim 0.12.6. New output keeps arriving into it while a window shows
 //! it (a hidden terminal takes it in one snapshot when it is shown again, #2270), and Terminal mode
 //! empties it again: the grid paints while the document is empty or the view is in Terminal mode.
@@ -162,7 +162,7 @@ mod snapshot_fold_tests {
     use ruse_core::{Command, Motion, SplitDir};
 
     use super::super::{Session, SessionInit, TermInfo};
-    use crate::folds::Fold;
+    use crate::ui::window::folds::Fold;
 
     fn numbered(from: usize, to: usize) -> Vec<u8> {
         (from..=to)
@@ -248,7 +248,7 @@ mod hidden_snapshot_tests {
     use ruse_core::{BytePos, DocumentId, SplitDir};
 
     use super::super::{Session, SessionInit, TermInfo};
-    use crate::term_buffer::Terminal;
+    use crate::vterm::buffer::Terminal;
 
     use crate::HANG_GUARD;
 
@@ -288,7 +288,7 @@ mod hidden_snapshot_tests {
         assert!(t.changed_since_snapshot());
     }
 
-    fn grid_has_line(grid: &crate::term_grid::Grid, line: &str) -> bool {
+    fn grid_has_line(grid: &crate::vterm::grid::Grid, line: &str) -> bool {
         let (rows, cols) = grid.size();
         (0..rows).any(|r| {
             let text: String = (0..cols)

@@ -57,7 +57,7 @@ pub(crate) fn save(ws: &mut Workspace, files: &Files, status: &mut Status) -> bo
             persist::disk::saw(&bf.path, bytes);
             ws.focused_doc_mut().mark_saved();
             persist::journal::clear(Some(bf.path.as_path())); // saved bytes are durable — nothing to recover
-            crate::log::save(&bf.path, bytes.len());
+            crate::observe::log::save(&bf.path, bytes.len());
             // Vim-style write report: `"file" 42L, 1024B written` (L = buffer lines, B = bytes on disk), with
             // `[noeol]` when the text written has no final newline, and what was not proven.
             status.echo(
@@ -76,7 +76,7 @@ pub(crate) fn save(ws: &mut Workspace, files: &Files, status: &mut Status) -> bo
             // Expected external failure (§7): surface it in the status bar, log once, keep the buffer.
             // Not saved: the buffer stays modified and keeps its journal (an fsync that failed after the
             // rename is `E667`, never "written", #936).
-            crate::log::save_failed(&bf.path, &e);
+            crate::observe::log::save_failed(&bf.path, &e);
             status.error(e.to_string());
             false
         }

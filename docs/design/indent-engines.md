@@ -26,8 +26,8 @@ opens and the typed keys run them only under `'cindent'`. ruse follows that orde
 |---|---|---|---|
 | `'lisp'` set | Lisp rules | Lisp rules (under `'autoindent'`) | `crates/core/src/editor/lisp.rs` |
 | C (`.c`, `.h`) | C rules | C rules, by `'cinkeys'` | `crates/core/src/editor/cindent/` |
-| Python | Python script | Python script, by its `'indentkeys'` | `apps/tui/src/indent/python.rs` |
-| Rust, JavaScript, Go, sh, CSS, JSON | node depth | node depth, by each file type's keys | `apps/tui/src/indent.rs` |
+| Python | Python script | Python script, by its `'indentkeys'` | `apps/tui/src/syntax/indent/python.rs` |
+| Rust, JavaScript, Go, sh, CSS, JSON | node depth | node depth, by each file type's keys | `apps/tui/src/syntax/indent.rs` |
 | no tree (or Markdown) | C rules | autoindent; C rules under `'cindent'` | core |
 
 nvim's `indent/c.vim` and `indent/cpp.vim` only set `'cindent'`, so a C buffer is a cindent buffer.

@@ -1,5 +1,5 @@
 //! INV-CELL's gate (RFC-0049 slice 4, #2478): a wide glyph's halves are written only as a pair, by the one
-//! put of each cell store. The terminal grid's store is `src/term_grid/cells.rs` (`Cells::put`); the
+//! put of each cell store. The terminal grid's store is `src/vterm/grid/cells.rs` (`Cells::put`); the
 //! painter's is `src/screen/cells.rs` (`Cells::put`, behind `Screen::put_clean`).
 //!
 //! What it is for: it refuses a store that hands out mutation of its cells or reaches outward with them, so
@@ -62,7 +62,7 @@ struct Store {
 }
 
 const TERM_GRID: Store = Store {
-    file: "src/term_grid/cells.rs",
+    file: "src/vterm/grid/cells.rs",
     uses: &[
         "use crate::screen::CellStyle;",
         "use ruse_core::cells::{char_cells, cluster_width};",

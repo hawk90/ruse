@@ -34,7 +34,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
                         └──────────────────────┘ replies   └──────────────────────────────┘
 ```
 
-- **PTY** (`apps/tui/src/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
+- **PTY** (`apps/tui/src/platform/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
   built in the parent so nothing between fork and exec allocates (async-signal-safety; the editor may already
   be multi-threaded). Before `execve` the child puts every signal back to its default action and empties
   its signal mask (#1796), as libuv does for an nvim job: an ignored signal and the mask survive exec, and
@@ -45,7 +45,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   The shell-outs and the filters also start in a new session (`ChildClass::Shell`, `setsid`,
   #1837), so they have no controlling terminal: a read of `/dev/tty` fails at once instead of stopping on
   `SIGTTIN`, as nvim's `:!` does, and the shell leads the process group a CTRL-C cancel signals.
-  Both paths share `apps/tui/src/child/signals.rs`; the PTY fork itself is `child::pty::spawn`, and every
+  Both paths share `apps/tui/src/platform/child/signals.rs`; the PTY fork itself is `child::pty::spawn`, and every
   other child starts through `child::Spec::spawn` (INV-CHILD, #2471).
   A dedicated reader thread reads the master in chunks of at most `pty::READ_CHUNK` (4 KiB) and sends
   them over a bounded `sync_channel` of `pty::CHANNEL_CHUNKS` (64) chunks, so a flooding child queues at
@@ -54,7 +54,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   disconnects on EOF (child exit). `Drop` closes the outgoing queue and the wake pipe, which wakes the
   reader's and the writer's `poll` even while another process still holds the slave open, joins both
   threads, closes the master, hangs up the child's process group (`SIGHUP`), and hands it to one
-  process-wide reaper thread (`apps/tui/src/child/reap.rs`, shared with the shell-outs and
+  process-wide reaper thread (`apps/tui/src/platform/child/reap.rs`, shared with the shell-outs and
   the clipboard tools, #1774), so closing a terminal (`:bd!`) never waits on the child (#1775). As in nvim (`proc_stop`, `children_kill_cb`, `KILL_TIMEOUT_MS`), the reaper sends `SIGTERM` to a child still there after 2 s and `SIGKILL` after 2 s more (#1788), reaps it (`waitpid`), and gives up after 2 s
   more (an unkillable zombie leaks rather than holding the reaper). At exit the editor waits for the reaper
   (`pty::finish_reaping`) so no child outlives it.
@@ -87,7 +87,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
   `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
-- **Child environment** (`apps/tui/src/child/env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
+- **Child environment** (`apps/tui/src/platform/child/env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
   talks to the grid, not to the terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
   nvim 0.12.6 does for `:terminal` (`create_environment`, `eval/funcs.c`), it gets `TERM=xterm-256color`:
   the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color
@@ -107,9 +107,9 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   variables a language server should receive is still open (#1934). The one part of `xterm-256color` the
   grid does not implement yet is mouse reporting (`kmous`); `indn`/`rin`, `smir`/`rmir`, `rep`, `flash` and
   `dim`/`blink`/`invis` are covered (#1844, below). The environment, `KEY=VALUE` strings
-  (`apps/tui/src/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
+  (`apps/tui/src/platform/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
   would.
-- **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
+- **Terminal state** (`apps/tui/src/vterm/buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
   a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `feed_slice()` feeds one 256-byte slice of
   pending output through the `ChunkParser` (which drives `vte`, which drives the grid; a partly fed chunk is
   kept for the next slice), then writes the grid's queued replies to the child (#770, #1759, #1780). A
@@ -160,7 +160,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 ## VT grid model (slice 2)
 
-Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
+Terminal output lands in a **VT screen grid** (`apps/tui/src/vterm/grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
 `vte::Perform`; `Terminal::drain` feeds raw PTY bytes to it through `ChunkParser` (`term_grid/chunk.rs`, #1765),
 which never ends a `vte` call inside a UTF-8 sequence (vte 0.15 loses bytes there), marks a lone 0x80..0x9F
 byte so the grid prints U+FFFD for it (#1750), and bounds an OSC (below), so a stream split anywhere gives

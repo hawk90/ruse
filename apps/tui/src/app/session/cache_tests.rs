@@ -8,10 +8,10 @@ use proptest::prelude::*;
 use ruse_core::{BytePos, DocumentId};
 
 use super::Session;
-use crate::folds::Fold;
 use crate::headless::Headless;
-use crate::highlight::{CachedHighlight, CachedSearch};
-use crate::line_index::LineIndex;
+use crate::syntax::highlight::{CachedHighlight, CachedSearch};
+use crate::ui::window::folds::Fold;
+use crate::ui::window::line_index::LineIndex;
 
 /// A Rust file with indented blocks, two tab-indented lines (so `'tabstop'` and `'vartabstop'` move the
 /// indent levels) and words the searches find.
@@ -127,13 +127,16 @@ fn assert_caches_fresh(s: &Session, search: &mut CachedSearch) {
     for i in 0..ws.window_count() {
         let p = ws.pane(i);
         let o = p.view.window_options();
-        if crate::folds::method(o) != crate::input::FoldMethod::Indent {
+        if crate::ui::window::folds::method(o) != crate::input::FoldMethod::Indent {
             continue;
         }
         let vid = ws.window_view(i);
-        let want =
-            crate::folds::compute_indent_folds(p.doc.bytes(), p.view.tabs(), p.view.shift_width());
-        let have = crate::folds::for_view(&s.folds, vid);
+        let want = crate::ui::window::folds::compute_indent_folds(
+            p.doc.bytes(),
+            p.view.tabs(),
+            p.view.shift_width(),
+        );
+        let have = crate::ui::window::folds::for_view(&s.folds, vid);
         assert_eq!(shape(have), shape(&want), "indent folds of window {i}");
         let key = s.fold_rev.get(&vid).expect("an indent View has a key");
         assert_eq!(key.doc, p.view.doc());

@@ -8,8 +8,8 @@ use crossterm::{queue, terminal};
 use ruse_core::{Command, Mode, SelectKind, SplitDir, Workspace};
 
 use crate::ui::layout::Rect;
-use crate::ui::window_view::{PaneText, WinView};
-use crate::{graphics, highlight, screen};
+use crate::ui::window::view::{PaneText, WinView};
+use crate::{screen, syntax::highlight, ui::image::graphics};
 
 mod caret;
 mod chrome;
@@ -38,7 +38,7 @@ pub(crate) const TAB_WIDTH: u16 = 4;
 /// other targets it is an empty map (there are no terminals) so `render`'s signature stays platform-neutral.
 #[cfg(unix)]
 pub(crate) type TermViews<'a> =
-    std::collections::HashMap<ruse_core::DocumentId, &'a crate::term_grid::Grid>;
+    std::collections::HashMap<ruse_core::DocumentId, &'a crate::vterm::grid::Grid>;
 #[cfg(not(unix))]
 pub(crate) type TermViews<'a> = std::collections::HashMap<ruse_core::DocumentId, &'a ()>;
 
@@ -51,7 +51,7 @@ pub(crate) type TermViews<'a> = std::collections::HashMap<ruse_core::DocumentId,
 /// A window shorter than the grid (the terminal takes its tallest window's size) shows the rows from
 /// [`grid_top`], so the cursor row stays in view.
 #[cfg(unix)]
-fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Grid) {
+fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::vterm::grid::Grid) {
     let (grows, gcols) = grid.size();
     let flip = grid.reverse_screen();
     let top = grid_top(grid, rect.h);
@@ -84,7 +84,7 @@ fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Gri
 /// sets the topline to `cursor - height + 1`, #2469). nvim's topline may reach into the scrollback when
 /// the cursor is near the screen's top; ruse paints only the screen, so the top stops at row 0.
 #[cfg(unix)]
-pub(crate) fn grid_top(grid: &crate::term_grid::Grid, height: u16) -> u16 {
+pub(crate) fn grid_top(grid: &crate::vterm::grid::Grid, height: u16) -> u16 {
     grid.cursor().0.saturating_sub(height.max(1) - 1)
 }
 
@@ -105,8 +105,8 @@ pub(super) fn paint_overlay(cur: &mut screen::Screen, srow: u16, x0: u16, x1: u1
 #[cfg(all(test, unix))]
 #[test]
 fn decscnm_paints_every_grid_cell_reversed() {
-    let mut grid = crate::term_grid::Grid::new(1, 3);
-    crate::term_grid::ChunkParser::new().advance(&mut grid, b"a\x1b[7mb\x1b[m\x1b[?5h");
+    let mut grid = crate::vterm::grid::Grid::new(1, 3);
+    crate::vterm::grid::ChunkParser::new().advance(&mut grid, b"a\x1b[7mb\x1b[m\x1b[?5h");
     let mut cur = screen::Screen::new(3, 1);
     paint_grid(
         &mut cur,
@@ -127,8 +127,8 @@ fn decscnm_paints_every_grid_cell_reversed() {
 #[cfg(all(test, unix))]
 #[test]
 fn a_short_window_shows_the_grid_rows_that_end_on_the_cursor() {
-    let mut grid = crate::term_grid::Grid::new(4, 2);
-    crate::term_grid::ChunkParser::new().advance(&mut grid, b"a\r\nb\r\nc\r\nd");
+    let mut grid = crate::vterm::grid::Grid::new(4, 2);
+    crate::vterm::grid::ChunkParser::new().advance(&mut grid, b"a\r\nb\r\nc\r\nd");
     let shown = |h: u16| -> Vec<String> {
         let mut cur = screen::Screen::new(2, h);
         let rect = Rect {
@@ -156,8 +156,8 @@ fn a_short_window_shows_the_grid_rows_that_end_on_the_cursor() {
 #[cfg(all(test, unix))]
 #[test]
 fn the_exit_notice_paints_over_the_terminal_grid() {
-    let mut grid = crate::term_grid::Grid::new(4, 12);
-    crate::term_grid::ChunkParser::new().advance(&mut grid, b"hi\r\n");
+    let mut grid = crate::vterm::grid::Grid::new(4, 12);
+    crate::vterm::grid::ChunkParser::new().advance(&mut grid, b"hi\r\n");
     grid.set_exit_notice("[Process exited 3]".into());
     let mut cur = screen::Screen::new(12, 4);
     let rect = Rect {
@@ -219,8 +219,8 @@ fn a_grid_glyph_paints_as_wide_as_the_grid_placed_it() {
         ("\u{5bbd}", "\u{5bbd}  Z "),
         ("e\u{301}", "e\u{301}   Z "),
     ] {
-        let mut grid = crate::term_grid::Grid::new(1, 6);
-        crate::term_grid::ChunkParser::new()
+        let mut grid = crate::vterm::grid::Grid::new(1, 6);
+        crate::vterm::grid::ChunkParser::new()
             .advance(&mut grid, format!("{text}\x1b[5GZ").as_bytes());
         let mut cur = screen::Screen::new(6, 1);
         let rect = Rect {
@@ -276,11 +276,12 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
     pub(crate) completion: Option<crate::app::lsp_coordinator::CompletionView<'a>>,
     pub(crate) graphics_on: bool,
-    pub(crate) image_info: &'a std::collections::HashMap<String, crate::image_files::ImageProbe>,
+    pub(crate) image_info:
+        &'a std::collections::HashMap<String, crate::ui::image::files::ImageProbe>,
     /// What each window paints of its own View (index `i` is window `i`).
     pub(crate) panes: &'a [PaneDecor<'a>],
-    pub(crate) line_idx: &'a crate::line_index::LineIndex,
-    pub(crate) pane_idx: &'a crate::line_index::PaneIndexes,
+    pub(crate) line_idx: &'a crate::ui::window::line_index::LineIndex,
+    pub(crate) pane_idx: &'a crate::ui::window::line_index::PaneIndexes,
     pub(crate) showmode: bool,
     pub(crate) one_shot: Option<OneShot>,
     pub(crate) conceal_on: bool,
@@ -297,8 +298,8 @@ pub(crate) struct FrameInput<'a> {
 /// same one its scroll used, and which of the frame's buffers it shows.
 #[derive(Clone, Copy)]
 pub(crate) struct PaneDecor<'a> {
-    pub(crate) folds: &'a [crate::folds::Fold],
-    pub(crate) fold_index: &'a crate::folds::FoldIndex,
+    pub(crate) folds: &'a [crate::ui::window::folds::Fold],
+    pub(crate) fold_index: &'a crate::ui::window::folds::FoldIndex,
     /// Its buffer's slot in [`FrameInput::docs`]; `None` paints it plain (a terminal grid).
     pub(crate) doc: Option<usize>,
 }
@@ -386,7 +387,9 @@ pub(crate) fn paint_frame(
     // The focused pane's closed folds, indexed once in `pre_frame` for its scroll, painter and caret.
     let fold_index = panes
         .get(ws.focus())
-        .map_or(crate::folds::FoldIndex::empty(), |p| p.fold_index);
+        .map_or(crate::ui::window::folds::FoldIndex::empty(), |p| {
+            p.fold_index
+        });
     let doc_paints = doc_paints(input);
     // The focused buffer's image blocks, which its caret's row counts.
     let virt_lines = panes
@@ -607,8 +610,8 @@ mod display_tests;
 
 /// A `LineIndex` over `bytes`, for the renderer tests.
 #[cfg(test)]
-fn li(bytes: &[u8]) -> crate::line_index::LineIndex {
-    crate::line_index::LineIndex::of_text(bytes)
+fn li(bytes: &[u8]) -> crate::ui::window::line_index::LineIndex {
+    crate::ui::window::line_index::LineIndex::of_text(bytes)
 }
 
 // ---- F-031 slice 0: the display-coordinate layout seam (P1/P2/P6) + faces ----

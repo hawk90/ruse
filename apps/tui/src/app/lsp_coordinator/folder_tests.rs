@@ -68,7 +68,7 @@ impl Rig {
         } else {
             real
         };
-        let mut c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
+        let mut c = LspCoordinator::new(cwd.clone(), crate::config::trust::Trusted::test(true));
         c.root_switch = false;
         c.fake_server = Some(script(&dir, caps, hold));
         Rig {
@@ -824,7 +824,7 @@ impl Rig {
                 _ => None,
             }));
         for f in [&libs.registry, &libs.toolchain, &libs.gomod] {
-            assert!(!crate::trust::file_in_roots(f, [self.cwd.clone()]));
+            assert!(!crate::config::trust::file_in_roots(f, [self.cwd.clone()]));
         }
         libs
     }
@@ -989,7 +989,7 @@ fn a_working_directory_inside_a_library_location_keeps_the_root_rule() {
     });
     let mut c = LspCoordinator::new_with_libraries(
         goroot.join("src"),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
         env,
     );
     let mut ws = Workspace::new(&b""[..]);
@@ -1149,7 +1149,7 @@ fn a_working_directory_in_one_crate_leaves_the_others_protected() {
     let env = lsp::libraries::Libraries::from_vars(|k| (k == "CARGO_HOME").then(|| cargo.clone()));
     let mut c = LspCoordinator::new_with_libraries(
         src.join("mine-0.1.0"),
-        crate::trust::Trusted::test(true),
+        crate::config::trust::Trusted::test(true),
         env,
     );
     c.root_switch = false;
@@ -1171,8 +1171,11 @@ fn goroot_slash_routes_nothing_and_refuses_no_project_file() {
     let elsewhere = write(&d.join("elsewhere/x.go"));
     let env = lsp::libraries::Libraries::from_vars(|k| (k == "GOROOT").then(|| "/".into()));
     assert_eq!(env.locations().len(), 1);
-    let mut c =
-        LspCoordinator::new_with_libraries(d.join("cwd"), crate::trust::Trusted::test(true), env);
+    let mut c = LspCoordinator::new_with_libraries(
+        d.join("cwd"),
+        crate::config::trust::Trusted::test(true),
+        env,
+    );
     c.root_switch = false;
     c.set_trusted_roots(vec![d.join("trusted")]);
     assert_eq!(

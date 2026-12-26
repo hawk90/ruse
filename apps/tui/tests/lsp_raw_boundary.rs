@@ -39,7 +39,7 @@ const ALLOWED: &[(&str, &str)] = &[
         "the remote agent itself: answers the client's `fs/*` methods, not LSP",
     ),
     (
-        "apps/tui/src/trust.rs",
+        "apps/tui/src/config/trust.rs",
         "the workspace-trust store's on-disk record, not LSP",
     ),
 ];
@@ -132,6 +132,6 @@ mod tests {
     assert!(violations(&[file("apps/tui/src/app/new_tests.rs")]).is_empty());
     assert!(violations(&[file("apps/tui/src/remote/agent.rs")]).is_empty());
     assert_eq!(violations(&[file("apps/tui/src/remote/new.rs")]).len(), 2);
-    assert!(violations(&[file("apps/tui/src/trust.rs")]).is_empty());
+    assert!(violations(&[file("apps/tui/src/config/trust.rs")]).is_empty());
     assert_eq!(violations(&[file("apps/tui/src/trust/other.rs")]).len(), 2);
 }

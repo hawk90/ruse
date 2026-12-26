@@ -256,7 +256,7 @@ pub fn context(line: &str) -> Option<(usize, Expand<'static>)> {
     loop {
         let seg = &line[base..];
         let mut i = skip_modifiers(seg);
-        i += super::ex_cmd::range_len(&seg[i..]);
+        i += crate::input::ex::cmd::range_len(&seg[i..]);
         let wlen = seg[i..]
             .find(|c: char| !c.is_ascii_alphabetic())
             .unwrap_or(seg.len() - i);
@@ -267,7 +267,7 @@ pub fn context(line: &str) -> Option<(usize, Expand<'static>)> {
         if wlen == 0 {
             return None; // `:!cmd`, `:&&`, `:>`: nothing to complete
         }
-        let name = super::ex_cmd::full_command_name(&seg[i..wend])?;
+        let name = crate::input::ex::cmd::full_command_name(&seg[i..wend])?;
         let mut j = wend;
         if seg[j..].starts_with('!') {
             j += 1;
@@ -317,7 +317,7 @@ fn skip_modifiers(seg: &str) -> usize {
         let len = rest
             .find(|c: char| !c.is_ascii_alphabetic())
             .unwrap_or(rest.len());
-        if len == 0 || len == rest.len() || !super::ex_cmd::is_modifier(&rest[..len]) {
+        if len == 0 || len == rest.len() || !crate::input::ex::cmd::is_modifier(&rest[..len]) {
             return i;
         }
         let mut after = &rest[len..];
@@ -396,7 +396,7 @@ fn set_context(piece: &str) -> Option<(usize, Expand<'static>)> {
 
 /// The options `:set` completes, as `(long, short)` in nvim's order.
 fn options() -> impl Iterator<Item = (&'static str, &'static str)> {
-    super::nvim_options::NVIM_SET_COMPLETION
+    crate::input::options::nvim_names::NVIM_SET_COMPLETION
         .split(' ')
         .filter_map(|e| e.split_once(':'))
 }
@@ -407,7 +407,7 @@ fn find_option(name: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn is_boolean(long: &str) -> bool {
-    super::nvim_options::NVIM_BOOLEAN_OPTIONS
+    crate::input::options::nvim_names::NVIM_BOOLEAN_OPTIONS
         .split(' ')
         .any(|o| o == long)
 }
@@ -476,7 +476,7 @@ impl CompletionSource for CommandNames {
         if req.expand != Expand::Command {
             return None;
         }
-        let mut names: Vec<&str> = super::ex_cmd::command_names()
+        let mut names: Vec<&str> = crate::input::ex::cmd::command_names()
             .filter(|n| n.starts_with(req.word))
             .collect();
         names.sort_unstable();

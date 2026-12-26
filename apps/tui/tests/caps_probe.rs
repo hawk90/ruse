@@ -6,8 +6,8 @@
 //! reply-ORDER-before-the-fence (a capability that never replies is UNSUPPORTED, not unknown), and
 //! correct handling of a CSI reply split across two `feed` calls.
 
-use ruse_tui::caps::ledger::{Capability, KeyEncoding, Ledger, Source};
-use ruse_tui::caps::probe::{query_batch, ProbeParser, ProbeState};
+use ruse_tui::platform::terminal::caps::ledger::{Capability, KeyEncoding, Ledger, Source};
+use ruse_tui::platform::terminal::caps::probe::{query_batch, ProbeParser, ProbeState};
 
 /// A DECRQM report `CSI ? <mode> ; <state> $ y`.
 fn decrqm(mode: u16, state: u8) -> Vec<u8> {

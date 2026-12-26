@@ -67,7 +67,7 @@ mod tests {
     const EX_DIRS: &[&str] = &["src/input", "src/app", "src/app/session"];
     const EXTRA: &[&str] = &[
         "src/app/messages.rs",
-        "src/input/set_cmd.rs",
+        "src/input/options/set.rs",
         "src/input/set_cmd",
         "src/input/complete.rs",
         "src/input/cmdline.rs",
@@ -101,12 +101,16 @@ mod tests {
             "splits ruse's own space-separated option-name tables",
         ),
         (
-            "src/input/set_cmd.rs",
+            "src/input/options/set.rs",
             ".split(' ')",
             "splits ruse's own space-separated option-name tables",
         ),
-        ("src/app/ex_print.rs", "repeat_n(' '", "output padding"),
-        ("src/input/set_cmd/show.rs", "push(' ')", "output padding"),
+        ("src/app/ex/print.rs", "repeat_n(' '", "output padding"),
+        (
+            "src/input/options/set/show.rs",
+            "push(' ')",
+            "output padding",
+        ),
     ];
 
     fn sources(dir: &std::path::Path, rel: &str, out: &mut Vec<(String, String)>) {
@@ -162,9 +166,9 @@ mod tests {
     fn the_ex_parse_path_trims_only_blanks() {
         let files = parse_path();
         for must in [
-            "src/app/session/ex_exec.rs",
-            "src/input/ex_table.rs",
-            "src/app/ex_more.rs",
+            "src/app/session/ex/exec.rs",
+            "src/input/ex/table.rs",
+            "src/app/ex/more.rs",
         ] {
             assert!(
                 files.iter().any(|(f, _)| f == must),

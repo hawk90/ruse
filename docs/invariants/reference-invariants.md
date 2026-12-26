@@ -67,11 +67,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `ruse arch deps`; its planted-violation case is `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`, #2467).
   *Guards:* CORE-4, UI-6/7/8.
 - **INV-NO-GLOBAL-STATE** — *(NOT YET ENFORCED — rung N: the rule holds today by review, and nothing stops a
-  new global. The process-level statics hold process state (signal flags in `apps/tui/src/signals.rs`, the log
+  new global. The process-level statics hold process state (signal flags in `apps/tui/src/platform/signals.rs`, the log
   sink in `log.rs`, the reaper in `child/reap.rs`, the exit status in `app/dispatch/quit.rs`), and the thread-locals
   that carry editor state do so for one command or as a queue: the `'lisp'` scope of `%`
   (`crates/core/src/findmatch.rs:22`), the typeahead queue and the profile flag of the break check
-  (`apps/tui/src/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
+  (`apps/tui/src/platform/terminal/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
   mutable editor state; components own their state and communicate by messages/handles, never by shared
   `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
@@ -123,7 +123,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   outside the put's module, so a write anywhere else does not compile. Planted in `term_grid.rs`: a write to
   `self.cells.rows[..]` and an in-place push onto a cell's text fail with E0616, a `GridCell { … }` literal
   with E0603 (the type is private), and an `IndexMut` handing out a `Row` with E0446.
-  - The terminal grid's store is `apps/tui/src/term_grid/cells.rs`. `Cells::put` measures a glyph from its
+  - The terminal grid's store is `apps/tui/src/vterm/grid/cells.rs`. `Cells::put` measures a glyph from its
     text (`Glyph`; the caller never passes a width), blanks the partner of each half it overwrites, writes a
     wide glyph with its continuation and refuses one with no room at the last column. Erase, ICH and DCH blank
     a span after cutting the pairs at its edges. Scrolls, the alternate screen and the scrollback's departing
@@ -366,16 +366,16 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 ## Capability, Remote, Terminal
 
 - **INV-CAP-DEGRADE** — *(PARTLY ENFORCED — rung T for the ledger's shape: each row carries its value,
-  `Source` and `Confidence` (`apps/tui/src/caps/ledger.rs:87-121`), and a user override outranks a probe by
+  `Source` and `Confidence` (`apps/tui/src/platform/terminal/caps/ledger.rs:87-121`), and a user override outranks a probe by
   `Source`'s order. Rung E and X for its use: the ledger is built once (`detect_capabilities`,
-  `apps/tui/src/terminal/capabilities.rs:12`) with `TERM` only as a low-confidence hint (`:46`), tested in
+  `apps/tui/src/platform/terminal/caps/detect.rs:12`) with `TERM` only as a low-confidence hint (`:46`), tested in
   `capabilities.rs:313-401`; nothing proves that a feature reads the ledger rather than the environment, and
   each feature's fallback is its own code (`log::degrade`, `log.rs:552`). No gate is planned (RFC-0049 §
   Inventory).)* An unsupported capability degrades (lower quality / fewer features), it does not disappear;
   capability is a confidence ledger with user override, never a bare bool, and never inferred from `TERM`
   alone. *Guards:* TERMOUT-11/15/17, TERMIN-1.
 - **INV-TERM-RESTORE** — *(PARTLY ENFORCED — rung T for the restore: the terminal guard
-  (`apps/tui/src/terminal/guard.rs`) arms one precomputed record (the pushed modes popped, the alternate screen
+  (`apps/tui/src/platform/terminal/guard.rs`) arms one precomputed record (the pushed modes popped, the alternate screen
   left, the cursor shown, and the cooked termios it read before raw mode), and every exit path takes it by one
   atomic swap, so it runs exactly once: the guard's drop, a suspend, a failed enter, the panic hook
   (`recover.rs`), the signal watchdog (`signals.rs`) and the crash-signal handler (`signals::on_crash`: SIGABRT,
@@ -419,7 +419,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   at ownership boundaries. *Guards:* stability §1–§4; SEC.
 - **INV-FAIL-BOUNDED** — *(PARTLY ENFORCED — rung C for not hiding a panic: clippy bans
   `std::panic::catch_unwind` (`clippy.toml`) and `gov rust_discipline` rejects `panic = "abort"` (D-041). Rung
-  E and X for the core-failure path: one panic hook (`apps/tui/src/recover.rs:132-150`) writes every modified
+  E and X for the core-failure path: one panic hook (`apps/tui/src/persist/recover.rs:132-150`) writes every modified
   buffer to its recovery journal and restores the terminal before the previous hook runs, tested in
   `recover.rs`. Rung N for external failure as one rule: each reader and lane bounds itself, and some
   whole-file reads have no bound (`read_to_end` in `persist/journal.rs:333` and
@@ -429,7 +429,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   and safe shutdown; external failure degrades only.
   *Guards:* stability §6/§7.
 - **INV-STATUS** — *(NOT YET ENFORCED — rung P: the multi-component Health Registry is deferred by D-040; no
-  per-component status state machine exists. `:checkhealth` (`apps/tui/src/health.rs`) is a pure report built
+  per-component status state machine exists. `:checkhealth` (`apps/tui/src/app/health.rs`) is a pure report built
   from a snapshot, not a subscribed registry.)* Status is a per-component state machine with restricted
   transitions; overall health is an aggregate; the UI (status bar) only renders a subscribed Health Registry
   and never owns the state.
@@ -486,7 +486,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   Tree; no view or plugin emits backend-specific bytes (escape sequences, GPU calls) directly. *Guards:*
   TERMOUT-10, PLUGIN-8/9, RIR-*.
 - **INV-RENDER-PROFILE** — *(PARTLY ENFORCED — rung T for the pinned ledger with one client: it is a private
-  field of `TermGuard` (`apps/tui/src/terminal/guard.rs:14-16`), probed once when the terminal is entered
+  field of `TermGuard` (`apps/tui/src/platform/terminal/guard.rs:14-16`), probed once when the terminal is entered
   (`:170`), and the paint reads it once (`app/session/event_loop.rs:509`). Rung X: a suspend does not probe
   again (`:56`), asserted by `a_suspend_restores_stops_and_enters_again` (`guard.rs:347-361`). Rung E for
   "nothing else probes": `detect_capabilities` is `pub(crate)` (`terminal/capabilities.rs:12`) and only
@@ -551,7 +551,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   coalesces or cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER). v0
   scope (D-079): "background work" is work the session starts that outlives the command that started it. Out
   of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped helpers joined or
-  abandoned before their command returns (the shell filter's feeder and reader in `apps/tui/src/shell/`, the
+  abandoned before their command returns (the shell filter's feeder and reader in `apps/tui/src/platform/shell/`, the
   non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread" is gated by
   `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder` outside `sched/`
   fails unless its file is on the test's allowlist, which names each site and why; the journal hash left it
@@ -565,7 +565,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`apps/tui/src/sched.rs:145`, `:705`) store one flag then load the other (`SeqCst`), so a pump's wake is
   either seen by the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
   (`apps/tui/src/sched/tests.rs:283`) races them. Rung C for the entry: every terminal event is asked for
-  through `apps/tui/src/terminal/events.rs` (`next` `:160`, `read` `:120`, `open` `:70`; `input_waiting`
+  through `apps/tui/src/platform/terminal/events.rs` (`next` `:160`, `read` `:120`, `open` `:70`; `input_waiting`
   `:317`, asked by the ingest's input check and the typeahead paint hold, reads `FIONREAD`, then ruse's
   decoder's queue, or asks crossterm only after a read may have left decoded events), and `clippy.toml:70-71`
   bans `crossterm::event::{poll, read}` everywhere else, with a canary each (`events.rs:370`); the entry never
@@ -618,7 +618,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   execlp, kill, killpg, waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe,
   fexecve, sigqueue, daemon}` and the macOS-only `libc::execvP` (`clippy.toml:17-59`; denied at
   `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`). `CommandExt::exec` is not banned: it replaces this
-  process and makes no child. The whole policy has one owner, `apps/tui/src/child/`: a child starts only
+  process and makes no child. The whole policy has one owner, `apps/tui/src/platform/child/`: a child starts only
   through `child::Spec::spawn(ChildClass)` (`:!` shells, clipboard tools and their `PATH` probe, the remote
   agent), `Spec::spawn_workspace` (language servers) or `child::pty::spawn` (the `:terminal` fork), each of
   which applies its class's signal reset, own session or group, environment and stdio (`child/spec.rs`, its
@@ -639,7 +639,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   reader takes a pipe byte instead), the own-group stop (`signals.rs:485`) and the journal owner's liveness
   probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
   (`apps/tui/src/lib.rs:21-27`), and eleven integration-test and bench files by a file-level `allow`. One canary
-  per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path
+  per banned path (`apps/tui/src/platform/child/canary.rs`) is the planted violation and fails the build when a path
   stops resolving. The live process groups suspend and the watchdog signal (`child::groups`, #2472) hold the
   `Workspace` class; a leader leaves them under their lock before any reap (`reap::try_reap`), and a pass
   holds the lock across its check and its kill. Not proven: the `cfg(not(unix))` branches of `ChildHandle`
@@ -663,7 +663,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 - **INV-TRUST-1** — *(PARTLY ENFORCED — rung T for the workspace's children (#2477): a language server, the
   only child run on the workspace's behalf, starts only through `child::Spec::spawn_workspace`, which takes a
-  `trust::Trusted`. Its field is private to `apps/tui/src/trust.rs`, it is neither `Clone` nor `Copy`, and its
+  `trust::Trusted`. Its field is private to `apps/tui/src/config/trust.rs`, it is neither `Clone` nor `Copy`, and its
   two constructors are the user's decisions, each banned by clippy (`clippy.toml`) outside its one site:
   `Trusted::at_startup` (`RUSE_TRUSTED_WORKSPACES`, `workspace.trusted_roots`; `load_startup`,
   `app/session/event_loop.rs`) and `Trusted::by_command` (`:trust`, `grant_trust`,

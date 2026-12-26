@@ -91,7 +91,7 @@ impl Session {
         let target = paths.as_ref().and_then(|p| {
             Some((
                 p.workspace_root.clone()?,
-                crate::trust::TrustStore::new(p.trust_dir.clone()?),
+                crate::config::trust::TrustStore::new(p.trust_dir.clone()?),
             ))
         });
         let Some((root, store)) = target else {
@@ -103,7 +103,7 @@ impl Session {
             return;
         };
         let note = if grant {
-            match crate::trust::ruse_dir_hash(&root).and_then(|h| store.record(&root, &h)) {
+            match crate::config::trust::ruse_dir_hash(&root).and_then(|h| store.record(&root, &h)) {
                 Ok(_) => None,
                 Err(e) => Some(format!("trust record not written: {e}")),
             }
@@ -172,7 +172,7 @@ impl Session {
         let (stamp, mut new) = crate::config::stamp_and_load(&paths, safe);
         self.config_stamp = stamp;
         for d in &new.diagnostics {
-            crate::log::config_diagnostic(d.code);
+            crate::observe::log::config_diagnostic(d.code);
         }
         let broken = new.layers.iter().find(|l| {
             matches!(l.state, LayerState::Quarantined(_))

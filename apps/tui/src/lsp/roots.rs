@@ -34,7 +34,7 @@ impl Probe for LocalProbe {
 
     /// A regular file only, opened without blocking on a FIFO (#1920's reader).
     fn read_small(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
-        crate::image_files::read_regular(path, cap).ok()
+        crate::ui::image::files::read_regular(path, cap).ok()
     }
 
     fn canonicalize(&self, path: &Path) -> Option<PathBuf> {

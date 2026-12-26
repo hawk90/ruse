@@ -9,8 +9,9 @@
 //! [`complete::Item`]s the sources return and never asks a source itself (RFC-0032 §2.3), so the sources
 //! can change behind it.
 
-use super::{
-    complete, key_option, CmdLine, Feed, InputEngine, KeyCode, KeyEvent, KeyModifiers, WildKey,
+use {
+    super::{complete, CmdLine, Feed, InputEngine, KeyCode, KeyEvent, KeyModifiers, WildKey},
+    crate::input::options::key as key_option,
 };
 
 /// The open wildmenu as the frontend paints it ([`InputEngine::cmdline_wild`]): its entries, the selected

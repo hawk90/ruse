@@ -10,7 +10,7 @@
 
 #![cfg(unix)]
 
-use ruse_tui::term_grid::{ChunkParser, Grid};
+use ruse_tui::vterm::grid::{ChunkParser, Grid};
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("fixtures/vttest/menus-1-2.json");

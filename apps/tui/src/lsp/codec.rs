@@ -108,7 +108,7 @@ fn read_sized_frame<R: BufRead>(r: &mut R) -> io::Result<Option<(Frame, usize)>>
         return Ok(None); // EOF
     };
     if len > MAX_FRAME_BYTES {
-        crate::log::lsp_frame_dropped(len, MAX_FRAME_BYTES);
+        crate::observe::log::lsp_frame_dropped(len, MAX_FRAME_BYTES);
         let want = len as u64;
         if io::copy(&mut r.by_ref().take(want), &mut io::sink())? < want {
             return Ok(None); // EOF inside the oversized body
@@ -180,7 +180,7 @@ fn forward_frames<R: BufRead>(mut r: R, tx: &LaneTx<Value>) -> bool {
             Ok(Some((Frame::Unparsed, len))) => {
                 unparsed += 1;
                 if unparsed.is_power_of_two() {
-                    crate::log::lsp_frame_unparsed(len, unparsed);
+                    crate::observe::log::lsp_frame_unparsed(len, unparsed);
                 }
             }
             Ok(None) => return false, // EOF
@@ -347,7 +347,7 @@ pub(crate) mod tests {
         }
         write_message(&mut buf, &json!({"after": 1})).unwrap();
         let (tx, rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
-        let lines = crate::log::tests::Capture::run(|| {
+        let lines = crate::observe::log::tests::Capture::run(|| {
             assert!(!forward_frames(Cursor::new(buf), &tx));
         });
         assert_eq!(rx.try_recv(), Some(json!({"after": 1})));

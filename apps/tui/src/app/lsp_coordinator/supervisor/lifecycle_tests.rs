@@ -22,7 +22,7 @@ use super::ServerState;
 use crate::app::lsp_coordinator::LspCoordinator;
 use crate::app::messages::Status;
 use crate::lsp::LspClient;
-use crate::pty::lifecycle_tests::{
+use crate::platform::pty::lifecycle_tests::{
     no_children_left, open_fds, run_probe, settles_to, thread_count,
 };
 use crate::HANG_GUARD;
@@ -141,7 +141,7 @@ fn fds_threads_and_children_return_to_baseline() {
         return; // this copy runs only its probe
     }
     run_probe(
-        "app::lsp_coordinator::supervisor::lifecycle_tests",
+        module_path!(),
         PROBE_ENV,
         "fds_threads_and_children_return_to_baseline_probe",
     );
@@ -158,7 +158,7 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     }
     // An inherited ignored SIGCHLD makes Linux reap every child by itself, and the reap checks would prove
     // nothing; the binary's startup resets it, a test binary does not (#1905).
-    crate::signals::reset_child_reaping();
+    crate::platform::signals::reset_child_reaping();
     // Every pump thread that would run detached is kept from here on, to be joined before a count.
     crate::lsp::detached::keep_from_now();
     // A warm-up round starts whatever the first one starts lazily (the log, the scheduler's state, the
@@ -235,7 +235,8 @@ fn a_live_server_receives_shutdown_then_exit() {
             // The stop runs on after the command (RFC-0050): finish it as the loop would.
             r.c.settle_stops(&mut r.sched);
         } else {
-            let fresh = LspCoordinator::new(r.cwd.clone(), crate::trust::Trusted::test(true));
+            let fresh =
+                LspCoordinator::new(r.cwd.clone(), crate::config::trust::Trusted::test(true));
             drop(std::mem::replace(&mut r.c, fresh));
         }
         check(&r, untrust);

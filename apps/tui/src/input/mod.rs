@@ -758,6 +758,7 @@ impl Default for InputEngine {
 mod binding_labels;
 mod lang;
 mod operator;
+pub mod options;
 mod paste;
 mod record;
 mod screen_motion;
@@ -785,16 +786,10 @@ use emacs::{emacs_repeat, fold_emacs_count, EmacsArg, EmacsBinding, EmacsKey, Em
 mod cmdline;
 mod cmdwin;
 pub mod complete;
-pub(crate) mod cpoptions;
-pub(crate) mod display_opts;
-mod feed_cmdline;
-pub mod key_option;
+pub mod keys;
 pub mod wildmode;
 #[cfg(test)]
-use feed_cmdline::split_search_offset;
-mod feed_emacs;
-mod feed_insert;
-mod feed_normal;
+use crate::input::feed::cmdline::split_search_offset;
 mod history;
 pub use cmdline::display_with_caret;
 pub use cmdline::InputTarget;
@@ -810,20 +805,15 @@ pub use repeat::Repeat;
 use repeat::{change_kind, ChangeIntent, ChangeKind};
 
 mod ex;
-mod ex_cmd;
-mod ex_extra;
-mod ex_resolve;
-mod ex_table;
-mod nvim_options;
-pub(crate) mod set_cmd;
+mod feed;
+pub(crate) use crate::input::ex::cmd::{full_command_name, is_substitute_word};
+pub use crate::input::ex::cmd::{strip_modifiers, ExModifiers};
+pub use crate::input::ex::extra::{FileCmd, PrintFlags, StartKind, ZSpec};
 pub(crate) use ex::blank;
 pub(crate) use ex::{
     comment_free, delete_print_flags, home_expanded, home_expanded_to, home_relative,
     home_relative_to, reuse_last_search,
 };
-pub(crate) use ex_cmd::{full_command_name, is_substitute_word};
-pub use ex_cmd::{strip_modifiers, ExModifiers};
-pub use ex_extra::{FileCmd, PrintFlags, StartKind, ZSpec};
 // `GlobalPayload` is referenced by the non-test dispatch/run-loop (routing `:g/pat/normal` vs `d`/`s`) and
 // by the integration scenarios that drive `:g` directly, so it is part of the input surface like `Ex`.
 pub use ex::{

@@ -271,12 +271,12 @@ impl Headless {
         if args.contains('|') {
             return Err(SetRefused::Bar(args.to_string()));
         }
-        let line = crate::input::set_cmd::parse_set_command(&format!("set {args}"))
+        let line = crate::input::options::set::parse_set_command(&format!("set {args}"))
             .expect("`set` is the `:set` command");
         if let Some((_, text)) = line
             .args
             .iter()
-            .find(|(a, _)| matches!(a, crate::input::set_cmd::SetArg::Unsupported(_)))
+            .find(|(a, _)| matches!(a, crate::input::options::set::SetArg::Unsupported(_)))
         {
             return Err(SetRefused::Unimplemented(text.trim_end().to_string()));
         }
@@ -423,7 +423,7 @@ impl Headless {
 
     /// How many keys a macro replay (`@{reg}`, `@:`, `Q`) has fed through the session's queue, as the
     /// binary's loop reads them: the work a replay did, in keys. A `:normal`'s keys run inside its command
-    /// and are not counted, though they spend the cap's budget ([`crate::keys::MACRO_KEY_CAP`]).
+    /// and are not counted, though they spend the cap's budget ([`crate::input::keys::MACRO_KEY_CAP`]).
     #[must_use]
     pub fn replayed_keys(&self) -> u64 {
         self.replayed
@@ -448,7 +448,7 @@ impl Headless {
         let doc = &self.s.ed.ws.focused().doc;
         let bytes = doc.bytes();
         self.s.focus_highlights(
-            &mut crate::highlight::CachedSearch::default(),
+            &mut crate::syntax::highlight::CachedSearch::default(),
             doc.revision(),
             bytes,
             0..bytes.len(),
@@ -482,7 +482,7 @@ impl Headless {
         (0..lines)
             .map(|l| {
                 let level = folds.iter().filter(|f| f.contains(l)).count() as i64;
-                match crate::folds::closed_range(folds, l) {
+                match crate::ui::window::folds::closed_range(folds, l) {
                     Some((s, e)) => [s as i64 + 1, e as i64 + 1, level],
                     None => [-1, -1, level],
                 }
@@ -503,9 +503,9 @@ impl Headless {
                 self.stale = false;
             }
             let size = (self.cols, self.rows);
-            let mut search = crate::highlight::CachedSearch::default();
+            let mut search = crate::syntax::highlight::CachedSearch::default();
             let mut doc_search = std::collections::HashMap::new();
-            let mut image_files = crate::image_files::ImageFiles::default();
+            let mut image_files = crate::ui::image::files::ImageFiles::default();
             let state = crate::app::session::PaintState {
                 cached_search: &mut search,
                 doc_search: &mut doc_search,
@@ -592,15 +592,15 @@ impl Headless {
 
     /// The focused View's folds (RFC-0037: each window has its own).
     #[must_use]
-    pub fn folds(&self) -> &[crate::folds::Fold] {
-        crate::folds::for_view(&self.s.folds, self.s.ed.ws.focused_view())
+    pub fn folds(&self) -> &[crate::ui::window::folds::Fold] {
+        crate::ui::window::folds::for_view(&self.s.folds, self.s.ed.ws.focused_view())
     }
 
     /// The folds of window `i` (tile order), focused or not (RFC-0037: each window has its own, and every
     /// shown window's are brought up to date each frame).
     #[must_use]
-    pub fn window_folds(&self, i: usize) -> &[crate::folds::Fold] {
-        crate::folds::for_view(&self.s.folds, self.s.ed.ws.window_view(i))
+    pub fn window_folds(&self, i: usize) -> &[crate::ui::window::folds::Fold] {
+        crate::ui::window::folds::for_view(&self.s.folds, self.s.ed.ws.window_view(i))
     }
 
     /// The whole-state invariant walker (#906): the workspace's, the session's folds — every fold set
