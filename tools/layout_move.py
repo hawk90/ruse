@@ -1094,14 +1094,10 @@ class Rewriter:
             elif kind == "bare":
                 if segs[0] in scope.mods and segs[0] not in self._lost.get(id(scope), set()):
                     denote = (new_crate, scope_new + tuple(segs))
-            elif kind == "bind":
-                b = scope.binds[segs[0]]
-                newb = self.map_mod(b[0])
-                if b[2] or newb[1][-1:] == (segs[0],):
-                    denote = (newb[0], newb[1] + tuple(segs[1:]))
-                else:
-                    if (newb[0], newb[1] + tuple(segs[1:])) == new_abs:
-                        return "::".join((newb[1][-1],) + tuple(segs[1:]))
+        if kind == "bind":
+            # The binding keeps its name (pass 2 aliases a renamed module), so it denotes its new target.
+            newb = self.map_mod(scope.binds[segs[0]][0])
+            denote = (newb[0], newb[1] + tuple(segs[1:]))
         if denote == new_abs:
             return None
         if crate2 == new_crate:

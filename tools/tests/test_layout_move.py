@@ -59,6 +59,7 @@ BASE = {
     ),
     "apps/tui/tests/session_fuzz.rs": "#[test]\nfn f() {}\n",
     "apps/tui/tests/session_fuzz.proptest-regressions": "cc 11\n",
+    "apps/tui/benches/c.rs": "use ruse_tui::term_grid;\nfn f() -> term_grid::Grid { term_grid::Grid }\n",
     "apps/tui/benches/b.rs": '#[path = "../src/clipboard.rs"]\nmod clip;\nconst S: &str = include_str!("../src/pty.rs");\n',
     "clippy.toml": 'disallowed-methods = [{ path = "ruse_tui::clipboard::copy" }, { path = "ruse_tui::clipboardx::y" }]\n',
     "docs/design/x.md": "See `apps/tui/src/clipboard.rs:3` and `apps/tui/src/pty/**`, not apps/tui/src/clipboardx.rs.\n",
@@ -287,6 +288,8 @@ class RewriteTest(Case):
         self.assertIn("pub use crate::vterm::grid::Grid;", r.read("apps/tui/src/lib.rs"))
         self.assertIn("use ruse_tui::vterm::grid::Grid;", r.read("apps/tui/tests/lsp_raw_boundary.rs"))
         self.assertIn("use crate::{clipboard, vterm::grid::Grid};", r.read("apps/tui/src/input/mod.rs"))
+        self.assertEqual(r.read("apps/tui/benches/c.rs"),
+                         "use ruse_tui::vterm::grid as term_grid;\nfn f() -> term_grid::Grid { term_grid::Grid }\n")
         self.assertTrue(r.exists("apps/tui/proptest-regressions/vterm/grid.txt"))
 
     def test_strings_in_tests_and_guard_report(self):
