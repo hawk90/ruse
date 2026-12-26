@@ -370,9 +370,17 @@ impl Session {
                     let line = ruse_core::text::pos::line_of(b, pane.view.cursor()) + 1;
                     let uhex = ui_opts.display.uhex();
                     let ts = pane.view.tabs();
-                    crate::app::ex::print::rows(b, line, line, pflags, ts, uhex, &|_| true)
-                        .pop()
-                        .map_or_else(|| Msg::echo(""), Msg::echo)
+                    crate::app::session::ex_line::print::rows(
+                        b,
+                        line,
+                        line,
+                        pflags,
+                        ts,
+                        uhex,
+                        &|_| true,
+                    )
+                    .pop()
+                    .map_or_else(|| Msg::echo(""), Msg::echo)
                 }
                 None => crate::app::dispatch::substituted_message(&out, ui_opts.report),
             },

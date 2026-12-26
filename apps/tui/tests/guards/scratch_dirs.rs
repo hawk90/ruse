@@ -126,7 +126,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "an SSH argument string the transport refuses, never run",
     ),
     (
-        "apps/tui/src/app/ex/more.rs",
+        "apps/tui/src/app/session/ex_line/dirs.rs",
         1,
         "a `:cd -` target string, never touched on disk",
     ),
@@ -177,7 +177,7 @@ const LIFELINES: &[&str] = &["UNTIL_ORPHANED", "ALIVE", "kill -0"];
 /// lifeline (#2552's class P). A count that changes fails, so a new site is judged, not waved through.
 const HUNG_UP: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/src/app/session/ex/exec/shell.rs",
+        "apps/tui/src/app/session/ex_line/exec/shell.rs",
         1,
         "the `:terminal` name test: `sleep 30` is the terminal's shell, on a PTY",
     ),
@@ -219,7 +219,7 @@ const LONG_SLEEP: f64 = 10.0;
 /// The files that may change a process's working directory (rule 4), with how many sites and why.
 const CWD_CHANGERS: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/src/app/ex/more.rs",
+        "apps/tui/src/app/session/ex_line/dirs.rs",
         1,
         "product: `:cd` (`change_dir`); a headless session refuses it (`Session::cwd_pinned`, `CD_PINNED`)",
     ),

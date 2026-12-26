@@ -153,6 +153,17 @@ pub(crate) fn z_window(
     (start as usize, end.max(0) as usize, curs as usize)
 }
 
+/// Show print output (#609): nothing for no rows, else the rows as one message from the command line's
+/// row, as nvim v0.12.6 shows `:p`, `:nu`, `:z`, `:#` and `[I`: one row on the message row, more growing
+/// up to the hit-enter prompt, paged from the top with `-- More --` when taller than the screen
+/// (RFC-0027 §4.3). A listing that starts below the typed command line (`:ls`, `:g//p`) is
+/// [`crate::app::messages::Status::output`].
+pub(crate) fn show_rows(rows: Vec<String>, status: &mut crate::app::messages::Status) {
+    if !rows.is_empty() {
+        status.echo(rows.join("\n"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

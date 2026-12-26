@@ -137,7 +137,10 @@ impl Session {
             // The inner `:s` matched nowhere: no message, and the cursor rests at the start
             // of the last marked line, where `:g` put it to run the command (nvim v0.12.6).
             Ok(0) => {
-                let at = crate::app::ex::more::line_start(ws.focused().doc.bytes(), last_marked);
+                let at = crate::app::session::ex_line::put::line_start(
+                    ws.focused().doc.bytes(),
+                    last_marked,
+                );
                 place_cursor(ws, recorded, at);
                 status.clear();
             }
@@ -184,7 +187,7 @@ impl Session {
             ui_opts,
             ..
         } = self;
-        let keep = match crate::app::ex::more::filter_keep(ws, ex_filter.as_ref()) {
+        let keep = match crate::app::session::ex_line::filter::filter_keep(ws, ex_filter.as_ref()) {
             Ok(keep) => keep,
             Err(e) => {
                 status.error(regex_error_msg(&e));
@@ -197,9 +200,11 @@ impl Session {
         let uhex = ui_opts.display.uhex();
         let rows: Vec<String> = marked
             .iter()
-            .flat_map(|&n| crate::app::ex::print::rows(b, n, n, flags, ts, uhex, &*keep))
+            .flat_map(|&n| {
+                crate::app::session::ex_line::print::rows(b, n, n, flags, ts, uhex, &*keep)
+            })
             .collect();
-        let at = crate::app::ex::more::line_start(b, last_marked);
+        let at = crate::app::session::ex_line::put::line_start(b, last_marked);
         place_cursor(ws, recorded, at);
         if !rows.is_empty() {
             status.output(rows);

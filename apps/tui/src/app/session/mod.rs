@@ -21,10 +21,10 @@ use crate::app::dispatch::{
     may_quit, note_ex, place_cursor, quit_window, record_register_writes, regex_error_msg, run_ex,
     Files, Highlighters,
 };
-use crate::app::ex::range::ExRange;
 use crate::app::lsp_coordinator::LspCoordinator;
 use crate::app::messages::{Msg, Silence, Status};
 use crate::app::report;
+use crate::app::session::ex_line::range::ExRange;
 use crate::input::{
     parse_ex, BufTarget, EditSpec, Ex, Feed, InputEngine, Pending, ReadSource, WriteSpec,
     WriteTarget,
@@ -310,7 +310,7 @@ pub(crate) struct Session {
     pub(crate) boot_record: Option<crate::config::boot::BootRecord>,
     /// The last `:s` (pattern, replacement, every flag) — recorded on every substitute so `&`, `:&&` and
     /// `g&` can repeat it (F-009, #1648).
-    last_substitute: Option<crate::app::session::ex::exec::LastSubstitute>,
+    last_substitute: Option<crate::app::session::ex_line::exec::LastSubstitute>,
     /// The last executed Ex command-line (WITHOUT the leading `:`) — Vim's `":` register (`:help quote_:`),
     /// read by `C-r :`. Recorded on every `Feed::ExecuteEx`.
     last_ex_line: Option<String>,
@@ -355,7 +355,7 @@ pub(crate) struct Session {
     /// #609); the headless harness reads and clears it.
     pub(crate) silenced_error: Option<crate::app::messages::Msg>,
     /// The alternate file name a `:w {file}`, `:sav` or `:file {name}` left (#610).
-    alt_file: Option<crate::app::ex::more::AltFile>,
+    alt_file: Option<crate::app::session::ex_line::alt_file::AltFile>,
     /// The working directory before the last `:cd` (`:cd -`, #610).
     prev_dir: Option<PathBuf>,
     /// The process's working directory is not this session's to change: a headless session runs in a
@@ -585,9 +585,9 @@ mod emacs_files;
 #[cfg(unix)]
 mod escape;
 mod event_loop;
-mod ex;
+mod ex_line;
 #[cfg(test)]
-pub(crate) use crate::app::session::ex::exec::CD_PINNED;
+pub(crate) use crate::app::session::ex_line::exec::CD_PINNED;
 pub(crate) use event_loop::run;
 mod frame;
 pub(crate) use crate::app::session::frame::gather::PaintState;
@@ -602,7 +602,7 @@ mod term_normal;
 #[cfg(test)]
 mod tests;
 mod view_folds;
-use crate::app::session::ex::report::{
+use crate::app::session::ex_line::report::{
     give_report, goto_line, read_text, runs_external, to_i64, with_shell_failure, SwapPrompt, E35,
     E350,
 };

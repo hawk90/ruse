@@ -411,7 +411,7 @@ features:
     # lookup over nvim's whole Ex table (input/ex_resolve.rs; input/ex_table.rs generated from the pinned ex_cmds.lua,
     # RFC-0033 slice 1a; input/ex_cmd.rs lists the implemented ones) and :silent[!]/:unsilent/:verbose/
     # :noautocmd modifiers precede a command. Census rows stay unclassified (whole-surface lock).
-    # #609 (v0.1.5; input/ex_extra.rs, app/ex_print.rs, app/ex_more.rs): the print family :p/:l/:nu/:#
+    # #609 (v0.1.5; input/ex/extra.rs, app/session/ex_line/{print,filter,put}.rs): the print family :p/:l/:nu/:#
     # with [count] [flags], :z[!][+-^.=][count], :=, :g/pat/p, and the :s p/#/l flags show their lines
     # the way nvim's print_line does (one line on the status line, more in the view-only listing overlay);
     # :put!, :retab[!] [N], :startinsert[!]/:startreplace[!]/:startgreplace/:stopinsert, and the
@@ -789,7 +789,7 @@ features:
     # journals are never touched. `:checkhealth` shows the archive's count, size and last sweep.
     # #938 (RFC-0023 slice 4, first part): `[journal!]` after `[+]` while the last journal write failed;
     # the first failure's E303 names the journal.
-    # v0.1.5 (#610; app/ex_more.rs): the alternate file name a `:w {file}`, `:sav` or `:file {name}` leaves
+    # v0.1.5 (#610; app/session/ex_line/alt_file.rs): the alternate file name a `:w {file}`, `:sav` or `:file {name}` leaves
     # (`#`, `"#`, `:e #`, `:b#`), `:f[ile] [{name}]`/`:0file`, `:fin[d]`/`:sf[ind]` over the default
     # `'path'` (`.,,`), `:dr[op]`, `:vi[sual]`, `:pw[d]`, `:cd`/`:chd[ir]` (`-`, `~`; buffer paths follow).
     # v0.1.8 (#1211; app/dispatch.rs ReadOnly, tests/pty_readonly.rs): the per-buffer 'readonly' option

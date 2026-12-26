@@ -352,7 +352,7 @@ impl Session {
             }
             return None;
         }
-        let pats = crate::app::ex::range::AddrPatterns {
+        let pats = crate::app::session::ex_line::range::AddrPatterns {
             search: engine.last_search(),
             substitute: last_substitute.as_ref().map(|l| l.pattern.as_str()),
         };
@@ -360,7 +360,12 @@ impl Session {
         let range_folds = (!*global_busy)
             .then(|| folds.get(&ed.ws.focused_view()).map(Vec::as_slice))
             .flatten();
-        let resolved = crate::app::ex::range::resolve_ex_range(text, &mut ed.ws, pats, range_folds);
+        let resolved = crate::app::session::ex_line::range::resolve_ex_range(
+            text,
+            &mut ed.ws,
+            pats,
+            range_folds,
+        );
         // A `/pat/` or `?pat?` address becomes the last search, as in Vim (`:/foo/d` then `n`).
         if let Some((pat, forward)) = resolved.search {
             engine.set_last_search(pat.clone(), forward);
@@ -415,7 +420,7 @@ impl Session {
         };
         let (cur_name, alt_name) = (
             file_name(Some(ws.focused_buffer())),
-            crate::app::ex::more::alternate_name(alt_file, ws, files),
+            crate::app::session::ex_line::alt_file::alternate_name(alt_file, ws, files),
         );
         let numbered: Vec<(u64, String)> = files
             .iter()
@@ -809,11 +814,12 @@ impl Session {
                 status.give(enter_message(ws, files));
             }
             Ex::Buffer(BufTarget::Alternate)
-                if crate::app::ex::more::AltFile::current(alt_file, ws).is_some() =>
+                if crate::app::session::ex_line::alt_file::AltFile::current(alt_file, ws)
+                    .is_some() =>
             {
                 // The alternate file a write or rename named has no buffer yet: edit it (nvim's `:b#`
                 // goes to the buffer it made for the name).
-                let name = crate::app::ex::more::AltFile::current(alt_file, ws)
+                let name = crate::app::session::ex_line::alt_file::AltFile::current(alt_file, ws)
                     .unwrap_or_default()
                     .to_string();
                 let spec = EditSpec {

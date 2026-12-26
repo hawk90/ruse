@@ -113,7 +113,7 @@ state directory and unsaved work is not journaled (`apps/tui/src/app/health.rs`)
 | Command-line and search history | no (in-memory rings) | — | `apps/tui/src/input/history.rs` | PERSIST-008 (todo) |
 | Options set with `:set` | no; only config-file values return | — | `apps/tui/src/app/set_exec/mod.rs` | — |
 | Folds, window layout, buffer list, session | no | — | — | PERSIST-008 (todo: no mksession/shada equivalent) |
-| Command trace | only when the user runs `:savetrace <path>` (includes register and clipboard text) | the given path | `apps/tui/src/app/session/ex/exec/files.rs` | F-022, D-061 |
+| Command trace | only when the user runs `:savetrace <path>` (includes register and clipboard text) | the given path | `apps/tui/src/app/session/ex_line/exec/files.rs` | F-022, D-061 |
 | Log | only when `RUSE_LOG=<file>` is set | that file | `apps/tui/src/observe/log.rs` | D-017 (PII policy open) |
 | `"+` / `"*` clipboard | yes, owned by the OS | OS clipboard | `apps/tui/src/platform/clipboard.rs` | — |
 

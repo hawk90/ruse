@@ -37,7 +37,7 @@ impl Session {
         let target = put_target(ed, addr);
         // `:put!` puts above the line (#609).
         let addr = if above {
-            crate::app::ex::more::put_above(addr)
+            crate::app::session::ex_line::put::put_above(addr)
         } else {
             addr
         };
@@ -118,7 +118,7 @@ impl Session {
         let cols = frame.cols;
         let text_rows = frame.text_rows;
         let rects = &frame.rects;
-        let keep = match crate::app::ex::more::filter_keep(ws, ex_filter.as_ref()) {
+        let keep = match crate::app::session::ex_line::filter::filter_keep(ws, ex_filter.as_ref()) {
             Ok(keep) => keep,
             Err(e) => {
                 status.error(regex_error_msg(&e));
@@ -147,7 +147,7 @@ impl Session {
         let nlines = crate::app::dispatch::line_count(b);
         let cur = ruse_core::text::pos::line_of(b, pane.view.cursor()) + 1;
         let (start, end, curs) =
-            crate::app::ex::print::z_window(&spec, lnum, addressed, window, nlines);
+            crate::app::session::ex_line::print::z_window(&spec, lnum, addressed, window, nlines);
         let dashes = "-".repeat(usize::from(cols).saturating_sub(1));
         let mut rows = Vec::new();
         for n in start..=end {
@@ -155,7 +155,7 @@ impl Session {
             if mark {
                 rows.push(dashes.clone());
             }
-            rows.extend(crate::app::ex::print::rows(
+            rows.extend(crate::app::session::ex_line::print::rows(
                 b,
                 n,
                 n,
@@ -169,10 +169,10 @@ impl Session {
             }
         }
         if curs != cur {
-            let at = crate::app::ex::more::line_start(b, curs);
+            let at = crate::app::session::ex_line::put::line_start(b, curs);
             place_cursor(ws, recorded, at);
         }
-        crate::app::ex::more::show_rows(rows, status);
+        crate::app::session::ex_line::print::show_rows(rows, status);
     }
 
     /// `:set` / `:setlocal` / `:setglobal` (#614): the grammar is `input/set_cmd.rs`, the values it
@@ -229,7 +229,7 @@ impl Session {
         if out.listing {
             status.output(out.rows);
         } else {
-            crate::app::ex::more::show_rows(out.rows, status);
+            crate::app::session::ex_line::print::show_rows(out.rows, status);
         }
         if let Some(e) = out.error {
             status.error(e);
@@ -328,9 +328,17 @@ impl Session {
                 let tab_width = pane.view.tabs();
                 let uhex = ui_opts.display.uhex();
                 status.echo(
-                    crate::app::ex::print::rows(b, line, line, flags, tab_width, uhex, &|_| true)
-                        .pop()
-                        .unwrap_or_default(),
+                    crate::app::session::ex_line::print::rows(
+                        b,
+                        line,
+                        line,
+                        flags,
+                        tab_width,
+                        uhex,
+                        &|_| true,
+                    )
+                    .pop()
+                    .unwrap_or_default(),
                 );
             }
             // nvim says this instead of the count when the buffer is left empty.
@@ -354,16 +362,17 @@ impl Session {
             ui_opts,
             ..
         } = self;
-        let keep = match crate::app::ex::more::filter_keep(&ed.ws, ex_filter.as_ref()) {
-            Ok(keep) => keep,
-            Err(e) => {
-                ed.status.error(regex_error_msg(&e));
-                return;
-            }
-        };
+        let keep =
+            match crate::app::session::ex_line::filter::filter_keep(&ed.ws, ex_filter.as_ref()) {
+                Ok(keep) => keep,
+                Err(e) => {
+                    ed.status.error(regex_error_msg(&e));
+                    return;
+                }
+            };
         let (first, last) = crate::app::dispatch::resolve_normal_range(&ed.ws, range);
         let pane = ed.ws.focused();
-        let rows = crate::app::ex::print::rows(
+        let rows = crate::app::session::ex_line::print::rows(
             pane.doc.bytes(),
             first,
             last,
@@ -373,7 +382,7 @@ impl Session {
             &*keep,
         );
         goto_line(last, ed);
-        crate::app::ex::more::show_rows(rows, &mut ed.status);
+        crate::app::session::ex_line::print::show_rows(rows, &mut ed.status);
     }
 
     /// `:retab` (#609).

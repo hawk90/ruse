@@ -103,7 +103,9 @@ impl Session {
         // The buffer's old name becomes the alternate file (Vim's 'cpoptions' `A`, #610).
         let renamed = files.get(&id).map(|bf| bf.path.display().to_string());
         if let Some(old) = old.filter(|o| ok && Some(o) != renamed.as_ref()) {
-            *alt_file = Some(crate::app::ex::more::AltFile::new(ws, old));
+            *alt_file = Some(crate::app::session::ex_line::alt_file::AltFile::new(
+                ws, old,
+            ));
         }
     }
 
@@ -148,7 +150,10 @@ impl Session {
         if let (true, true, WriteTarget::File(Some(name))) = (ok, had_file, &spec.target) {
             let other = crate::app::dispatch::buffer_for_path(files, std::path::Path::new(name));
             if other != Some(id) {
-                *alt_file = Some(crate::app::ex::more::AltFile::new(ws, name.clone()));
+                *alt_file = Some(crate::app::session::ex_line::alt_file::AltFile::new(
+                    ws,
+                    name.clone(),
+                ));
             }
         }
         if ok && spec.quit {
@@ -183,7 +188,9 @@ impl Session {
                 let fmt = files.get(&id).map(|bf| bf.fmt).unwrap_or_default();
                 crate::app::file_cmds::adopt_file(ws, files, highlighters, id, &name, fmt);
                 if let Some(old) = old.filter(|o| *o != name) {
-                    *alt_file = Some(crate::app::ex::more::AltFile::new(ws, old));
+                    *alt_file = Some(crate::app::session::ex_line::alt_file::AltFile::new(
+                        ws, old,
+                    ));
                 }
             }
             crate::input::FileCmd::Clear => {
@@ -191,7 +198,9 @@ impl Session {
                 highlighters.remove(&id);
                 ws.clear_focused_buffer_name();
                 if let Some(old) = old {
-                    *alt_file = Some(crate::app::ex::more::AltFile::new(ws, old));
+                    *alt_file = Some(crate::app::session::ex_line::alt_file::AltFile::new(
+                        ws, old,
+                    ));
                 }
             }
         }
@@ -209,7 +218,7 @@ impl Session {
             refused_cd,
             ..
         } = self;
-        match crate::app::ex::more::cd_target(dir.as_deref(), prev_dir.as_deref()) {
+        match crate::app::session::ex_line::dirs::cd_target(dir.as_deref(), prev_dir.as_deref()) {
             Ok(target) => {
                 // The one owner of a pinned `:cd`: the working directory is the process's, which every
                 // other test of a test binary (or the fuzzer's process) shares, so a headless session
@@ -221,7 +230,7 @@ impl Session {
                     return;
                 }
                 let shown = dir.as_deref().unwrap_or("~");
-                match crate::app::ex::more::change_dir(&target, shown, ws, files) {
+                match crate::app::session::ex_line::dirs::change_dir(&target, shown, ws, files) {
                     Ok(old) => *prev_dir = old,
                     Err(e) => status.error(e.to_string()),
                 }
@@ -306,7 +315,7 @@ impl Session {
         let mut then_run = None;
         let name = spec.file.clone().unwrap_or_default();
         let current = files.get(&ws.focused_buffer()).map(|bf| bf.path.clone());
-        match crate::app::ex::more::find_in_path(&name, current.as_deref()) {
+        match crate::app::session::ex_line::dirs::find_in_path(&name, current.as_deref()) {
             Some(found) => {
                 let mut vf = crate::app::session::view_folds::ViewFolds {
                     folds,

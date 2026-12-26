@@ -11,7 +11,7 @@ pub const SCROLLBACK_DEFAULT: usize = 10_000;
 /// cells up to its last written one (`cells::ScrollRow`): 40 bytes each (asserted in `cells.rs`) plus a written cell's
 /// text on the heap (16-32 bytes as the allocator rounds it), and 32 bytes of handle. So a row costs its
 /// text, whatever the screen's width: 10000 rows of 10-cell lines take 4.7 MB counted
-/// (`tests/term_grid_scrollback_heap.rs`), and a row written to its last column at 80 columns 4.5-5.8 KB.
+/// (`tests/vterm_scrollback_heap.rs`), and a row written to its last column at 80 columns 4.5-5.8 KB.
 /// Rows are allocated only as output scrolls them off.
 pub const SCROLLBACK_LIMIT: usize = 1_000_000;
 

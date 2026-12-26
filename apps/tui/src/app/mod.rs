@@ -4,7 +4,6 @@
 pub(crate) mod abandon;
 pub(crate) mod cli;
 pub(crate) mod dispatch;
-pub(crate) mod ex;
 pub(crate) mod exit;
 pub(crate) mod file_cmds;
 pub(crate) mod fold_cmds;

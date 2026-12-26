@@ -321,7 +321,7 @@ impl Session {
                         let listing = std::iter::once(name.to_string())
                             .chain(crate::ui::keyword_lines::rows(&rows))
                             .collect();
-                        crate::app::ex::more::show_rows(listing, status);
+                        crate::app::session::ex_line::print::show_rows(listing, status);
                     }
                 } else {
                     status.give(
@@ -672,8 +672,8 @@ impl Session {
     /// (#685); CTRL-C stops it too. Then 'foldopen' `undo` opens the fold the cursor ended in, once and for
     /// a typed line only, as nvim's `u_undo_end` does (`KeyTyped`, #2502): for `:later` only when it
     /// redid something, for `:earlier` also at the oldest state, as for `g-`. Only the Ex dispatch builds a
-    /// [`TimeTravel`](crate::app::session::ex::line::TimeTravel), so no key owner can walk the undo tree past the path (INV-KEY-ROUTE).
-    pub(super) fn time_travel(&mut self, walk: crate::app::session::ex::line::TimeTravel) {
+    /// [`TimeTravel`](crate::app::session::ex_line::pipeline::TimeTravel), so no key owner can walk the undo tree past the path (INV-KEY-ROUTE).
+    pub(super) fn time_travel(&mut self, walk: crate::app::session::ex_line::pipeline::TimeTravel) {
         let (older, n) = (walk.older(), walk.n());
         let cmd = if older {
             Command::UndoOlder
@@ -1030,7 +1030,9 @@ fn search_hits_edge(cmd: &Command, ws: &mut Workspace, status: &mut Status) -> b
         status.error(INTERRUPTED); // CTRL-C stopped the search
         return true;
     }
-    status.error(crate::app::ex::range::search_hit_edge(&pattern, backward));
+    status.error(crate::app::session::ex_line::range::search_hit_edge(
+        &pattern, backward,
+    ));
     true
 }
 

@@ -16,7 +16,7 @@ use crate::input::InputEngine;
 pub(super) struct ExCompletion<'a> {
     pub(super) ws: &'a Workspace,
     pub(super) files: &'a Files,
-    pub(super) alt_file: &'a Option<crate::app::ex::more::AltFile>,
+    pub(super) alt_file: &'a Option<crate::app::session::ex_line::alt_file::AltFile>,
     pub(super) buffer_used: &'a HashMap<DocumentId, u64>,
     pub(super) wild: &'a WildOptions,
     /// The language server kinds each `:lsp {sub} ` completes (RFC-0046 R8, #2395).
@@ -69,7 +69,7 @@ impl crate::input::complete::CompletionContext for ExCompletion<'_> {
         self.file_name(Some(self.ws.focused_buffer()))
     }
     fn alternate_file(&self) -> Option<String> {
-        crate::app::ex::more::alternate_name(self.alt_file, self.ws, self.files)
+        crate::app::session::ex_line::alt_file::alternate_name(self.alt_file, self.ws, self.files)
     }
     fn buffer_files(&self) -> Vec<(u64, String)> {
         self.files
@@ -112,7 +112,7 @@ pub(super) fn sync_special_registers(
     engine: &InputEngine,
     last_ex_line: &Option<String>,
     files: &Files,
-    alt_file: &Option<crate::app::ex::more::AltFile>,
+    alt_file: &Option<crate::app::session::ex_line::alt_file::AltFile>,
 ) {
     // `"%` shows the file name as it was opened (a relative path, matching Vim's default `%`); an unnamed
     // buffer has no `Files` entry, so the slot stays empty.
@@ -121,7 +121,7 @@ pub(super) fn sync_special_registers(
         .map(|bf| bf.path.display().to_string());
     // `"#` is the alternate file name (#1022): the one a `:w {file}`, `:sav` or `:file` left (#610), or the
     // alternate buffer's file, shown the same way.
-    let alternate = crate::app::ex::more::alternate_name(alt_file, ws, files);
+    let alternate = crate::app::session::ex_line::alt_file::alternate_name(alt_file, ws, files);
     for (name, value) in [
         ('/', engine.last_search().map(str::to_string)),
         (':', last_ex_line.clone()),

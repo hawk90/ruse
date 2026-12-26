@@ -68,7 +68,7 @@ mod tests {
     const EXTRA: &[&str] = &[
         "src/app/messages.rs",
         "src/input/options/set/mod.rs",
-        "src/input/set_cmd",
+        "src/input/options/set",
         "src/input/complete.rs",
         "src/input/cmdline.rs",
     ];
@@ -105,7 +105,11 @@ mod tests {
             ".split(' ')",
             "splits ruse's own space-separated option-name tables",
         ),
-        ("src/app/ex/print.rs", "repeat_n(' '", "output padding"),
+        (
+            "src/app/session/ex_line/print.rs",
+            "repeat_n(' '",
+            "output padding",
+        ),
         (
             "src/input/options/set/show.rs",
             "push(' ')",
@@ -167,9 +171,9 @@ mod tests {
     fn the_ex_parse_path_trims_only_blanks() {
         let files = parse_path();
         for must in [
-            "src/app/session/ex/exec/mod.rs",
+            "src/app/session/ex_line/exec/mod.rs",
             "src/input/ex/table.rs",
-            "src/app/ex/more.rs",
+            "src/app/session/ex_line/dirs.rs",
         ] {
             assert!(
                 files.iter().any(|(f, _)| f == must),
