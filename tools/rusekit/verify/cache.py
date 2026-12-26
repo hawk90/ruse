@@ -44,11 +44,23 @@ ENV_IGNORED = {"CARGO_BUILD_JOBS"}
 # GIT_INDEX_FILE). The locators only find the repository, whose tree and tracked flags the key already reads;
 # GIT_PREFIX is the hook's cwd prefix. GIT_EDITOR (an agent harness sets it to `true`) answers an
 # interactive prompt no step opens. Keying them would split one tree's key between a hook run and a manual run.
+# git also prepends its exec path to a hook's PATH and hands it `-c` settings in GIT_CONFIG_PARAMETERS; those
+# are normalised, not dropped (`_normalised`).
 ENV_HOOK = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_EDITOR"}
 ENV_IGNORED_PREFIXES = ("CARGO_TERM_",)
-ENV_PREFIXES = ("RUST", "CARGO_", "CLIPPY_", "PROPTEST_", "RUSE_", "PYTHON", "LC_", "GIT_", "XDG_")
+ENV_PREFIXES = ("RUST", "CARGO_", "CLIPPY_", "PROPTEST_", "RUSE_", "PYTHON", "LC_", "GIT_", "XDG_",
+                "CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_", "TARGET_", "HOST_", "PKG_CONFIG", "DYLD_")
 ENV_NAMES = ("PATH", "HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR", "COLORTERM", "TERM_PROGRAM",
-             "DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION")
+             "DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION",
+             # What a C toolchain reads, through rustc's linker call or a cc-built dependency. macOS's
+             # /usr/bin/git (an xcrun shim) hands its hooks SDKROOT, CPATH and LIBRARY_PATH; SDKROOT moves
+             # rustc's link from the SDK `xcrun --sdk macosx` names to the shim's, so they stay keyed.
+             "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CPATH", "C_INCLUDE_PATH",
+             "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "LD_LIBRARY_PATH", "CC", "CXX", "AR",
+             "LD", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS")
+# GIT_CONFIG_PARAMETERS entries a `git -c k=v push` hands its hook that change how git reaches a remote,
+# never what a step computes (git keys: section and name are case-insensitive).
+CONFIG_IGNORED = re.compile(r"(?i)(credential\..*|remote\..*\.(url|pushurl)|core\.hookspath|push\..*)\Z")
 # Set per session (socket path and pid): only whether it is set reaches the code that reads it.
 ENV_PRESENCE = ("TMUX",)
 
@@ -63,18 +75,79 @@ def git_exec_path() -> str | None:
     return p.stdout.strip() if p.returncode == 0 else None
 
 
+def config_parameters(value: str) -> list[tuple[str, str]] | None:
+    """GIT_CONFIG_PARAMETERS as (key, value) pairs, None when it does not parse. git writes each entry
+    sq-quoted: `'key'='value'` (or the older `'key=value'`), `'` inside as `'\\''` and `!` as `'\\!'`,
+    entries separated by spaces."""
+    entries, cur, sep, quoted, i = [], [], None, False, 0
+    while i < len(value):
+        c = value[i]
+        if quoted:
+            if c == "'":
+                quoted = False
+            else:
+                cur.append(c)
+        elif c == "'":
+            quoted = True
+        elif c == "\\" and i + 1 < len(value):
+            i += 1
+            cur.append(value[i])
+        elif c == "=" and sep is None:
+            sep = len(cur)
+        elif c == " ":
+            if cur or sep is not None:
+                entries.append(("".join(cur), sep))
+            cur, sep = [], None
+        else:
+            return None
+        i += 1
+    if quoted:
+        return None
+    if cur or sep is not None:
+        entries.append(("".join(cur), sep))
+    out = []
+    for text, at in entries:
+        if at is None:
+            key, eq, val = text.partition("=")
+            if not eq:
+                return None
+        else:
+            key, val = text[:at], text[at:]
+        out.append((key, val))
+    return out
+
+
+def _normalised(k: str, v: str, exec_path: str | None) -> str | None:
+    """The value keyed for `k`, None to leave it out. A hook's PATH starts with `exec_path`, and its
+    GIT_EXEC_PATH is `exec_path`; neither changes which tools a step runs."""
+    if k == "GIT_EXEC_PATH" and exec_path is not None and v == exec_path:
+        return None
+    if k == "PATH" and exec_path:
+        parts = v.split(os.pathsep)
+        while parts and parts[0].rstrip("/") == exec_path.rstrip("/"):
+            parts.pop(0)
+        return os.pathsep.join(parts)
+    if k == "GIT_CONFIG_PARAMETERS":
+        pairs = config_parameters(v)
+        if pairs is None:
+            return v
+        kept = [p for p in pairs if not CONFIG_IGNORED.match(p[0])]
+        return json.dumps(kept) if kept else None
+    return v
+
+
 def result_env(environ: dict[str, str] | None = None, exec_path: str | None = None) -> list[str]:
-    """The result-changing variables. GIT_EXEC_PATH is keyed only when it differs from `exec_path`, the
-    exec path of the git on PATH (which PATH already keys): a hook sets it to exactly that."""
+    """The result-changing variables, each normalised so a hook's env keys like a manual one; `exec_path`
+    is the exec path of the git on PATH."""
     env = os.environ if environ is None else environ
     out = []
     for k in sorted(env):
         if k in ENV_IGNORED or k in ENV_HOOK or k.startswith(ENV_IGNORED_PREFIXES):
             continue
-        if k == "GIT_EXEC_PATH" and exec_path is not None and env[k] == exec_path:
-            continue
         if k in ENV_NAMES or k.startswith(ENV_PREFIXES):
-            out.append(f"{k}={env[k]}")
+            v = _normalised(k, env[k], exec_path)
+            if v is not None:
+                out.append(f"{k}={v}")
         elif k in ENV_PRESENCE:
             out.append(f"{k} set")
     return out
@@ -254,7 +327,7 @@ class Keyer:
         self._probe_cache: dict[tuple[str, ...], str | None] = {}
         self._run_probe = run_probe
         self.environ = dict(os.environ if environ is None else environ)
-        self.env = result_env(self.environ, exec_path() if "GIT_EXEC_PATH" in self.environ else None)
+        self.env = result_env(self.environ, exec_path())
         self._head = head
         self.entries = tree_entries(root)
         self._stale = False

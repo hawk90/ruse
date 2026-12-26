@@ -98,8 +98,11 @@ A step that already passed on the same inputs is not run again: it prints `cache
 files as on disk (and ignored `.rs` files a Rust test reads), minus each step's `cache_exclude` globs in
 [`spec/verification.yaml`](spec/verification.yaml) (never a `.rs` file); the step's command; the versions of
 the tools it runs, cargo's config files and, for cargo steps, `python3`; and the environment variables that can
-change a result, `PATH` and `GIT_*` included (except what git exports to a hook, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_PREFIX` and
-`GIT_EXEC_PATH` when it is the `PATH` git's own, and `GIT_EDITOR`) (#2783, `tools/rusekit/verify/cache.py`). `--no-cache` runs every
+change a result, `PATH`, the C toolchain's (`SDKROOT`, `CPATH`, `LIBRARY_PATH`, `CC`, `CFLAGS`, …) and
+`GIT_*` included. A pre-push hook's env keys like a manual one: git's exec-path `PATH` prefix, `GIT_EXEC_PATH`,
+the repository locators, `GIT_PREFIX`, `GIT_EDITOR` and the credential, remote URL, hooks-path and push entries
+of `GIT_CONFIG_PARAMETERS` are left out (#2783, #2789, `tools/rusekit/verify/cache.py`). macOS's `/usr/bin/git`
+also hands its hooks `SDKROOT`, `CPATH` and `LIBRARY_PATH`, which change rustc's link and stay keyed. `--no-cache` runs every
 step; `--list` shows which would be cached. CI never uses the cache.
 
 CI enforces these; run them locally before pushing. Development uses the toolchain pinned in

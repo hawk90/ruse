@@ -238,6 +238,9 @@ class TestWhatReruns(KeyCase):
                            ("GIT_CONFIG_PARAMETERS", "'core.autocrlf=true'"),
                            ("GIT_EXEC_PATH", "/elsewhere/git-core"), ("XDG_CONFIG_HOME", "/x"),
                            ("CLIPPY_CONF_DIR", "/c"), ("COLORTERM", "truecolor"), ("SSH_TTY", "/dev/ttys1"),
+                           ("SDKROOT", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"),
+                           ("CPATH", "/usr/local/include"), ("LIBRARY_PATH", "/usr/local/lib"), ("CC", "clang"),
+                           ("CFLAGS", "-O0"), ("MACOSX_DEPLOYMENT_TARGET", "13.0"),
                            ("DISPLAY", ":0")):
             with self.subTest(var=var):
                 saved = dict(self.env)
@@ -338,31 +341,43 @@ class TestWhatIsStored(CacheRepo):
         self.write("src/lib.rs", "pub fn f() {}\n")
         self.assertIn("build", self.verify()[1])
 
-    def _pre_push_env(self, wt: str) -> dict[str, str]:
-        """The GIT_* variables a real pre-push hook receives in the linked worktree `wt`."""
+    def test_a_real_pre_push_hook_hits_what_a_manual_run_stored(self):
+        """#2789: a manual `verify --full` in the main checkout, then a real `git -c credential.helper=… push`
+        from a linked worktree whose pre-push hook runs `verify --full --list`: every cacheable step hits.
+        The push uses git's own binary from `git --exec-path`, not macOS's /usr/bin/git xcrun shim, whose
+        SDKROOT/CPATH/LIBRARY_PATH are a real difference and stay keyed (test_a_changed_key_env_var)."""
         base = os.path.dirname(self.root)
-        dump = os.path.join(base, "hook-env")
-        hook = os.path.join(self.root, ".git", "hooks", "pre-push")
-        self.write_abs(hook, f'#!/bin/sh\nenv | grep "^GIT_" > "{dump}"\nexit 0\n')
-        os.chmod(hook, 0o755)
-        _git(base, "init", "-q", "--bare", "remote.git")
-        subprocess.run(["git", "push", "-q", os.path.join(base, "remote.git"), "HEAD:refs/heads/w"],
-                       cwd=wt, check=True, capture_output=True)
-        with open(dump, encoding="utf-8") as fh:
-            return dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
-
-    def test_a_hook_run_in_a_linked_worktree_shares_a_manual_run_of_the_same_tree(self):
-        wt = os.path.join(os.path.dirname(self.root), "wt")
+        self.write("spec/verification.yaml", "version: 1\nsteps:\n"
+                   '  - { name: py, scope: spec_docs, needs: python3, cmd: [python3, -c, "pass"] }\n'
+                   '  - { name: narrow, scope: spec_docs, needs: python3, cmd: [python3, -c, "0"],'
+                   ' cache_exclude: ["docs/**/*.md"] }\n')
+        self.commit()
+        wt = os.path.join(base, "wt")
         _git(self.root, "worktree", "add", "-q", "--detach", wt)
-        hook_env = self._pre_push_env(wt)
+        _git(base, "init", "-q", "--bare", "remote.git")
+        ruse = os.path.join(os.path.dirname(_support.TOOLS), "tools", "ruse.py")
+        listing, env_dump = os.path.join(base, "hook-list"), os.path.join(base, "hook-env")
+        hook = os.path.join(self.root, ".git", "hooks", "pre-push")
+        self.write_abs(hook, f'#!/bin/sh\nenv > "{env_dump}"\n'
+                             f'exec "{sys.executable}" "{ruse}" verify --full --list > "{listing}" 2>&1\n')
+        os.chmod(hook, 0o755)
+        manual = subprocess.run([sys.executable, ruse, "verify", "--full", "--no-record"], cwd=self.root,
+                                capture_output=True, text=True)
+        self.assertEqual(manual.returncode, 0, manual.stdout + manual.stderr)
+        exec_path = cache.git_exec_path()
+        git = os.path.join(exec_path, "git") if exec_path and os.path.isfile(os.path.join(exec_path, "git")) else "git"
+        subprocess.run([git, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                        "push", "-q", os.path.join(base, "remote.git"), "HEAD:refs/heads/w"],
+                       cwd=wt, check=True, capture_output=True)
+        with open(env_dump, encoding="utf-8") as fh:
+            hook_env = dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
+        self.assertIn("credential.helper", hook_env.get("GIT_CONFIG_PARAMETERS", ""))
         self.assertEqual(hook_env.get("GIT_DIR"), os.path.realpath(os.path.join(self.root, ".git", "worktrees", "wt")))
-        self.assertTrue({"GIT_PREFIX", "GIT_EXEC_PATH"} <= set(hook_env), hook_env)
-        self.verify()
-        self.env.update(hook_env)
-        with mock.patch.dict(os.environ, hook_env):
-            code, ran, out = self.verify(root=wt)
-        self.assertNotIn("build", ran, out)
-        self.assertNotIn("history", ran, out)
+        self.assertTrue(hook_env["PATH"].startswith(exec_path + os.pathsep), hook_env["PATH"])
+        with open(listing, encoding="utf-8") as fh:
+            out = fh.read()
+        for step in ("py", "narrow"):
+            self.assertRegex(out, rf"{step}: cached \(passed at [0-9a-f]+\)", out)
 
 
 class TestReporting(CacheRepo):
@@ -410,9 +425,33 @@ class TestKeyParts(unittest.TestCase):
                "CARGO_HOME": "/c", "PROPTEST_CASES": "9", "RUSE_X": "1", "PATH": "/bin", "TMUX": "/s,1,0",
                "EDITOR": "vi", "GIT_DIR": "/g", "GIT_INDEX_FILE": "/i", "GIT_WORK_TREE": "/w",
                "GIT_CONFIG_PARAMETERS": "'a.b=c'", "SSH_CONNECTION": "a b"}
-        self.assertEqual(cache.result_env(env), ["CARGO_HOME=/c", "GIT_CONFIG_PARAMETERS='a.b=c'", "PATH=/bin",
+        self.assertEqual(cache.result_env(env), ["CARGO_HOME=/c", 'GIT_CONFIG_PARAMETERS=[["a.b", "c"]]', "PATH=/bin",
                                                  "PROPTEST_CASES=9", "RUSE_X=1", "RUST_TEST_THREADS=6",
                                                  "SSH_CONNECTION=a b", "TMUX set"])
+
+    def test_a_hook_path_prefix_is_dropped(self):
+        env = {"PATH": os.pathsep.join(["/git-core", "/git-core/", "/usr/bin", "/git-core"])}
+        self.assertEqual(cache.result_env(env, "/git-core"), [f"PATH=/usr/bin{os.pathsep}/git-core"])
+        self.assertEqual(cache.result_env({"PATH": "/usr/bin"}, "/git-core"), ["PATH=/usr/bin"])
+        self.assertEqual(cache.result_env(env, None), [f"PATH={env['PATH']}"])
+
+    def test_config_parameters_parse_as_git_quotes_them(self):
+        captured = ("'core.hooksPath'='/h/hooks' 'credential.helper'='' "
+                    "'credential.helper'=''\\!'gh auth git-credential'")
+        self.assertEqual(cache.config_parameters(captured), [("core.hooksPath", "/h/hooks"), ("credential.helper", ""),
+                                                             ("credential.helper", "!gh auth git-credential")])
+        self.assertEqual(cache.config_parameters("'a.b'='it'\\''s' 'c.d=e f'"), [("a.b", "it's"), ("c.d", "e f")])
+        self.assertIsNone(cache.config_parameters("'unterminated"))
+        self.assertIsNone(cache.config_parameters("bare"))
+
+    def test_config_parameters_keep_only_what_can_change_a_result(self):
+        dropped = ("'credential.helper'='x' 'Credential.https://h.Helper'='y' 'remote.origin.url'='u' "
+                   "'remote.o.pushURL'='p' 'core.hooksPath'='/h' 'push.default'='current'")
+        self.assertEqual(cache.result_env({"GIT_CONFIG_PARAMETERS": dropped}), [])
+        kept = "'credential.helper'='x' 'core.autocrlf'='true' 'remote.origin.fetch'='f'"
+        self.assertEqual(cache.result_env({"GIT_CONFIG_PARAMETERS": kept}),
+                         ['GIT_CONFIG_PARAMETERS=[["core.autocrlf", "true"], ["remote.origin.fetch", "f"]]'])
+        self.assertEqual(cache.result_env({"GIT_CONFIG_PARAMETERS": "garbled"}), ["GIT_CONFIG_PARAMETERS=garbled"])
 
     def test_registry_cache_fields_are_checked(self):
         bad = ({"cache_exclude": "docs/**"}, {"cache_exclude": ["/abs"]}, {"cache_exclude": ["!neg"]},

@@ -233,11 +233,19 @@ Both are wired into `verify`.
   PyYAML for a Python step; for a cargo step also `$CARGO_HOME/config{,.toml}` and `.cargo/config{,.toml}` in
   the root and every directory above it;
 - the environment: `PATH`, `HOME`, `SHELL`, `TERM`, `LANG`, `TMPDIR`, `NO_COLOR`, `COLORTERM`, `TERM_PROGRAM`,
-  `DISPLAY`, `WAYLAND_DISPLAY`, `SSH_TTY`, `SSH_CONNECTION`, every `RUST*`, `CARGO_*`, `CLIPPY_*`, `PROPTEST_*`,
-  `RUSE_*`, `PYTHON*`, `LC_*`, `GIT_*` and `XDG_*` variable except `CARGO_BUILD_JOBS`, `CARGO_TERM_*` and what git
-  exports to a hook (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_PREFIX`, and `GIT_EXEC_PATH` when it is the exec
-  path of the git on `PATH`) and `GIT_EDITOR`, so a manual run and a hook run share hits; and whether `TMUX`
-  is set;
+  `DISPLAY`, `WAYLAND_DISPLAY`, `SSH_TTY`, `SSH_CONNECTION`; what a C toolchain reads (`SDKROOT`, `DEVELOPER_DIR`,
+  `MACOSX_DEPLOYMENT_TARGET`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `LIBRARY_PATH`,
+  `LD_LIBRARY_PATH`, `CC`, `CXX`, `AR`, `LD`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS` and every `CC_*`, `CXX_*`,
+  `AR_*`, `CFLAGS_*`, `CXXFLAGS_*`, `TARGET_*`, `HOST_*`, `PKG_CONFIG*`, `DYLD_*`); and every `RUST*`, `CARGO_*`,
+  `CLIPPY_*`, `PROPTEST_*`, `RUSE_*`, `PYTHON*`, `LC_*`, `GIT_*` and `XDG_*` variable, except `CARGO_BUILD_JOBS`,
+  `CARGO_TERM_*`, `GIT_EDITOR` and the locators git exports to a hook (`GIT_DIR`, `GIT_INDEX_FILE`,
+  `GIT_WORK_TREE`, `GIT_PREFIX`); and whether `TMUX` is set. A hook's env is normalised so it keys like a manual
+  one (#2789): a leading `PATH` entry equal to `git --exec-path` is dropped, `GIT_EXEC_PATH` is dropped when it
+  equals that path, and `GIT_CONFIG_PARAMETERS` is parsed with git's quoting and keyed without its
+  `credential.*`, `remote.*.url`, `remote.*.pushurl`, `core.hooksPath` and `push.*` entries. macOS's
+  `/usr/bin/git` is an xcrun shim that hands its hooks `SDKROOT`, `CPATH` and `LIBRARY_PATH`; `SDKROOT` moves
+  rustc's link to another SDK than the one it picks when unset (`xcrun --sdk macosx`), so they stay keyed, and a
+  push through that shim misses what a manual run stored unless the shell sets the same values;
 - HEAD, for a `cache_head` step. A `no_cache` step always runs.
 
 Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by every worktree, and
