@@ -59,7 +59,7 @@ fn read_pid(path: &Path) -> libc::pid_t {
 /// with `hygiene::spawn_tethered` and wait for it with [`until_up`].
 fn copy(name: &str, env: (&str, &Path), log: &Path) -> Command {
     let log = std::fs::File::create(log).expect("the copy's log");
-    let mut cmd = hygiene::test_copy(module_path!(), &[name]);
+    let mut cmd = support::proc_probe::test_copy(module_path!(), &[name]);
     cmd.env(env.0, env.1)
         .stdin(Stdio::null())
         .stdout(log.try_clone().expect("the copy's log"))
@@ -81,7 +81,7 @@ fn until_up(copy: &mut Child, log: &Path, mut up: impl FnMut() -> bool) -> bool 
             stdout: std::fs::read(log).unwrap_or_default(),
             stderr: Vec::new(),
         };
-        hygiene::assert_copy_ran(&out, 1, "the copy ended before it was up");
+        support::proc_probe::assert_copy_ran(&out, 1, "the copy ended before it was up");
         panic!("the copy ran its test and ended ({status}) before it was up");
     }
     held

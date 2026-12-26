@@ -215,7 +215,7 @@ const OTHER_BUFFER: &[&str] = &[":enew<CR>", ":b1<CR>", ":bn<CR>", "ixy<Esc>"];
 mod proptest_cases;
 
 proptest! {
-    #![proptest_config(proptest_cases::cases(64))]
+    #![proptest_config(proptest_cases::beside(64))]
 
     /// A session that stays in its buffer always saves, and the saved trace replays to its text.
     #[test]

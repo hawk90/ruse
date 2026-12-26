@@ -891,7 +891,7 @@ fn lone_wide_half(g: &Grid) -> Option<(u16, u16)> {
 
 #[path = "../../../crates/core/tests/common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 /// One piece of terminal output, weighted toward multi-byte units a read boundary can cut: CSI (with `;`
 /// and `:` parameters and private markers), OSC (BEL or ST), DCS, multi-byte and invalid UTF-8, C0, raw bytes.
@@ -942,7 +942,7 @@ fn piece() -> impl Strategy<Value = Vec<u8>> {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// A byte stream fed in one call and the same stream fed in pieces cut anywhere give the same grid.
     #[test]

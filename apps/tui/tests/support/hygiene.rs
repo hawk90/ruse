@@ -10,9 +10,9 @@
 //!   step timeout). A child on a PTY dies with the hangup the test's death gives it; a child on pipes gets
 //!   no hangup, and one that waits on anything but its stdin's EOF (a long `sleep`, a poll for a file that
 //!   may never come, a script that ignores SIGHUP) waits with [`UNTIL_ORPHANED`] or checks [`ALIVE`] in its
-//!   poll. A copy of the test binary a test re-runs is started [`spawn_tethered`]; it is built by [`test_copy`],
-//!   which derives the test names from `module_path!()`, and checked by [`assert_copy_ran`]. The same guard fails a script
-//!   that waits without one.
+//!   poll. A copy of the test binary a test re-runs is started [`spawn_tethered`]; it is built by
+//!   [`proc_probe::test_copy`], which derives the test names from `module_path!()`, and checked by
+//!   [`proc_probe::assert_copy_ran`]. The same guard fails a script that waits without one.
 //! - **A grandchild watches the test too**: the PTY harness gives the editor [`TEST_PID_ENV`], which the
 //!   editor's children (language servers, `:!` shells) inherit, so [`ALIVE`] ends them with the test even
 //!   if the editor between them lingered.
@@ -158,59 +158,6 @@ pub fn output_tethered(cmd: &mut std::process::Command) -> std::io::Result<std::
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     spawn_tethered(cmd)?.wait_with_output()
-}
-
-/// The name libtest gives the test fn `test` of the module whose `module_path!()` is `module`: that path
-/// without its first segment, the crate (#2820). Derived, never spelled, so a moved file or module still
-/// names its own test.
-pub fn test_name(module: &str, test: &str) -> String {
-    match module.split_once("::") {
-        Some((_, path)) => format!("{path}::{test}"),
-        None => test.to_owned(),
-    }
-}
-
-/// A copy of this test binary that runs exactly the tests `tests` of `module` (the caller's
-/// `module_path!()`, [`test_name`]) on one thread, their output uncaptured. Start it [`spawn_tethered`] and
-/// check it with [`assert_copy_ran`].
-#[allow(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: a test's own copy of the test binary, which the caller tethers"
-)]
-pub fn test_copy(module: &str, tests: &[&str]) -> std::process::Command {
-    let mut cmd = std::process::Command::new(std::env::current_exe().expect("the test binary"));
-    cmd.args(tests.iter().map(|t| test_name(module, t))).args([
-        "--exact",
-        "--test-threads=1",
-        "--nocapture",
-    ]);
-    cmd
-}
-
-/// How many tests libtest's summary in `stdout` says passed, if it printed one.
-pub fn passed(stdout: &str) -> Option<usize> {
-    let (_, summary) = stdout.rsplit_once("test result: ")?;
-    let (_, rest) = summary.split_once(". ")?;
-    rest.split_once(" passed")?.0.parse().ok()
-}
-
-/// Require that a [`test_copy`] passed and ran exactly `n` tests. A copy whose name matches no test runs 0
-/// and exits 0, so its success alone proves nothing.
-#[track_caller]
-pub fn assert_copy_ran(out: &std::process::Output, n: usize, what: &str) {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "{what}: the copy failed ({})\n--- stdout\n{stdout}\n--- stderr\n{stderr}",
-        out.status
-    );
-    let ran = passed(&stdout);
-    assert_eq!(
-        ran,
-        Some(n),
-        "{what}: the copy ran {ran:?} tests, not {n}: a name no test has?\n--- stdout\n{stdout}"
-    );
 }
 
 /// The longest tag [`TestDir::new`] takes: under `/tmp` the path is then at most 61 bytes (`/tmp/ruse-`, the

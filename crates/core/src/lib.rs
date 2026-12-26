@@ -86,6 +86,10 @@ pub mod workspace;
 
 /// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`tests/common/proptest_cases.rs`).
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "shared test support: unit tests use `cases`, integration tests `beside`"
+)]
 #[path = "../tests/common/proptest_cases.rs"]
 mod proptest_cases;
 #[cfg(test)]
@@ -138,7 +142,7 @@ pub use workspace::{Lifecycle, OptionLevel, Pane, Replace, SplitDir, ViewId, Win
 
 #[cfg(test)]
 mod proptest_cases_tests {
-    use super::proptest_cases::{cases, scaled};
+    use super::proptest_cases::{beside, cases, scaled};
 
     /// #2807: the deep tier's `RUSE_PROPTEST_SCALE` multiplies the cases and the reject budget alike; an
     /// unset, unparsable or zero scale leaves both as they are.
@@ -156,6 +160,28 @@ mod proptest_cases_tests {
             cases(8).cases,
             scaled(8, here.as_deref()).cases,
             "cases reads the scale"
+        );
+    }
+
+    /// #2821: `beside` keeps a test's seeds next to its file and changes nothing else of `cases`.
+    #[test]
+    fn beside_persists_next_to_the_test_and_keeps_the_cases() {
+        use proptest::test_runner::FileFailurePersistence;
+        let config = beside(8);
+        let persistence = config
+            .failure_persistence
+            .as_deref()
+            .expect("beside persists");
+        assert_eq!(
+            persistence
+                .as_any()
+                .downcast_ref::<FileFailurePersistence>(),
+            Some(&FileFailurePersistence::WithSource("proptest-regressions"))
+        );
+        let plain = cases(8);
+        assert_eq!(
+            (config.cases, config.max_global_rejects),
+            (plain.cases, plain.max_global_rejects)
         );
     }
 }

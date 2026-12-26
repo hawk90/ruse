@@ -15,7 +15,7 @@ use ruse_core::{
 
 #[path = "common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 #[derive(Clone, Debug)]
 enum Op {
@@ -130,7 +130,7 @@ fn run(doc: &mut Document, seq: &mut CauseSeq, op: &Op, out: &mut Vec<ChangeMeta
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// Any run of edits, empty transactions, undo moves, `U` and replaces, with new causes and drains
     /// anywhere: the record holds one entry per revision bump, chained from the start revision to the

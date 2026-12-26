@@ -327,7 +327,7 @@ fn the_editor_on_a_slave_never_reaches_the_runners_terminal() {
         "the_inband_resize_report_is_the_source_under_mode_2048",
         "a_sigwinch_is_the_resize_without_mode_2048",
     ];
-    let mut copy = support::hygiene::test_copy(module_path!(), &tests);
+    let mut copy = support::proc_probe::test_copy(module_path!(), &tests);
     copy.env(UNDER_CTTY, "1")
         .stdin(Stdio::from(slave))
         .stdout(Stdio::piped())
@@ -347,5 +347,5 @@ fn the_editor_on_a_slave_never_reaches_the_runners_terminal() {
         .wait_with_output()
         .expect("the copy ends");
     drop(master);
-    support::hygiene::assert_copy_ran(&out, tests.len(), "under a controlling terminal");
+    support::proc_probe::assert_copy_ran(&out, tests.len(), "under a controlling terminal");
 }

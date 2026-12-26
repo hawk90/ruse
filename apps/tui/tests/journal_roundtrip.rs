@@ -113,7 +113,7 @@ fn undo_all(raw: &[u8], text: &[u8]) -> Vec<u8> {
 mod proptest_cases;
 
 proptest! {
-    #![proptest_config(proptest_cases::cases(48))]
+    #![proptest_config(proptest_cases::beside(48))]
 
     /// Any edit history, synced at any points: the journal replays to the text, and its inverses walk it
     /// back to the text the journal began from (the disk text).
