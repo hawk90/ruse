@@ -2812,7 +2812,8 @@ related:
   - **Paths are code.** The path is the module path. Naming rules N1-N7: a folder is a domain noun with a
     charter; a file is named for one concept and reads as `parent::file`; no stutter; no generic names
     (`tests/support/` excepted); no two code files of a crate sharing `parent/file`; test files named for
-    the behaviour; three siblings sharing a name token form a folder (N7, checked). Name-content agreement is
+    the behaviour; three siblings sharing a name token in the same position form a folder (N7, checked;
+    it wins over the depth guidance). Name-content agreement is
     a review rule. Acceptance criterion: every file is found by a fuzzy finder with at most two segments.
   - **Module form:** a module with children is `foo/mod.rs`, owned by the path checker with per-file ratchet
     rows; clippy `self_named_module_files` is enabled per crate once it is clean, as a second guard. M2′:
@@ -2824,15 +2825,17 @@ related:
   - **Integration tests:** `<crate>/tests/<area>/main.rs` with `mod <file>;`, areas named after the source
     folder where one exists: 14 in `apps/tui` (`cmdline`, `emacs`, `guards`, `lifecycle`, `lsp`,
     `messages`, `persist`, `remote`, `screen`, `session`, `terminal`, `trace`, `vim`, `vterm`), 5 in
-    `crates/core`. `tests/support/` is the one helper folder (one `#[path]` per area root;
-    `ruse-test-support` waits for a second consuming crate). A support proptest config persists seeds
-    `WithSource`, checked by `gov proptest_seeds`. Tests that re-run themselves derive their name from
+    `crates/core`. `tests/support/` is each crate's one helper folder; helpers shared across crates
+    (`proptest_cases`, `source_scan`) live in core's, the dependency root, reached from tui by one `#[path]`
+    row (`ruse-test-support` waits for a consumer without that dependency). `proptest_cases::beside` persists
+    integration seeds `WithSource`, checked by `gov proptest_seeds`. Tests that re-run themselves derive their name from
     `module_path!()` and assert the copy ran. After RFC-0053 slice 2. This amends D-096's "Rejected" line:
     merging the binaries stays rejected as a speed measure and is adopted for findability.
   - **Source top level:** `apps/tui/src` in 14 charted folders (`app`, `config`, `highlight`, `input`,
     `lsp`, `observe`, `persist`, `platform`, `remote`, `sched`, `screen`, `syntax`, `ui`, `vterm`) plus
-    four files. `syntax` owns or reads the parse tree (grammars, indent, and the tree after its extraction);
-    `highlight` keeps its name and produces styled spans (captures, Markdown, Org, search). Second-level
+    four files. `syntax` holds the parse tree and the features that read it, each taking `&Tree` from its
+    caller (grammars, indent, and the tree after its extraction); `highlight` keeps its name and produces
+    styled spans (captures, Markdown, Org, search). Second-level
     groups by N7 (`ui/picker`, `input/feed`, `input/ex`, `app/ex`, `app/session/ex`). `crates/core/src` in
     `text` (the INV-DOC-VIEW scan becomes a glob), `chars`, `register`, `command`, `motion`, `editor`,
     `pattern`, `workspace` plus crate-wide files. The folders are domains, not a layering: the non-test
@@ -2842,9 +2845,9 @@ related:
     seed rule extends `gov proptest_seeds`. No other layout guard. A new rule kind amends this decision; a
     new folder, area or crate is a table row.
   - **Mechanics:** fix-the-rule PRs and a tested `tools/layout_move.py` first. Each move PR is generated from
-    one mapping (`tools/layout_moves/<slice>.tsv`) in a dedicated worktree: copy, an R100 rename commit, then
-    a derived rewrite of declarations and references (token-aware, not `sed`) plus the residue `cargo check`
-    reports. Every file mapped exactly once, an empty `--list` diff, a `.git-blame-ignore-revs` entry, a
+    one mapping (`tools/layout_moves/<slice>.tsv`) in a dedicated worktree: a `git mv` per row (an R100
+    commit), then a derived rewrite of declarations, references and doc links (token-aware, not `sed`), the
+    inline-test cut, and the residue `cargo check` reports; broken intra-doc links are denied. Every file mapped exactly once, an empty `--list` diff, a `.git-blame-ignore-revs` entry, a
     `rust-macos` wait. A move whose base moved is re-run, not rebased. Rollback is a revert.
 - **Open:** none of RFC-0054's questions; all are resolved under the maintainer's delegation and recorded in
   its "Resolved questions". This record stays `open` until the independent review is READY, when the RFC

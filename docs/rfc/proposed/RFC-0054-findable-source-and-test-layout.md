@@ -8,8 +8,8 @@ summary: >
   one criterion of the layout and treats paths as code: a folder is found by its name, code by its file name,
   and any file by at most two path segments. It prescribes `foo/mod.rs` holding declarations and data but no
   behaviour, two unit-test forms, one test binary per area, domain folders with charters, naming rules N1-N7,
-  and one evolved checker as the enforcement. It gets there by scripted copy-then-swap moves driven by one
-  mapping file per slice. Records D-097, which stays open with its questions resolved under the maintainer's
+  and one evolved checker as the enforcement. It gets there by scripted moves (`git mv` plus a derived rewrite)
+  driven by one mapping file per slice. Records D-097, which stays open with its questions resolved under the maintainer's
   delegation until the independent review is READY. Amends D-096's rejection of merged test binaries.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
@@ -74,7 +74,7 @@ derives every rule from it.
    - There is one binary per area: `tests/<area>/main.rs` declares `mod <file>;`. 115 targets become 14
      binaries, and 11 become 5.
    - An area takes its source folder's name where one exists.
-   - A support-level proptest config keeps seed files beside each test.
+   - The shared proptest config (`proptest_cases`, kept in core) keeps seed files beside each test.
    - Every site that keys on a test, binary or path name is listed (R7).
    - Self-re-running tests are fixed first, in their own PR.
    - This lands after RFC-0053's switch to nextest.
@@ -91,8 +91,9 @@ derives every rule from it.
    - No other new guard is added. A new rule kind amends D-097.
 6. **Mechanics (R6).**
    - Fix-the-rule PRs come first.
-   - Each slice is one mapping file (`old → new`). A tested script (`tools/layout_move.py`) copies the tree,
-     derives the module-path map, writes the new `mod` declarations and rewrites every reference.
+   - Each slice is one mapping file (`old → new`). A tested script (`tools/layout_move.py`) runs `git mv`
+     row by row, derives the module-path map, writes the new `mod` declarations, cuts inline tests out, and
+     rewrites every reference.
    - `cargo check` finds the residue, which is fixed by hand.
    - Each move PR has two commits: a content-identical rename, then the mechanical fixes.
    - When `main` moves, the script is re-run, not rebased.
@@ -114,7 +115,7 @@ Measured at `28e1a8f0`; the commands are in [§ Evidence](#evidence-and-re-measu
 | `mod.rs` files in the repo | 19: the 16 above plus 3 integration-test helpers (`support/`, `source_scan/`, `parity_ratchet/`) |
 | Directory-module files with behaviour (`fn`, `impl`, macro) outside test items | 79 of 87 |
 | Unit-test forms | 159 files with an inline `mod tests { … }`, 38 `tests.rs`, 78 `*_tests.rs` (36 beside the module, 42 under a hub), hubs named `tests` (3) and `unit_tests` (1) |
-| `.rs` files under the two `src/` trees | 576, at most 5 directories below `src/` (11 files at depth 5) |
+| `.rs` files under the two `src/` trees | 576, at most 4 directories below `src/`: 5 path segments with the file (11 files) |
 
 **Why the tree is this way.**
 - `module-layout.md` was written as a description, not a prescription (#1689).
@@ -172,7 +173,7 @@ rename.
 | N4 | No generic names: `util`, `utils`, `misc`, `common`, `helpers`, `helper`, `stuff`, `impl`, `base`, `shared`. The one exception is `support/` under `<crate>/tests/`, whose role is defined (R3.3). | checker P5: a fixed list |
 | N5 | A test file is named for the behaviour it covers (`cancel.rs`, `torn_write.rs`), never by a number or a harness. The harness appears only as the suffix `_pty`, to tell two files of one topic apart (`completion.rs` runs headless, `completion_pty.rs` runs the real binary). | review; `*_tests.rs` is a P2 error |
 | N6 | Two code files of one crate do not share their last two segments (`parent/file`). A shared basename with a different parent is fine (`lsp/client.rs`, `remote/client.rs`). | checker P5 |
-| N7 | **Three or more siblings whose stems share a first or last `_` token form a folder named for the token, and drop the token from their names.** A one-token stem counts as its token (`ex` joins `ex_cmd`). `_pty` (N5) and `tests` do not count. | checker P5 |
+| N7 | **Three or more siblings whose stems share the same `_` token in the same position (all first, or all last) form a folder named for the token, and drop it from their names.** A one-token stem counts for both positions (`ex` joins `ex_cmd`; `picker` joins `*_picker`). A `_pty` (N5) or `_tests` suffix is set aside before the last token is read, and `tests` never counts. | checker P5 |
 
 **N7 is the extension rule.**
 - A third `*_picker.rs` is the signal to make `picker/`. No reviewer has to judge it; the checker names the
@@ -196,7 +197,9 @@ rename.
 - N3 and N4 keep each segment informative.
 - N6 keeps the last two segments unique for code files.
 - A test topic file is found by its module plus its topic (`editor registers`).
-- Depth stays at most 5 directories below `src/`, as it is today.
+- Depth stays at most 4 directories below `src/` (5 segments with the file), as it is today. N7 wins over this
+  guidance: a group N7 forms is made even where it adds a level, and a group that would pass the limit is
+  split by content instead.
 
 ### Violations today, and where they are renamed
 
@@ -210,7 +213,7 @@ Measured over `crates/core` and `apps/tui` (`src/`, `tests/`, `benches/`):
 | N4 | 2: `apps/tui/src/input/feed_normal/base.rs` (holds `base_grammar`, the per-family router) → `feed/normal/grammar.rs`; `apps/tui/src/app/session/ex_helpers.rs` → `session/ex/`, named for what it holds (the shared line-count report and `:r` text) | the `input` and `app` PRs |
 | N5 | 78 `*_tests.rs`; the hub `apps/tui/src/input/unit_tests` → `input/tests/` | the module's area PR |
 | N6 | 2 pairs, both test files (`lsp/writer/tests.rs` and `persist/journal/writer/tests.rs`; `editor/tests/registers_tests.rs` and `workspace/tests/registers_tests.rs`); F1's module-plus-topic rule covers them | none |
-| N7 | 7 groups (R4.2) | the folder's area PR |
+| N7 | 8 groups (R4.2) | the folder's area PR |
 
 Renames are moves. They go in the same move PRs as the folder changes (R6).
 
@@ -375,7 +378,7 @@ rule: a `tests` path segment, or a file named `tests.rs`.
 | `screen` | what a frame shows: goldens, layout, scroll, wrap, images, repaint | `render_goldens` → `goldens`; `screen_lines` → `lines`; `screen_parity` → `parity`; `screen_scroll` → `scroll`; `pty_wrap` → `wrap`; `pty_images` → `images`; `pty_repaint` → `repaint`; `pty_invalid_bytes` → `invalid_bytes` | 8 |
 | `session` | the session's key routing, paste, scenarios, fuzzing, resource bounds | `session_intercepts` → `intercepts`; `pty_intercepts` → `intercepts_pty`; `session_fuzz` → `fuzz`; `scenarios`; `resource_bounds`; `paste` | 6 |
 | `terminal` | the host terminal: byte decoding, chords, the tty reader, the capability probe | `pty_input` → `input`; `pty_chords` → `chords`; `pty_tty_reader` → `reader`; `pty_tty_reopen` → `reopen`; `caps_probe` | 5 |
-| `trace` | saved traces and their replay | `trace_replay_ex` → `ex_replay`; `trace_save_check` → `save_check`; `pty_trace_replay` → `binary_replay`; `system_replay` | 4 |
+| `trace` | saved traces and their replay | `trace_save_check` → `save_check`; `replay/` (N7: `trace_replay_ex` → `replay/ex`, `pty_trace_replay` → `replay/binary`, `system_replay` → `replay/system`) | 4 |
 | `vim` | the Vim profile's editing grammar and its nvim parity | `dot_repeat`; `filter_undo`; `lang_arg_e2e` → `lang_arg`; `register_model` → `registers`; `search_history`; `typeahead_marks` → `typeahead`; `undo_bound`; `vim_failed_curswant` → `failed_curswant`; `vim_failed_dot` → `failed_dot`; `vim_last_line_delete` → `last_line_delete`; `vim_line_undo` → `line_undo`; `vim_marks_registers_curswant` → `marks_registers`; `vim_pending_grammar` → `pending_grammar`; `vim_special_keys` → `special_keys`; `parity_compare` → `parity`; `pty_filter_screen_op` → `filter_screen_op` | 16 |
 | `vterm` | the `:terminal` emulator: VT grid conformance, replies, bounds, keys | `term_grid_conformance` → `conformance`; `term_grid_osc_bound` → `osc_bound`; `term_grid_replies` → `replies`; `term_grid_scrollback_heap` → `scrollback_heap`; `term_grid_vttest` → `vttest`; `pty_terminal_keys` → `keys` | 6 |
 
@@ -401,26 +404,40 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
 
 ### R3.3 Shared helpers
 
-- **`tests/support/` stays where it is.** A directory without a `main.rs` is not a target.
-  - `src/lib.rs` (for `hygiene.rs` and `fake_lsp.rs`) and four benches (for `hygiene.rs`) include it by
-    `#[path]`, and keep those paths.
+- **`tests/support/` is each crate's one helper folder.** A directory without a `main.rs` is not a target.
+  - In `apps/tui`, `tests/support/` stays where it is. `src/lib.rs` (for `hygiene.rs` and `fake_lsp.rs`) and
+    four benches (for `hygiene.rs`) include it by `#[path]`, and keep those paths.
+  - In `crates/core`, `tests/common/` (a generic name, N4) becomes `tests/support/`.
   - Each area's `main.rs` declares `#[path = "../support/mod.rs"] mod support;` once. P7 lists every
     permitted `#[path]` site (R5).
   - The 60 files with `mod support;` and the 14 with `#[path = "support/hygiene.rs"] mod hygiene;` change
     that line to `use crate::support;` or `use crate::support::hygiene;`.
-- **The other helper folders move into it.** `apps/tui/tests/source_scan/mod.rs` and
-  `apps/tui/tests/parity_ratchet/mod.rs` become `support/source_scan.rs` and `support/parity_ratchet.rs`.
-  - `crates/core/tests/no_usize_coords.rs` and `revision_log_sites.rs` include `source_scan` through a
-    cross-crate `#[path]`.
-  - That include moves to `crates/core`'s `tests/guards/main.rs`, as a P7 site.
-- **A `ruse-test-support` dev-dependency crate is deferred** (the maintainer's call).
-  - **Trigger:** a second crate consumes the shared helpers, for example a GUI frontend crate. The shared helpers are
-    `hygiene`, `fake_lsp`, `source_scan` and the probe helpers #2807 consolidates. A cross-crate `#[path]`
-    beyond today's two `source_scan` includes is also a trigger.
-  - **Then:** the crate first needs a D-034 policy line and a `spec/dependencies.yaml` entry (AGENTS.md: new
-    crate).
-  - **One limit:** the binary path comes from the caller's `env!("CARGO_BIN_EXE_ruse")`, which a support
-    crate cannot read itself.
+  - `apps/tui/tests/parity_ratchet/mod.rs` becomes `support/parity_ratchet.rs`.
+- **Helpers shared across crates live in core, the dependency root.** There are two, both std (and proptest)
+  only:
+  - `proptest_cases.rs` (#2807, PR #2817, open at writing), which core's tests and `src/lib.rs` already
+    include, and which tui includes by `#[path]` on that branch;
+  - `apps/tui/tests/source_scan/mod.rs`, which `crates/core/tests/no_usize_coords.rs:20` and
+    `revision_log_sites.rs:37` include today across crates. That is the reverse direction, so it moves to
+    core's `tests/support/source_scan.rs`.
+
+  tui reaches both through one module in its `tests/support/mod.rs`, plus the `proptest_cases` include in
+  `apps/tui/src/lib.rs`. Every cross-crate include then points from tui to core, the way the dependency
+  already runs. That is P7's one cross-crate row (R5).
+- **A `ruse-test-support` dev-dependency crate stays deferred** (the maintainer's call).
+  - **Why the tui→core includes do not trip the trigger.**
+    - The includes follow an existing dependency: tui already depends on core.
+    - The included files need nothing beyond std and proptest, a dev-dependency both crates already have.
+    - A crate would add a workspace member, a D-034 entry and a `dependencies.yaml` row for two files that
+      need no new dependency.
+  - **The trigger, restated** so it is checkable:
+    - a helper is needed by a crate that does not already depend on the helper's home crate (a frontend
+      crate beside `apps/tui`, for example);
+    - or a shared helper needs more than std and a dev-dependency that every consumer already has (`hygiene`
+      and `fake_lsp` need tui's binary and its process probes).
+  - **Then:** the crate first needs a D-034 policy line and a `spec/dependencies.yaml` entry (AGENTS.md:
+    new crate). The binary path comes from the caller's `env!("CARGO_BIN_EXE_ruse")`, which a support crate
+    cannot read itself.
 
 ### R3.4 Proptest seeds keep their place
 
@@ -441,25 +458,56 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
   (`emacs`, `screen`, `vim`).
 - The 5 existing seed files would silently stop being read.
 
-**The decision: one support helper, `support::proptest_cases(n)`.**
-- It sets `failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("proptest-regressions")))`,
-  so seeds stay beside the test (`tests/session/fuzz.proptest-regressions`).
-- It replaces five copies of a `cases(n)` helper: `register_model.rs:236`, `resource_bounds.rs:412`,
-  `session_fuzz.rs:198`, `term_grid_conformance.rs:893`, and the inline config in `journal_roundtrip.rs:113`.
-  This is #2807's consolidation, done for this reason.
-- Every `proptest!` block under `<crate>/tests/` uses the helper. The one exception is
-  `trace_replay_ex.rs:435`, which sets `failure_persistence: None` on purpose and keeps it.
-- Each seed file moves with its source, to the new stem.
+**The decision: the shared `proptest_cases` helper persists beside the test.**
+- **The helper.** It is the existing `proptest_cases.rs`: on PR #2817 it sits at
+  core's `tests/common/proptest_cases.rs`, and R3.3 moves it to core's `tests/support/`.
+  - It keeps `cases(n)` as it is: `RUSE_PROPTEST_SCALE` scales the cases and the reject budget, and `..base`
+    keeps every other field of `ProptestConfig::default()`. So the fuzz workflow's deep-properties job, which
+    sets `RUSE_PROPTEST_SCALE` and `PROPTEST_CASES` (`fuzz.yml:23-24`), behaves as before.
+  - It gains `beside(n)`, which is `cases(n)` with
+    `failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("proptest-regressions")))`.
+  - **Integration tests** use `beside(n)`.
+  - **`src/` unit tests** keep `cases(n)` through `crate::test_cases`, and so keep proptest's default
+    `SourceParallel` (below).
+- **Every config under `tests/`.** There are 11 files: 10 persist seeds, and 1 does not. 5 have committed
+  seeds:
+
+| File today | Config | Seed today | Seed after |
+| --- | --- | --- | --- |
+| `apps/tui/tests/journal_roundtrip.rs:113` | inline, 48 cases | none | `tests/persist/journal_roundtrip.proptest-regressions` when one is found |
+| `apps/tui/tests/register_model.rs:236` | `cases(n)` copy | none | `tests/vim/registers.proptest-regressions` |
+| `apps/tui/tests/resource_bounds.rs:412` | `cases(n)` copy | none | `tests/session/resource_bounds.proptest-regressions` |
+| `apps/tui/tests/session_fuzz.rs:198` | `cases(n)` copy | `apps/tui/tests/session_fuzz.proptest-regressions` | `tests/session/fuzz.proptest-regressions` |
+| `apps/tui/tests/term_grid_conformance.rs:893` | `cases(n)` copy | `apps/tui/tests/term_grid_conformance.proptest-regressions` | `tests/vterm/conformance.proptest-regressions` |
+| `apps/tui/tests/trace_replay_ex.rs:435` | inline, `failure_persistence: None` on purpose | none | none (it keeps `None`, over `cases(64)`) |
+| `apps/tui/tests/trace_save_check.rs:215` | inline | `apps/tui/tests/trace_save_check.proptest-regressions` | `tests/trace/save_check.proptest-regressions` |
+| `crates/core/tests/change_log.rs:18` | `cases(n)` copy | none | `tests/document/change_log.proptest-regressions` |
+| `crates/core/tests/change_meta.rs:17` | `cases(n)` copy | none | `tests/document/change_meta.proptest-regressions` |
+| `crates/core/tests/properties.rs:23` | `cases(n)` copy | `crates/core/tests/properties.proptest-regressions` | `tests/properties/invariants.proptest-regressions` |
+| `crates/core/tests/reference_model.rs:24` | `cases(n)` copy | `crates/core/tests/reference_model.proptest-regressions` | `tests/properties/reference_model.proptest-regressions` |
+
+  Without `beside`, the default would put all of these under `<crate>/tests/proptest-regressions/<file>.txt`,
+  where `invariants.txt`, `reference_model.txt` and the tui files lose their area.
+- **Each seed file moves with its source** in the same mapping (R6), to the new stem.
 
 **The check extends the existing `gov proptest_seeds`.** `tools/rusekit/gov/proptest_seeds.py` already maps
 each seed to its source and fails on an orphan. It is extended, not joined by a new rule, so that it also
 fails on:
 - a seed under `<crate>/tests/proptest-regressions/`, which is never read under the helper;
 - a `*.proptest-regressions` file under `src/`, which is never read under `SourceParallel`;
-- a `proptest!` block under `<crate>/tests/` whose config is not the support helper.
+- a `proptest!` block under `<crate>/tests/` whose config does not come from `proptest_cases::beside`
+  (`trace_replay_ex.rs`'s `None` is a listed exception).
 
 **Source seeds keep proptest's default.** These are the 19 files at `<crate>/proptest-regressions/<path>.txt`.
-They are mapped with their sources (R6), and the orphan check catches one left behind.
+- **The rename rule.** A source seed is named for the file that holds its `proptest!` block, with `.rs`
+  replaced by `.txt`. So it follows that block, not the module:
+  - `apps/tui/proptest-regressions/term_grid.txt` belongs to the inline tests of `apps/tui/src/term_grid.rs`.
+    Slice 3 cuts those tests out to `src/vterm/grid/tests.rs` (R6.2, step 3), so the seed becomes
+    `proptest-regressions/vterm/grid/tests.txt`.
+  - `apps/tui/proptest-regressions/keys.txt` stays with a leaf whose tests stay inline, so it becomes
+    `proptest-regressions/input/keys.txt`.
+- **Where the rule is applied.** The move script applies it from the new location of each block (R6.2, step 3), and
+  the orphan check catches a seed left behind.
 
 **#2815 needs nothing more from R3.** That issue is that the fuzz workflow uploads only seeds that sit beside
 a target.
@@ -538,21 +586,22 @@ test items blanked. It says whether the folder could leave the crate today, or w
 | --- | --- | --- | --- |
 | `src/app/` | the session, the event loop, dispatch, the Ex executors, the CLI, `:checkhealth`. Not drawing, not OS calls | `app/`, `health` | no: 35 edges into 11 folders |
 | `src/config/` | the config layers, their schema and reload, workspace trust. Not option semantics | `config`, `trust` | blocked: `config→child`, `config→codes`, `config→input`, `config→persist` |
-| `src/highlight/` | produces styled spans and virtual lines for the window render, whatever the source: tree captures, a line scanner or a search. Not the tree itself | `highlight/` (without `grammars`), `org` | blocked: `highlight→cache`, `highlight→log`, `highlight→screen`, `org→screen` |
+| `src/highlight/` | produces styled spans and virtual lines for the window render, whatever the source: tree captures, a line scanner or a search. It parses injected slices only to colour them; it does not own the buffer's tree (after slice 3b) | `highlight/` (without `grammars`), `org` | blocked: `highlight→cache`, `highlight→log`, `highlight→screen`, `org→screen` |
 | `src/input/` | keys to `Command`s for every profile, and the macro key codec. Never editor state (architecture scan) | `input/`, `keys` | **candidate**: no edge out |
 | `src/lsp/` | the language-server client | `lsp/` | blocked: `lsp→child`, `lsp→trust`, `lsp→sched`, `lsp→log`, `lsp→debug_env`, `lsp→image_files` |
 | `src/observe/` | logs, cache reports, debug overrides. Not user messages | `log`, `cache`, `debug_env` | blocked: `log→app`, `log→codes`, `log→persist` |
 | `src/persist/` | files on disk, the journal, crash recovery and the panic policy | `persist/`, `recover` | blocked: `persist→input`, `persist→log`, `persist→sched`, `recover→log`, `recover→terminal` |
-| `src/platform/` | the OS boundary: children, PTYs, shells, signals, the clipboard, the host terminal | `child`, `pty`, `shell`, `signals`, `clipboard`, `terminal/` (with `breakcheck`), `caps/` | blocked: `child→lsp`, `child→trust`, `child→sched`, `child→log`, `clipboard→graphics`, `pty→sched`, `pty→term_grid`, `signals→recover`, `terminal→log` |
+| `src/platform/` | the OS boundary: children, PTYs, shells, signals, the clipboard, the host terminal | `child`, `pty`, `shell`, `signals`, `clipboard`, `terminal/` (with `breakcheck`, and `caps/` merged with `terminal/capabilities.rs` into `terminal/caps/`) | blocked: `child→lsp`, `child→trust`, `child→sched`, `child→log`, `clipboard→graphics`, `pty→sched`, `pty→term_grid`, `signals→recover`, `terminal→log` |
 | `src/remote/` | the remote agent and its transports | `remote/` | blocked: `remote→child`, `remote→lsp` |
 | `src/sched/` | the one scheduler (D-079) | `sched` | blocked: `sched→lsp`, `sched→pty`, `sched→signals`, `sched→log` |
 | `src/screen/` | the cell grid and its diff | `screen` | **candidate**: no edge out |
-| `src/syntax/` | owns or reads the tree-sitter parse tree: the grammar table, parsing, indentation. A new feature that needs the tree goes here; one that only colours text goes to `highlight/` | `highlight/grammars.rs`, `indent` | **candidate**: no edge out (neither names a `crate::` path) |
+| `src/syntax/` | the tree-sitter parse tree and the language features that read it: the grammar table, parsing, indentation. A feature takes `&Tree` from its caller; only `syntax::tree` (slice 3b) owns the tree. One that only colours text goes to `highlight/` | `highlight/grammars.rs`, `indent` | **candidate**: no edge out (neither names a `crate::` path) |
 | `src/ui/` | drawing: renderers, pickers, messages and their codes, images, a window's geometry and view state | `ui/`, `graphics`, `image_files`, `image_format`, `codes`, `folds`, `viewport`, `scroll`, `line_index`, `anchor_ns` | no: 14 edges |
 | `src/vterm/` | the `:terminal` emulator | `term_grid`, `term_buffer` | `vterm/grid` is a **candidate** (only `term_grid→screen`); `vterm/buffer` is blocked: `→highlight`, `→input`, `→pty`, `→sched` |
 
 **F1:** `pty spawn`, `vterm grid`, `observe log`, `config trust`, `window folds`, `syntax grammars`,
-`syntax indent`, `highlight markdown`, `highlight org` and `highlight search` each name one path.
+`syntax indent`, `highlight markdown`, `highlight org`, `highlight search`, `caps ledger` and `caps detect` each
+name one path.
 
 **`syntax/` and `highlight/` are split by role.** The roles were measured by reading
 `apps/tui/src/highlight.rs`, `apps/tui/src/highlight/cache.rs`, `apps/tui/src/highlight/grammars.rs`,
@@ -625,9 +674,15 @@ test items blanked. It says whether the folder could leave the crate today, or w
 - `recover` → `persist/recover.rs`. It journals unsaved work.
 - `codes` → `ui/codes.rs`, beside `ui/message.rs`, whose lines start with them.
 - `breakcheck` → `platform/terminal/breakcheck.rs`.
+- `caps/` and `terminal/capabilities.rs` → `platform/terminal/caps/`. Today two names cover one feature (F-010):
+  - `caps/` is the pure ledger, sequences and reply parser;
+  - `terminal/capabilities.rs` writes the probe to the tty and reads the replies (it names `crate::caps`).
+
+  Merged, `capabilities.rs` becomes `caps/detect.rs`. `ruse_tui::caps` (2 test uses) becomes
+  `ruse_tui::platform::terminal::caps`.
 - `terminal/input/` is flattened into `platform/terminal/` (`reader/`, `deadline.rs`, `decode/`), so the
   top-level name `input` is not repeated. The deepest file is then
-  `src/platform/terminal/decode/tests/<topic>.rs`, at depth 5.
+  `src/platform/terminal/decode/tests/<topic>.rs`, 4 directories below `src/`.
 - `folds`, `viewport`, `scroll`, `line_index`, `anchor_ns` and `window_view` → `ui/window/`, with
   `window_view` becoming `ui/window/view/`.
   - There is no top-level `view/`, because `View` in `crates/core` is the core type of INV-DOC-VIEW.
@@ -665,18 +720,27 @@ with 26 and `app` with 21.
 | `src/input/` | 36 stems (+ `keys`) | 20 | **`ex/`** (N7): `ex`, `ex_cmd` → `ex/cmd/`, `ex_extra` → `ex/extra`, `ex_resolve` → `ex/resolve`, `ex_table` → `ex/table`. **`feed/`** (N7): `feed_cmdline`, `feed_emacs`, `feed_insert`, `feed_normal` → `feed/{cmdline, emacs, insert, normal}`. **`options/`** (by N1; no shared token): `display_opts` → `display`, `nvim_options` → `nvim_names`, `key_option` → `key`, `cpoptions`, `set_cmd` → `set/`. **`tests/`**: from `unit_tests`, `chord_tests`, `keymap_check` |
 | `src/input/ex/` | 17 entries, plus 4 | 20 | its `*_tests.rs` go to `ex/tests/`, where the four `*_parse` topics form `ex/tests/parse/` (N7). `dt2_lines.txt` stays |
 | `src/app/` | 21 stems (+ `health`) | 20 | **`ex/`** (N7): `ex_more`, `ex_print`, `ex_range` → `ex/{more, print, range}` |
-| `src/app/session/` | 27 stems | 24 | **`ex/`** (N7): `ex_exec` → `ex/exec/`, `ex_line` → `ex/line`, and `ex_helpers` named by its content (N4). **`tests/`**: from `cache_tests`, `config_defaults_tests`. Still over 20. A `keys/` group (`keys`, `snippet_keys`, `intercepts`, `route`) would put `intercepts/normal_keys/*.rs` at depth 6, and `frame` + `frame_gather` are only two. The `app` PR splits the rest by content, within depth 5 |
+| `src/app/session/` | 26 stems | 20 (with `mod.rs`) | **`ex/`** (N7): `ex_exec` → `ex/exec/`, `ex_line` → `ex/line`, and `ex_helpers` named by its content (N4). **`keys/`** (by N1): `keys` → `keys/mod.rs`, `snippet_keys` → `keys/snippet`, `route` → `keys/route`. `intercepts/` stays a sibling, so `intercepts/normal_keys/*.rs` keeps its depth. **`frame/`**: `frame` → `frame/mod.rs`, `frame_gather` → `frame/gather`. **`tests/`**: from `cache_tests`, `config_defaults_tests`. The key-intercepts scan lists `apps/tui/src/app/session/snippet_keys.rs` explicitly; it becomes `app/session/keys/snippet.rs` (rewritten, R6), and `intercepts/**` is unchanged |
 | `src/ui/` | 23 stems | 15 (with `image/`, `codes`, `window/`) | **`picker/`** (N7): the ten `*_picker` files → `picker/{action, buffer, diag, digraph, file, line, marks, pos, ref, register}`, with `picker.rs`'s behaviour in a child named for it. **`image/`**: `graphics`, `files`, `format` |
 
-**N7 over the whole proposed tree finds 7 groups**, all listed above:
+**N7 over the whole proposed tree finds 8 groups**, all listed above:
 - `ui`: `*_picker` (10);
 - `input`: `ex_*` (5) and `feed_*` (4);
 - `input/ex/tests`: `*_parse` (4);
 - `app`: `ex_*` (3);
 - `app/session`: `ex_*` (3);
-- `apps/tui/tests`: `cmdline`'s `set_*` (3), which becomes `cmdline/set/` (R3.2).
+- `apps/tui/tests`: `cmdline`'s `set_*` (3), which becomes `cmdline/set/`, and `trace`'s `*_replay` (3), which
+  becomes `trace/replay/` (R3.2).
 
-No other folder has three siblings sharing a token. Depth stays at most 5 below `src/`.
+The run uses the same-position rule over the current `src/` trees of both crates, the proposed test areas of
+both crates, and the proposed top-level and grouping folders. Two near misses show why the position matters:
+- In core's `text/`, `undo`, `undo_cursor` and `line_undo` share `undo`. That is 2 in first position
+  (`undo`, `undo_cursor`) and 2 in last (`undo`, `line_undo`), so the rule does not fire.
+- If positions were mixed, it would fire on those three, and the folder would split the undo log from its
+  cursor rule for no reader's gain.
+
+No other folder has three siblings sharing a token in the same position. Depth stays at most 4 directories
+below `src/`.
 
 ### R4.3 The extension rules, and a walk-through
 
@@ -707,12 +771,21 @@ No other folder has three siblings sharing a token. Depth stays at most 5 below 
    - The three files become `ui/menu/{hover, code, signature}`.
 4. **Two language features.**
    - A tree-sitter folding provider reads the tree, so `syntax/`'s charter puts it at `src/syntax/folding/`.
+     - It takes `&Tree` from its caller, as `indent` does.
+     - Before slice 3b, `app` fetches the tree from `highlight`'s cache and passes it in, so the provider
+       names no `crate::highlight` path, and `syntax` gains no edge out and no cycle.
+     - After 3b, `app` gets the tree from `syntax::tree`.
    - A colour-literal swatch only produces spans, so `highlight/`'s charter puts it at
      `src/highlight/colors.rs`.
 5. **A GUI frontend (a new crate).**
    - The new crate gets its D-034 policy and `dependencies.yaml` entry first.
    - Then it gets `src/` with its own charter rows, `tests/<area>/main.rs`, and the clippy lint on.
    - When it needs `hygiene`, it is the second consumer, and `ruse-test-support` becomes due (R3.3).
+   - It depends on the library named `ruse-tui` for the editor core it shares (`headless`, `app`), since
+     that is where those live.
+     - Whether a frontend-neutral library is split out of `apps/tui` first is a separate crate decision
+       (D-034 and its own RFC).
+     - The layout rules place the new crate's files either way.
 
 ### R4.4 `crates/core/src`: 42 entries → 14
 
@@ -757,12 +830,16 @@ at three pieces:
    - **P4 (R4):** each crate's `src/` top level, and each charted folder, holds only what its table lists.
    - **P5 (N3, N4, N6, N7):** no stutter, no generic name, no two-segment collision, and no ungrouped token
      triple.
-   - **P7:** `#[path]` appears only at these sites:
-     - each area `main.rs`, pointing at `../support/mod.rs`;
-     - `crates/core`'s `tests/guards/main.rs`, pointing at `source_scan`;
-     - `apps/tui/src/lib.rs`, pointing at `hygiene` and `fake_lsp`;
-     - four benches, pointing at `hygiene`;
-     - `apps/tui/benches/lsp_pos.rs`, pointing at `src/lsp/model.rs`.
+   - **P7:** `#[path]` appears only at these sites.
+     - Inside one crate:
+       - each area `main.rs`, pointing at `../support/mod.rs`;
+       - `crates/core/src/lib.rs`, pointing at `../tests/support/proptest_cases.rs`;
+       - `apps/tui/src/lib.rs`, pointing at `hygiene` and `fake_lsp`;
+       - the four benches, pointing at `hygiene`;
+       - `apps/tui/benches/lsp_pos.rs`, pointing at `src/lsp/model.rs`.
+     - **Across crates, exactly one row:** tui → core's `tests/support/{proptest_cases,source_scan}.rs`.
+       Its sites are `apps/tui/src/lib.rs` and tui's `tests/support/mod.rs`. The reason: core is the
+       dependency root, and both files are std and proptest only (R3.3).
 
    The seed rule extends `gov proptest_seeds` instead (R3.4).
 2. **clippy `self_named_module_files`**, per crate, once that crate is clean (R1). It is a second guard that
@@ -821,13 +898,16 @@ hand.
 - **Format.** One row per file: `old<TAB>new`, both repo-relative.
   - A directory row (the tui crate's `src/pty/` to `src/platform/pty/`) maps every file below it.
   - A file row overrides a directory row.
-  - A `.proptest-regressions` or `proptest-regressions/**.txt` seed is mapped beside its source.
+  - A `.proptest-regressions` seed is mapped beside its source. A `proptest-regressions/**.txt` seed follows
+    its `proptest!` block, by the rename rule of R3.4.
   - Rows are derived from the R3 and R4 tables. The tables are the decision, and the mapping is their exact
     form.
 
 ### R6.2 The steps, in a dedicated worktree on fresh `main`
 
-1. **Validate the mapping.** It is an error, and nothing is written, when:
+The old tree stays available as the reference throughout: it is `main` itself, read with `git show main:…`.
+
+1. **Validate the mapping.** Nothing is written when any of these holds:
    - an `old` path does not exist;
    - two rows resolve one source file to two targets;
    - two source files resolve to one target;
@@ -835,124 +915,163 @@ hand.
    - a file under a mapped directory is left unmapped;
    - a `mod.rs`/`x.rs` pair would collide under M1.
 
-   The script prints the resolved file list, its size, and a SHA-256 of the list, so a re-run on the same
-   `main` is checkably the same move.
-2. **Copy.** Every resolved source file is copied into a new tree (`src.new/`, or `tests.new/` for an area
-   slice). The old tree stays intact as the reference.
-   - **Each file is mapped exactly once.** The script checks that the multiset of copied files equals the
-     multiset of `git ls-files` under the mapped roots.
-   - **Nothing is left behind or copied twice.** Every target is written once (an `O_EXCL` create), and the
-     old tree's file count equals the new tree's file count, minus the generated `mod.rs` files.
-3. **Commit 1: the pure move.**
-   - The old tree is deleted, and the new tree is renamed into place.
-   - The commit holds only renames, with content identical. That keeps rename detection, `git log --follow`
-     and `git blame` on the history.
-   - **Check:** `git diff --name-status -M100% HEAD~1 HEAD` must print only `R100` lines, one per mapped file,
-     and its count must equal the resolved list.
-   - The tree does not compile at this commit, and that is expected.
-4. **Commit 2: the mechanical rewrite.** It is derived from the same mapping:
-   - **The module-path map.** Each moved `.rs` file's old and new module path are computed from the mapping
-     and the `mod` declarations, for example `crate::pty` → `crate::platform::pty` and `ruse_tui::term_grid`
-     → `ruse_tui::vterm::grid`.
+   **Every file is mapped exactly once:** the resolved list must equal, as a multiset, `git ls-files` under the
+   mapped roots. The script prints the list, its size and a SHA-256 of it, so a re-run on the same `main` is
+   checkably the same move.
+2. **Move: `git mv`, one per resolved row.**
+   - This replaces copy-then-delete, which the maintainer first proposed, and gives the same result. Each
+     `git mv` refuses a missing source or an existing target, so nothing is copied twice or left behind.
+     The index then holds exactly the renames, so the commit is R100 by construction, with no delete step to
+     get wrong and no copy to compare.
+   - After the last row, the script checks that no file is left under a mapped old directory.
+3. **Cut inline unit tests, where a leaf became a directory module (U2).**
+   - The statement scanner (the M2′ checker's, R1) finds the `#[cfg(test)] mod tests { … }` item.
+   - Its body goes, unindented, to `foo/tests.rs`, and the item is replaced by `#[cfg(test)] mod tests;`.
+   - The `proptest-regressions/<old>.txt` of a `proptest!` block inside it is renamed by R3.4's rule, for
+     example `term_grid.txt` → `vterm/grid/tests.txt`.
+   - The same step renames `*_tests.rs` to `tests/<topic>.rs`.
+   - This step writes content, so it belongs to commit 2. Commit 1 holds only the `git mv` renames.
+4. **Commit 1: the pure move.**
+   - **Check:** `git diff --name-status -M100% HEAD~1 HEAD` prints only `R100` lines, one per resolved row,
+     and its count equals the list.
+   - The tree does not compile at this commit, as expected.
+5. **Commit 2: the mechanical rewrite**, derived from the same mapping.
+   - **The module-path map.** Each moved file's old and new module path, from the mapping and the `mod`
+     declarations. For example, `crate::pty` → `crate::platform::pty`, and `ruse_tui::term_grid` →
+     `ruse_tui::vterm::grid`.
    - **The declarations.**
-     - Each new grouping folder (`platform/`, `vterm/`, `ui/picker/`, …) gets a generated `mod.rs`, under
-       M2′: its child `mod` declarations and nothing else.
-     - Each old parent loses the moved declarations.
-     - Attributes on a moved declaration (`#[cfg(unix)]`, `#[cfg(test)]`, doc comments) move with it.
-     - `pub use` lines are generated only where an item's path is kept on purpose (the M2′ extraction,
-       slice 4).
-     - In-repo consumers are rewritten, not aliased: there is no root `pub use` (§ Rejected approaches).
-     - Fuzz's `keys::decode` becomes `input::keys::decode` in `fuzz/fuzz_targets/keys_decode.rs`.
-   - **References, rewritten by a token-aware pass, not `sed`.**
-     - The pass reads path tokens: `crate`, `self`, `super` or a crate name, followed by `::ident` segments,
-       at an identifier boundary.
-     - It never edits inside an identifier, a longer path (`ruse_tui::ptyx`), or a string that is not a path.
-     - It resolves each path to an absolute old module path and maps it by longest prefix.
-     - The result is written as `crate::…`, or kept relative when both ends stayed inside one moved subtree.
-     - Grouped `use` trees (`use crate::{pty, term_grid::Grid}`) are parsed and split by their new roots.
-       Any tree the parser cannot handle is reported and left for the residue step.
+     - Each new grouping folder (`platform/`, `vterm/`, `ui/picker/`, …) gets a generated `mod.rs` under M2′,
+       holding its child `mod` declarations and nothing else.
+     - Each child keeps the visibility and attributes of its old declaration (`pub`, `pub(crate)`,
+       `#[cfg(unix)]`, `#[cfg(test)]`, doc comments).
+     - The grouping module's own declaration takes the widest visibility among its children. It carries
+       `#[cfg(unix)]` when every child is unix-only.
+     - The old parent loses the moved declarations.
+     - `pub use` is generated only where an item's path is kept on purpose (the M2′ extraction, slice 4).
+       In-repo consumers are rewritten rather than aliased, so there is no root `pub use` (§ Rejected
+       approaches).
+   - **References, by a token-aware pass, not `sed`.**
+     - **Which tokens it reads.** A path is `crate`, `self`, `super`, a crate name, or a **bare first
+       segment**, followed by `::ident` segments, at an identifier boundary. The pass never edits inside an
+       identifier or a longer path (`ruse_tui::ptyx`).
+     - **How a bare first segment resolves.** It must name a module the current file declares (`mod
+       feed_cmdline;`), or one it brings in by `use` (as `use feed_cmdline::…` does in `input/mod.rs`).
+       Any other bare segment is left alone.
+     - **How each path is rewritten.**
+       - It is resolved to an absolute old module path, then mapped by longest prefix.
+       - It is written back as `crate::…`. It stays relative when both ends stayed inside one moved subtree.
+     - **Grouped `use` trees** (`use crate::{pty, term_grid::Grid}`) are parsed and split by their new roots.
+       A tree the parser cannot handle is reported and left for the residue.
+     - **Comments count.** Module paths in `///` and `//!` comments are rewritten too. That covers the 214
+       intra-doc links of the form ``[`crate::…`]`` in 208 lines, plus `super::` links.
+     - **Strings count when they are paths.** In `tests/`, crate-relative `"src/…"` strings and repo-relative
+       `"apps/…"` / `"crates/…"` strings are rewritten when they name a mapped file. Other strings are not
+       touched.
 
-     It covers:
+     The pass covers:
      - `crate::…`, `super::…` and `pub(in crate::…)` in `src` (96 `pub(in …)` and 122 `super::super` today);
      - `ruse_tui::…` and `ruse_core::…` in `tests`, `benches` and `fuzz`;
-     - `#[path]` and `include_str!`/`include_bytes!` arguments, re-relativized from the file's new location
+     - `#[path]`, `include_str!` and `include_bytes!` arguments, re-relativized from the file's new location
        (6 include sites today, 4 of them `../`-relative);
      - `clippy.toml` paths;
      - file-path citations in `spec/**`, `docs/**` (outside dated records), `AGENTS.md`, `CONTRIBUTING.md`
        and comments;
-     - the path-keyed tool tables of R7: generator `OUT` paths, `size_scan.py` `EXEMPT_FILES`, `check.py`
-       `SRC_REF_ALLOW`, `architecture.yaml` scan paths, guard tables, `quarantine.yaml` keys and the
-       `rust-macos` path list. The merge-gated `spec/change-kinds.yaml` is rewritten too, so that PR goes to
-       the maintainer (R6.4).
-5. **Compiler-driven residue.**
-   - `cargo check --workspace --all-targets` runs once, and only the errors it reports are fixed by hand.
-   - The expected residue kinds:
-     - visibility that pointed at a parent that changed (`pub(super)` items reached by a former sibling, such
-       as `grammars`' items becoming `pub(crate)`);
-     - `macro_rules!` textual-scope order, where a macro must be declared before the `mod` that uses it, and
-       the generated declaration order differs;
-     - `use super::*` glob imports in tests that now see a different parent;
-     - `use` trees the parser reported;
-     - paths built in macros or strings.
-   - The residue goes into commit 2. A residue kind that recurs across slices becomes a script rule, with a
-     test.
-6. **Verify.**
-   - `cargo nextest list --workspace --message-format json` runs before and after.
-   - The before list is mapped through the module-path map and diffed against the after list. The diff is
-     empty, and the ignored count matches `gov quarantine`.
-   - Then `python3 tools/ruse.py verify --full` runs.
+     - the path-keyed tables of R7:
+       - generator `OUT` paths, `size_scan.py` `EXEMPT_FILES` and `check.py` `SRC_REF_ALLOW`;
+       - `architecture.yaml` scan paths and the `quarantine.yaml` keys;
+       - the guard tables, including the crate-relative ones;
+       - the `rust-macos` path list.
+     - the merge-gated `spec/change-kinds.yaml`. Because the pass rewrites it, that PR goes to the
+       maintainer (R6.4).
+   - **Macro bodies.**
+     - Measured: no `macro_rules!` body names a `super::` or `crate::` path today (10 definitions in 7 files).
+     - The bodies name items bare, which resolve at the call site: `each_picker!` names `Overlay::…`, and
+       `fault!` names `FAULT` and `Step`.
+     - So the pass does not enter macro bodies. A call site that moves away from those names is residue.
+6. **Compiler-driven residue.** `cargo check --workspace --all-targets` runs once, and only the errors it
+   reports are fixed by hand. The expected kinds:
+   - visibility aimed at a parent that changed, such as `pub(super)` items reached by a former sibling (for
+     example, `grammars`' items become `pub(crate)`);
+   - `macro_rules!` textual-scope order, where a macro must be declared before the `mod` that uses it, and the
+     generated declaration order differs;
+   - a macro call site that moved away from the bare names its body uses;
+   - `use super::*` glob imports in tests, which now see a different parent;
+   - `use` trees the parser reported;
+   - paths built in strings or macros that the pass cannot see.
+
+   The residue goes into commit 2, and is also saved as a patch (R6.4). A residue kind that recurs across
+   slices becomes a script rule, with a test.
+7. **Verify.**
+   - `cargo nextest list --workspace --message-format json` runs before and after. The before list, mapped
+     through the module-path map, must equal the after list, and the ignored count must match
+     `gov quarantine`.
+   - Then the intra-doc link check runs (R6.3), followed by `python3 tools/ruse.py verify --full`.
 
 ### R6.3 What makes a missed rewrite loud
 
-- The slice-0 fix-the-rule PRs run before any move:
+- **The slice-0 PRs run before any move:**
   - `source_scan` fails on a scan path that matches no file;
-  - generators assert their output path exists;
+  - generators assert that their output path exists;
   - `gov proptest_seeds` fails on a misplaced seed;
-  - the self-re-running tests use `module_path!()`.
-- Code paths fail to compile.
-- `clippy.toml` paths fail through their canaries.
-- `quarantine.yaml` and PRD `verify:` paths fail `gov quarantine` and `spec-validate`.
-- `change-kinds.yaml` is the one silent consumer left, and it is merge-gated. The script rewrites it, and the
+  - the self-re-running tests use `module_path!()`;
+  - broken intra-doc links fail. `[lints.rustdoc] broken_intra_doc_links = "deny"` goes in the workspace
+    `Cargo.toml`, and a `cargo-doc` verification step runs
+    `cargo doc --workspace --no-deps --document-private-items`. `--document-private-items` is required
+    because most links sit on private items.
+- **The `cargo-doc` step needs a CI twin.** `tools/tests/test_ci_registry.py` requires every
+  `spec/verification.yaml` step to run in CI, so the step needs a matching `ci.yml` step.
+  - `.github/workflows/**` is merge-gated, so that slice-0 PR goes to the maintainer.
+  - No step environment change is needed: the lint level lives in `Cargo.toml`, not in `RUSTDOCFLAGS`.
+- **Code paths** fail to compile.
+- **`clippy.toml` paths** fail through their canaries.
+- **`quarantine.yaml` and PRD `verify:` paths** fail `gov quarantine` and `spec-validate`.
+- **Guard tables** fail their own tests when a pinned file is missing:
+  - `term_grid_cell_store.rs` (14 path strings, including `VALUE_TYPE_IMPLS` at l. 461-463 and the
+    `src/screen.rs` branch at l. 518);
+  - `no_unregistered_threads.rs` (16);
+  - `lsp_raw_boundary.rs` (13);
+  - `no_usize_coords.rs` (3, all fixture names).
+- **`change-kinds.yaml`** is the one silent consumer left. It is merge-gated; the script rewrites it, and the
   persist PR lists the diff for the maintainer.
 
 ### R6.4 Squash merge, rebase, blame
 
 - **Squash merge folds the two commits into one on `main`.**
-  - The two commits exist for review, and for the R100 check above.
-  - On `main`, rename detection still pairs every file, because commit 2 changes only `mod`, `use` and path
-    lines. The PR also checks that `git diff -M --name-status origin/main...HEAD` shows every mapped file as
-    `R` with a similarity of at least 90%.
+  - The two commits exist for review, and for the R100 check.
+  - On the squashed diff, `git diff -M --name-status origin/main...HEAD` must show every resolved row as a
+    rename at git's default 50% similarity; a row that does not pair fails.
+  - Rows under 90% are reported, not failed. A short `mod.rs` whose declarations changed, or a file that lost
+    its inline tests to `tests.rs`, can fall under 90% and still be the same file.
   - The squash hash is what goes into `.git-blame-ignore-revs`.
 - **`.git-blame-ignore-revs`** does not exist today; slice 1 creates it.
   - GitHub's blame view honours a file of that name at the repository root.
-  - Local blame needs `git config blame.ignoreRevsFile .git-blame-ignore-revs`, which
-    `scripts/bootstrap.sh` prints.
+  - Local blame needs `git config blame.ignoreRevsFile .git-blame-ignore-revs`; `scripts/bootstrap.sh`
+    prints that line.
   - Each move PR adds the previous move's squash hash, and a final one-line `chore` PR adds the last one.
 - **When `main` moves, the move is re-run, not rebased.**
-  - Re-run the script on fresh `main` in a fresh worktree, then re-apply the hand residue.
-  - The residue is kept as a patch file under the PR's scratch directory, re-applied with `git apply`; any
-    hunk that fails is redone by hand.
+  - Re-run the script on fresh `main` in a fresh worktree, then `git apply` the saved residue patch. A hunk
+    that fails is redone by hand.
   - A rebase of a mass rename re-conflicts on every file another PR touched. A re-run starts from the new
     contents.
 - **One area per PR.** A move PR merges when no open PR touches its paths. `gh pr list` is checked before the
-  PR opens and before it merges.
+  PR opens and again before it merges.
 - **Waits and gates.**
   - Every move PR waits for `rust-macos`.
-  - Merge-gated diffs go to the maintainer:
-    - `spec/change-kinds.yaml`, in the persist PR;
-    - `.github/workflows/fuzz.yml`, if a slice touches it. None is planned: #2815's fix is its own PR.
+  - Merge-gated diffs go to the maintainer: `spec/change-kinds.yaml` in the persist PR, the `ci.yml` step in
+    slice 0 (e), and `.github/workflows/fuzz.yml` if a slice touches it. No slice is planned to touch
+    `fuzz.yml`: #2815's fix is its own PR.
 - **Rollback:** revert the squash commit.
 
 ### R6.5 Slices
 
 | Slice | What | Why here |
 | --- | --- | --- |
-| 0 | **Fix-the-rule PRs and the move script, before any move:** (a) the 11 self-re-running sites move to `module_path!()`, with `N passed` assertions and a mutant (R3.5); (b) `support::proptest_cases` with `WithSource` replaces the five copies (#2807), and `proptest_seeds` is extended (R3.4); (c) `source_scan` fails when a non-glob scan path matches no file, and each generator asserts its output path exists before writing (R7); (d) `tools/layout_move.py` with its tests: mapping validation, exactly-once copy, the R100 check, the token-aware rewrite on fixture trees (identifier boundaries, `use` trees, `super::`, `#[path]`, `include_str!`), and declaration generation | Every silent break in R7 is loud, and the move tool is tested, before the first move |
-| 1 | The `apps/tui/tests` areas, one or two per PR, `guards` first (it needs no PTY), then `crates/core/tests`. Also `.git-blame-ignore-revs` and the R3.6 measurement | Nothing imports a test file except `support/`. Lands after RFC-0053 slice 2 |
+| 0 | **Fix-the-rule PRs and the move script, before any move:**<br>(a) the 11 self-re-running sites move to `module_path!()`, with `N passed` assertions and a mutant (R3.5);<br>(b) after #2817, `proptest_cases::beside` with `WithSource`, used by every integration config; `proptest_seeds` extended (R3.4);<br>(c) `source_scan` fails when a non-glob scan path matches no file, and each generator asserts its output path exists before writing (R7);<br>(d) `tools/layout_move.py` with its tests: mapping validation, exactly-once `git mv`, the R100 check, the inline-test cut with the seed rename, and the token-aware rewrite on fixture trees (identifier boundaries, bare first segments, `use` trees, `super::`, doc links, `"src/…"` strings, `#[path]`, `include_str!`), plus declaration generation;<br>(e) the intra-doc link check: `[lints.rustdoc]`, the `cargo-doc` verification step and its `ci.yml` twin (maintainer-merged) | Every silent break in R7 is loud, and the move tool is tested, before the first move |
+| 1 | The `apps/tui/tests` areas, one or two per PR, `guards` first (it needs no PTY), then `crates/core/tests`, with core's `common/` → `support/` and `source_scan` moved to core (R3.3). Also `.git-blame-ignore-revs` and the R3.6 measurement | Nothing imports a test file except `support/`. After RFC-0053 slice 2 |
 | 2 | The checker (P1-P5, P7), the generated ratchet, the rewritten `module-layout.md` (Appendix A), the R2 predicates, and the `arch deps` tally | Rules are checked before the bulk moves, so later PRs only delete rows |
-| 3 | One PR per `apps/tui/src` folder of R4.1, each carrying its R4.2 groups, its unit-test form and its renames. Then the clippy lint for `apps/tui` | Each file moves once |
+| 3 | One PR per `apps/tui/src` folder of R4.1, each carrying its R4.2 groups, its unit-test cut (R6.2 step 3) and its renames. Then the clippy lint for `apps/tui` | Each file moves once |
 | 3b | `syntax::tree`: tree ownership leaves `highlight/cache.rs` (R4.1), and `app/indent_keys.rs` gets the tree from `syntax`. A `refactor` with its own issue | A behaviour change, kept out of the moves |
-| 4 | The M2′ extraction, one area per PR (`refactor`) | A real refactor, with the full suite per PR |
+| 4 | The M2′ extraction, one area per PR (`refactor`). Moving `impl Cell` out of `screen/mod.rs` changes the file the INV-CELL guard pins (`term_grid_cell_store.rs`, `VALUE_TYPE_IMPLS` and the l. 518 branch), so that PR updates the pin and shows the guard still rejects a planted second `impl Cell` | A real refactor, with the full suite per PR |
 | 5 | `crates/core/src` (R4.4), then its clippy lint | Its public paths ripple into `apps/tui`, so it moves once, last |
 
 ## R7. Every site that keys on a name
@@ -982,13 +1101,15 @@ hand.
 | `tools/parity/gen_sessions.py:369` | `--test parity_compare` | 1 | loud (unknown target) |
 | `tools/parity/vttest_record.py:18`, `tools/parity/pattern_oracle.py:52`, `docs/design/vim-regex.md`, `docs/operations/testing-and-benchmarks.md` | `--test` names in prose | 4 | silent (prose); a binary-name map is part of the area mapping |
 | RFC-0053's `binary(pty_e2e)`; slice 2's `.config/nextest.toml` | binary names | 1 example; the config has no binary filter | the example is a dated record. `testing-and-benchmarks.md` gets `binary(lifecycle)` |
-| `support/`, `parity_ratchet/`, `source_scan/` | `mod support;` in 60 files; the `hygiene` `#[path]` in 14; `mod parity_ratchet;` in 3; `mod source_scan;` in 6; cross-crate `#[path]` in 2 | — | loud (compile); rewritten |
+| `support/`, `parity_ratchet/`, `source_scan/`, core's `common/` | `mod support;` in 60 files; the `hygiene` `#[path]` in 14; `mod parity_ratchet;` in 3; `mod source_scan;` in 6; core→tui `#[path]` in 2 (reversed to tui→core, R3.3); `proptest_cases` includes on #2817 (core `src/lib.rs`, 4 core tests, tui `src/lib.rs`, 7 tui tests) | — | loud (compile); rewritten |
 | `apps/tui/src/lib.rs:152,166`, the four benches, `apps/tui/benches/lsp_pos.rs:19` | `#[path]` | 7 | loud; re-relativized |
 | `include_str!` / `include_bytes!` | file-relative paths | 6 | loud (compile); re-relativized |
 | `apps/tui/tests/fixtures/` | `CARGO_MANIFEST_DIR` joins | — | unchanged |
 | Proptest seeds | the source path | 24: 5 beside integration tests, 19 under `<crate>/proptest-regressions/` | silent today; loud after slice 0 (b); mapped with their sources |
 | `.github/workflows/fuzz.yml:36` | `*.proptest-regressions` | 1 glob | unaffected; #2815 adds the source seeds |
 | Guards that list or scan test paths | `debug_hook_guards.rs` (`ALLOWED`, `SUPPORT`, `SELF`), `no_stray_scratch_dirs.rs` (`REQUIRED`, `HUNG_UP`, `CWD_CHANGERS`, `BIN_NAMERS`, `FRAME_WRITERS`, `SELF`, `BIN_SPAWNER`, `FRAME_BUILDER`), `no_process_ids.rs` (`SCANNED`), `source_scan/mod.rs` | — | rewritten. `debug_hook_guards` and `no_process_ids` are loud; `no_stray_scratch_dirs` is checked per table in the `guards` PR |
+| Guards with path strings | `term_grid_cell_store.rs` (14 crate-relative `"src/…"` strings, including `VALUE_TYPE_IMPLS` l. 461-463 and the `src/screen.rs` branch at l. 518), `no_unregistered_threads.rs` (16 repo-relative), `lsp_raw_boundary.rs` (13 repo-relative), `no_usize_coords.rs` (3 fixture names) | 46 | loud (each guard fails on a missing pinned file); rewritten, including the crate-relative strings. Slice 4's `impl Cell` move changes what `term_grid_cell_store.rs` pins (R6.5) |
+| Intra-doc links | ``[`crate::…`]`` in `///` and `//!` | 214 in 208 lines | loud after slice 0 (e) (`cargo doc`, `broken_intra_doc_links = "deny"`); rewritten |
 | `tools/tests/test_verify_cache.py:745-751`, `tools/rusekit/verify/cache.py:92` | Rust walker paths | 4 rows | loud; rewritten |
 | Self-re-running tests | test names | 11 (R3.5) | fixed in slice 0 (a) |
 | `fuzz/fuzz_targets/*.rs` | `ruse_tui::fuzz_entry`, `headless`, `keys::decode`, `persist::rj01::replay` | 4 paths | loud through the `fuzz-check` verify step; rewritten |
@@ -1009,7 +1130,8 @@ hand.
 
 | Failure | Caught by | Recovery |
 | --- | --- | --- |
-| A file is unmapped, double-mapped or left behind | the script's mapping validation and exactly-once copy (R6.2) | fix the mapping and re-run |
+| A file is unmapped, double-mapped or left behind | the script's mapping validation and exactly-once `git mv` (R6.2) | fix the mapping and re-run |
+| A doc link goes stale | the `cargo-doc` step (slice 0 (e)) | fix the rewrite rule |
 | Commit 1 changes content | the `R100` check | re-run the script |
 | A test is lost or doubled | the `--list` diff (R6.2) | fix it in the PR |
 | A self-re-running test runs 0 tests | its `N passed` assertion (slice 0) | — |
@@ -1159,7 +1281,9 @@ question is decided as follows.
     sites. That rule removes a break that every move would otherwise hit.
 11. **Q11. `syntax/` and `highlight/` are split by role.** The maintainer called `highlight`'s name; the split
     is measured in R4.1.
-    - `syntax/` "owns or reads the parse tree": `grammars.rs` now, `indent/`, and `tree` from slice 3b.
+    - `syntax/` holds the parse tree and the features that read it: `grammars.rs` now, `indent/`, and `tree`
+      from slice 3b. A feature takes `&Tree` from its caller; only `syntax::tree` owns the tree, so no feature
+      reaches into `highlight` and no cycle forms before 3b.
     - `highlight/` keeps its name and stays at the top level. It "produces styled spans for the window render,
       whatever the source": `captures`, `markdown`, `org`, `search`, `faces`, `cache`.
     - The reason is the measured roles. `org` is a line scanner and `search` is regex spans, so a parse-tree
@@ -1167,8 +1291,12 @@ question is decided as follows.
       (`app/indent_keys.rs:28-30`), and today it is hidden under `highlight`.
     - It adds no back-edge (`syntax` names no `crate::` path), touches no architecture-scan path, and passes
       N1-N7.
-12. **Q12. Proptest seeds:** the `WithSource` support helper, checked by `gov proptest_seeds`. proptest's
-    default would drop the area segment and merge same-stem seeds.
+12. **Q12. Proptest seeds:** `proptest_cases::beside(n)`, which is `WithSource` over the shared `cases(n)`, is
+    used by all 10 persisting integration configs, and checked by `gov proptest_seeds`.
+    - Source unit tests keep `SourceParallel`, with the block-follows rename rule.
+    - Reason: proptest's default would drop the area segment and merge same-stem seeds.
+    - `cases(n)` stays as it is, so `RUSE_PROPTEST_SCALE` and `PROPTEST_CASES` keep fuzz.yml's deep tier
+      working.
 13. **Q13. Interim before the tree extraction:** `grammars.rs` goes to `syntax/` in the move PR.
     - Both interim options have zero back-edges.
     - Moving now moves the file once, not twice.
@@ -1181,10 +1309,12 @@ question is decided as follows.
     - Reason: the decorations are cached and keyed with the other spans in `highlight/cache.rs`. The pixel
       code is terminal output, and `platform/clipboard` also uses `graphics`. One F-031 folder would mix span
       production with escape-byte lowering.
-15. **Q15. Move method (maintainer's call):** copy-then-swap, driven by one mapping file, with every edit
-    derived from it.
-    - It runs in a dedicated worktree, as two commits: an R100 rename commit, then the mechanical rewrite plus
-      the compiler-driven residue.
+15. **Q15. Move method (maintainer's call, refined):** one mapping file drives every edit.
+    - It runs in a dedicated worktree on fresh `main`, as two commits: a `git mv` per row (R100 by
+      construction), then the mechanical rewrite, the inline-test cut and the compiler-driven residue.
+    - It uses `git mv` instead of copy-then-delete. The result is the same, and `git mv` refuses a missing
+      source or an existing target, which leaves no copy to compare and no delete step to get wrong. The
+      mapping, the exactly-once check and the re-run property are unchanged.
     - When `main` moves, the script is re-run, not rebased.
     - Reasons: hand edits across about 600 files are slow, cost tokens and miss sites. A script that is
       tested once is reused by every slice, and its output is checkable: every file exactly once, R100, and an
@@ -1194,6 +1324,25 @@ question is decided as follows.
     - The mappings are `tools/layout_moves/<slice>.tsv`.
     - Reasons: the mapping is the script's input, pinned by its tests, and it stays as the `old → new` record.
       It is outside every merge-gated path, and it does not touch `tools/ruse.py`.
+17. **Q17. Cross-crate test helpers:** they live in core, the dependency root. `proptest_cases` and
+    `source_scan` (moved from tui) go in core's `tests/support/`, and tui reaches them through one
+    `#[path]` row. `ruse-test-support` stays deferred.
+    - Reason: the includes follow an existing dependency, and the files need only std and proptest.
+    - The restated trigger (R3.3) is a consumer without that dependency, or a helper that needs more.
+18. **Q18. N7's positions:** the shared token must be in the same position, and a one-token stem counts for
+    both positions.
+    - Reason: mixed positions would fire on core's `undo`/`undo_cursor`/`line_undo` and split one feature.
+    - The rerun finds 8 groups, including `trace/replay/`.
+    - N7 wins over the depth guidance.
+19. **Q19. The squash check:** every resolved row must pair as a rename at git's default 50%, and rows under
+    90% are reported.
+    - Reason: exempting `mod.rs`/`lib.rs` by name would hide a real loss in those files.
+    - A short `mod.rs` that gains declarations, or a file that loses its inline tests, can legitimately fall
+      under 90%.
+20. **Q20. Capability detection:** `caps/` and `terminal/capabilities.rs` merge into `platform/terminal/caps/`
+    (with `detect.rs`).
+    - Reason: they are one feature (F-010), split between parsing and tty IO under two names. F1 then finds
+      both as `caps …`.
 
 ## Review log
 
@@ -1246,9 +1395,59 @@ Nits, all fixed:
 **The maintainer's additions during round 1** (not findings): the copy-then-swap move and the fully derived
 rewrite (R6, Q15, Q16).
 
+**Round 2 (independent review, 2026-12-26): NOT READY.** One must-fix, eight should-fix and five nits.
+
+Must-fix:
+1. **The seed plan covered 5 configs; there are 11 files under `tests/`, 10 of them persisting.**
+   - All 11 are now listed, with their seed paths before and after (R3.4).
+   - The helper is #2817's `proptest_cases.rs`. It gains `beside(n)` and keeps `cases(n)` and its
+     environment behaviour.
+   - Measured: #2817 is open, not on `origin/main` (`45f8a34f`), so slice 0 (b) follows it.
+   - P7 has one cross-crate row. The `source_scan` include is reversed so that both helpers live in core.
+   - The `ruse-test-support` trigger is restated (Q17).
+
+Should-fix:
+2. **N7.**
+   - Now defined by position (Q18), and rerun over both `src/` trees, the test areas and core.
+   - The rerun adds `trace/replay/`. N7 is stated to win over depth.
+3. **The squash check.** Every row must pair as a rename at 50%, and rows under 90% are reported (Q19).
+4. **The token pass.**
+   - It now resolves bare first segments through the file's `mod` and `use` items.
+   - `super::` in macro bodies was measured at **0**: no `macro_rules!` body names a `super::` or `crate::`
+     path (10 definitions in 7 files). The 4 files the review names were not reproduced by this measure: 6
+     files contain both a `macro_rules!` and a `super::`, but never inside a body.
+   - Bare names in macro bodies are listed as residue.
+5. **Intra-doc links.**
+   - The pass rewrites module paths in doc comments (214 links).
+   - Slice 0 (e) adds `[lints.rustdoc] broken_intra_doc_links = "deny"` and a `cargo-doc` step with
+     `--document-private-items`.
+   - `test_ci_registry.py` requires a `ci.yml` twin for that step, which is merge-gated. A `Cargo.toml` lint
+     needs no `RUSTDOCFLAGS` or `step_env` change.
+6. **The unit-test cut** is a named script step (R6.2 step 3), with the seed rename rule (R3.4).
+7. **Guard path strings.**
+   - `term_grid_cell_store.rs`, `no_unregistered_threads.rs`, `lsp_raw_boundary.rs` and `no_usize_coords.rs`
+     are added to R7 and R6.3. Measured: 14, 16, 13 and 3 path strings.
+   - The pass rewrites `"src/…"` strings, and slice 4 notes the INV-CELL pin.
+8. **The `syntax` rule.**
+   - A feature takes `&Tree` from its caller, and walk-through case 4 is fixed.
+   - `highlight`'s charter now reads "parses injected slices only to colour them".
+9. **`app/session`.** It is regrouped as `keys/` (with `snippet` and `route`), `frame/` and `ex/`, with
+   `intercepts` left as a sibling.
+   - Measured: 26 stems become 20 entries.
+   - The key-intercepts scan's explicit `snippet_keys.rs` path is rewritten.
+
+Nits:
+- Depth is now worded as 4 directories below `src/` (5 segments with the file).
+- `git mv` replaces copy-then-delete (Q15).
+- A generated grouping `mod.rs` derives its visibility from its children, and takes `#[cfg(unix)]` when
+  every child is unix-only.
+- `caps` is merged (Q20).
+- Case 5 notes the `ruse-tui` library dependency.
+
 ## Slice plan
 
-0. **Fix-the-rule PRs and the tested move script** (R6.5, slice 0: a, b, c and d).
+0. **Fix-the-rule PRs, the tested move script, and the intra-doc link check** (R6.5, slice 0: a-e). Part
+   (e) touches `ci.yml` and goes to the maintainer.
 1. **Integration-test areas**, after RFC-0053 slice 2.
 2. **The checker**, the generated ratchet, the doc rewrite (Appendix A), and the `arch deps` tally.
 3. **One move PR per `apps/tui/src` folder** of R4.1, with that folder's R4.2 groups.
@@ -1283,6 +1482,11 @@ git grep -o -E "(apps|crates)/[a-z_]+/(src|tests|benches)/[A-Za-z0-9_./-]*[A-Za-
 git grep -n 'crate::' -- apps/tui/src/indent.rs apps/tui/src/indent apps/tui/src/highlight/grammars.rs  # comments only
 git grep -n 'tree_matching\|hl.tree()\|crate::org\|nvim_has_indenter' -- apps/tui/src             # tree and grammar users
 git grep -n -E 'include_(str|bytes)!\(' -- apps/tui/src crates/core/src                          # 6 sites
+git grep -o '\[`crate::' -- apps/tui/src crates/core/src | wc -l                                 # 214 doc links
+git grep -l 'macro_rules!' -- apps/tui/src crates/core/src | xargs grep -l 'super::'             # 6 files, none in a body
+git grep -n 'ProptestConfig' -- apps/tui/tests crates/core/tests                                 # the 11 config files
+git ls-tree -r --name-only origin/main | grep -c proptest_cases.rs                              # 0 until #2817
+grep -oE '"[a-z_/]+(\.rs|/)"' apps/tui/tests/term_grid_cell_store.rs | wc -l                     # 14 (16, 13, 3 for the others)
 git grep -c 'pub(in ' -- apps/tui/src crates/core/src | awk -F: '{s+=$2} END{print s}'            # 96
 git grep -c 'super::super' -- apps/tui/src crates/core/src | awk -F: '{s+=$2} END{print s}'       # 122
 sed -n 336,375p ~/.cargo/registry/src/*/proptest-1.12.0/src/test_runner/failure_persistence/file.rs
@@ -1320,7 +1524,7 @@ in force while D-097 is open.
 > - N4: no generic names; `tests/support/` is the exception.
 > - N5: test files are named for the behaviour; `_pty` only tells two apart.
 > - N6: no two code files share a `parent/file`.
-> - N7: three siblings that share a token form a folder.
+> - N7: three siblings that share a token in the same position form a folder; N7 wins over depth.
 > - A file's name and its main type agree (checked in review).
 >
 > **Modules.**
@@ -1338,7 +1542,8 @@ in force while D-097 is open.
 > **Integration tests.**
 > - `<crate>/tests/<area>/main.rs` + `<file>.rs`, with an area table that gives each area a charter.
 > - `tests/support/` is the one helper folder.
-> - Proptest configs come from `support::proptest_cases`.
+> - Integration proptest configs come from `proptest_cases::beside`. Cross-crate helpers live in core's
+>   `tests/support/`.
 >
 > **Source.** The folder tables, with charters, for each crate. A new module, area or crate is placed by them
 > (RFC-0054 R4.3).
