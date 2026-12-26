@@ -1,0 +1,8 @@
+# Review fold: the two app-side ex folders become one session-owned ex_line/ (RFC-0054 N1/F1).
+apps/tui/src/app/session/ex/mod.rs	apps/tui/src/app/session/ex_line/mod.rs
+apps/tui/src/app/session/ex/line.rs	apps/tui/src/app/session/ex_line/pipeline.rs
+apps/tui/src/app/session/ex/report.rs	apps/tui/src/app/session/ex_line/report.rs
+apps/tui/src/app/session/ex/exec	apps/tui/src/app/session/ex_line/exec
+apps/tui/src/app/ex/more.rs	apps/tui/src/app/session/ex_line/more.rs
+apps/tui/src/app/ex/print.rs	apps/tui/src/app/session/ex_line/print.rs
+apps/tui/src/app/ex/range.rs	apps/tui/src/app/session/ex_line/range.rs
