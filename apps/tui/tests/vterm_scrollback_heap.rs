@@ -1,5 +1,5 @@
 //! A full scrollback of short lines costs its text, not the screen's width (#1853). This binary counts
-//! live heap bytes with a wrapping global allocator (as `term_grid_osc_bound.rs` does), so it holds this
+//! live heap bytes with a wrapping global allocator (as `vterm_osc_bound.rs` does), so it holds this
 //! one test only: a parallel test would allocate into the same count.
 
 #![cfg(unix)]

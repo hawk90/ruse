@@ -61,9 +61,8 @@ variables `step_env` in `spec/verification.yaml` lists, never `GIT_*`; a test th
   required checks, so these go to the maintainer (#1922). Renovate does not automerge them either.
 - `rust-macos` is not required. Wait for it before merging only when the diff touches a platform-sensitive path
   (`src/platform/**`, the scheduler's waker in `src/sched`, `src/vterm/buffer`, `src/persist/**`, `lsp/process.rs`,
-  `remote/transport.rs`, the PTY/suspend/agent-client integration tests (the `lifecycle`, `terminal`, `vterm` and
-  `remote` test areas), the shell-spawning tests `session/resource_bounds.rs` and `cmdline/shell_options.rs`,
-  `.github/`); the exact list is in
+  `remote/transport.rs`, all of `apps/tui/tests/**` except `fixtures/` (a PTY test is no longer marked by its
+  path), `.github/`); the exact list is in
   [docs/operations/github-workflow.md](docs/operations/github-workflow.md) §6. A `cancelled` job is never a pass:
   either the branch moved (`cancel-in-progress`; a newer run exists on the branch) or no macOS runner was acquired
   (no runner name, no steps, annotation "The job was not acquired by Runner", ends ~15 min after it was queued).

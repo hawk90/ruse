@@ -77,8 +77,8 @@ Permanent rows: path, rule, reason.
 
 | Path | Rule | Reason |
 | --- | --- | --- |
-| `apps/tui/tests/term_grid_osc_bound.rs` | P3 | installs a counting `#[global_allocator]`, so it is its own binary and runs alone (R3.5) |
-| `apps/tui/tests/term_grid_scrollback_heap.rs` | P3 | installs a counting `#[global_allocator]`, so it is its own binary and runs alone (R3.5) |
+| `apps/tui/tests/vterm_osc_bound.rs` | P3 | installs a counting `#[global_allocator]`, so it is its own binary and runs alone (R3.5) |
+| `apps/tui/tests/vterm_scrollback_heap.rs` | P3 | installs a counting `#[global_allocator]`, so it is its own binary and runs alone (R3.5) |
 
 ## Adding a rule
 

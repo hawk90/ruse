@@ -352,7 +352,7 @@ pen (`term_grid/scrollback.rs`, `ScrollRow`), and `RowView` pads it back to the 
 blanks, so every reader sees the full row. A `GridCell` is 40 bytes (a compile-time assert), a written
 cell's text is one heap allocation (16-32 bytes as the allocator rounds it), and a row's handle is 32
 bytes. So a row costs its text, not the screen's width: 10000 rows of 10-cell lines hold 4.7 MB counted
-(`tests/term_grid_scrollback_heap.rs`) at 80 or 200 columns, where they held 32.6 MB and 80.7 MB with full
+(`tests/vterm_scrollback_heap.rs`) at 80 or 200 columns, where they held 32.6 MB and 80.7 MB with full
 rows. At the 1000000 maximum, short lines take about 0.5 GB; a row written to its last column at 80
 columns takes 4.5-5.8 KB, so the worst case is 4.5-5.8 GB at 80 columns and 2.5 times that at 200. Rows
 are allocated only as output scrolls them off, so that bound is reached only by that much output.

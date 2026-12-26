@@ -370,7 +370,8 @@ pub fn blank_tests(code: &str) -> String {
     String::from_utf8(out).expect("only whole ASCII-delimited spans are blanked")
 }
 
-/// Whether `path` is a test file: `tests.rs` or `*_tests.rs`.
+/// Whether `path` is a test file: one with a `tests` directory among its ancestors (a `src/**/tests/` hub,
+/// RFC-0054 U4), or one named `tests.rs` or `*_tests.rs`.
 pub fn is_test_file(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let in_tests = path
