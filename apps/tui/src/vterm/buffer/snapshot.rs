@@ -5,8 +5,8 @@
 //! half of a wide glyph adds nothing. Each run of styled cells becomes a [`Span`], so the text keeps the
 //! child's colours.
 
+use crate::highlight::Span;
 use crate::screen::CellStyle;
-use crate::syntax::highlight::Span;
 use crate::vterm::grid::Grid;
 
 /// A terminal's text as its document holds it in Terminal-Normal, with where the grid's cursor and its

@@ -6,8 +6,8 @@
 
 use std::ops::Range;
 
+use crate::highlight::{face_for, Span, VirtLine};
 use crate::screen::CellStyle;
-use crate::syntax::highlight::{face_for, Span, VirtLine};
 
 /// The single-char inline emphasis markers and the face each selects (Org: `*bold*` `/italic/`
 /// `~code~` `=verbatim=` `_underline_` `+strike+`).

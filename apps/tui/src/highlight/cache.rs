@@ -24,7 +24,7 @@ pub struct CachedHighlight {
     /// Markdown uses a tree WALK ([`markdown_decorations`]) instead of the generic highlights query — the
     /// parser is still `hl.parser` (the block grammar), but span production branches on this (F-031).
     markdown: bool,
-    /// Org uses a hand-rolled LINE scanner ([`crate::syntax::highlight::org`]) and never touches the tree-sitter tree (F-031
+    /// Org uses a hand-rolled LINE scanner ([`crate::highlight::org`]) and never touches the tree-sitter tree (F-031
     /// slice 4). Mutually exclusive with `markdown`.
     org: bool,
     /// The tree-sitter-md INLINE grammar parser (F-031 slice 1b). The block grammar leaves heading /
@@ -215,7 +215,7 @@ impl CachedHighlight {
         if self.org {
             for visible in ranges {
                 let (spans, virt) =
-                    crate::syntax::highlight::org::decorations(src, visible, self.image_rows);
+                    crate::highlight::org::decorations(src, visible, self.image_rows);
                 push_clipped(&mut self.spans, spans, visible);
                 self.virt_lines.extend(virt);
             }

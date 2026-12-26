@@ -73,7 +73,7 @@ fn starts_with_word(text: &[u8], words: &[&str]) -> bool {
 
 impl<'a> Buf<'a> {
     /// The buffer `bytes` with its parse `tree` (lined up with these bytes; see
-    /// [`crate::syntax::highlight::CachedHighlight::tree_matching`]).
+    /// [`crate::highlight::CachedHighlight::tree_matching`]).
     pub fn new(bytes: &'a [u8], tree: Option<&'a Tree>, opts: Opts) -> Buf<'a> {
         let mut lines = Vec::new();
         let mut ls = 0usize;

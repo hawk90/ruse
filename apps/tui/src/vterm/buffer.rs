@@ -189,7 +189,7 @@ pub struct Terminal {
     /// The grid changed (output, the exit notice, a resize) since the last [`Terminal::take_snapshot`].
     changed: bool,
     /// The styles of the last snapshot's text (#1007), which the renderer paints Terminal-Normal with.
-    snapshot_spans: Vec<crate::syntax::highlight::Span>,
+    snapshot_spans: Vec<crate::highlight::Span>,
     /// The grid's dropped-row count at the last snapshot (#1847).
     snapshot_dropped: u64,
     /// Snapshots taken so far ([`Terminal::snapshots_taken`]).
@@ -269,7 +269,7 @@ impl Terminal {
     }
 
     /// The styles of the last snapshot's text, as byte ranges of it.
-    pub fn snapshot_spans(&self) -> &[crate::syntax::highlight::Span] {
+    pub fn snapshot_spans(&self) -> &[crate::highlight::Span] {
         &self.snapshot_spans
     }
 

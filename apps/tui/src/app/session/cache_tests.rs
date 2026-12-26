@@ -9,7 +9,7 @@ use ruse_core::{BytePos, DocumentId};
 
 use super::Session;
 use crate::headless::Headless;
-use crate::syntax::highlight::{CachedHighlight, CachedSearch};
+use crate::highlight::{CachedHighlight, CachedSearch};
 use crate::ui::window::folds::Fold;
 use crate::ui::window::line_index::LineIndex;
 

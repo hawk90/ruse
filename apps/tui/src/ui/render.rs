@@ -9,7 +9,7 @@ use ruse_core::{Command, Mode, SelectKind, SplitDir, Workspace};
 
 use crate::ui::layout::Rect;
 use crate::ui::window::view::{PaneText, WinView};
-use crate::{screen, syntax::highlight, ui::image::graphics};
+use crate::{highlight, screen, ui::image::graphics};
 
 mod caret;
 mod chrome;

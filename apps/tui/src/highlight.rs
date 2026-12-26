@@ -8,21 +8,20 @@
 
 mod cache;
 mod faces;
-mod grammars;
 mod markdown;
 pub mod org;
 mod search;
 
+use crate::syntax::grammars::{ext_for_injection_language, grammar_for, injections_for};
 pub use cache::CachedHighlight;
 pub(crate) use faces::face_for;
-use grammars::{ext_for_injection_language, grammar_for, injections_for};
 pub use search::CachedSearch;
 
 /// Whether nvim's indent script for the filetype of a buffer parsed with `lang` sets `'indentexpr'` or
 /// `'cindent'` (its `cindent_on()`, #1650). Matched by the language itself, not its name: some grammars
 /// (JSON) carry none.
 pub(crate) fn nvim_has_indenter(lang: &tree_sitter::Language) -> bool {
-    grammars::GRAMMARS
+    crate::syntax::grammars::GRAMMARS
         .iter()
         .any(|g| g.nvim_indenter && (g.language)() == *lang)
 }

@@ -567,7 +567,7 @@ items:
     evidence:
       - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
       - apps/tui/src/app/lsp_coordinator/cancel_tests.rs
-      - apps/tui/src/syntax/highlight/cache.rs::CachedHighlight
+      - apps/tui/src/highlight/cache.rs::CachedHighlight
     legacy_ids:
       - DR-SCHED-3
     source:
@@ -615,7 +615,7 @@ items:
     evidence:
       - docs/design/query-and-snapshot.md
       - apps/tui/src/observe/cache.rs::CacheStats
-      - apps/tui/src/syntax/highlight/cache.rs::CachedHighlight
+      - apps/tui/src/highlight/cache.rs::CachedHighlight
       - apps/tui/src/ui/window/line_index.rs::LineIndex
       - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
     legacy_ids:
@@ -634,8 +634,8 @@ items:
       - Keys include revision
       - Keys include every input the value reads, named
     evidence:
-      - apps/tui/src/syntax/highlight/tests.rs::cache_recomputes_only_on_revision_change
-      - apps/tui/src/syntax/highlight/markdown_tests.rs::the_image_height_is_part_of_the_key
+      - apps/tui/src/highlight/tests.rs::cache_recomputes_only_on_revision_change
+      - apps/tui/src/highlight/markdown_tests.rs::the_image_height_is_part_of_the_key
       - apps/tui/src/ui/window/folds/indent.rs::IndentKey
       - apps/tui/src/app/session/cache_tests.rs::indent_folds_follow_shiftwidth_and_tabstop
     legacy_ids:
@@ -671,8 +671,8 @@ items:
       - Cached and uncached computation give the same result, under test
     evidence:
       - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
-      - apps/tui/src/syntax/highlight/search.rs::cached_search_matches_and_bounds_to_viewport
-      - apps/tui/src/syntax/highlight/tests.rs::incremental_matches_full_parse_across_edits
+      - apps/tui/src/highlight/search.rs::cached_search_matches_and_bounds_to_viewport
+      - apps/tui/src/highlight/tests.rs::incremental_matches_full_parse_across_edits
     legacy_ids:
       - DR-CACHE-4
     source:

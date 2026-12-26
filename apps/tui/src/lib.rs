@@ -33,6 +33,7 @@
 pub mod fuzz_entry;
 // #895: a terminal-free session over the real key path, for tests (`Headless`).
 pub mod headless;
+pub mod highlight;
 pub mod input;
 pub mod persist;
 pub mod platform;

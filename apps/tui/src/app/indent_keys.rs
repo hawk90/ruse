@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use ruse_core::pos::{line_end, line_of, line_start};
 use ruse_core::{BytePos, CinKey, Command, DocumentId, EditorOption, Mode, Workspace};
 
-use crate::syntax::highlight::CachedHighlight;
+use crate::highlight::CachedHighlight;
 use crate::syntax::indent::python::{self, Buf, Opts};
 use crate::syntax::indent::{IndentTree, KeyReindent};
 
@@ -162,7 +162,7 @@ pub(crate) enum After {
 }
 
 /// Whether nvim's `cindent_on()` holds for the focused buffer (#1650): `'cindent'` is set, or its
-/// filetype's indent script sets `'indentexpr'` or `'cindent'` ([`crate::syntax::highlight::nvim_has_indenter`]).
+/// filetype's indent script sets `'indentexpr'` or `'cindent'` ([`crate::highlight::nvim_has_indenter`]).
 /// `'lisp'` does not change it, as in nvim.
 pub(crate) fn has_indenter(
     ws: &Workspace,
@@ -171,7 +171,7 @@ pub(crate) fn has_indenter(
     let script = highlighters
         .get(&ws.focused_buffer())
         .and_then(CachedHighlight::tree)
-        .is_some_and(|t| crate::syntax::highlight::nvim_has_indenter(&t.language()));
+        .is_some_and(|t| crate::highlight::nvim_has_indenter(&t.language()));
     script || ws.focused().view.cindent()
 }
 

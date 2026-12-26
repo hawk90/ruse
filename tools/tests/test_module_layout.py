@@ -110,10 +110,10 @@ class CheckTest(unittest.TestCase):
 
     def test_the_named_directory_lists_must_match(self):
         errors, _, _ = self.check(mod_dirs=self.facts["mod_dirs"] | {"apps/tui/src/new/"},
-                                  beside_dirs=self.facts["beside_dirs"] - {("apps/tui", "syntax/highlight/")})
+                                  beside_dirs=self.facts["beside_dirs"] - {("apps/tui", "highlight/")})
         self.assertEqual(len(errors), 2, errors)
         self.assertIn("does not list the `x/mod.rs` directory apps/tui/src/new/", errors[0])
-        self.assertIn("apps/tui/src/syntax/highlight/ has no", errors[1])
+        self.assertIn("apps/tui/src/highlight/ has no", errors[1])
 
 
 if __name__ == "__main__":

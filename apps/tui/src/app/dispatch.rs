@@ -32,7 +32,7 @@ use ruse_core::{
 };
 
 use crate::app::messages::Status;
-use crate::syntax::highlight;
+use crate::highlight;
 
 /// The per-buffer syntax-highlighter registry (F-007 / F-015), keyed by [`DocumentId`]. Shared by the
 /// session loop and the LSP coordinator (both open buffers that need a highlighter).

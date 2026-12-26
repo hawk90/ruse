@@ -1250,7 +1250,9 @@ class Rewriter:
         if mod_old and mod_new and mod_old[1] and mod_new[1] and path_new in self.back:
             mp = self.map_mod((mod_old[0], mod_old[1][:-1]))
             if mp != (mod_new[0], mod_new[1][:-1]) and mp[0] == mod_new[0]:
-                vis = "pub(crate)" if not mp[1] else "pub(in " + "::".join(("crate",) + mp[1]) + ")"
+                # `pub(in P)` needs P to be an ancestor of the new module; otherwise widen to the crate.
+                inside = mod_new[1][:len(mp[1])] == mp[1]
+                vis = "pub(crate)" if not mp[1] or not inside else "pub(in " + "::".join(("crate",) + mp[1]) + ")"
                 for k in range(len(code) - 3):
                     if code[k].text == "pub" and code[k + 1].text == "(" and code[k + 2].text == "super" \
                             and code[k + 3].text == ")" and self.scope_at(scopes, code[k].start) is scopes[0]:

@@ -448,7 +448,7 @@ impl Headless {
         let doc = &self.s.ed.ws.focused().doc;
         let bytes = doc.bytes();
         self.s.focus_highlights(
-            &mut crate::syntax::highlight::CachedSearch::default(),
+            &mut crate::highlight::CachedSearch::default(),
             doc.revision(),
             bytes,
             0..bytes.len(),
@@ -503,7 +503,7 @@ impl Headless {
                 self.stale = false;
             }
             let size = (self.cols, self.rows);
-            let mut search = crate::syntax::highlight::CachedSearch::default();
+            let mut search = crate::highlight::CachedSearch::default();
             let mut doc_search = std::collections::HashMap::new();
             let mut image_files = crate::ui::image::files::ImageFiles::default();
             let state = crate::app::session::PaintState {

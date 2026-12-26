@@ -52,7 +52,7 @@ changed #2, #3 and #4 follow below.
 | # | Hot spot | Where | Cost |
 | --- | --- | --- | --- |
 | 1 | `EditList::apply_to` builds a fresh `Vec`, then the anchor index is rebuilt | `crates/core/src/{edit,document}.rs` | O(n) per edit |
-| 2 | Tree-sitter parse: incremental against the kept `Tree`, query bounded to the viewport; the `InputEdit` comes from an O(n) byte diff | `apps/tui/src/syntax/highlight/cache.rs` | O(n) diff + reparse of the edit + O(viewport) query |
+| 2 | Tree-sitter parse: incremental against the kept `Tree`, query bounded to the viewport; the `InputEdit` comes from an O(n) byte diff | `apps/tui/src/highlight/cache.rs` | O(n) diff + reparse of the edit + O(viewport) query |
 | 3 | Per-byte color vec, bounded to the viewport | `apps/tui/src/ui/render.rs` | O(viewport) for the colour vec; paint still walks every grapheme above `top` (#840) |
 | 4 | Line-start index, cached per revision | `apps/tui/src/ui/window/line_index.rs` | O(n) per edit, O(log n) lookup per frame |
 
@@ -112,7 +112,7 @@ exactly where the next slices go.
 
 #### Win (C) landed — incremental parse + viewport-bounded query (F-015 #3)
 
-`apps/tui/src/syntax/highlight.rs` was rewritten off `tree_sitter_highlight` (which re-parses internally each
+`apps/tui/src/highlight.rs` was rewritten off `tree_sitter_highlight` (which re-parses internally each
 call and hides the `Tree`) onto raw `tree_sitter`: it keeps the previous `Tree`, computes the `InputEdit`
 from a prefix/suffix diff of old vs new bytes, and reparses with `parser.parse(src, Some(&old_tree))`. It
 also bounds the highlights query to the **visible byte range** (`QueryCursor::set_byte_range`) — the real

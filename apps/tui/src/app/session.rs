@@ -47,8 +47,9 @@ use crate::ui::{
 };
 use crate::{
     app::health,
+    highlight,
     persist::{self, recover},
-    syntax::{highlight, indent},
+    syntax::indent,
     ui::{
         image::graphics,
         window::{line_index, viewport},
@@ -525,7 +526,7 @@ impl Session {
             screen_want: None,
             scroll_valid: None,
             tiling: crate::ui::layout::Tiling::default(),
-            image_rows: crate::syntax::highlight::IMAGE_PLACEHOLDER_ROWS,
+            image_rows: crate::highlight::IMAGE_PLACEHOLDER_ROWS,
             ingest_repaint: crate::app::repaint::Repaint::Settled,
             painter_caches: Vec::new(),
             caches_logged: None,

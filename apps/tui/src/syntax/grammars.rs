@@ -1,20 +1,20 @@
 //! File extension to tree-sitter grammar, highlights query and injections query.
 
 /// A bundled grammar: the file extensions it serves, its language and its highlights query.
-pub(super) struct Grammar {
-    pub(super) exts: &'static [&'static str],
-    pub(super) language: fn() -> tree_sitter::Language,
-    pub(super) highlights: &'static str,
+pub(crate) struct Grammar {
+    pub(crate) exts: &'static [&'static str],
+    pub(crate) language: fn() -> tree_sitter::Language,
+    pub(crate) highlights: &'static str,
     /// Whether nvim's indent script for this filetype (`runtime/indent/<filetype>.vim`, nvim v0.12.6)
     /// sets `'indentexpr'` or `'cindent'`, which its `cindent_on()` reads (#1650).
-    pub(super) nvim_indenter: bool,
+    pub(crate) nvim_indenter: bool,
 }
 
 /// Every bundled grammar. Adding a language is one entry here plus its `tree-sitter-<lang>` dep, with its
 /// `nvim_indenter` looked up in nvim's runtime — the rest of the pipeline is generic.
 // Grammar crates disagree on the query const's name — some export HIGHLIGHTS_QUERY, some the singular
 // HIGHLIGHT_QUERY — so each entry names its own.
-pub(super) const GRAMMARS: &[Grammar] = &[
+pub(crate) const GRAMMARS: &[Grammar] = &[
     Grammar {
         exts: &["rs"],
         language: || tree_sitter_rust::LANGUAGE.into(),
@@ -74,7 +74,7 @@ pub(super) const GRAMMARS: &[Grammar] = &[
     },
     // Org (F-031 slice 4) has NO tree-sitter grammar here (tree-sitter-org pins an incompatible
     // tree-sitter 0.20). This filler language/parser is never used — the org path is a hand-rolled line
-    // scanner (`crate::syntax::highlight::org`) that `recompute` calls before any parse.
+    // scanner (`crate::highlight::org`) that `recompute` calls before any parse.
     Grammar {
         exts: &["org", "orgmode"],
         language: || tree_sitter_md::LANGUAGE.into(),
@@ -84,7 +84,7 @@ pub(super) const GRAMMARS: &[Grammar] = &[
 ];
 
 /// The grammar + highlights query for a file extension, or `None` for an unsupported type.
-pub(super) fn grammar_for(ext: &str) -> Option<(tree_sitter::Language, &'static str)> {
+pub(crate) fn grammar_for(ext: &str) -> Option<(tree_sitter::Language, &'static str)> {
     GRAMMARS
         .iter()
         .find(|g| g.exts.contains(&ext))
@@ -93,8 +93,8 @@ pub(super) fn grammar_for(ext: &str) -> Option<(tree_sitter::Language, &'static 
 
 /// The tree-sitter injections query for `ext`, or `None` if the grammar ships none. Rust injects Rust
 /// into macro `token_tree` bodies; JavaScript injects into template literals / embedded regions. Both
-/// re-highlight content the outer grammar leaves opaque — see [`super::Highlight::injected_spans`].
-pub(super) fn injections_for(ext: &str) -> Option<&'static str> {
+/// re-highlight content the outer grammar leaves opaque — see [`crate::highlight::Highlight::injected_spans`].
+pub(crate) fn injections_for(ext: &str) -> Option<&'static str> {
     match ext {
         "rs" => Some(tree_sitter_rust::INJECTIONS_QUERY),
         "js" | "mjs" | "cjs" | "jsx" => Some(tree_sitter_javascript::INJECTIONS_QUERY),
@@ -105,7 +105,7 @@ pub(super) fn injections_for(ext: &str) -> Option<&'static str> {
 /// Map an `injection.language` name (as set by an `#set!` directive in an injections query) to the file
 /// extension that [`grammar_for`] dispatches on. `None` for a language we don't bundle — the injected
 /// region is then left with only its outer-grammar highlighting.
-pub(super) fn ext_for_injection_language(name: &str) -> Option<&'static str> {
+pub(crate) fn ext_for_injection_language(name: &str) -> Option<&'static str> {
     Some(match name {
         "rust" => "rs",
         "python" => "py",

@@ -36,7 +36,7 @@ text properties + overlays + inline images); Neovim does the equivalent with `ex
 `virt_lines`, `conceal`, `hl_group`) + a graphics backend.
 
 **ruse ships faces, conceal, virtual text and rows, and Kitty inline images for Markdown and Org**
-(`apps/tui/src/syntax/highlight.rs`, `org.rs`, `graphics.rs`, `ui/render.rs`). The base model is still *1 buffer-line =
+(`apps/tui/src/highlight.rs`, `org.rs`, `graphics.rs`, `ui/render.rs`). The base model is still *1 buffer-line =
 display rows from the line layout (soft wrap, #615), column = Σ grapheme-cell-widths*; see
 [render-and-frontends.md §"v0"](render-and-frontends.md). F-031 owns the status; open image bugs include #829, #838,
 #839, #1005 and #1006.
@@ -258,13 +258,13 @@ Both flow through the layout pass as `origin = Virtual` cells; caret and motion 
 ## 7. Markdown & Org providers
 
 Providers consume a read-only parse **snapshot** (tree-sitter, the F-015 pipeline) and emit decorations —
-they never mutate. The Markdown grammar sits behind the `grammar_for` dispatch (`apps/tui/src/syntax/highlight/grammars.rs`):
+they never mutate. The Markdown grammar sits behind the `grammar_for` dispatch (`apps/tui/src/syntax/grammars.rs`):
 
 - **Markdown** — `tree-sitter-md` (+ its inline grammar). Map: ATX/setext headings → `heading.N` face +
   optional rule `virt_line`; emphasis/strong → face + conceal markers; inline/fenced code → face; links →
   conceal URL, face the label; images → §8; lists → bullet `virt_text`; task list items → checkbox glyph;
   block quote → rail; tables → faces now, rendered `virt_lines` later.
-- **Org** — a hand-rolled line scanner (`apps/tui/src/syntax/highlight/org.rs`), since `tree-sitter-org` pins an incompatible
+- **Org** — a hand-rolled line scanner (`apps/tui/src/highlight/org.rs`), since `tree-sitter-org` pins an incompatible
   tree-sitter version. Headings/`TODO`/`DONE`/priorities/tags, `#+begin_…` blocks, emphasis
   (`*bold*`, `/italic/`, `=verbatim=`), links `[[target][label]]` (conceal target, face label), tables,
   checkboxes. Org rides **entirely** on the primitives from §3–§6 — it adds a scanner + a mapping table, no

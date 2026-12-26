@@ -120,7 +120,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "a path string in a record, never touched on disk",
     ),
     (
-        "apps/tui/src/syntax/highlight/org.rs",
+        "apps/tui/src/highlight/org.rs",
         3,
         "link target strings, never touched on disk",
     ),

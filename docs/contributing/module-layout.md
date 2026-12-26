@@ -96,8 +96,8 @@ When one module's tests split by topic, each topic is a child module `<topic>_te
 module under test. Two shapes are in use:
 
 - **Beside the module's other children**: `ui/render.rs` declares `caret_tests`, `window_tests`, ... in
-  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/lsp_coordinator/`, `app/lsp_coordinator/completion/`, `app/lsp_coordinator/supervisor/`, `app/session/`, `input/`,
-  `input/ex/`, `input/ex/cmd/`, `input/options/set/`, `persist/rj01/`, `platform/pty/`, `syntax/highlight/`, `ui/render/`). A module may also keep a `tests.rs` next to them
+  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/lsp_coordinator/`, `app/lsp_coordinator/completion/`, `app/lsp_coordinator/supervisor/`, `app/session/`, `highlight/`, `input/`,
+  `input/ex/`, `input/ex/cmd/`, `input/options/set/`, `persist/rj01/`, `platform/pty/`, `ui/render/`). A module may also keep a `tests.rs` next to them
   (`app/dispatch/`).
 - **Under a test hub**: a hub module file declares one `<topic>_tests` per topic in its own directory.
   Used when a module has many topic suites.
