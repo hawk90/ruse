@@ -11,7 +11,7 @@ outlived src/input.rs). The mapping is proptest's default `FileFailurePersistenc
       `WithSource`: `<dir>/<name>.rs` -> `<dir>/<name>.proptest-regressions`, next to the source.
 
 Integration tests take `proptest_cases::beside(n)`, which pins `WithSource` (RFC-0054 R3.4, #2821): an area
-binary's `tests/<area>/main.rs` would otherwise turn R2 into R1 and pool every file's seeds under
+binary root named `main.rs` (an earlier draft of `tests/<area>.rs`) would turn R2 into R1 and pool every file's seeds under
 `tests/proptest-regressions/`. So a seed proptest would never read also FAILS:
 
   S1  a seed under `<crate>/tests/proptest-regressions/`;

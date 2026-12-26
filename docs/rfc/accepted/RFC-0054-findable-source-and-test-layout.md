@@ -47,7 +47,7 @@ related:
      conflicts with it. Undoing it costs the same again. -->
 
 <!-- Paths: a path written in full (`apps/…`, `crates/…`) exists today. A proposed path is written
-     crate-relative (`src/platform/pty/`, `tests/lsp/main.rs`) and does not exist yet. -->
+     crate-relative (`src/platform/pty/`, `tests/lsp.rs`) and does not exist yet. -->
 
 ## Summary
 
@@ -73,7 +73,7 @@ derives every rule from it.
      in a directory module.
    - The 78 `*_tests.rs` files and the `input/unit_tests` hub are renamed.
 3. **Integration tests (R3).**
-   - There is one binary per area: `tests/<area>/main.rs` declares `mod <file>;`. 115 targets become 14
+   - There is one binary per area: `tests/<area>.rs` wraps the files of `tests/<area>/` in `mod <area> {}`. 115 targets become 14
      binaries, and 11 become 5.
    - An area takes its source folder's name where one exists.
    - The shared proptest config (`proptest_cases`, kept in core) keeps seed files beside each test.
@@ -349,21 +349,31 @@ rule: a `tests` path segment, or a file named `tests.rs`.
 
 ### R3.1 The form
 
-- **Layout.** `<crate>/tests/<area>/main.rs` declares `mod <file>;` for each file of the area. Cargo
-  auto-discovers it as the target `<area>`, so no `[[test]]` table is needed.
+- **Layout.** The area root `<crate>/tests/<area>.rs` holds one inline module named for the area,
+  `mod <area> { mod <file>; … }`, whose children resolve to the files of `<crate>/tests/<area>/`. Cargo
+  auto-discovers the root as the target `<area>` and treats no file under `tests/<area>/` as a target, so no
+  `[[test]]` table is needed.
+  - **Why `<area>.rs`, not `<area>/main.rs` (amended 2026-12-26, D-097):** the root is named for its area;
+    no repeated `main.rs`. Fourteen files all named `main.rs` would repeat the findability problem R1 removes.
+  - **Why the inline wrapper:** a crate root resolves `mod <file>;` relative to `tests/`, not `tests/<area>/`,
+    so without it every member would need its own `#[path]`. The children of an inline `mod <area> {}`
+    resolve under `tests/<area>/`, with no `#[path]`. A group inside an area (`cmdline/set/`) is a plain
+    `mod set;` there.
+  - `support` and `source_scan` sit beside the roots, so the roots declare them, outside the wrapper, with
+    a plain `mod`; members reach them as `crate::support`.
 - **Attributes.** Inner attributes stay valid as module attributes: 61 `#![cfg(unix)]` and 27 `#![allow(…)]`.
   No crate-only attribute is used.
-- **Test names.** A test gains its file as a prefix. In `pty_lsp_cancel.rs`, the test
+- **Test names.** A test gains its area and file as a prefix. In `pty_lsp_cancel.rs`, the test
   `a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose` becomes
-  `cancel::a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose`. It runs in the binary nextest
+  `lsp::cancel::a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose`. It runs in the binary nextest
   names `ruse-tui::lsp`.
 - **What `<crate>/tests/` holds (P3):**
-  - the area folders of the area table, each with a `main.rs`;
+  - for each area of the area table, its root `<area>.rs` and its folder `<area>/`;
   - `support/`;
   - `fixtures/`;
   - seed files, each beside its source.
 
-  A new `tests/foo/main.rs` needs a row in the table, with its charter.
+  A new `tests/foo.rs` needs a row in the table, with its charter.
 
 ### R3.2 The areas
 
@@ -414,11 +424,11 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
 
 ### R3.3 Shared helpers
 
-- **`tests/support/` is each crate's one helper folder.** A directory without a `main.rs` is not a target.
+- **`tests/support/` is each crate's one helper folder.** Cargo takes only `tests/*.rs` and `tests/*/main.rs` as targets, so no folder here is one.
   - In `apps/tui`, `tests/support/` stays where it is. `src/lib.rs` (for `hygiene.rs` and `fake_lsp.rs`) and
     four benches (for `hygiene.rs`) include it by `#[path]`, and keep those paths.
   - In `crates/core`, `tests/common/` (a generic name, N4) becomes `tests/support/`.
-  - Each area's `main.rs` declares `#[path = "../support/mod.rs"] mod support;` once. P7 lists every
+  - Each area root declares `mod support;` once. P7 lists every
     permitted `#[path]` site (R5).
   - The 60 files with `mod support;` and the 14 with `#[path = "support/hygiene.rs"] mod hygiene;` change
     that line to `use crate::support;` or `use crate::support::hygiene;`.
@@ -462,7 +472,7 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
   `apps/tui/tests/session_fuzz.proptest-regressions`.
 
 **What breaks after R3.**
-- `tests/session/main.rs` would exist, so `tests/session/fuzz.rs` would write to
+- Were the root `tests/session/main.rs` (the first draft), `tests/session/fuzz.rs` would write to
   `tests/proptest-regressions/fuzz.txt`. The area segment is lost.
 - Same-stem files in different areas would share one file: `completion` (`cmdline`, `lsp`) and `parity`
   (`emacs`, `screen`, `vim`).
@@ -798,7 +808,7 @@ below `src/`.
      `src/highlight/colors.rs`.
 5. **A GUI frontend (a new crate).**
    - The new crate gets its D-034 policy and `dependencies.yaml` entry first.
-   - Then it gets `src/` with its own charter rows, `tests/<area>/main.rs`, and the clippy lint on.
+   - Then it gets `src/` with its own charter rows, `tests/<area>.rs` + `tests/<area>/`, and the clippy lint on.
    - When it needs `hygiene`, it is the second consumer, and `ruse-test-support` becomes due (R3.3).
    - It depends on the library named `ruse-tui` for the editor core it shares (`headless`, `app`), since
      that is where those live.
@@ -844,14 +854,13 @@ at three pieces:
      statement.
    - **P2 (R2):** there is no `*_tests.rs`, `test.rs` or `unit_tests` under `src/`. A file declared under
      `#[cfg(test)]` sits under `tests/` or is named `tests.rs`.
-   - **P3 (R3):** `<crate>/tests/` holds only the area folders of the area table, `support/`, `fixtures/`
-     and seed files.
+   - **P3 (R3):** `<crate>/tests/` holds only the area roots `<area>.rs` and folders `<area>/` of the area
+     table, `support/`, `fixtures/` and seed files. No `main.rs` under `tests/`.
    - **P4 (R4):** each crate's `src/` top level, and each charted folder, holds only what its table lists.
    - **P5 (N3, N4, N6, N7):** no stutter, no generic name, no two-segment collision, and no ungrouped token
      triple.
    - **P7:** `#[path]` appears only at these sites.
      - Inside one crate:
-       - each area `main.rs`, pointing at `../support/mod.rs`;
        - `crates/core/src/lib.rs`, pointing at `../tests/support/proptest_cases.rs`;
        - `apps/tui/src/lib.rs`, pointing at `hygiene` and `fake_lsp`;
        - the four benches, pointing at `hygiene`;
@@ -1597,7 +1606,7 @@ that PR merges, the current file holds.
 > - A leaf test module over 300 lines is a split trigger.
 >
 > **Integration tests.**
-> - `<crate>/tests/<area>/main.rs` + `<file>.rs`, with an area table that gives each area a charter.
+> - `<crate>/tests/<area>.rs` + `<area>/<file>.rs`, with an area table that gives each area a charter.
 > - `tests/support/` is the one helper folder.
 > - Integration proptest configs come from `proptest_cases::beside`. Cross-crate helpers live in core's
 >   `tests/support/`.

@@ -367,7 +367,7 @@ def replay(corpus: Path, report: Path) -> list[dict]:
     env.setdefault("RUST_TEST_THREADS", "6")
     proc = subprocess.run(
         ["cargo", "test", "-q", "-p", "ruse-tui", "--test", "vim", "--",
-         "--ignored", "--exact", "parity::parity_generated_corpus_report", "--nocapture"],
+         "--ignored", "--exact", "vim::parity::parity_generated_corpus_report", "--nocapture"],
         cwd=REPO_ROOT, env=env, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit(f"replay failed:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
