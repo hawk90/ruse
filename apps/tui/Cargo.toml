@@ -16,6 +16,10 @@ bench = false
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
+# RFC-0054 M1: a module with children is `foo/mod.rs` (the second guard beside docs check P1).
+[lints.clippy]
+self_named_module_files = "warn"
+
 [[bin]]
 name = "ruse"
 path = "src/main.rs"
