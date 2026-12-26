@@ -316,7 +316,7 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
         good = r["exit_code"] == 0
         passed = passed and good
         if keyer is not None:
-            keyer.refresh()
+            keyer.invalidate()
             if good and key and keyer.key(st) == key:
                 cache.store(cdir, key, {"step": st["name"], "command": r["command"], "exit_code": 0,
                                         "duration_ms": r["duration_ms"], "commit": passed_at})

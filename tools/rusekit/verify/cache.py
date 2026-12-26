@@ -39,6 +39,9 @@ MAX_AGE_S = 30 * 24 * 3600
 
 # Variables that change only how fast or how verbosely a step runs, never whether it passes.
 ENV_IGNORED = {"CARGO_BUILD_JOBS"}
+# Hooks export these to locate the repository; the tree and its tracked flags are read from the located repo,
+# so keying them would only split one tree's key between worktrees and between a hook run and a manual run.
+ENV_LOCATORS = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}
 ENV_IGNORED_PREFIXES = ("CARGO_TERM_",)
 ENV_PREFIXES = ("RUST", "CARGO_", "CLIPPY_", "PROPTEST_", "RUSE_", "PYTHON", "LC_", "GIT_", "XDG_")
 ENV_NAMES = ("PATH", "HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR", "COLORTERM", "TERM_PROGRAM",
@@ -51,7 +54,7 @@ def result_env(environ: dict[str, str] | None = None) -> list[str]:
     env = os.environ if environ is None else environ
     out = []
     for k in sorted(env):
-        if k in ENV_IGNORED or k.startswith(ENV_IGNORED_PREFIXES):
+        if k in ENV_IGNORED or k in ENV_LOCATORS or k.startswith(ENV_IGNORED_PREFIXES):
             continue
         if k in ENV_NAMES or k.startswith(ENV_PREFIXES):
             out.append(f"{k}={env[k]}")
@@ -119,14 +122,13 @@ def tree_entries(root: str) -> list[tuple[str, str]] | None:
     """(path, state) for every tracked and untracked-not-ignored file and every ignored `.rs` file a root
     walker reads, sorted; None outside a git checkout. The state names whether git tracks or ignores it,
     its kind, its executable bit and a hash of its bytes."""
-    tracked = _ls(root, "-c")
-    untracked = _ls(root, "-o", "--exclude-standard")
-    if tracked is None or untracked is None:
+    listed = _ls(root, "-t", "-c", "-o", "--exclude-standard")
+    if listed is None:
         return None
     entries = {}
-    for flag, paths in (("t", tracked), ("u", untracked)):
-        for rel in paths:
-            entries[rel] = f"{flag} {_file_state(os.path.join(root, rel))}"
+    for item in listed:
+        tag, _, rel = item.partition(" ")
+        entries[rel] = f"{'u' if tag == '?' else 't'} {_file_state(os.path.join(root, rel))}"
     for rel in ignored_rust_files(root, set(entries)):
         entries[rel] = f"i {_file_state(os.path.join(root, rel))}"
     return sorted(entries.items())
@@ -237,9 +239,11 @@ class Keyer:
         self.env = result_env(self.environ)
         self._head = head
         self.entries = tree_entries(root)
+        self._stale = False
 
-    def refresh(self) -> None:
-        self.entries = tree_entries(self.root)
+    def invalidate(self) -> None:
+        """The tree may have changed (a step ran): the next key re-reads it."""
+        self._stale = True
 
     def _cached_probe(self, argv: list[str], cwd: str) -> str | None:
         k = tuple(argv)
@@ -255,7 +259,11 @@ class Keyer:
 
     def key(self, step: dict) -> str | None:
         """The step's key, or None when it must run uncached."""
-        if step.get("no_cache") or self.entries is None:
+        if step.get("no_cache"):
+            return None
+        if self._stale:
+            self.entries, self._stale = tree_entries(self.root), False
+        if self.entries is None:
             return None
         tools = tool_versions(step, self.root, self._cached_probe, self.environ)
         if tools is None:

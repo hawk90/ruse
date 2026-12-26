@@ -22,6 +22,8 @@ steps:
   - { name: history, scope: spec_docs, needs: python3, cmd: [python3, h.py], cache_head: "reads the log" }
   - { name: online, scope: spec_docs, needs: python3, cmd: [python3, n.py], no_cache: "asks GitHub" }
 """
+FILES = {"spec/verification.yaml": REGISTRY, "src/lib.rs": "pub fn f() {}\n", "Cargo.lock": "version = 4\n",
+         "docs/guide.md": "# guide\n", "README.md": "# readme\n", ".gitignore": "dist/\n"}
 
 
 def _load(path):
@@ -44,22 +46,36 @@ def _hookless_environ():
     return env.stop
 
 
+_TEMPLATE = []
+
+
+def _template() -> str:
+    """One committed repo per process; each case copies it instead of running git init/add/commit."""
+    if not _TEMPLATE:
+        stop = _hookless_environ()
+        try:
+            d = tempfile.mkdtemp(prefix="verify-cache-template-")
+            unittest.addModuleCleanup(shutil.rmtree, d)
+            for rel, text in FILES.items():
+                CacheRepo.write_abs(os.path.join(d, rel), text)
+            _git(d, "init", "-q")
+            _git(d, "add", "-A")
+            _git(d, "commit", "-qm", "init")
+            _TEMPLATE.append(d)
+        finally:
+            stop()
+    return _TEMPLATE[0]
+
+
 class CacheRepo(unittest.TestCase):
     def setUp(self):
         self.addCleanup(_hookless_environ())
-        self.root = tempfile.mkdtemp(prefix="verify-cache-")
-        self.addCleanup(shutil.rmtree, self.root)
-        self.cargo_home = tempfile.mkdtemp(prefix="verify-cargo-home-")
-        self.addCleanup(shutil.rmtree, self.cargo_home)
-        self.write("spec/verification.yaml", REGISTRY)
-        self.write("src/lib.rs", "pub fn f() {}\n")
-        self.write("Cargo.lock", "version = 4\n")
-        self.write("docs/guide.md", "# guide\n")
-        self.write("README.md", "# readme\n")
-        self.write(".gitignore", "dist/\n")
-        _git(self.root, "init", "-q")
-        _git(self.root, "add", "-A")
-        _git(self.root, "commit", "-qm", "init")
+        base = tempfile.mkdtemp(prefix="verify-cache-")
+        self.addCleanup(shutil.rmtree, base)
+        self.root = os.path.join(base, "repo")
+        shutil.copytree(_template(), self.root, symlinks=True)
+        self.cargo_home = os.path.join(base, "cargo-home")
+        os.mkdir(self.cargo_home)
         self.versions = {"rustc -vV": "rustc 1.100.1", "cargo -vV": "cargo 1.100.1",
                          "rustc +1.97 -vV": "rustc 1.97.0", "cargo +1.97 -vV": "cargo 1.97.0",
                          "python3 --version": "Python 3.15.0"}
@@ -68,12 +84,13 @@ class CacheRepo(unittest.TestCase):
         self.codes = {}
         self.ran = []
         self.during = {}
-        root = mock.patch.object(repo, "ROOT", self.root)
-        root.start()
-        self.addCleanup(root.stop)
-        which = mock.patch.object(run.shutil, "which", return_value="/usr/bin/true")
-        which.start()
-        self.addCleanup(which.stop)
+        changes = repo.ChangeSet(files=[], source="explicit")
+        for target, attr, value in ((repo, "ROOT", self.root), (run.shutil, "which", lambda _t: "/usr/bin/true"),
+                                    (repo, "active_issue", lambda: None),
+                                    (repo, "resolve_changeset", lambda **_kw: changes)):
+            patcher = mock.patch.object(target, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def write(self, rel, text):
         self.write_abs(os.path.join(self.root, rel), text)
@@ -98,19 +115,18 @@ class CacheRepo(unittest.TestCase):
         return {"step": st["name"], "command": " ".join(st["cmd"]), "exit_code": self.codes.get(st["name"], 0),
                 "duration_ms": 4321, "stderr_tail": "", "_excerpt": []}
 
-    def verify(self, *args):
+    def keyer(self):
+        return cache.Keyer(self.root, run_probe=self._probe, environ=dict(self.env))
+
+    def verify(self, *args, root=None):
         self.ran = []
         out = io.StringIO()
-        factory = lambda: cache.Keyer(self.root, run_probe=self._probe, environ=dict(self.env))  # noqa: E731
+        root = root or self.root
+        factory = lambda: cache.Keyer(root, run_probe=self._probe, environ=dict(self.env))  # noqa: E731
         argv = ["--full", *args] if "--issue" in args else ["--full", "--no-record", *args]
-        with contextlib.redirect_stdout(out):
+        with mock.patch.object(repo, "ROOT", root), contextlib.redirect_stdout(out):
             code = run.main(argv, run_step=self._run_step, keyer_factory=factory)
         return code, list(self.ran), out.getvalue()
-
-    def assert_reruns(self, step, change):
-        self.verify()
-        change()
-        self.assertIn(step, self.verify()[1])
 
     def assert_cached(self, step, change=lambda: None):
         self.verify()
@@ -119,6 +135,28 @@ class CacheRepo(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn(step, ran)
         self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+(\+dirty)?\)")
+
+
+class KeyCase(CacheRepo):
+    """Key-level cases: the key a fresh Keyer computes before and after one change."""
+
+    def steps(self):
+        return {s["name"]: s for s in run._load_steps(os.path.join(self.root, "spec/verification.yaml"))}
+
+    def keys(self):
+        k = self.keyer()
+        return {name: k.key(st) for name, st in self.steps().items()}
+
+    def assert_key_changes(self, change, step="build"):
+        before = self.keys()[step]
+        self.assertIsNotNone(before)
+        change()
+        self.assertNotEqual(self.keys()[step], before)
+
+    def assert_key_holds(self, change, step="build"):
+        before = self.keys()[step]
+        change()
+        self.assertEqual(self.keys()[step], before)
 
 
 class TestWhatSkips(CacheRepo):
@@ -134,134 +172,161 @@ class TestWhatSkips(CacheRepo):
         self.assertEqual(self.verify()[1], ["build", "msrv", "history", "online"])
         self.assertEqual(self.verify()[1], ["online"])
 
-    def test_a_job_count_does_not_change_the_key(self):
-        self.assert_cached("build", lambda: self.env.update(CARGO_BUILD_JOBS="2", CARGO_TERM_COLOR="never"))
+    def test_a_changed_input_reruns_through_main(self):
+        self.verify()
+        self.write("src/lib.rs", "pub fn g() {}\n")
+        self.assertEqual(self.verify()[1], ["build", "msrv", "history", "online"])
 
 
-class TestWhatReruns(CacheRepo):
+class TestWhatKeysHold(KeyCase):
+    def test_a_job_count(self):
+        self.assert_key_holds(lambda: self.env.update(CARGO_BUILD_JOBS="2", CARGO_TERM_COLOR="never"))
+
+    def test_the_repo_locators_a_hook_exports(self):
+        self.assert_key_holds(lambda: self.env.update(GIT_DIR="/r/.git/worktrees/w", GIT_INDEX_FILE="/i",
+                                                      GIT_WORK_TREE="/w"))
+
+    def test_an_ignored_rust_file_under_target_or_a_dot_dir(self):
+        self.write(".gitignore", "dist/\ntarget/\n.hidden/\n")
+        self.commit()
+        self.assert_key_holds(lambda: (self.write("target/x.rs", "1\n"), self.write(".hidden/y.rs", "2\n")))
+
+    def test_a_docs_change(self):
+        self.assert_key_holds(lambda: self.write("docs/guide.md", "# edited\n"))
+
+
+class TestWhatReruns(KeyCase):
     def test_a_changed_rust_file(self):
         def rs():
             self.write("src/lib.rs", "pub fn g() {}\n")
             self.commit()
-        self.assert_reruns("build", rs)
+        self.assert_key_changes(rs)
 
     def test_a_changed_cargo_lock(self):
-        self.assert_reruns("build", lambda: self.write("Cargo.lock", "version = 4\n# changed\n"))
-
-    def test_an_uncommitted_edit(self):
-        self.assert_reruns("build", lambda: self.write("src/lib.rs", "pub fn h() {}\n"))
+        self.assert_key_changes(lambda: self.write("Cargo.lock", "version = 4\n# changed\n"))
 
     def test_an_untracked_file(self):
-        self.assert_reruns("build", lambda: self.write("src/fixture.txt", "\n"))
+        self.assert_key_changes(lambda: self.write("src/fixture.txt", "\n"))
 
     def test_a_file_git_starts_tracking(self):
         self.write("src/new.rs", "\n")
-        self.assert_reruns("build", lambda: _git(self.root, "add", "src/new.rs"))
+        self.assert_key_changes(lambda: _git(self.root, "add", "src/new.rs"))
 
     def test_an_executable_bit(self):
-        self.assert_reruns("build", lambda: os.chmod(os.path.join(self.root, "src/lib.rs"), 0o755))
+        self.assert_key_changes(lambda: os.chmod(os.path.join(self.root, "src/lib.rs"), 0o755))
 
     def test_a_deleted_file(self):
-        self.assert_reruns("build", lambda: os.remove(os.path.join(self.root, "Cargo.lock")))
+        self.assert_key_changes(lambda: os.remove(os.path.join(self.root, "Cargo.lock")))
 
     def test_a_changed_toolchain(self):
-        self.assert_reruns("build", lambda: self.versions.update({"rustc -vV": "rustc 1.101.0"}))
+        self.assert_key_changes(lambda: self.versions.update({"rustc -vV": "rustc 1.101.0"}))
 
     def test_the_msrv_toolchain_keys_only_its_step(self):
-        self.verify()
+        before = self.keys()
         self.versions["rustc +1.97 -vV"] = "rustc 1.97.1"
-        self.assertEqual(self.verify()[1], ["msrv", "online"])
+        after = self.keys()
+        self.assertEqual([n for n in before if before[n] != after[n]], ["msrv"])
 
     def test_an_unreadable_toolchain_is_not_cached(self):
         del self.versions["cargo -vV"]
-        self.verify()
-        self.assertIn("build", self.verify()[1])
+        self.assertIsNone(self.keys()["build"])
 
     def test_a_changed_key_env_var(self):
         for var, value in (("RUST_TEST_THREADS", "1"), ("PROPTEST_CASES", "10"), ("RUSE_SCHED", "x"),
                            ("RUSTFLAGS", "-Cdebuginfo=0"), ("HOME", "/other"), ("PATH", "/opt/bin:/usr/bin"),
-                           ("GIT_DIR", "/r/.git"), ("XDG_CONFIG_HOME", "/x"), ("CLIPPY_CONF_DIR", "/c"),
-                           ("COLORTERM", "truecolor"), ("SSH_TTY", "/dev/ttys1"), ("DISPLAY", ":0")):
+                           ("GIT_CONFIG_PARAMETERS", "'core.autocrlf=true'"), ("XDG_CONFIG_HOME", "/x"),
+                           ("CLIPPY_CONF_DIR", "/c"), ("COLORTERM", "truecolor"), ("SSH_TTY", "/dev/ttys1"),
+                           ("DISPLAY", ":0")):
             with self.subTest(var=var):
-                self.assert_reruns("build", lambda: self.env.update({var: value}))
+                saved = dict(self.env)
+                self.assert_key_changes(lambda: self.env.update({var: value}))
+                self.env = saved
 
     def test_a_changed_cargo_config_outside_the_tree(self):
         cfg = os.path.join(self.cargo_home, "config.toml")
         self.write_abs(cfg, "[build]\n")
-        self.assert_reruns("build", lambda: self.write_abs(cfg, "[build]\nrustflags = ['-Dwarnings']\n"))
+        self.assert_key_changes(lambda: self.write_abs(cfg, "[build]\nrustflags = ['-Dwarnings']\n"))
 
     def test_a_cargo_config_in_the_root_is_keyed_even_when_ignored(self):
         self.write(".gitignore", "dist/\n.cargo/\n")
-        self.commit()
         self.write(".cargo/config.toml", "[build]\n")
-        self.assert_reruns("build", lambda: self.write(".cargo/config.toml", "[build]\njobs = 1\n"))
+        self.assert_key_changes(lambda: self.write(".cargo/config.toml", "[build]\njobs = 1\n"))
 
     def test_a_changed_python_reruns_a_python_step(self):
-        self.verify()
+        before = self.keys()["history"]
         with mock.patch.object(cache, "python_version", return_value="python 9.9 pyyaml 1"):
-            self.assertIn("history", self.verify()[1])
+            self.assertNotEqual(self.keys()["history"], before)
 
     def test_a_changed_python3_on_path_reruns_a_cargo_step(self):
-        self.assert_reruns("build", lambda: self.versions.update({"python3 --version": "Python 3.16.0"}))
+        self.assert_key_changes(lambda: self.versions.update({"python3 --version": "Python 3.16.0"}))
 
     def test_a_rust_file_under_an_excluded_glob(self):
-        self.assert_reruns("build", lambda: self.write("docs/x.rs", "fn main() {}\n"))
+        self.assert_key_changes(lambda: self.write("docs/x.rs", "fn main() {}\n"))
 
     def test_an_ignored_rust_file_a_root_walker_reads(self):
         self.write("dist/x.rs", "fn a() {}\n")
-        self.assert_reruns("build", lambda: self.write("dist/x.rs", "fn b() {}\n"))
-
-    def test_an_ignored_rust_file_under_target_or_a_dot_dir_is_not_read(self):
-        self.write(".gitignore", "dist/\ntarget/\n.hidden/\n")
-        self.commit()
-        self.assert_cached("build", lambda: (self.write("target/x.rs", "1\n"), self.write(".hidden/y.rs", "2\n")))
+        self.assert_key_changes(lambda: self.write("dist/x.rs", "fn b() {}\n"))
 
     def test_a_changed_command(self):
         def cmd():
             with open(os.path.join(self.root, "spec/verification.yaml"), encoding="utf-8") as fh:
                 text = fh.read()
             self.write("spec/verification.yaml", text.replace("cmd: [cargo, test]", "cmd: [cargo, test, -q]"))
-        self.verify()
-        cmd()
-        self.assertIn("build", self.verify()[1])
+        self.assert_key_changes(cmd)
 
     def test_a_cache_head_step_reruns_on_a_new_commit_only(self):
+        self.assert_key_holds(lambda: None, "history")
+        self.assert_key_changes(lambda: _git(self.root, "commit", "-q", "--allow-empty", "-m", "next"), "history")
+
+    def test_a_no_cache_step_has_no_key(self):
+        self.assertIsNone(self.keys()["online"])
+
+
+class TestWhatIsStored(CacheRepo):
+    def test_an_uncommitted_edit_reruns(self):
         self.verify()
-        self.assertNotIn("history", self.verify()[1])
-        _git(self.root, "commit", "-q", "--allow-empty", "-m", "next")
-        self.assertIn("history", self.verify()[1])
+        self.write("src/lib.rs", "pub fn h() {}\n")
+        self.assertIn("build", self.verify()[1])
 
     def test_a_no_cache_step_always_runs(self):
         self.verify()
         self.assertIn("online", self.verify()[1])
 
-    def test_no_cache_runs_every_step(self):
+    def test_no_cache_runs_every_step_and_still_stores(self):
         self.verify()
         code, ran, out = self.verify("--no-cache")
         self.assertEqual(ran, ["build", "msrv", "history", "online"])
         self.assertNotIn("cached (passed", out)
+        shutil.rmtree(cache.cache_dir())
+        self.verify("--no-cache")
+        self.assertNotIn("build", self.verify()[1])
 
-
-class TestWhatIsStored(CacheRepo):
     def test_a_failed_step_is_never_cached(self):
         self.codes["build"] = 1
         self.assertEqual(self.verify()[0], 1)
         code, ran, _ = self.verify()
         self.assertEqual(code, 1)
         self.assertIn("build", ran)
-        stored = [_load(os.path.join(d, f)) for d, _, fs in os.walk(self.root) for f in fs
-                  if "verify-cache" in d and f.endswith(".json")]
+        stored = [_load(os.path.join(cache.cache_dir(), f)) for f in os.listdir(cache.cache_dir())]
         self.assertNotIn("build", [r["step"] for r in stored])
 
-    def test_a_failed_entry_on_disk_is_not_a_hit(self):
+    def test_a_failed_or_corrupt_entry_is_not_a_hit(self):
         self.verify()
         cdir = cache.cache_dir()
-        for name in os.listdir(cdir):
+        names = sorted(os.listdir(cdir))
+        self.assertTrue(names)
+        self.assertFalse([n for n in names if n.startswith(".tmp-")])
+        for name in names:
             p = os.path.join(cdir, name)
             rec = _load(p)
+            self.assertEqual(rec["exit_code"], 0)
             rec["exit_code"] = 1
             with open(p, "w", encoding="utf-8") as fh:
                 json.dump(rec, fh)
+        self.assertIn("build", self.verify()[1])
+        for name in os.listdir(cdir):
+            with open(os.path.join(cdir, name), "w") as fh:
+                fh.write("{")
         self.assertIn("build", self.verify()[1])
 
     def test_a_tree_changed_during_the_step_is_not_cached(self):
@@ -271,38 +336,17 @@ class TestWhatIsStored(CacheRepo):
         self.write("src/lib.rs", "pub fn f() {}\n")
         self.assertIn("build", self.verify()[1])
 
-    def test_a_no_cache_run_still_stores_its_passes(self):
-        self.verify("--no-cache")
-        self.assertNotIn("build", self.verify()[1])
-
-    def test_the_cache_is_shared_by_worktrees(self):
+    def test_a_hook_run_in_a_linked_worktree_shares_a_manual_run_of_the_same_tree(self):
         self.verify()
-        wt = os.path.join(self.root, "..", os.path.basename(self.root) + "-wt")
+        wt = os.path.join(os.path.dirname(self.root), "wt")
         _git(self.root, "worktree", "add", "-q", "--detach", wt)
-        self.addCleanup(shutil.rmtree, wt, True)
-        with mock.patch.object(repo, "ROOT", wt):
-            ran = []
-            out = io.StringIO()
-            factory = lambda: cache.Keyer(wt, run_probe=self._probe, environ=dict(self.env))  # noqa: E731
-            with contextlib.redirect_stdout(out):
-                run.main(["--full", "--no-record"], run_step=lambda st: ran.append(st["name"]) or
-                         self._run_step(st), keyer_factory=factory)
-        self.assertNotIn("build", ran, out.getvalue())
-
-    def test_entries_are_written_whole(self):
-        self.verify()
-        names = os.listdir(cache.cache_dir())
-        self.assertTrue(names)
-        self.assertFalse([n for n in names if n.startswith(".tmp-")])
-        for n in names:
-            self.assertEqual(_load(os.path.join(cache.cache_dir(), n))["exit_code"], 0)
-
-    def test_a_corrupt_entry_is_a_miss(self):
-        self.verify()
-        for n in os.listdir(cache.cache_dir()):
-            with open(os.path.join(cache.cache_dir(), n), "w") as fh:
-                fh.write("{")
-        self.assertIn("build", self.verify()[1])
+        gitdir = os.path.join(self.root, ".git", "worktrees", "wt")
+        self.assertTrue(os.path.isdir(gitdir))
+        self.env["GIT_DIR"] = gitdir
+        with mock.patch.dict(os.environ, {"GIT_DIR": gitdir}):
+            code, ran, out = self.verify(root=wt)
+        self.assertNotIn("build", ran, out)
+        self.assertNotIn("history", ran, out)
 
 
 class TestReporting(CacheRepo):
@@ -318,7 +362,6 @@ class TestReporting(CacheRepo):
         self.assertEqual(cmds["build"]["duration_ms"], 4321)
         self.assertEqual(cmds["build"]["exit_code"], 0)
         self.assertRegex(cmds["build"]["cached_commit"], r"^[0-9a-f]+$")
-
         self.assertIs(cmds["online"]["cached"], False)
 
     def test_a_pass_on_a_dirty_tree_says_so(self):
@@ -326,15 +369,11 @@ class TestReporting(CacheRepo):
         self.verify()
         self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\+dirty\)")
 
-    def test_a_pass_on_a_clean_tree_names_the_commit_alone(self):
-        self.verify()
-        self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\)")
-
     def test_list_shows_which_steps_are_cached(self):
         self.verify()
         code, ran, out = self.verify("--list")
         self.assertEqual(ran, [])
-        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+(\+dirty)?\)")
+        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+\)")
         self.assertIn("online: runs (never cached: asks GitHub)", out)
 
 
@@ -353,10 +392,11 @@ class TestKeyParts(unittest.TestCase):
     def test_result_env(self):
         env = {"RUST_TEST_THREADS": "6", "CARGO_BUILD_JOBS": "6", "CARGO_TERM_COLOR": "always",
                "CARGO_HOME": "/c", "PROPTEST_CASES": "9", "RUSE_X": "1", "PATH": "/bin", "TMUX": "/s,1,0",
-               "EDITOR": "vi", "GIT_DIR": "/g", "SSH_CONNECTION": "a b"}
-        self.assertEqual(cache.result_env(env), ["CARGO_HOME=/c", "GIT_DIR=/g", "PATH=/bin", "PROPTEST_CASES=9",
-                                                 "RUSE_X=1", "RUST_TEST_THREADS=6", "SSH_CONNECTION=a b",
-                                                 "TMUX set"])
+               "EDITOR": "vi", "GIT_DIR": "/g", "GIT_INDEX_FILE": "/i", "GIT_WORK_TREE": "/w",
+               "GIT_CONFIG_PARAMETERS": "'a.b=c'", "SSH_CONNECTION": "a b"}
+        self.assertEqual(cache.result_env(env), ["CARGO_HOME=/c", "GIT_CONFIG_PARAMETERS='a.b=c'", "PATH=/bin",
+                                                 "PROPTEST_CASES=9", "RUSE_X=1", "RUST_TEST_THREADS=6",
+                                                 "SSH_CONNECTION=a b", "TMUX set"])
 
     def test_registry_cache_fields_are_checked(self):
         bad = ({"cache_exclude": "docs/**"}, {"cache_exclude": ["/abs"]}, {"cache_exclude": ["!neg"]},
