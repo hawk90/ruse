@@ -2740,3 +2740,62 @@ related:
   width rule) and #637 (drop the `'foldtext'`); on each nvim repin (D-088), as for the vim corpus.
 - Refs: D-034, D-043, D-088, [RFC-0052](../docs/rfc/accepted/RFC-0052-screen-differential-oracle.md), #634, #637,
   #1622, #2092, #2103, #2572, #2573, #2574, #2575, #2576, #2579.
+
+## D-096 — The workspace tests run under cargo-nextest; the doctests keep a `cargo test --doc` step · decided
+- **Context:** #2791 (v0.2.18), [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md). `cargo test --workspace` runs its 129 test binaries in series, so the run is
+  the sum of each binary's slowest wait. Measured on one warm tree (macOS, 12 cores): 343 s against nextest's
+  152-154 s at 6 threads, 252 s against 84.5 s at 12; CI run 51812376367: 307 s (Linux) and 484 s (macOS, in
+  a 15-min job) of test run. Measured in CI run 51910014558, on the same runners as cargo test: at 2× the
+  cores nextest took 162 s against 361 s (Linux debug), 83 s against 213 s (Linux release) and 257 s against
+  503 s (macOS); at the core count 254 s, 158 s and 410 s. No job got slower. These are single samples,
+  taken on nextest's defaults (no `.config/nextest.toml`), so the leak and kill policy below did not run in
+  CI; no leak showed even at the default 100 ms window.
+- **Prerequisite (blocks the switch):** #2786 fixed at its root. Under nextest on Linux debug, at both `-j`,
+  `resource_bounds::a_self_invoking_macro_whose_length_divides_the_cap_stops` took 10.28-10.30 s of thread
+  CPU against its 10 s bound (SMT overlap). It passed under cargo test in the same job, and under nextest on
+  macOS and Linux release. The fix lowers the macro path's debug CPU cost or derives the bound from a
+  measured distribution; a test group, retry or skip is not used.
+- **Accepted by the maintainer 2026-12-26**, every recommendation taken: Q1 `leak-timeout` 1 s, revisited
+  after #2792; Q2 fuzz.yml `deep-properties` switches in the same PR, at the core count; Q3 verify fails
+  when `RUST_TEST_THREADS` is set without `NEXTEST_TEST_THREADS`; Q4 pin `cargo-nextest@0.9.152` now, later
+  bumps through Renovate (the switch adds a custom manager for the workflow pins and `nextest-version`);
+  Q5 2× the cores in `rust`, `rust-macos` and `rust-release`; Q6 a weekly non-required `cargo test
+  --workspace` job keeps the in-process model exercised; Q7 leak `result = "fail"` from the switch on.
+  Still open, as a gate of slice 2: Q8, one `verify --full` from a real terminal by the maintainer before
+  the switch PR.
+- **Rollout:** slice 0 the out-of-repo harness sets `NEXTEST_TEST_THREADS`; slice 1 #2786 fixed at its
+  root; slice 2 the switch (#2791; merge-gated, after Q8); slice 3 #2792; JUnit later with RFC-0029's 3B/3C.
+- **Decision:**
+  - `cargo nextest run --workspace` in the `cargo-test` step of `spec/verification.yaml` (`needs:
+    cargo-nextest`) and in CI `rust`, `rust-macos`, `rust-release` (`--release`) and fuzz.yml
+    `deep-properties` (`--profile deep`); a new `cargo-doctest` step, `cargo test --doc --workspace` (12
+    doctests, 9 `compile_fail` type guards, 1.96 s).
+  - `.config/nextest.toml`: `retries = 0` everywhere, no exception; `fail-fast = false`; `slow-timeout` 60 s
+    with `terminate-after = 6` (360 s, past the 60 s hang guards and the 120 s escalation graces); `leak-timeout =
+    { period = "1s", result = "fail" }` as a run-time net for "no test child outlives its test" (#2562,
+    #2610, #2792), not its choke point; no test groups until a measured overlap failure names one;
+    `nextest-version` required at the CI pin.
+  - `rust`, `rust-macos` and `rust-release` run 2× the runner's cores: a one-line step writes
+    `NEXTEST_TEST_THREADS` from `getconf _NPROCESSORS_ONLN` into `$GITHUB_ENV`, so the test command stays the
+    registry's (RA-RUSE-006 matches commands, not thread counts); `deep-properties` keeps the core count.
+    Locally the default is the core count, and the agents keep their ncpu/2 cap. A test beside the pin check
+    fails a workflow that sets any other `NEXTEST_*` variable or passes `--retries`, or `--profile` outside
+    `deep-properties`.
+  - CI pins `cargo-nextest@0.9.152` through the SHA-pinned `taiki-e/install-action` (hash-checked assets);
+    `test_ci_registry.py` checks that every CI pin equals `nextest-version`. A missing local nextest fails
+    verify loudly; there is no fallback to `cargo test`. The agent load cap moves from `RUST_TEST_THREADS`
+    to `NEXTEST_TEST_THREADS`, which alone joins `step_env.pass` (no `NEXTEST_*` prefix: it would let
+    `NEXTEST_RETRIES` or `NEXTEST_PROFILE` override the policy); the out-of-repo push script is updated
+    first.
+  - Rollback is the registry step, the CI test lines and the docs. It stays cheap only while no test relies
+    on a process per test, which the weekly non-required `cargo test --workspace` job (Q6) checks.
+  - JUnit output (RFC-0029 3C) is out of scope; this decision is D-070's reopen trigger.
+- **Rejected:** `cargo test` with more threads (27 % at double the threads; the series stays); merging the
+  `apps/tui/tests` binaries (shared process state for every PTY test, 234 path references, ~6 s link saving
+  estimated, and the two lib binaries stay in series); a parallel libtest driver (an in-repo scheduler with
+  no per-test kill or leak report; kept as a rollback fallback); leaving the tests to CI only (breaks
+  RA-RUSE-006); retries; a fallback runner.
+- **Re-evaluate if:** the test build, not the run, dominates the `rust` job; libtest gains stable JSON and a
+  cross-binary scheduler; a nextest release breaks the required check twice in a milestone.
+- Refs: [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), D-034, D-070, RA-RUSE-006,
+  #2791, #2792, #2786, #2562, #2610, #2783.
