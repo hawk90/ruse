@@ -41,10 +41,14 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "the child reaper: process infrastructure, out of INV-SCHED-1's v0 scope (D-079)",
     ),
     (
-        "apps/tui/src/shell.rs",
-        2,
-        "the shell filter's stdin feeder and output reader: command-scoped, ended before `:!`/`:{range}!` \
-         returns (D-079)",
+        "apps/tui/src/shell/run.rs",
+        1,
+        "the shell filter's stdin feeder: command-scoped, ended before `:!`/`:{range}!` returns (D-079)",
+    ),
+    (
+        "apps/tui/src/shell/pump.rs",
+        1,
+        "the shell-out's output reader: command-scoped, ended before `:!`/`:{range}!` returns (D-079)",
     ),
     (
         "apps/tui/src/clipboard.rs",
