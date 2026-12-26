@@ -21,8 +21,8 @@ use super::range::cluster_cells;
 use super::IndentConfig;
 use crate::chars::cells::{CellRules, Tabs};
 
-mod format_lines;
-mod internal_format;
+mod internal;
+mod lines;
 mod open_leader;
 mod toggle_comment;
 pub(crate) use open_leader::{open_leader, OpenLeader};

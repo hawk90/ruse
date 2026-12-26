@@ -12,8 +12,8 @@ use crate::input::{
 };
 
 mod awaiting;
-mod base;
 mod g_prefix;
+mod grammar;
 mod selection;
 
 impl InputEngine {
