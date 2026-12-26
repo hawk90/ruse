@@ -18,7 +18,8 @@
 //!   `x/mod.rs` or its `#[path]`) is `#[cfg(test)]` or in test code;
 //! - an item under a `cfg` that holds only in a test build: `test`,
 //!   `all(.., test, ..)`, or `any` whose every branch is such. `not(test)`,
-//!   `any(unix, test)` and `any(test, feature = "x")` are library code;
+//!   `any(unix, test)`, `any(test, feature = "x")` and `any()` (no build) are
+//!   library code;
 //! - a `#[test]` function.
 //!
 //! `--tests` turns this around: only test code is scanned, and of it only the
@@ -469,7 +470,10 @@ fn test_files<'a>(parsed: &[(&'a str, syn::File)]) -> HashSet<&'a str> {
 }
 
 /// The directory a file's `mod x;` declarations load from: its own for `mod.rs`,
-/// `lib.rs` and `main.rs`, else one named after it (`a/b.rs` -> `a/b/`).
+/// `lib.rs` and `main.rs`, else one named after it (`a/b.rs` -> `a/b/`). Other crate
+/// roots (`tests/foo.rs`, `benches/foo.rs`, `src/bin/foo.rs`) are taken as modules, so
+/// their plain `mod x;` resolves to `foo/x.rs` and is dropped when no such file exists.
+/// Harmless today: those roots are test files or load their modules by `#[path]`.
 fn module_dir(path: &str) -> String {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = name.strip_suffix(".rs").unwrap_or(name);
@@ -873,6 +877,8 @@ mod tests {
         fn any_of_tests() {}
         #[cfg(all(unix, not(test)))]
         fn unix_not_test() {}
+        #[cfg(any())]
+        fn in_no_build() {}
     ";
 
     #[test]
@@ -900,7 +906,8 @@ mod tests {
                 "not_test",
                 "unix_or_test",
                 "test_or_feature",
-                "unix_not_test"
+                "unix_not_test",
+                "in_no_build"
             ]
         );
     }
@@ -911,24 +918,32 @@ mod tests {
             (
                 "src/a.rs",
                 "#[cfg(test)] mod fault; mod lib_child; #[cfg(test)] #[path = \"p/q.rs\"] mod q;
-                 #[cfg(not(test))] mod both; #[cfg(test)] pub mod both;",
+                 #[cfg(not(test))] mod both; #[cfg(test)] pub mod both;
+                 #[cfg(test)] mod t { mod x; } mod y;",
             ),
             ("src/a/fault.rs", "fn fault_helper() {} mod deeper;"),
             ("src/a/fault/deeper.rs", "fn deeper_helper() {}"),
             ("src/a/lib_child/mod.rs", "fn lib_fn() {}"),
             ("src/p/q.rs", "fn q_helper() {}"),
             ("src/a/both.rs", "fn both_fn() {}"),
+            ("src/a/t/x.rs", "fn x_helper() {}"),
+            ("src/a/y.rs", "fn y_fn() {}"),
         ];
         assert_eq!(
             found(&files, false),
-            ["src/a/lib_child/mod.rs lib_fn", "src/a/both.rs both_fn"]
+            [
+                "src/a/lib_child/mod.rs lib_fn",
+                "src/a/both.rs both_fn",
+                "src/a/y.rs y_fn"
+            ]
         );
         assert_eq!(
             found(&files, true),
             [
                 "src/a/fault.rs fault_helper",
                 "src/a/fault/deeper.rs deeper_helper",
-                "src/p/q.rs q_helper"
+                "src/p/q.rs q_helper",
+                "src/a/t/x.rs x_helper"
             ]
         );
     }
@@ -936,6 +951,7 @@ mod tests {
     #[test]
     fn module_files_resolve_like_rustc() {
         assert_eq!(module_dir("src/lib.rs"), "src");
+        assert_eq!(module_dir("src/main.rs"), "src");
         assert_eq!(module_dir("src/x/mod.rs"), "src/x");
         assert_eq!(module_dir("src/x.rs"), "src/x");
         assert_eq!(join("src/x", "../y/z.rs"), "src/y/z.rs");
