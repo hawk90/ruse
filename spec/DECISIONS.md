@@ -2745,22 +2745,27 @@ related:
 - **Context:** #2791 (v0.2.18). `cargo test --workspace` runs its 129 test binaries in series, so the run is
   the sum of each binary's slowest wait. Measured on one warm tree (macOS, 12 cores): 343 s against nextest's
   152-154 s at 6 threads, 252 s against 84.5 s at 12; CI run 51812376367: 307 s (Linux) and 484 s (macOS, in
-  a 15-min job) of test run. The CI gain under nextest is bounded from the per-test data (Σ 930.7 s; at the
-  core count ≥ 233 s Linux, ≥ 310 s macOS), not measured; a `workflow_dispatch` run fills it in before READY.
-  The decision rests on the measured local gain and the per-test hang and leak reports, on the condition that
-  no CI test run gets slower; a slower job tunes its `-j`, and `rust-release` stays on `cargo test` if it
-  is slower at every `-j`. Options, measurements and every site:
-  [RFC-0053](../docs/rfc/proposed/RFC-0053-workspace-tests-under-nextest.md).
+  a 15-min job) of test run. Measured in CI run 51910014558, on the same runners as cargo test: at 2× the
+  cores nextest took 162 s against 361 s (Linux debug), 83 s against 213 s (Linux release) and 257 s against
+  503 s (macOS); at the core count 254 s, 158 s and 410 s. No job got slower.
+- **Prerequisite (blocks the switch):** #2786 fixed at its root. Under nextest on Linux debug, at both `-j`,
+  `resource_bounds::a_self_invoking_macro_whose_length_divides_the_cap_stops` took 10.28-10.30 s of thread
+  CPU against its 10 s bound (SMT overlap). It passed under cargo test in the same job, and under nextest on
+  macOS and Linux release. The fix lowers the macro path's debug CPU cost or derives the bound from a
+  measured distribution; a test group, retry or skip is not used.
 - **Proposed (awaiting the maintainer):**
   - `cargo nextest run --workspace` in the `cargo-test` step of `spec/verification.yaml` (`needs:
     cargo-nextest`) and in CI `rust`, `rust-macos`, `rust-release` (`--release`) and fuzz.yml
     `deep-properties` (`--profile deep`); a new `cargo-doctest` step, `cargo test --doc --workspace` (12
     doctests, 9 `compile_fail` type guards, 1.96 s).
   - `.config/nextest.toml`: `retries = 0` everywhere, no exception; `fail-fast = false`; `slow-timeout` 60 s
-    with `terminate-after = 6` (360 s, past the longest in-test hang guard, 300 s); `leak-timeout =
+    with `terminate-after = 6` (360 s, past the 60 s hang guards and the 120 s escalation graces); `leak-timeout =
     { period = "1s", result = "fail" }` as a run-time net for "no test child outlives its test" (#2562,
     #2610, #2792), not its choke point; no test groups until a measured overlap failure names one;
     `nextest-version` required at the CI pin.
+  - CI runs 2× the runner's cores: a one-line step writes `NEXTEST_TEST_THREADS` from
+    `getconf _NPROCESSORS_ONLN` into `$GITHUB_ENV`, so the test command stays the registry's. Locally the
+    default is the core count, and the agents keep their ncpu/2 cap.
   - CI pins `cargo-nextest@0.9.152` through the SHA-pinned `taiki-e/install-action` (hash-checked assets);
     `test_ci_registry.py` checks that every CI pin equals `nextest-version`. A missing local nextest fails
     verify loudly; there is no fallback to `cargo test`. The agent load cap moves from `RUST_TEST_THREADS`

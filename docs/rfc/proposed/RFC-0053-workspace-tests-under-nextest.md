@@ -47,17 +47,20 @@ related:
 3. **Policy** in a new `.config/nextest.toml`:
    - no retries;
    - no fail-fast;
-   - `slow-timeout` 60 s, with a terminate after 6 periods (360 s, past the longest in-test hang guard of 300 s);
+   - `slow-timeout` 60 s, with a terminate after 6 periods (360 s, past the 60 s hang guards and the longest legitimate wait, 120 s);
    - `leak-timeout` 1 s with `result = "fail"`;
    - no test groups;
    - `nextest-version` required at the CI pin.
 4. **Pin.** CI installs `cargo-nextest@0.9.152` through the `taiki-e/install-action` SHA already used for
    cargo-deny. Its manifest carries the SHA-256 of every asset. Without nextest, local verify fails
    loudly, as it does for a missing cargo-deny. It does not fall back to `cargo test`.
-5. **What the decision rests on.** The local gain and the per-test hang and leak reports are measured. The
-   CI gain is bounded from the per-test data, not measured: a `workflow_dispatch` run on both platforms
-   fills the CI measurement table before READY. The decision holds as long as CI is no slower than today
-   (§ Performance impact). Rollback is a few lines and stays cheap only while a `cargo test` job keeps the
+5. **What the decision rests on.** The local gain, the per-test hang and leak reports, and the CI gain are
+   measured. CI run 51910014558 ran cargo test and nextest on the same runners. At 2× the cores nextest
+   took 162 s against 361 s on Linux debug, 83 s against 213 s on Linux release, and 257 s against 503 s
+   on macOS. So CI runs at **2× the cores** per job (§ Performance impact).
+   **Prerequisite:** the switch is blocked on #2786, fixed at its root. One CPU-bound test fails under
+   nextest on Linux debug at both `-j` values (R3), and no test group, retry or skip stands in for that
+   fix. Rollback is a few lines and stays cheap only while a `cargo test` job keeps the
    in-process model exercised, or until tests start to rely on isolation (§ Rollback).
 6. **Not in scope:** JUnit output. It is one config line, but nothing reads it yet. It becomes cheap here,
    which is RFC-0029's reopen trigger for its option 3C. Merging the integration-test binaries (option c)
@@ -119,9 +122,8 @@ waits on that binary's slowest test.
 | `rust-release` | ubuntu-24.04 | 175 s | 218 s | 217.2 s | 35.7 s, 14.8 s | 6 m 58 s of 30 m |
 
 In the required `rust` job, the test step (344 s, build included) is 75 % of the job. `rust-macos` has
-about 4 minutes of headroom left. How much of that nextest wins back on a 3-core runner is bounded, not
-known (§ Performance impact: at least 217 s of test run remains at `-j 3`), so the headroom is a reason to
-measure, not a claim this RFC makes. #2791 measured the Linux test run at 335 s on another run of the same
+about 4 minutes of headroom left. Under nextest at 2× its 3 cores, its test run measured 257 s against
+503 s for cargo test on the same runner (run 51910014558), which roughly doubles that headroom. #2791 measured the Linux test run at 335 s on another run of the same
 day.
 
 ### Why `cargo test` was kept until now
@@ -224,11 +226,20 @@ no longer exercised and rollback stops being free. § Rollback weighs keeping on
 - **The CPU bounds (#2786).** The bounds in `resource_bounds.rs` measure thread CPU time, which waiting
   for a core does not inflate. Overlap still inflates it on CI's 4-vCPU runners: two vCPUs share a physical
   core (SMT) and the cache, so a CPU-heavy test next to another runs slower in CPU time too. nextest raises
-  that overlap, because the heavy lib tests now run beside PTY and `resource_bounds` tests. #2786 failed
-  under cargo test, so nextest did not cause it, but it may make it more frequent. The CI measurement
-  records `resource_bounds`' per-test times under nextest; a regression there gets a test group from that
-  evidence (below), not by guess.
-- **No test groups in slice 1.** Three full nextest runs (at 6, 6 and 12 threads) passed with no group.
+  that overlap, because the heavy lib tests now run beside PTY and `resource_bounds` tests.
+- **Measured: it does.** In CI run 51910014558,
+  `resource_bounds::a_self_invoking_macro_whose_length_divides_the_cap_stops` failed under nextest on
+  Linux debug at both `-j 4` and `-j 8`. It took 10.279 s and 10.299 s of thread CPU against its 10 s bound.
+  In the same job, cargo test passed it, and it passed under nextest on macOS debug and on Linux release.
+  So a debug build's 100,000-key macro run sits right at the bound on the 4-vCPU SMT runner, and nextest's
+  extra overlap pushes it over. That answers #2786's open question ("how close is a normal run to the
+  cap?"): very close.
+- **The fix is #2786's, at its root, and it comes before the switch.** Either the macro path's debug CPU
+  cost comes down, or the bound is set from a measured distribution of normal runs. A test group that
+  serialises `resource_bounds`, a retry, or a skip would hide a test that is one SMT neighbour away from
+  failing under cargo test too. So none of these is used. The switch (slice 2) waits for #2786.
+- **No test groups in the switch.** Three full local nextest runs (at 6, 6 and 12 threads) passed with no
+  group, and in CI the only failure is #2786's, which is fixed at its root (above).
   A group (`[test-groups.<name>] max-threads = …` plus an `[[profile.default.overrides]]` filter) is added
   only for a test shown to fail when it overlaps another, with that issue named on the group. A group added
   by guess serialises tests and hides the fault it was meant to name.
@@ -286,10 +297,10 @@ slow-timeout = { period = "60s", terminate-after = 6 }
   - The window costs time only on a test that leaks.
 - **#2792 stays open** to name its test: rerun under load with `period = "100ms"` to make it show itself,
   then fix the site and every site of the same spawn pattern.
-- **The accepted risk, or a stage.** With `result = "fail"` in slice 1, an intermittent leak that #2792 has
+- **The accepted risk, or a stage.** With `result = "fail"` in the switch, an intermittent leak that #2792 has
   not yet named can turn the required `rust` check red on an unrelated PR. The alternative is to stage it:
   `result = "pass"` (nextest marks the test `LEAK` and passes it) until #2792 is closed, then `"fail"`. This RFC
-  recommends `"fail"` from slice 1, because a red check names the leaking test, which is what #2792 needs,
+  recommends `"fail"` from the switch, because a red check names the leaking test, which is what #2792 needs,
   and the 1 s window removes the likely cause. The maintainer decides (Q7).
 
 ### R6. Retries: 0, with no exception
@@ -303,8 +314,16 @@ in the suite is a known flake kept on purpose, and a quarantined one is `#[ignor
 ### R7. Threads and load
 
 - **Default concurrency.** nextest's default `test-threads` is the core count: 4 on the Linux runner,
-  3 on `macos-latest`, 12 here. That matches cargo test's default, so slice 1 does not change CI
-  concurrency. Running more tests than cores is weighed as option (a′).
+  3 on `macos-latest`, 12 here. That matches cargo test's default.
+- **CI runs 2× the cores (option a′, measured).** Each CI test job sets `NEXTEST_TEST_THREADS` to twice the
+  runner's core count with a one-line step, `echo "NEXTEST_TEST_THREADS=$(( $(getconf
+  _NPROCESSORS_ONLN) * 2 ))" >> "$GITHUB_ENV"`. That follows a runner-size change, and the test command
+  stays the registry's.
+  - A nextest profile could not do this: its `test-threads` takes a number or `num-cpus`, not a multiple.
+    It would also need `--profile`, which breaks the CI-equals-local command match.
+  - `test_ci_registry.py` skips non-`cargo` one-liners, so the env step needs no `ci_only` entry.
+  - Locally, the default stays the core count, and agents keep their ncpu/2 cap. On this 12-core machine
+    that is already above CI's 2× of 3-4 cores.
 - **The cap variable changes.** nextest does not read `RUST_TEST_THREADS` (probed: with
   `RUST_TEST_THREADS=1` the four 500 ms probe tests still finished in 0.51 s; `NEXTEST_TEST_THREADS=1`
   took 2.13 s). The agent load cap (AGENTS.md, `ai-assisted-development.md`: `RUST_TEST_THREADS` ≤ ncpu/2)
@@ -395,9 +414,9 @@ Every site that changes in the implementation PR. Paths are from the repo root.
 | --- | --- |
 | `.config/nextest.toml` (new) | `nextest-version`, `[profile.default]` (retries 0, `fail-fast = false`, slow and leak timeouts), `[profile.deep]` |
 | `spec/verification.yaml` | `cargo-test` → nextest, `needs: cargo-nextest`; new `cargo-doctest`; `step_env.pass` + `NEXTEST_TEST_THREADS` (R7); the comments at l. 60 and l. 76 that name `RUST_TEST_THREADS` as the keyed thread count; `ci_only` keys for the release lines |
-| `.github/workflows/ci.yml:74` (`rust`) | install step (with the `detect` gate) + `cargo nextest run --workspace` + `cargo test --doc --workspace` |
+| `.github/workflows/ci.yml:74` (`rust`) | install step (with the `detect` gate) + the 2× cores `NEXTEST_TEST_THREADS` env step (R7) + `cargo nextest run --workspace` + `cargo test --doc --workspace` |
 | `.github/workflows/ci.yml:146` (`rust-macos`) | the same |
-| `.github/workflows/ci.yml:203` (`rust-release`) | install step + `--release` forms of both |
+| `.github/workflows/ci.yml:203` (`rust-release`) | install step + the 2× cores env step + `--release` forms of both |
 | `.github/workflows/ci.yml` header comment (l. 9) | names the new commands |
 | `.github/workflows/fuzz.yml:31` (`deep-properties`) | install step + `cargo nextest run --workspace --profile deep` |
 | `.github/workflows/README.md` (l. 11, 16) | the job descriptions |
@@ -420,7 +439,7 @@ Every site that changes in the implementation PR. Paths are from the repo root.
 
 | Site | Change |
 | --- | --- |
-| `~/.claude/projects/-Users-hawk-Workspaces-ruse/scripts/chain-pr.sh:22` | pushes with `CARGO_BUILD_JOBS=6 RUST_TEST_THREADS=6` and no `NEXTEST_TEST_THREADS`. Under R7's refusal every chained push would fail; it gains `NEXTEST_TEST_THREADS=6` before slice 1 merges |
+| `~/.claude/projects/-Users-hawk-Workspaces-ruse/scripts/chain-pr.sh:22` | pushes with `CARGO_BUILD_JOBS=6 RUST_TEST_THREADS=6` and no `NEXTEST_TEST_THREADS`. Under R7's refusal every chained push would fail; it gains `NEXTEST_TEST_THREADS=6` before the switch merges |
 | the agent briefs and memory notes that state the cap as `RUST_TEST_THREADS` | name `NEXTEST_TEST_THREADS` as well |
 
 **Merge gate.** The diff touches `.github/workflows/**`, so under AGENTS.md the implementation PR goes to
@@ -484,44 +503,54 @@ the right-hand column, and macOS sits well above it.
 
 | Platform, slots | Fixed-wait floor (651.6 s / slots) | All tests (930.7 s / slots) | Today (cargo test) |
 | --- | --- | --- | --- |
-| Linux `rust`, `-j 4` (core count, slice 1) | 163 s | 233 s | 307 s |
+| Linux `rust`, `-j 4` (core count) | 163 s | 233 s | 307 s |
 | Linux `rust`, `-j 8` (option a′) | 81 s | 116 s | 307 s |
-| macOS `rust-macos`, `-j 3` (core count, slice 1) | 217 s | 310 s | 484 s |
+| macOS `rust-macos`, `-j 3` (core count) | 217 s | 310 s | 484 s |
 | macOS `rust-macos`, `-j 6` (option a′) | 109 s | 155 s | 484 s |
 | Linux `rust-release`, `-j 4` | ≥ 163 s (the release profile shortens only the compute part) | 233 s | 218 s |
 
-What the bounds say:
-- **At the core count**, nextest's CI gain is uncertain. On Linux the realistic bound (233 s) is 24 % under
-  today's 307 s, and CI's slower tests can eat that margin. On macOS today's 484 s sits above a ≥ 310 s
-  bound, so the gain there is likely, but its size is unknown.
-- **`rust-release` may get slower.** It already runs at 218 s, below the 233 s bound, because the
-  optimised build shortens the compute part of the tests.
-- **Above the core count (a′)** the bounds halve, because the tests wait rather than compute. Whether the
-  time-sensitive PTY tests and the CPU bounds (#2786) hold at 2× the cores is not known.
+What the bounds said before the measurement:
+- at the core count, an uncertain gain on Linux and a likely one on macOS;
+- a possible slowdown of `rust-release`;
+- halved bounds above the core count.
 
-### CI measurement (filled in before READY)
+Every debug measurement below falls within or above its bound:
+- Linux debug at 4 slots took 254 s, at or above the 163-233 s range.
+- Linux debug at 8 slots took 162 s, above 116 s.
+- macOS at 3 slots took 410 s, above 310 s; at 6 slots, 257 s, above 155 s.
+- Linux release at 4 slots took 158 s, just under the 163 s fixed-wait floor. That floor comes from debug
+  per-test times, and the release build also shortens the 1 s+ tests (faster set-up between their waits),
+  so it does not bound a release run.
 
-A `workflow_dispatch` run of the implementation branch, on both platforms, records:
+The feared `rust-release` slowdown did not occur.
 
-| Job | `cargo test` today (run 51812376367) | nextest at core count | nextest at 2× cores (a′) | Failures, `SLOW`, `LEAK` at each |
+### CI measurement
+
+Run 51910014558 (branch `spike/2791-nextest-ci` at `fd74f815`, since deleted; write-up in #2791's last
+comment). Each job ran cargo test, then nextest at the core count, then nextest at 2× the core count, on
+the same runner. The cargo test run time is the step time minus that step's own build time.
+
+| Job (cores) | `cargo test` run | nextest at core count | nextest at 2× cores (a′) | Results |
 | --- | --- | --- | --- | --- |
-| `rust` (Linux, 4 vCPU) | 307 s | TBD | TBD | TBD |
-| `rust-macos` (3 cores) | 484 s | TBD | TBD | TBD |
-| `rust-release` (Linux) | 218 s | TBD | TBD | TBD |
-| `resource_bounds` per-test times (#2786) | — | TBD | TBD | TBD |
+| `rust`, Linux debug (4) | 361 s (407 s step − 46 s build) | 254 s (1.42×) | **162 s (2.2×)** | nextest: 4533 passed, **1 failed** at both `-j` (#2786, below); cargo test passed |
+| `rust-release`, Linux (4) | 213 s (388 s − 175 s build) | 158 s (1.35×) | **83 s (2.6×)** | 4489 passed, 47 skipped, at both `-j` |
+| `rust-macos` (3) | 503 s (582 s − 79 s build) | 410 s (1.23×) | **257 s (1.96×)** | 4534 passed, at both `-j` |
+| `resource_bounds::a_self_invoking_macro_whose_length_divides_the_cap_stops` | passed (Linux debug) | 10.279 s CPU, failed (Linux debug); passed elsewhere | 10.299 s CPU, failed (Linux debug); passed elsewhere | bound: 10 s of thread CPU (R3) |
+
+What the measurement shows:
+- **No job got slower,** at either `-j`, so the CI condition holds on all three jobs, `rust-release`
+  included.
+- **2× the cores is the faster setting on every job,** which fits tests that wait rather than compute.
+- **The one failure is #2786.** A debug build's CPU-bound macro test sits at its bound on the SMT runner,
+  and nextest's overlap pushes it over. It blocks the switch until it is fixed at its root (R3).
 
 ### What the decision rests on
 
-The decision does not depend on the CI bounds. It rests on:
 - the measured local gain: 55 % at the agent cap of 6, and 66 % at 12;
+- the measured CI gain at 2× the cores: 2.2× on Linux debug, 2.6× on Linux release, 1.96× on macOS;
 - per-test hang kills and leak reports, which cargo test cannot give.
 
-Its CI condition is that no CI test run gets slower than today, at the chosen `-j`:
-- **Linux and macOS:** if a job is slower at the core count, slice 1 sets that job's `-j` to the measured
-  value, through `NEXTEST_TEST_THREADS` in the job's env, so the command line still matches the registry.
-- **`rust-release`:** if it is slower even at 2× the cores, it stays on `cargo test --workspace --release`.
-  It is a `ci_only` line with no local counterpart, so this costs no parity. Mixing runners within one
-  workflow is accepted for that one advisory job.
+CI runs at 2× the cores in every job (R7). The switch waits for #2786 (Slice plan).
 
 ## Compatibility & Migration
 
@@ -554,7 +583,7 @@ rely on it in two ways:
   disposition, the env, the cwd, a static (R2);
 - the self-re-running probes being dropped as redundant.
 
-Each of these passes under nextest and fails or races under `cargo test`. Nothing in slice 1 detects
+Each of these passes under nextest and fails or races under `cargo test`. Nothing in the switch detects
 them, so the cost of a rollback grows silently with every such test. A rollback would then first have to
 find and fix them, under the in-process model, before CI could go back.
 
@@ -591,8 +620,9 @@ option (f), a parallel libtest driver, is the fallback.
   per-thread state (`breakcheck.rs`'s `EMACS` and interrupt hook) is thread-local. Both parity suites
   (`parity_compare.rs`, `emacs_parity_compare.rs`) and the PTY Emacs tests passed under both runners.
 - **Plugin API:** no effect. It is deferred (D-039), and no plugin test exists.
-- **Both build profiles:** the debug suite and `rust-release` change together. `rust-release` may get
-  slower (§ Performance impact), and it stays on `cargo test` if it does.
+- **Both build profiles:** the debug suite and `rust-release` change together. Both got faster under
+  nextest (§ CI measurement). #2786's failure is debug-only, which is why it shows on `rust` and not on
+  `rust-release`.
 - **Fuzz workflow:** `deep-properties` gets the `deep` profile (R4). The `fuzz` job and `fuzz-smoke` use
   cargo-fuzz and do not change.
 - **Design requirements** (`spec/design-requirements.yaml`):
@@ -631,8 +661,8 @@ Each option is scored on these criteria:
 ### (a) nextest (recommended)
 
 - **Wall time:** 343 → 152-154 s at 6 threads and 252 → 84.5 s at 12, both measured. In CI at the core
-  count it is bounded at ≥ 233 s on Linux (today 307 s) and ≥ 310 s on macOS (today 484 s), and measured
-  before READY (§ Performance impact).
+  count, measured on the same runners: 361 → 254 s on Linux debug, 213 → 158 s on Linux release, and
+  503 → 410 s on macOS. At 2× the cores, see (a′).
 - **CPU:** +10 % CPU, packed into a third of the time: 3.2 busy cores on average at 12 slots, with a peak
   1-minute load of 6 on 12 cores.
 - **Flakes:** retries are 0, so it hides nothing. It surfaces more than today: leaks per test (R5) and
@@ -647,15 +677,19 @@ Each option is scored on these criteria:
 
 ### (a′) nextest with more slots than cores in CI
 
-- **Wall time:** the bounds halve at 2× the cores: Linux `-j 8` ≥ 116 s, macOS `-j 6` ≥ 155 s. The tests
-  wait rather than compute (3.2 busy cores at 12 slots locally), so idle cores are what the extra slots
-  use.
-- **CPU and flakes:** more overlap of CPU-heavy tests on SMT vCPUs inflates thread CPU time (R3, #2786),
-  and it raises load on the PTY tests with deadlines. It is not measured.
-- **Fidelity and maintenance:** the same as (a), plus one env value per job.
-- **Verdict:** not in slice 1's default. It is measured in the same `workflow_dispatch` run (the 2× column)
-  and adopted per job only if that job's failures, `SLOW` and `LEAK` lines are no worse than at the core
-  count (Q5). Locally the cap stays the agent rule (ncpu/2), which already exceeds CI's core count.
+- **Wall time (measured, run 51910014558):**
+  - Linux debug `-j 8`: 162 s against 361 s for cargo test;
+  - Linux release `-j 8`: 83 s against 213 s;
+  - macOS `-j 6`: 257 s against 503 s.
+
+  Each is faster than at the core count. The tests wait rather than compute (3.2 busy cores at 12 slots
+  locally), so the extra slots use idle cores.
+- **CPU and flakes:** more overlap of CPU-heavy tests on SMT vCPUs inflates thread CPU time (R3).
+  - The measured result is the same failure set as at the core count: only #2786's test, on Linux debug,
+    at both `-j` values.
+  - No new failure, `SLOW` or `LEAK` line appeared at 2× the cores.
+- **Fidelity and maintenance:** the same as (a), plus one env step per job (R7).
+- **Verdict: adopted** for every CI test job (Q5). Locally the cap stays the agent rule (ncpu/2).
 
 ### (b) `cargo test` with more threads
 
@@ -801,12 +835,11 @@ It is worth revisiting if the test build, not the test run, comes to dominate th
    but hides the rename.
 4. **Version.** Pin 0.9.152 now with the current install-action SHA, or bump the action first to reach
    0.9.154?
-5. **Slots above the core count in CI** (option a′): adopt `-j` at 2× the cores, per job, if the CI
-   measurement shows no new failures, `SLOW` or `LEAK` lines there? The proposal is the core count by
-   default.
+5. **Slots above the core count in CI** (option a′): adopt 2× the cores in every CI test job, as measured
+   and recommended (R7)? Or keep the core count, at 1.2-1.4× instead of 2-2.6×?
 6. **Keeping the in-process model exercised** (§ Rollback): a weekly `cargo test --workspace` job
    (recommended, about 6 min a week), one on each push to `main`, or none?
-7. **Leak enforcement before #2792 is closed** (R5): `result = "fail"` from slice 1 (recommended), at the
+7. **Leak enforcement before #2792 is closed** (R5): `result = "fail"` from the switch (recommended), at the
    risk of an unrelated red `rust` check, or `"pass"` (report `LEAK`) until #2792 closes?
 8. **A run from a real terminal:** run `verify --full` once from the maintainer's terminal, so a test that
    reaches the controlling terminal from a background process group (R2) would show, before READY.
@@ -815,12 +848,14 @@ It is worth revisiting if the test build, not the test run, comes to dominate th
 
 0. **The harness first** (out of repo, R11): `chain-pr.sh` and the agent briefs set
    `NEXTEST_TEST_THREADS`, so R7's refusal does not fail every chained push.
-1. **The switch** (one PR to the maintainer, since it is merge-gated):
-   - all of R11, plus the `cargo test` job Q6 chooses;
-   - before the PR, a `workflow_dispatch` run of the branch on both platforms;
-   - the measured CI numbers recorded in the PR body and in this RFC's CI measurement table, and each
-     job's `-j` set from them (§ Performance impact);
-   - one `verify --full` from a real terminal (Q8).
-2. **#2792:** name the leaky test, fix its spawn pattern at every site, and keep (or turn on, per Q7)
+1. **#2786, fixed at its root** (prerequisite of the switch). Either the self-invoking macro's debug CPU
+   cost comes down, or `BOUNDED` is set from a measured distribution of normal runs on the CI runners. It is
+   not a test group, a retry or a skip. Done when the test passes under nextest at 2× the cores on Linux
+   debug CI.
+2. **The switch** (one PR to the maintainer, since it is merge-gated), after slice 1:
+   - all of R11, plus the 2× cores env step (R7) and the `cargo test` job Q6 chooses;
+   - before the PR, a `workflow_dispatch` run of the branch on both platforms, with every job green;
+   - one `verify --full` from a real terminal (Q8, still open: not yet run).
+3. **#2792:** name the leaky test, fix its spawn pattern at every site, and keep (or turn on, per Q7)
    `result = "fail"`.
-3. **Later, with RFC-0029's 3B/3C slice:** JUnit in a CI profile, plus its consumer.
+4. **Later, with RFC-0029's 3B/3C slice:** JUnit in a CI profile, plus its consumer.
