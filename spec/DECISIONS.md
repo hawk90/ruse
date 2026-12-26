@@ -2799,16 +2799,28 @@ related:
   cross-binary scheduler; a nextest release breaks the required check twice in a milestone.
 - Refs: [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), D-034, D-070, RA-RUSE-006,
   #2791, #2792, #2786, #2562, #2610, #2783.
+- **Amended 2026-12-26 (RFC-0054 accepted, D-097).** Merging the integration-test binaries stays rejected as
+  a speed measure, and is adopted for findability, one binary per area (`<crate>/tests/<area>/main.rs`,
+  126 binaries to 19). The isolation ground no longer holds for the gate under nextest, which runs each test
+  in its own process; RFC-0054 claims no run-time gain and measures the build and run before and after.
+  Lands after slice 2 here (#2791), as RFC-0054 slice 1 (#2825).
 
-## D-097 — The source and test layout is prescribed for findability: `mod.rs` without behaviour, two unit-test forms, one test binary per area, domain folders, scripted moves · open (proposed)
-- **Context:** [RFC-0054](../docs/rfc/proposed/RFC-0054-findable-source-and-test-layout.md). Measured at
+## D-097 — The source and test layout is prescribed for findability: `mod.rs` without behaviour, two unit-test forms, one test binary per area, domain folders, scripted moves · decided
+- **Context:** [RFC-0054](../docs/rfc/accepted/RFC-0054-findable-source-and-test-layout.md). Measured at
   `28e1a8f0`: 53 entries at the top of `apps/tui/src`, 42 at the top of `crates/core/src`, 126 integration-test
   targets (115 flat in `apps/tui/tests`, 49 of them named `pty_*` for the harness), 16 `x/mod.rs` against 71
   `x.rs` + `x/` directories, and unit tests in three forms (159 files inline, 38 `tests.rs`, 78 `*_tests.rs`).
   `docs/contributing/module-layout.md` describes this mix and forbids moves. The maintainer asked for a
   layout in which folders and code are found by name, accepted the breakage of the move, and delegated the
   RFC's questions (2026-12-26).
-- **Proposed decision:**
+- **Accepted by the maintainer 2026-12-26**, on the delegated terms: RFC-0054's questions Q1-Q20 are resolved
+  under the maintainer's delegation, with the maintainer's own calls on M2′, `highlight` and `syntax`, the
+  test-support crate and the move method, after four independent review rounds (READY in round 4).
+- **Rollout:** tracking issue #2819. Slice 0: (a) #2820, (b) #2821 (after #2817), (c) #2822, (d) #2823,
+  (e) #2824 (touches `ci.yml`, merge-gated); slice 1 #2825 (after RFC-0053 slice 2); slice 2 #2826 (the
+  checker); slice 3 #2827 (one PR per `apps/tui/src` folder); slice 3b #2828 (`syntax::tree`); slice 4 #2829
+  (M2′); slice 5 #2830 (`crates/core/src`).
+- **Decision:**
   - **Paths are code.** The path is the module path. Naming rules N1-N7: a folder is a domain noun with a
     charter; a file is named for one concept and reads as `parent::file`; no stutter; no generic names
     (`tests/support/` excepted); no two code files of a crate sharing `parent/file`; test files named for
@@ -2851,11 +2863,8 @@ related:
     commit), then a derived rewrite of declarations, references and doc links (token-aware, not `sed`), the
     inline-test cut, and the residue `cargo check` reports; broken intra-doc links are denied. Every file mapped exactly once, an empty `--list` diff, a `.git-blame-ignore-revs` entry, a
     `rust-macos` wait. A move whose base moved is re-run, not rebased. Rollback is a revert.
-- **Open:** none of RFC-0054's questions; all are resolved under the maintainer's delegation and recorded in
-  its "Resolved questions". This record stays `open` until the independent review is READY, when the RFC
-  moves to `accepted/` and this record becomes `decided`.
 - **Re-evaluate if:** the folder cycle tally falls, or a folder's blocking edges reach zero (then a layering
   gate or a crate split); permanent exception rows keep accumulating; a test needs its own process under
   `cargo test`; nextest is rolled back; a second crate consumes the test helpers.
-- Refs: [RFC-0054](../docs/rfc/proposed/RFC-0054-findable-source-and-test-layout.md), D-076, D-096,
-  [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), #1689, #2807, #2813, #2815.
+- Refs: [RFC-0054](../docs/rfc/accepted/RFC-0054-findable-source-and-test-layout.md), D-076, D-096,
+  [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), #1689, #2807, #2813, #2815, #2817, #2819.

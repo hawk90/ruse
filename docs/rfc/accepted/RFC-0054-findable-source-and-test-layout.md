@@ -9,10 +9,11 @@ summary: >
   and any file by at most two path segments. It prescribes `foo/mod.rs` holding declarations and data but no
   behaviour, two unit-test forms, one test binary per area, domain folders with charters, naming rules N1-N7,
   and one evolved checker as the enforcement. It gets there by scripted moves (`git mv` plus a derived rewrite)
-  driven by one mapping file per slice. Records D-097, which stays open with its questions resolved under the maintainer's
-  delegation until the independent review is READY. Amends D-096's rejection of merged test binaries.
+  driven by one mapping file per slice. Accepted 2026-12-26 by the maintainer (D-097), with Q1-Q20 resolved
+  under delegation; implementation is tracked in #2819 (slices #2820-#2830). Amends D-096's rejection of merged
+  test binaries.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../contributing/module-layout.md
   - ../../contributing/size-guidance.md
@@ -22,21 +23,22 @@ related:
   - ../../../spec/architecture.yaml
   - ../../../tools/rusekit/docs/module_layout.py
   - ../../../tools/rusekit/gov/proptest_seeds.py
-  - ../accepted/RFC-0053-workspace-tests-under-nextest.md
-  - ../accepted/RFC-0036-size-as-guidance.md
+  - RFC-0053-workspace-tests-under-nextest.md
+  - RFC-0036-size-as-guidance.md
 ---
 
 # RFC-0054: A findable source and test layout
 
-- **Status:** proposed.
-  - On 2026-12-26 the maintainer delegated every open question, and made their own calls on M2′, on
-    `highlight` and `syntax/`, on the test-support crate and on the move method.
-  - All questions are resolved in [§ Resolved questions](#resolved-questions).
-- **On acceptance:** when the next independent review round is READY, this file moves to
-  `docs/rfc/accepted/`, D-097 becomes `decided`, and D-096 gains an "Amended" bullet (R3.6).
+- **Status:** accepted 2026-12-26 by the maintainer, after four independent review rounds (READY in round 4).
+  - The maintainer delegated every open question, and made their own calls on M2′, on `highlight` and
+    `syntax/`, on the test-support crate and on the move method.
+  - Q1-Q20 are resolved in [§ Resolved questions](#resolved-questions).
+  - D-097 is `decided`, and D-096 carries the "Amended 2026-12-26" bullet (R3.6).
+- **Implementation:** tracking issue #2819. Slices: 0(a) #2820, 0(b) #2821, 0(c) #2822, 0(d) #2823,
+  0(e) #2824, 1 #2825, 2 #2826, 3 #2827, 3b #2828, 4 #2829, 5 #2830.
 - **Author(s):** Claude Opus 5.5, for maintainer review.
 - **Created:** 2026-12-26.
-- **Decision link:** D-097 (open).
+- **Decision link:** D-097 (decided).
 - **Measured at:** `28e1a8f0` (`main`, 2026-12-26). `45f8a34f` (#2814), on `main` since, adds and deletes no
   file.
 
@@ -650,7 +652,7 @@ name one path.
     `highlight`.
   - The injection subparsers (`highlight.rs:217`) parse slices only to colour them, so they stay in
     `highlight`.
-- **That extraction is a refactor, not a move.** It is slice 3b, with its own issue, filed with slice 3.
+- **That extraction is a refactor, not a move.** It is slice 3b, tracked in #2828.
 
 **The interim until slice 3b.** Measured:
 
@@ -1090,13 +1092,13 @@ The old tree stays available as the reference throughout: it is `main` itself, r
 
 | Slice | What | Why here |
 | --- | --- | --- |
-| 0 | **Fix-the-rule PRs and the move script, before any move:**<br>(a) the 11 self-re-running sites move to `module_path!()`, with `N passed` assertions and a mutant (R3.5);<br>(b) after #2817, `proptest_cases::beside` with `WithSource`, used by every integration config; `proptest_seeds` extended (R3.4);<br>(c) `source_scan` fails when a non-glob scan path matches no file, and each generator asserts its output path exists before writing (R7);<br>(d) `tools/layout_move.py` with its tests: mapping validation, exactly-once `git mv`, the R100 check, the inline-test cut with the seed rename, and the token-aware rewrite on fixture trees (identifier boundaries, bare first segments, `use` trees, `super::`, doc links, `"src/…"` strings, `#[path]`, `include_str!`), plus declaration generation;<br>(e) the intra-doc link check: `[lints.rustdoc]` in `apps/tui/Cargo.toml` and `crates/core/Cargo.toml`, the `cargo-doc` verification step (proven by a planted broken link) and its `ci.yml` twin (maintainer-merged) | Every silent break in R7 is loud, and the move tool is tested, before the first move |
-| 1 | The `apps/tui/tests` areas, one or two per PR, `guards` first (it needs no PTY), then `crates/core/tests`, with core's `common/` → `support/` and `source_scan` moved to core (R3.3). Also `.git-blame-ignore-revs` and the R3.6 measurement | Nothing imports a test file except `support/`. After RFC-0053 slice 2 |
-| 2 | The checker (P1-P5, P7), the generated ratchet, the rewritten `module-layout.md` (Appendix A), the R2 predicates, and the `arch deps` tally | Rules are checked before the bulk moves, so later PRs only delete rows |
-| 3 | One PR per `apps/tui/src` folder of R4.1, each carrying its R4.2 groups, its unit-test cut (R6.2 step 3) and its renames. Then the clippy lint for `apps/tui` | Each file moves once |
-| 3b | `syntax::tree`: tree ownership leaves `highlight/cache.rs` (R4.1), and `app/indent_keys.rs` gets the tree from `syntax`. A `refactor` with its own issue | A behaviour change, kept out of the moves |
-| 4 | The M2′ extraction, one area per PR (`refactor`). Moving `impl Cell` out of `screen/mod.rs` changes the file the INV-CELL guard pins (`term_grid_cell_store.rs`, `VALUE_TYPE_IMPLS` and the l. 518 branch), so that PR updates the pin and shows the guard still rejects a planted second `impl Cell` | A real refactor, with the full suite per PR |
-| 5 | `crates/core/src` (R4.4), then its clippy lint | Its public paths ripple into `apps/tui`, so it moves once, last |
+| 0 (#2820-#2824) | **Fix-the-rule PRs and the move script, before any move:**<br>(a) #2820: the 11 self-re-running sites move to `module_path!()`, with `N passed` assertions and a mutant (R3.5);<br>(b) #2821, after #2817: `proptest_cases::beside` with `WithSource`, used by every integration config; `proptest_seeds` extended (R3.4);<br>(c) #2822: `source_scan` fails when a non-glob scan path matches no file, and each generator asserts its output path exists before writing (R7);<br>(d) #2823: `tools/layout_move.py` with its tests: mapping validation, exactly-once `git mv`, the R100 check, the inline-test cut with the seed rename, and the token-aware rewrite on fixture trees (identifier boundaries, bare first segments, `use` trees, `super::`, doc links, `"src/…"` strings, `#[path]`, `include_str!`), plus declaration generation;<br>(e) #2824: the intra-doc link check: `[lints.rustdoc]` in `apps/tui/Cargo.toml` and `crates/core/Cargo.toml`, the `cargo-doc` verification step (proven by a planted broken link) and its `ci.yml` twin (maintainer-merged) | Every silent break in R7 is loud, and the move tool is tested, before the first move |
+| 1 (#2825) | The `apps/tui/tests` areas, one or two per PR, `guards` first (it needs no PTY), then `crates/core/tests`, with core's `common/` → `support/` and `source_scan` moved to core (R3.3). Also `.git-blame-ignore-revs` and the R3.6 measurement | Nothing imports a test file except `support/`. After RFC-0053 slice 2 |
+| 2 (#2826) | The checker (P1-P5, P7), the generated ratchet, the rewritten `module-layout.md` (Appendix A), the R2 predicates, and the `arch deps` tally | Rules are checked before the bulk moves, so later PRs only delete rows |
+| 3 (#2827) | One PR per `apps/tui/src` folder of R4.1, each carrying its R4.2 groups, its unit-test cut (R6.2 step 3) and its renames. Then the clippy lint for `apps/tui` | Each file moves once |
+| 3b (#2828) | `syntax::tree`: tree ownership leaves `highlight/cache.rs` (R4.1), and `app/indent_keys.rs` gets the tree from `syntax`. A `refactor`, tracked in #2828 | A behaviour change, kept out of the moves |
+| 4 (#2829) | The M2′ extraction, one area per PR (`refactor`). Moving `impl Cell` out of `screen/mod.rs` changes the file the INV-CELL guard pins (`term_grid_cell_store.rs`, `VALUE_TYPE_IMPLS` and the l. 518 branch), so that PR updates the pin and shows the guard still rejects a planted second `impl Cell` | A real refactor, with the full suite per PR |
+| 5 (#2830) | `crates/core/src` (R4.4), then its clippy lint | Its public paths ripple into `apps/tui`, so it moves once, last |
 
 ## R7. Every site that keys on a name
 
@@ -1492,19 +1494,26 @@ Nits:
 - The dead-code plan is a scoped `#[allow(dead_code, reason = …)]` on each support include.
 - D-097 names #2817 as the prerequisite of slice 0 (b).
 
+**Round 4 (independent review, 2026-12-26): READY.** The maintainer accepted the RFC on the delegated terms.
+It moved to `accepted/`, D-097 became `decided`, D-096 was amended, and the slices were filed as #2820-#2830
+under #2819.
+
 ## Slice plan
 
-0. **Fix-the-rule PRs, the tested move script, and the intra-doc link check** (R6.5, slice 0: a-e). Part
-   (e) touches `ci.yml` and goes to the maintainer.
-1. **Integration-test areas**, after RFC-0053 slice 2.
-2. **The checker**, the generated ratchet, the doc rewrite (Appendix A), and the `arch deps` tally.
-3. **One move PR per `apps/tui/src` folder** of R4.1, with that folder's R4.2 groups.
+Tracking issue: #2819.
+
+0. **Fix-the-rule PRs, the tested move script, and the intra-doc link check** (R6.5, slice 0): (a) #2820,
+   (b) #2821 (after #2817), (c) #2822, (d) #2823, (e) #2824. Part (e) touches `ci.yml` and goes to the
+   maintainer.
+1. **Integration-test areas** (#2825), after RFC-0053 slice 2.
+2. **The checker** (#2826), the generated ratchet, the doc rewrite (Appendix A), and the `arch deps` tally.
+3. **One move PR per `apps/tui/src` folder** of R4.1 (#2827), with that folder's R4.2 groups.
    - The `persist` PR is merge-gated (`change-kinds.yaml`).
    - After the last of them, turn on the clippy lint for `apps/tui`.
 
-   3b. **The `syntax::tree` extraction**, with its own issue.
-4. **The M2′ extraction**, one area per PR.
-5. **`crates/core/src`**, then its clippy lint.
+   3b. **The `syntax::tree` extraction** (#2828).
+4. **The M2′ extraction** (#2829), one area per PR.
+5. **`crates/core/src`** (#2830), then its clippy lint.
 
 ## Evidence and re-measuring
 
@@ -1557,8 +1566,8 @@ strings and test items with `rust_discipline.strip_comments_strings` and `source
 
 ## Appendix A: the replacement `module-layout.md`
 
-The text below replaces `docs/contributing/module-layout.md` in slice 2, together with the checker. It is not
-in force while D-097 is open.
+The text below replaces `docs/contributing/module-layout.md` in slice 2, together with the checker. Until
+that PR merges, the current file holds.
 
 > **Module layout and test files.**
 >
