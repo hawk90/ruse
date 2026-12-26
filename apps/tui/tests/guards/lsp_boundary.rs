@@ -89,7 +89,7 @@ fn no_raw_protocol_outside_lsp() {
     assert!(
         files
             .iter()
-            .any(|(rel, _)| rel == "apps/tui/src/app/lsp_coordinator.rs"),
+            .any(|(rel, _)| rel == "apps/tui/src/app/lsp_coordinator/mod.rs"),
         "the scan found the sources"
     );
     let bad = violations(&files);

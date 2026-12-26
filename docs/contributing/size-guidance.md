@@ -62,5 +62,5 @@ The target is what new and refactored code aims for. Neither number blocks a mer
   still lists it.
 - **Data tables** are left out of the report by name, with a reason, in `EXEMPT_FILES` / `EXEMPT_FNS` of
   the scanner: `crates/core/src/chars/case_tables.rs` (generated case tables), `apps/tui/src/input/options/set/table.rs`
-  (the `:set` option table), `crates/core/src/editor/ex_cmd/samples.rs` (the Ex sample table) and
+  (the `:set` option table), `crates/core/src/editor/ex_cmd/tests/samples.rs` (the Ex sample table) and
   `EmacsProfile::new` in `apps/tui/src/input/emacs.rs` (the Emacs binding table).

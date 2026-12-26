@@ -54,7 +54,7 @@ single-threaded deterministic executor (D-002) without any worker ever touching 
 ### What v0 builds (D-079)
 
 [RFC-0038](../rfc/accepted/RFC-0038-central-scheduler.md) (D-079) narrows this design for v0. The scheduler is
-a `sched` module in `apps/tui` (`apps/tui/src/sched.rs`), plain state the main loop owns; the core stays
+a `sched` module in `apps/tui` (`apps/tui/src/sched/mod.rs`), plain state the main loop owns; the core stays
 IO-free (D-039). It owns **lanes**, not threads of its own: a blocking fd pump (PTY reader and writer, LSP
 reader and writer) stays a std thread, spawned with a `Pump` (the session's waker and its lane's cancel
 token) and registered as a lane with an owner, a direction, a bound and an overflow policy.
@@ -460,7 +460,7 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
 2. **External processes** (LSP, git, formatters, `=`/`!` filter operators from D-025) — cancel closes stdin /
    sends the cancel request / on grace-timeout `SIGTERM` then `SIGKILL`. The process's CPU is metered and its
    slot freed. *Shipped today, before the scheduler:* the blocking shell-outs (`:!`, `:r !`, `:w !`, the
-   `:{range}!` / `!` / `gq` / `=` filters, `apps/tui/src/platform/shell.rs`) poll the same user-interrupt checkpoint
+   `:{range}!` / `!` / `gq` / `=` filters, `apps/tui/src/platform/shell/mod.rs`) poll the same user-interrupt checkpoint
    while they wait; the shell runs in its own session, so in its own process group with no controlling
    terminal (`setsid`, as in nvim: a read of `/dev/tty` fails at once with ENXIO, #1837); CTRL-C sends
    `SIGTERM` to that group, then `SIGKILL` if the shell is still there after 2 s (nvim's `proc_stop` and

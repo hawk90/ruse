@@ -653,7 +653,7 @@ Answered 2026-11-03 (D-028 amendment, #996). The answers:
   from `tools/parity/pattern_oracle.py`. A shape joins it when its oracle rows agree with nvim; it is not empty.
 - **OQ-2 answer** — Matching on the wrapped engine is linear, so its bound today is the CTRL-C interrupt
   checkpoint from #1122 (`crates/core/src/interrupt.rs` `breakcheck`, polled by the `:s` scan in
-  `crates/core/src/editor/substitute.rs` and the `:g` marking pass) plus the crate's default compiled-size limit.
+  `crates/core/src/editor/substitute/mod.rs` and the `:g` marking pass) plus the crate's default compiled-size limit.
   The owned engine's backtracker adds a step budget on top of the same checkpoint. The numbers per context tier
   are set by bench (D-019) when that engine exists.
 - **OQ-3 answer** — `MatchCtx` is needed only by the owned engine. Until then the position atoms are rejected

@@ -67,7 +67,7 @@ mod tests {
     const EX_DIRS: &[&str] = &["src/input", "src/app", "src/app/session"];
     const EXTRA: &[&str] = &[
         "src/app/messages.rs",
-        "src/input/options/set.rs",
+        "src/input/options/set/mod.rs",
         "src/input/set_cmd",
         "src/input/complete.rs",
         "src/input/cmdline.rs",
@@ -101,7 +101,7 @@ mod tests {
             "splits ruse's own space-separated option-name tables",
         ),
         (
-            "src/input/options/set.rs",
+            "src/input/options/set/mod.rs",
             ".split(' ')",
             "splits ruse's own space-separated option-name tables",
         ),
@@ -127,6 +127,7 @@ mod tests {
         } else if rel.ends_with(".rs")
             && !rel.ends_with("_tests.rs")
             && !rel.ends_with("/tests.rs")
+            && !rel.contains("/tests/")
             && !rel.ends_with("/blank.rs")
         {
             let text = std::fs::read_to_string(&path).unwrap();
@@ -166,7 +167,7 @@ mod tests {
     fn the_ex_parse_path_trims_only_blanks() {
         let files = parse_path();
         for must in [
-            "src/app/session/ex/exec.rs",
+            "src/app/session/ex/exec/mod.rs",
             "src/input/ex/table.rs",
             "src/app/ex/more.rs",
         ] {

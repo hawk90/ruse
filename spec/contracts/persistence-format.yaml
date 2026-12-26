@@ -1,7 +1,7 @@
 # Contract-Driven Development — the on-disk transaction-journal + save file-format contract (D-005),
 # declared before implementation. A stored format is the hardest contract to change, so it is contract-first.
-# Implemented by RJ01 (RFC-0023 slice 2, D-064): apps/tui/src/persist/rj01.rs (format, replay) and
-# apps/tui/src/persist/journal.rs (writer, location, crash path). `active` is the checker's word for
+# Implemented by RJ01 (RFC-0023 slice 2, D-064): apps/tui/src/persist/rj01/mod.rs (format, replay) and
+# apps/tui/src/persist/journal/mod.rs (writer, location, crash path). `active` is the checker's word for
 # implemented (tools/rusekit/gov/contracts.py): every `verified_by` path must exist.
 id: CONTRACT-PERSISTENCE
 title: Transaction journal + save file format

@@ -34,7 +34,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
                         └──────────────────────┘ replies   └──────────────────────────────┘
 ```
 
-- **PTY** (`apps/tui/src/platform/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
+- **PTY** (`apps/tui/src/platform/pty/mod.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
   built in the parent so nothing between fork and exec allocates (async-signal-safety; the editor may already
   be multi-threaded). Before `execve` the child puts every signal back to its default action and empties
   its signal mask (#1796), as libuv does for an nvim job: an ignored signal and the mask survive exec, and
@@ -87,7 +87,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
   `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
-- **Child environment** (`apps/tui/src/platform/child/env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
+- **Child environment** (`apps/tui/src/platform/child/env/mod.rs`, `ChildClass::Terminal`; #1804, #1934): the child
   talks to the grid, not to the terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
   nvim 0.12.6 does for `:terminal` (`create_environment`, `eval/funcs.c`), it gets `TERM=xterm-256color`:
   the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color
@@ -109,7 +109,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   `dim`/`blink`/`invis` are covered (#1844, below). The environment, `KEY=VALUE` strings
   (`apps/tui/src/platform/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
   would.
-- **Terminal state** (`apps/tui/src/vterm/buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
+- **Terminal state** (`apps/tui/src/vterm/buffer/mod.rs`): a session-side `Terminal` owns the PTY, the receiver,
   a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `feed_slice()` feeds one 256-byte slice of
   pending output through the `ChunkParser` (which drives `vte`, which drives the grid; a partly fed chunk is
   kept for the next slice), then writes the grid's queued replies to the child (#770, #1759, #1780). A
@@ -138,7 +138,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   else a new empty one, and removes the buffer. A non-zero exit or a terminal started with `{cmd}` keeps
   the buffer and its notice (#1818). nvim draws the notice as overlay virtual text (an extmark); ruse
   writes it into the grid after the last output.
-- **Loop multiplex** (`apps/tui/src/sched.rs`, D-079, RFC-0038 slice 1; the event loop in
+- **Loop multiplex** (`apps/tui/src/sched/mod.rs`, D-079, RFC-0038 slice 1; the event loop in
   `apps/tui/src/app/session/event_loop.rs`, the poll timeout in `session/frame.rs`): each terminal's PTY
   reader and writer are scheduler lanes owned by its buffer. On Unix the reader, after it queues a chunk,
   wakes the loop (a shared flag, then a self-sent `SIGWINCH` that crossterm reports as a resize, at most
@@ -160,7 +160,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 ## VT grid model (slice 2)
 
-Terminal output lands in a **VT screen grid** (`apps/tui/src/vterm/grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
+Terminal output lands in a **VT screen grid** (`apps/tui/src/vterm/grid/mod.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
 `vte::Perform`; `Terminal::drain` feeds raw PTY bytes to it through `ChunkParser` (`term_grid/chunk.rs`, #1765),
 which never ends a `vte` call inside a UTF-8 sequence (vte 0.15 loses bytes there), marks a lone 0x80..0x9F
 byte so the grid prints U+FFFD for it (#1750), and bounds an OSC (below), so a stream split anywhere gives

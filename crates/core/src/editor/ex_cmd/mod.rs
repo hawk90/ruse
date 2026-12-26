@@ -25,9 +25,9 @@ use crate::register::RegisterStore;
 mod apply;
 mod codec;
 #[cfg(test)]
-mod samples;
+mod tests;
 #[cfg(test)]
-pub(crate) use samples::samples;
+pub(crate) use tests::samples::samples;
 
 /// The most indent levels one `:>`/`:<` applies (`:>>>` is 3). The Ex parser counts repeated verb chars, so
 /// a typed command never comes near it; the bound keeps a hostile trace line from shifting for minutes.

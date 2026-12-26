@@ -270,8 +270,8 @@ items:
       - The externally observed file version is tracked
       - The recovery-journal position is tracked
     evidence:
-      - crates/core/src/text/document.rs::mark_saved
-      - crates/core/src/text/document.rs::is_modified
+      - crates/core/src/text/document/mod.rs::mark_saved
+      - crates/core/src/text/document/mod.rs::is_modified
       - docs/design/persistence-and-recovery.md
     legacy_ids:
       - DR-PERSIST-1
@@ -287,7 +287,7 @@ items:
     acceptance:
       - Each role has its own mechanism and lifecycle
     evidence:
-      - apps/tui/src/persist/journal.rs
+      - apps/tui/src/persist/journal/mod.rs
       - docs/design/persistence-and-recovery.md
     legacy_ids:
       - DR-PERSIST-2
@@ -305,9 +305,9 @@ items:
       - Records carry a schema version
       - A truncated tail recovers up to the last valid record
     evidence:
-      - apps/tui/src/persist/rj01.rs::replay
-      - apps/tui/src/persist/journal/writer.rs::Writer
-      - apps/tui/src/persist/rj01.rs::a_torn_last_record_at_every_offset_replays_the_prefix
+      - apps/tui/src/persist/rj01/mod.rs::replay
+      - apps/tui/src/persist/journal/writer/mod.rs::Writer
+      - apps/tui/src/persist/rj01/tests/mod.rs::a_torn_last_record_at_every_offset_replays_the_prefix
       - apps/tui/tests/persist/journal_roundtrip.rs::every_record_carries_a_checksum_and_the_schema_version
       - apps/tui/tests/persist/journal_torn_write.rs::a_journal_cut_at_every_byte_of_its_last_sync_offers_the_previous_text
       - apps/tui/tests/persist/journal_torn_write.rs::the_crash_path_truncates_a_torn_tail_before_it_appends
@@ -364,7 +364,7 @@ items:
       - The directory is fsynced on Unix
       - File permissions and metadata are preserved per platform
     evidence:
-      - apps/tui/src/persist/atomic.rs::save
+      - apps/tui/src/persist/atomic/mod.rs::save
       - apps/tui/tests/persist/crash_recovery.rs::atomic_save_preserves_crlf_and_is_durable
       - apps/tui/tests/persist/fs_faults.rs::write_keeps_a_hard_link
       - apps/tui/tests/persist/fs_faults.rs::read_only_file_needs_a_bang
@@ -384,7 +384,7 @@ items:
     acceptance:
       - Journal records are incremental edits, not full snapshots
     evidence:
-      - apps/tui/src/persist/rj01.rs::encode_edit
+      - apps/tui/src/persist/rj01/mod.rs::encode_edit
       - apps/tui/src/persist/journal/writer/tests.rs::a_large_document_journals_against_the_disk_text
       - apps/tui/tests/persist/journal_roundtrip.rs::the_journal_replays_forward_and_inverts_back
     legacy_ids:
@@ -456,7 +456,7 @@ items:
       - Async results carry an ordering sequence and are recorded
     evidence:
       - crates/core/src/trace.rs::Trace
-      - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
+      - apps/tui/src/app/lsp_coordinator/completion/mod.rs::ingest_completion
     legacy_ids:
       - DR-DET-2
     source:
@@ -534,7 +534,7 @@ items:
       - DR-SCHED-1
     source:
       - design-requirements.md §5 Background Scheduler & Resource Control
-    notes: Designed (C-SCHEDULER, D-018); D-079 builds it as `apps/tui/src/sched.rs`. Slice 1 (#1870) registers each terminal's PTY reader and writer as lanes (owner, bound, policy, cancel token); slice 2 (#968) does the same for each language server's reader (128 MiB of frames, NeverDrop) and writer, and records the LSP requests in flight as tasks (id, kind, document, base revision, cancel token), listed by `:checkhealth`; slice 3 (#968) adds the worker pool (one worker, started by the first job) and its `seq`-ordered completion queue, and runs the journal's base hash on it (it had a thread per large open); #2246 runs the LSP `publishDiagnostics` conversion on it (a pool task of its buffer, stored only while the buffer is at the revision it was mapped against, D-080).
+    notes: Designed (C-SCHEDULER, D-018); D-079 builds it as `apps/tui/src/sched/mod.rs`. Slice 1 (#1870) registers each terminal's PTY reader and writer as lanes (owner, bound, policy, cancel token); slice 2 (#968) does the same for each language server's reader (128 MiB of frames, NeverDrop) and writer, and records the LSP requests in flight as tasks (id, kind, document, base revision, cancel token), listed by `:checkhealth`; slice 3 (#968) adds the worker pool (one worker, started by the first job) and its `seq`-ordered completion queue, and runs the journal's base hash on it (it had a thread per large open); #2246 runs the LSP `publishDiagnostics` conversion on it (a pool task of its buffer, stored only while the buffer is at the revision it was mapped against, D-080).
   - id: SCHED-002
     title: User input and screen refresh always outrank background work
     area: sched
@@ -565,8 +565,8 @@ items:
       - Duplicate requests per document are coalesced
       - Superseded requests are cancelled
     evidence:
-      - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
-      - apps/tui/src/app/lsp_coordinator/cancel_tests.rs
+      - apps/tui/src/app/lsp_coordinator/completion/mod.rs::ingest_completion
+      - apps/tui/src/app/lsp_coordinator/tests/cancel.rs
       - apps/tui/src/highlight/cache.rs::CachedHighlight
     legacy_ids:
       - DR-SCHED-3
@@ -617,7 +617,7 @@ items:
       - apps/tui/src/observe/cache.rs::CacheStats
       - apps/tui/src/highlight/cache.rs::CachedHighlight
       - apps/tui/src/ui/window/line_index.rs::LineIndex
-      - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
+      - apps/tui/src/app/session/tests/cache.rs::every_cache_equals_a_fresh_computation
     legacy_ids:
       - DR-CACHE-1
     source:
@@ -634,10 +634,10 @@ items:
       - Keys include revision
       - Keys include every input the value reads, named
     evidence:
-      - apps/tui/src/highlight/tests.rs::cache_recomputes_only_on_revision_change
-      - apps/tui/src/highlight/markdown_tests.rs::the_image_height_is_part_of_the_key
-      - apps/tui/src/ui/window/folds/indent.rs::IndentKey
-      - apps/tui/src/app/session/cache_tests.rs::indent_folds_follow_shiftwidth_and_tabstop
+      - apps/tui/src/highlight/tests/mod.rs::cache_recomputes_only_on_revision_change
+      - apps/tui/src/highlight/tests/markdown.rs::the_image_height_is_part_of_the_key
+      - apps/tui/src/ui/window/folds/indent/mod.rs::IndentKey
+      - apps/tui/src/app/session/tests/cache.rs::indent_folds_follow_shiftwidth_and_tabstop
     legacy_ids:
       - DR-CACHE-2
     source:
@@ -670,9 +670,9 @@ items:
     acceptance:
       - Cached and uncached computation give the same result, under test
     evidence:
-      - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
+      - apps/tui/src/app/session/tests/cache.rs::every_cache_equals_a_fresh_computation
       - apps/tui/src/highlight/search.rs::cached_search_matches_and_bounds_to_viewport
-      - apps/tui/src/highlight/tests.rs::incremental_matches_full_parse_across_edits
+      - apps/tui/src/highlight/tests/mod.rs::incremental_matches_full_parse_across_edits
     legacy_ids:
       - DR-CACHE-4
     source:
@@ -723,7 +723,7 @@ items:
     acceptance:
       - Every ID type declares its scope
     evidence:
-      - crates/core/src/text/document.rs::DocumentId
+      - crates/core/src/text/document/mod.rs::DocumentId
       - crates/core/src/workspace/mod.rs::ViewId
       - crates/core/src/text/anchor.rs::AnchorId
       - crates/core/src/text/pos.rs::Revision
@@ -751,8 +751,8 @@ items:
     evidence:
       - crates/core/src/text/anchor.rs::AnchorId
       - crates/core/src/text/anchor.rs::stale_id_is_not_resolvable
-      - crates/core/src/workspace/tests/buffers_tests.rs::an_anchor_id_from_before_a_replace_never_resolves_after_it
-      - crates/core/src/workspace/tests/buffers_tests.rs::a_buffer_number_names_only_a_live_buffer_and_is_never_reused
+      - crates/core/src/workspace/tests/buffers.rs::an_anchor_id_from_before_a_replace_never_resolves_after_it
+      - crates/core/src/workspace/tests/buffers.rs::a_buffer_number_names_only_a_live_buffer_and_is_never_reused
       - crates/core/src/workspace/mod.rs::assert_invariants
     legacy_ids:
       - DR-ID-2
@@ -838,7 +838,7 @@ items:
       - Two views of one document have independent cursor, mode and scroll
     evidence:
       - crates/core/src/editor/mod.rs::View
-      - crates/core/src/workspace/tests/windows_tests.rs::split_gives_two_views_one_buffer_independent_cursors
+      - crates/core/src/workspace/tests/windows.rs::split_gives_two_views_one_buffer_independent_cursors
     legacy_ids:
       - DR-MULTI-2
     source:
@@ -853,7 +853,7 @@ items:
       - A concurrency model is chosen
       - Conflicting-transaction rules are specified
     evidence:
-      - crates/core/src/text/document.rs
+      - crates/core/src/text/document/mod.rs
       - spec/DECISIONS.md
     legacy_ids:
       - DR-MULTI-3
@@ -1123,7 +1123,7 @@ items:
     evidence:
       - spec/DECISIONS.md
       - apps/tui/src/app/health.rs::report
-      - apps/tui/src/platform/shell.rs::ShellError
+      - apps/tui/src/platform/shell/mod.rs::ShellError
     legacy_ids:
       - DR-STAB-1
     source:
@@ -1138,7 +1138,7 @@ items:
       - Error codes are layered
       - User-facing message differs from the developer diagnostic
     evidence:
-      - apps/tui/src/platform/shell.rs::ShellError
+      - apps/tui/src/platform/shell/mod.rs::ShellError
       - apps/tui/src/app/dispatch/save.rs::save
       - tools/rusekit/gov/rust_discipline.py
     legacy_ids:
@@ -1251,9 +1251,9 @@ items:
       - PTY output is parsed into a semantic grid, not passed through
       - An env-forwarding policy exists
     evidence:
-      - apps/tui/src/vterm/grid.rs::Grid
-      - apps/tui/src/platform/pty.rs
-      - apps/tui/src/platform/child/env.rs::build_workspace
+      - apps/tui/src/vterm/grid/mod.rs::Grid
+      - apps/tui/src/platform/pty/mod.rs
+      - apps/tui/src/platform/child/env/mod.rs::build_workspace
       - apps/tui/src/lsp/client.rs::a_server_gets_its_environment_from_the_policy
     legacy_ids:
       - DR-TRUST-3
@@ -1354,7 +1354,7 @@ items:
       - Signal/termination semantics abstracted
     evidence:
       - docs/design/persistence-and-recovery.md
-      - apps/tui/src/platform/pty.rs
+      - apps/tui/src/platform/pty/mod.rs
     legacy_ids:
       - DR-XPLAT-3
     source:
@@ -1401,7 +1401,7 @@ items:
       - Build-time (cfg) and runtime-probed capability are distinct
     evidence:
       - apps/tui/src/platform/terminal/caps/ledger.rs::Source
-      - apps/tui/src/vterm/grid.rs
+      - apps/tui/src/vterm/grid/mod.rs
     legacy_ids:
       - DR-XPLAT-6
     source:
@@ -1436,9 +1436,9 @@ items:
     evidence:
       - apps/tui/src/app/session/keys/mod.rs
       - apps/tui/src/app/session/intercepts/terminal.rs
-      - apps/tui/src/platform/terminal/decode.rs
+      - apps/tui/src/platform/terminal/decode/mod.rs
       - apps/tui/src/platform/terminal/deadline.rs
-      - apps/tui/src/platform/terminal/reader.rs
+      - apps/tui/src/platform/terminal/reader/mod.rs
       - apps/tui/src/app/session/escape.rs
       - apps/tui/tests/terminal/reader.rs
     legacy_ids:
@@ -1498,7 +1498,7 @@ items:
       - DR-RIR-1
     source:
       - design-requirements.md §15 Render-IR Risks
-    notes: D-014 decided but deferred by D-039; the TUI paints cells directly (apps/tui/src/ui/render.rs).
+    notes: D-014 decided but deferred by D-039; the TUI paints cells directly (apps/tui/src/ui/render/mod.rs).
   - id: RIR-002
     title: Backend-neutral Render IR with capability namespaces
     area: rir
@@ -1525,7 +1525,7 @@ items:
       - Migration tests across IR versions
       - Incremental diff supported
     evidence:
-      - apps/tui/src/ui/render.rs
+      - apps/tui/src/ui/render/mod.rs
       - docs/rfc/accepted/RFC-0009-render-model.md
     legacy_ids:
       - DR-RIR-3
@@ -1699,7 +1699,7 @@ items:
       - Fault-injection CI (disk full, permission loss, crash, packet loss, truncated journal)
       - Quarantined tests carry expiry + owner
     evidence:
-      - apps/tui/src/persist/rj01.rs::a_torn_last_record_at_every_offset_replays_the_prefix
+      - apps/tui/src/persist/rj01/tests/mod.rs::a_torn_last_record_at_every_offset_replays_the_prefix
       - apps/tui/tests/persist/journal_torn_write.rs::the_crash_path_truncates_a_torn_tail_before_it_appends
       - docs/operations/ci-cd-and-release.md
     legacy_ids:

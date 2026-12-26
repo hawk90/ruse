@@ -52,7 +52,7 @@ forbidden_module_edges:
     reason: "A key intercept returns a decision and runs no command; route_key's finishing point runs it (INV-KEY-ROUTE, RFC-0049 slice 5b)"
     scan:
       # The owners offered a key before the engine. clippy cannot ban a method by caller module (RFC-0049 R3).
-      paths: ["apps/tui/src/app/session/intercepts/**/*.rs", apps/tui/src/app/session/intercepts.rs,
+      paths: ["apps/tui/src/app/session/intercepts/**/*.rs", apps/tui/src/app/session/intercepts/mod.rs,
               apps/tui/src/app/session/emacs_files/view_mode.rs, apps/tui/src/app/session/keys/snippet.rs]
       forbid: ['\.run\(', '\.run_reported\(', '\bdispatch_resolved\(', '\bdispatch_repeat\(',
                '\brun_resolved_cmd\(', '\bfinish_owned\(', '\bfeed_engine\(']
@@ -65,7 +65,7 @@ forbidden_module_edges:
 # which skips `Transaction::new` and its defaults. (`-> Transaction {` in `document.rs` is a return type.)
 txn_only_mutation:
   paths: ["crates/*/src/**/*.rs", "apps/*/src/**/*.rs"]
-  allow: [crates/core/src/text/document.rs, crates/core/src/text/transaction.rs]
+  allow: [crates/core/src/text/document/mod.rs, crates/core/src/text/transaction.rs]
   forbid: ['\bTransaction\s*\{']
 
 # What `ruse arch deps` enforces.

@@ -57,7 +57,7 @@ disallowed-methods = [
     { path = "libc::sigqueue", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::daemon", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::execvP", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
-    # INV-WIDTH (RFC-0049 slice 8, #2503): cell width has one model, `crates/core/src/chars/cells.rs`, the only code
+    # INV-WIDTH (RFC-0049 slice 8, #2503): cell width has one model, `crates/core/src/chars/cells/mod.rs`, the only code
     # that asks `unicode-width`; `char_cells` and `zero_width` carry its `#[expect]`s, and one canary per path
     # (`crates/core/src/chars/cells/canary.rs`) fails the build if a path stops resolving. Only ruse-core depends on
     # `unicode-width` (DEP-UNICODE-WIDTH, `allowed_layers: [core]`).

@@ -27,7 +27,7 @@ opens and the typed keys run them only under `'cindent'`. ruse follows that orde
 | `'lisp'` set | Lisp rules | Lisp rules (under `'autoindent'`) | `crates/core/src/editor/lisp.rs` |
 | C (`.c`, `.h`) | C rules | C rules, by `'cinkeys'` | `crates/core/src/editor/cindent/` |
 | Python | Python script | Python script, by its `'indentkeys'` | `apps/tui/src/syntax/indent/python.rs` |
-| Rust, JavaScript, Go, sh, CSS, JSON | node depth | node depth, by each file type's keys | `apps/tui/src/syntax/indent.rs` |
+| Rust, JavaScript, Go, sh, CSS, JSON | node depth | node depth, by each file type's keys | `apps/tui/src/syntax/indent/mod.rs` |
 | no tree (or Markdown) | C rules | autoindent; C rules under `'cindent'` | core |
 
 nvim's `indent/c.vim` and `indent/cpp.vim` only set `'cindent'`, so a C buffer is a cindent buffer.
@@ -72,7 +72,7 @@ number; the core's `=` (`plan_reindent`) and the frontend's key path (`app/inden
 
 ## Tab stops (#1163)
 
-`'tabstop'` and `'vartabstop'` are one model, `ruse_core::Tabs` (`crates/core/src/chars/cells.rs`): a port of
+`'tabstop'` and `'vartabstop'` are one model, `ruse_core::Tabs` (`crates/core/src/chars/cells/mod.rs`): a port of
 nvim's `tabstop_padding`, `tabstop_at`, `tabstop_start` and `tabstop_fromto`. Every width that meets a
 `<Tab>` goes through it: the renderer's line layout, cursor columns and the wanted column, blockwise
 Visual, `:retab`, the indents the engines build with tabs, `'list'` tabs. `'varsofttabstop'` steps an

@@ -37,15 +37,15 @@ use crate::support::source_scan::{blank_literals, blank_tests, rust_files};
 /// The allowed sites, as the finding's key (`<file>: <context>: <what>`), each with its reason.
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "text/document.rs: Document::new: RevisionLog::new",
+        "text/document/mod.rs: Document::new: RevisionLog::new",
         "a new document's log starts at Revision::ZERO",
     ),
     (
-        "text/document.rs: Document::replacing: log.successor",
+        "text/document/mod.rs: Document::replacing: log.successor",
         "a replacing document's log continues one past the one it consumes",
     ),
     (
-        "text/document.rs: Document::starting_at: log in a Document literal or pattern",
+        "text/document/mod.rs: Document::starting_at: log in a Document literal or pattern",
         "the one Document literal takes the log its two public constructors made",
     ),
     (

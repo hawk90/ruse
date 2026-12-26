@@ -6,7 +6,7 @@
 //! its extended grapheme cluster boundaries marked `÷` (break) and `×` (no break). The segmentation crate
 //! is tested against it upstream; this file checks that ruse's own layers above it never split one of
 //! those clusters: the position conversions, `l`/`h` stepping, `$`, and `x` deleting one cluster at a
-//! time. The cell-layout half lives in the renderer's tests (`apps/tui/src/ui/render.rs`).
+//! time. The cell-layout half lives in the renderer's tests (`apps/tui/src/ui/render/mod.rs`).
 
 #![allow(
     clippy::disallowed_methods,

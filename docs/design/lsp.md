@@ -404,7 +404,7 @@ the user's files. OS sandboxing is researched in #2042
 
 ## Session integration + render
 
-`LspCoordinator` (`apps/tui/src/app/lsp_coordinator.rs`) keeps the clients by server key, the per-document
+`LspCoordinator` (`apps/tui/src/app/lsp_coordinator/mod.rs`) keeps the clients by server key, the per-document
 entry (uri, version, the revision last synced, the server key and client instance it was opened to, and the
 text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame it syncs the **focused** file
 buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):

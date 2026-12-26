@@ -50,7 +50,7 @@ A private, frontend-only macro store would be simpler but would break this ident
 
 ## 3. The key codec (`apps/tui/src/input/keys.rs`)
 
-Recording serializes each `KeyEvent` to bytes; replay parses them back. (`apps/tui/src/platform/pty.rs::encode_key` is
+Recording serializes each `KeyEvent` to bytes; replay parses them back. (`apps/tui/src/platform/pty/mod.rs::encode_key` is
 one-way and lossy, so it is not usable here.)
 
 The byte alphabet mirrors what a terminal actually delivers, so a recorded macro is also legible when pasted:

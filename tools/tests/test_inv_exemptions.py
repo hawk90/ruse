@@ -294,6 +294,14 @@ class TestTestNames(unittest.TestCase):
                "apps/tui/src/input/unit_tests/cmdline_tests.rs": ""}
         self.assertEqual(self.names(src), [])
 
+    def test_a_production_file_under_a_src_tests_dir_fails(self):
+        # RFC-0054 U4: a `src/**/tests/` hub is trusted as test code, so a file there needs a test-only parent.
+        src = {"apps/tui/src/x/mod.rs": "mod tests;\n", "apps/tui/src/x/tests/mod.rs": "mod leak;\n",
+               "apps/tui/src/x/tests/leak.rs": "pub fn f() {}\n"}
+        self.assertEqual(self.names(src), ["apps/tui/src/x/tests/leak.rs", "apps/tui/src/x/tests/mod.rs"])
+        src["apps/tui/src/x/mod.rs"] = "#[cfg(test)]\nmod tests;\n"
+        self.assertEqual(self.names(src), [])
+
     def test_a_test_named_file_nothing_declares_fails(self):
         self.assertEqual(self.names({"apps/tui/src/stray_tests.rs": ""}), ["apps/tui/src/stray_tests.rs"])
 

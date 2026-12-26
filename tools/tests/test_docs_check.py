@@ -32,7 +32,7 @@ class TestDocsCheckSlugs(unittest.TestCase):
 
 
 class TestDocsCheckSourcePaths(unittest.TestCase):
-    LIVE = {"apps/tui/src/app/session.rs", "crates/core/src/editor/ex_cmd"}
+    LIVE = {"apps/tui/src/app/session/mod.rs", "crates/core/src/editor/ex_cmd"}
 
     def stale(self, text):
         return stale_source_paths(text, self.LIVE.__contains__)
@@ -42,7 +42,7 @@ class TestDocsCheckSourcePaths(unittest.TestCase):
         self.assertEqual(self.stale(text), [(2, "crates/core/src/editor/ex_cmd.rs")])
 
     def test_a_live_file_or_directory_passes_with_a_line_or_item_suffix(self):
-        text = "`apps/tui/src/app/session.rs:209`, apps/tui/src/app/session.rs::run, crates/core/src/editor/ex_cmd/"
+        text = "`apps/tui/src/app/session/mod.rs:209`, apps/tui/src/app/session/mod.rs::run, crates/core/src/editor/ex_cmd/"
         self.assertEqual(self.stale(text), [])
 
     def test_globs_sets_and_placeholders_are_not_paths(self):
@@ -57,13 +57,13 @@ class TestDocsCheckSourcePaths(unittest.TestCase):
         self.assertEqual(self.stale(r"pattern: '^apps/tui/src/remote/protocol\.rs$'"), [])
 
     def test_a_yaml_evidence_list_is_checked_like_prose(self):
-        text = "    evidence:\n      - apps/tui/src/app/session.rs::run\n      - apps/tui/src/gone.rs::x\n"
+        text = "    evidence:\n      - apps/tui/src/app/session/mod.rs::run\n      - apps/tui/src/gone.rs::x\n"
         self.assertEqual(self.stale(text), [(3, "apps/tui/src/gone.rs")])
 
 
 class TestDocsCheckItemRefs(unittest.TestCase):
     SOURCE = {
-        "apps/tui/src/app/session.rs": "pub struct Session;\n#[test]\nfn runs_to_exit() {}\n"
+        "apps/tui/src/app/session/mod.rs": "pub struct Session;\n#[test]\nfn runs_to_exit() {}\n"
                                        "pub(crate) const MAX: usize = 1;\nmod tests {}\n",
     }
 
@@ -73,20 +73,20 @@ class TestDocsCheckItemRefs(unittest.TestCase):
                                   lambda path, name: defines_item(self.SOURCE[path], name))
 
     def test_a_declared_item_passes(self):
-        text = ("apps/tui/src/app/session.rs::Session apps/tui/src/app/session.rs::runs_to_exit "
-                "apps/tui/src/app/session.rs::MAX apps/tui/src/app/session.rs::tests")
+        text = ("apps/tui/src/app/session/mod.rs::Session apps/tui/src/app/session/mod.rs::runs_to_exit "
+                "apps/tui/src/app/session/mod.rs::MAX apps/tui/src/app/session/mod.rs::tests")
         self.assertEqual(self.stale(text), [])
 
     def test_a_missing_item_is_reported_as_path_and_name(self):
-        text = "- apps/tui/src/app/session.rs::torn_header_tail_is_discarded"
+        text = "- apps/tui/src/app/session/mod.rs::torn_header_tail_is_discarded"
         self.assertEqual(self.stale(text),
-                         [(1, "apps/tui/src/app/session.rs::torn_header_tail_is_discarded")])
+                         [(1, "apps/tui/src/app/session/mod.rs::torn_header_tail_is_discarded")])
 
     def test_only_the_first_segment_is_checked(self):
-        self.assertEqual(self.stale("apps/tui/src/app/session.rs::Session::not_checked"), [])
+        self.assertEqual(self.stale("apps/tui/src/app/session/mod.rs::Session::not_checked"), [])
 
     def test_a_line_suffix_or_a_directory_is_not_an_item_reference(self):
-        self.assertEqual(self.stale("apps/tui/src/app/session.rs:12 crates/core/src/editor/ex_cmd::x"), [])
+        self.assertEqual(self.stale("apps/tui/src/app/session/mod.rs:12 crates/core/src/editor/ex_cmd::x"), [])
 
     def test_a_name_must_be_declared_not_merely_mentioned(self):
         self.assertFalse(defines_item("let x = Session::new(); // fn_like", "fn_like"))

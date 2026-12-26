@@ -70,14 +70,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   new global. The process-level statics hold process state (signal flags in `apps/tui/src/platform/signals.rs`, the log
   sink in `log.rs`, the reaper in `child/reap.rs`, the exit status in `app/dispatch/quit.rs`), and the thread-locals
   that carry editor state do so for one command or as a queue: the `'lisp'` scope of `%`
-  (`crates/core/src/motion/findmatch.rs:22`), the typeahead queue and the profile flag of the break check
+  (`crates/core/src/motion/findmatch/mod.rs:22`), the typeahead queue and the profile flag of the break check
   (`apps/tui/src/platform/terminal/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
   mutable editor state; components own their state and communicate by messages/handles, never by shared
   `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — rung T for the ids, C for keeping them out of persisted and protocol
   code (planted case at `apps/tui/tests/guards/process_ids.rs:243`), N for windows. `DocumentId`
-  (`crates/core/src/text/document.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
+  (`crates/core/src/text/document/mod.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
   reused, with private fields and declared scopes (D-081 slice 4, #973): a retired one resolves to `None` (the
   arenas hold live entries only, slice 5, #2186), and a typed buffer number becomes an id only through
   `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/text/anchor.rs`), and its generations
@@ -100,7 +100,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   case at `:282`. *Guards:* TEXT-1/2.
 - **INV-WIDTH** — *(PARTLY ENFORCED — rung C for the width table (RFC-0049 slice 8, #2503): `clippy.toml`,
   which every crate of the workspace reads, bans `UnicodeWidthChar::width`/`width_cjk` and
-  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/chars/cells.rs`'s `char_cells` and `zero_width` carry the
+  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/chars/cells/mod.rs`'s `char_cells` and `zero_width` carry the
   only `#[expect(clippy::disallowed_methods, reason = "INV-WIDTH: …")]`, and one canary per banned path
   (`crates/core/src/chars/cells/canary.rs`) is the planted violation. `apps/tui` also has no `unicode-width`
   dependency, so a call there does not compile until the dependency is added back, and the ban then flags
@@ -169,7 +169,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   update cost is not O(anchors × edits).
   *Guards:* TEXT-4/5/6, PERF-6.
 - **INV-TEXT-TERMINATED** — *(PARTLY ENFORCED — rung E and X. `Document::apply` keeps the final newline
-  (`Document::keep_final_newline`, `crates/core/src/text/document.rs`) only while its flag is on; the flag is off
+  (`Document::keep_final_newline`, `crates/core/src/text/document/mod.rs`) only while its flag is on; the flag is off
   by default and `EditorState::with_tracked` (`crates/core/src/editor/mod.rs`) turns it on for one change from
   a caret-on-char view, so nothing proves every Vim change takes that path. The property test
   `vim_commands_keep_the_text_line_terminated` (`crates/core/tests/properties/invariants.rs`) checks the outcome. No
@@ -210,7 +210,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   One canary per banned path (`crates/core/src/text/document/canary.rs`) is the planted violation and fails the
   build if a path stops resolving. The `txn_only_mutation` scan (`spec/architecture.yaml`) keeps only the
   `Transaction { … }` literal, which clippy cannot see. Rung T and A for each
-  application: the text is private (`crates/core/src/text/document.rs:100`), and a stale base is refused
+  application: the text is private (`crates/core/src/text/document/mod.rs:100`), and a stale base is refused
   (`StaleBaseRevision`, `:526`). Rung C for the revision (RFC-0051, D-094): `RevisionLog`
   (`crates/core/src/text/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
   it bumps by one (a `debug_assert!` that it grows) and keeps the edit list that bump applied; no constructor
@@ -249,7 +249,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   *Guards:* TEXT-12/13.
 - **INV-BUFFER-KIND** — *(PARTLY ENFORCED — rung T for the kinds that exist, N for the rest. the kind is a
   field of the Document (`BufferKind`, nvim `'buftype'` names: `Normal`, `NoFile`, `Terminal`;
-  `crates/core/src/text/document.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
+  `crates/core/src/text/document/mod.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
   (`Workspace::replace_snapshot`), and the journal, the LSP coordinator and `:wa` / save-some-buffers read the
   kind. Streaming, generated and read-only kinds, and the large-file mode as a kind, are not built.)*
   **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output, and large-file/degraded
@@ -284,9 +284,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   *Guards:* CMD-1/6/7/8.
 - **INV-PROFILE-ISOLATION** — *(PARTLY ENFORCED — rung X. The static conflict check
   `LayerStack::conflicts` (`crates/core/src/command/keymap.rs`) runs only as a unit test,
-  `apps/tui/src/input/keymap_check.rs`, over the Vim namespace tables, the Emacs layer stack and its `C-x`
+  `apps/tui/src/input/tests/keymap_check.rs`, over the Vim namespace tables, the Emacs layer stack and its `C-x`
   map, and the Native leader menu. The Vim Normal, Visual and operator-pending keys are a grammar in code, not
-  a table, so the check does not cover them (`chord_tests.rs` pins them per key instead). No gate is planned
+  a table, so the check does not cover them (`input/tests/chord.rs` pins them per key instead). No gate is planned
   (RFC-0049 § Inventory).)* Bindings from different input profiles never share a key space; a real
   conflict requires same profile + same sequence + overlapping context + same priority, and is detected
   statically. *Guards:* PROFILE-1/4/5.
@@ -340,7 +340,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   An intercept chooses its `Via` by review, not by type: `Act::Run(undo, Via::Plain)` compiles and stays on
   the path (the registers step) but skips 'foldopen'.
   *Choke point and gate (rung C, RFC-0049 slices 5a-5b, #2479 #2480):* the owners live in
-  `apps/tui/src/app/session/intercepts.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
+  `apps/tui/src/app/session/intercepts/mod.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
   `snippet_keys.rs`; the `key-intercepts` → `command-path` edge of `forbidden_module_edges`
   (`spec/architecture.yaml`, `ruse arch deps`) forbids them a call of `.run(`, `.run_reported(`,
   `dispatch_resolved(`, `dispatch_repeat(`, `run_resolved_cmd(`, `finish_owned(` or `feed_engine(`
@@ -469,7 +469,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   Rust type is not, by itself, an API change. *Guards:* SPEC, ECO-1/17.
 - **INV-ADDITIVE** — *(PARTLY ENFORCED — rung X for the one versioned format: the RJ01 journal reader skips
   fields and record kinds of a newer minor version and stops at an unknown major
-  (`apps/tui/src/persist/rj01.rs:1095`, `:1111`), and the legacy RJS0 journal is still read
+  (`apps/tui/src/persist/rj01/mod.rs:1095`, `:1111`), and the legacy RJS0 journal is still read
   (`persist/rjs0.rs`). Plugin and remote protocols are declared contracts only (`spec/contracts/`). Review
   otherwise; no gate is planned (RFC-0049 § Inventory).)* Compatible evolution is additive; readers handle
   unknown variants/fields/capabilities gracefully; breaking changes require a major bump. *Guards:* ECO-2/3,
@@ -481,7 +481,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 ## Render
 
 - **INV-RENDER-IR** — *(NOT YET ENFORCED — rung P: D-014 is deferred by D-039; there is no Render Tree. The
-  TUI paints a cell grid and diffs it to escape sequences (`apps/tui/src/screen.rs`); the semantic Render-Tree
+  TUI paints a cell grid and diffs it to escape sequences (`apps/tui/src/screen/mod.rs`); the semantic Render-Tree
   IR is post-MVP (`spec/PRD.yaml` F-006 notes).)* All output is produced by lowering a single semantic Render
   Tree; no view or plugin emits backend-specific bytes (escape sequences, GPU calls) directly. *Guards:*
   TERMOUT-10, PLUGIN-8/9, RIR-*.
@@ -496,7 +496,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   switched mid-session on probe noise; with multiple clients, each client-view lowers the shared Render Tree
   at its own tier. *Guards:* RENDER-1/3.
 - **INV-QUERY-SNAPSHOT** — *(PARTLY ENFORCED — rung T for `DocumentSnapshot` (`crates/core/src/text/snapshot.rs`,
-  from `Document::snapshot`, `crates/core/src/text/document.rs:1155`): only `&self` readers and no owned inner
+  from `Document::snapshot`, `crates/core/src/text/document/mod.rs:1155`): only `&self` readers and no owned inner
   buffer, tested in `crates/core/tests/properties/invariants.rs:872` and `vertical_slice.rs:384`. Not a boundary:
   in-process code reads the live `Document` by shared borrow (`Workspace::document`), and no decoration
   provider exists to bound. No gate is planned (RFC-0049 § Inventory).)* Queries return immutable
@@ -540,7 +540,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 - **INV-SCHED-1** — *(PARTLY ENFORCED — rung C for threads (`apps/tui/tests/guards/threads.rs`,
   planted case at `:163`), T and X for the lanes and the pool, N for parse coalescing. D-079's `sched` module
-  (`apps/tui/src/sched.rs`, RFC-0038 slices 1-3) owns each `:terminal`'s PTY reader and writer and each
+  (`apps/tui/src/sched/mod.rs`, RFC-0038 slices 1-3) owns each `:terminal`'s PTY reader and writer and each
   language server's reader and writer as lanes with a bound, an overflow policy and a cancel token (a
   terminal's tripped by its buffer's wipe), wakes the loop instead of a tick on Unix, and feeds their output
   within one per-pass ingest budget; the LSP requests in flight are task records, cancelled when their buffer
@@ -562,7 +562,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 - **INV-WAKE** — *(PARTLY ENFORCED — rung X for the wake flags: `Waker::wake` and `Scheduler::sleep`
-  (`apps/tui/src/sched.rs:145`, `:705`) store one flag then load the other (`SeqCst`), so a pump's wake is
+  (`apps/tui/src/sched/mod.rs:145`, `:705`) store one flag then load the other (`SeqCst`), so a pump's wake is
   either seen by the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
   (`apps/tui/src/sched/tests.rs:283`) races them. Rung C for the entry: every terminal event is asked for
   through `apps/tui/src/platform/terminal/events.rs` (`next` `:160`, `read` `:120`, `open` `:70`; `input_waiting`

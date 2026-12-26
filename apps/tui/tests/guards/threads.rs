@@ -1,5 +1,5 @@
 //! INV-SCHED-1's v0 gate (RFC-0038 § Side effects, D-079, #2204): no unregistered thread. Background work
-//! the session starts is owned by the scheduler (`apps/tui/src/sched.rs`, `apps/tui/src/sched/`), so a
+//! the session starts is owned by the scheduler (`apps/tui/src/sched/mod.rs`, `apps/tui/src/sched/`), so a
 //! `thread::spawn` or `thread::Builder` anywhere else in the production sources of `apps/tui` and
 //! `crates/core` fails this test unless [`ALLOWED`] names its file, with how many sites it may hold and
 //! why. D-079 puts out of scope the process infrastructure (the signal watchdog, the child reaper),
@@ -21,7 +21,7 @@ use source_scan::{blank_literals, blank_tests, is_test_file, rust_files};
 /// or go with the change that removed the site.
 const ALLOWED: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/src/platform/pty.rs",
+        "apps/tui/src/platform/pty/mod.rs",
         2,
         "a terminal's PTY reader and writer: lane pumps, each handed a `sched::Pump` and registered \
          through `Scheduler::register_pty` (RFC-0038 slice 1)",
@@ -60,7 +60,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
 ];
 
 /// The scheduler's own sources, where threads are registered by construction.
-const SCHED: &[&str] = &["apps/tui/src/sched.rs", "apps/tui/src/sched/"];
+const SCHED: &[&str] = &["apps/tui/src/sched/mod.rs", "apps/tui/src/sched/"];
 
 /// The source trees scanned.
 const ROOTS: &[&str] = &["apps/tui/src", "crates/core/src"];
@@ -144,7 +144,7 @@ fn no_thread_starts_outside_the_scheduler_and_the_allowed_sites() {
     assert!(
         files
             .iter()
-            .any(|(rel, _)| rel == "apps/tui/src/platform/pty.rs"),
+            .any(|(rel, _)| rel == "apps/tui/src/platform/pty/mod.rs"),
         "the scan found the sources"
     );
     let bad = violations(&files);
@@ -285,9 +285,9 @@ fn ctx() -> U {
     let two = "fn f() { std::thread::spawn(|| {}); }\nfn g() { std::thread::spawn(|| {}); }\n";
     // A new file with a thread fails; the scheduler's own files and test files do not.
     assert_eq!(violations(&[file("apps/tui/src/new.rs", one)]).len(), 1);
-    assert!(violations(&[file("apps/tui/src/sched.rs", one)]).is_empty());
+    assert!(violations(&[file("apps/tui/src/sched/mod.rs", one)]).is_empty());
     assert!(violations(&[file("apps/tui/src/sched/pool.rs", one)]).is_empty());
-    assert!(violations(&[file("apps/tui/src/platform/pty/lifecycle_tests.rs", one)]).is_empty());
+    assert!(violations(&[file("apps/tui/src/platform/pty/tests/lifecycle.rs", one)]).is_empty());
     // An allowed file may hold its count, not one more.
     assert!(violations(&[file("apps/tui/src/platform/child/reap.rs", one)]).is_empty());
     let over = violations(&[file("apps/tui/src/platform/child/reap.rs", two)]);

@@ -373,7 +373,10 @@ pub fn blank_tests(code: &str) -> String {
 /// Whether `path` is a test file: `tests.rs` or `*_tests.rs`.
 pub fn is_test_file(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    name == "tests.rs" || name.ends_with("_tests.rs")
+    let in_tests = path
+        .parent()
+        .is_some_and(|p| p.components().any(|c| c.as_os_str() == "tests"));
+    in_tests || name == "tests.rs" || name.ends_with("_tests.rs")
 }
 
 /// Every `.rs` file under `dir`, in path order, appended to `out`.

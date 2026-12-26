@@ -101,17 +101,17 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "checks that the product's shelltemp dir is under the user's temp dir",
     ),
     (
-        "apps/tui/src/app/session/config_defaults_tests.rs",
+        "apps/tui/src/app/session/tests/config_defaults.rs",
         2,
         "the `/tmp` (`/private/tmp` on macOS) of the expected `'backupskip'` default",
     ),
     (
-        "apps/tui/src/lsp/mod.rs",
+        "apps/tui/src/lsp/tests.rs",
         6,
         "path strings for the URI conversion, never touched on disk",
     ),
     (
-        "apps/tui/src/persist/rj01.rs",
+        "apps/tui/src/persist/rj01/tests/mod.rs",
         1,
         "a path string in a record, never touched on disk",
     ),
@@ -182,17 +182,17 @@ const HUNG_UP: &[(&str, usize, &str)] = &[
         "the `:terminal` name test: `sleep 30` is the terminal's shell, on a PTY",
     ),
     (
-        "apps/tui/src/platform/pty/lifecycle_tests.rs",
+        "apps/tui/src/platform/pty/tests/lifecycle.rs",
         6,
         "`UnixPty::spawn_detached` children, hung up when the test's master closes",
     ),
     (
-        "apps/tui/src/platform/pty.rs",
+        "apps/tui/src/platform/pty/tests/mod.rs",
         1,
         "a `UnixPty::spawn` child and its background `sleep`, in the PTY's group",
     ),
     (
-        "apps/tui/src/vterm/buffer.rs",
+        "apps/tui/src/vterm/buffer/tests.rs",
         2,
         "`Terminal::spawn_detached` children on a PTY, hung up when the test's master closes",
     ),

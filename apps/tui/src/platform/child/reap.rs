@@ -1189,7 +1189,7 @@ mod tests {
         if std::env::var_os(PROBE_ENV).is_some() {
             return; // this copy runs only its probe
         }
-        crate::platform::pty::lifecycle_tests::run_probe(
+        crate::platform::pty::tests::lifecycle::run_probe(
             module_path!(),
             PROBE_ENV,
             "a_background_end_returns_at_once_and_the_reaper_kills_probe",
@@ -1242,7 +1242,7 @@ mod tests {
         if std::env::var_os(PROBE_ENV).is_some() {
             return;
         }
-        crate::platform::pty::lifecycle_tests::run_probe(
+        crate::platform::pty::tests::lifecycle::run_probe(
             module_path!(),
             PROBE_ENV,
             "a_server_hurry_never_counts_as_pending_probe",

@@ -53,7 +53,7 @@ changed #2, #3 and #4 follow below.
 | --- | --- | --- | --- |
 | 1 | `EditList::apply_to` builds a fresh `Vec`, then the anchor index is rebuilt | `crates/core/src/{edit,document}.rs` | O(n) per edit |
 | 2 | Tree-sitter parse: incremental against the kept `Tree`, query bounded to the viewport; the `InputEdit` comes from an O(n) byte diff | `apps/tui/src/highlight/cache.rs` | O(n) diff + reparse of the edit + O(viewport) query |
-| 3 | Per-byte color vec, bounded to the viewport | `apps/tui/src/ui/render.rs` | O(viewport) for the colour vec; paint still walks every grapheme above `top` (#840) |
+| 3 | Per-byte color vec, bounded to the viewport | `apps/tui/src/ui/render/mod.rs` | O(viewport) for the colour vec; paint still walks every grapheme above `top` (#840) |
 | 4 | Line-start index, cached per revision | `apps/tui/src/ui/window/line_index.rs` | O(n) per edit, O(log n) lookup per frame |
 
 **Hypothesis (to confirm with numbers, not assert):** at daily-driver sizes (hundreds–thousands of lines) a
@@ -112,7 +112,7 @@ exactly where the next slices go.
 
 #### Win (C) landed — incremental parse + viewport-bounded query (F-015 #3)
 
-`apps/tui/src/highlight.rs` was rewritten off `tree_sitter_highlight` (which re-parses internally each
+`apps/tui/src/highlight/mod.rs` was rewritten off `tree_sitter_highlight` (which re-parses internally each
 call and hides the `Tree`) onto raw `tree_sitter`: it keeps the previous `Tree`, computes the `InputEdit`
 from a prefix/suffix diff of old vs new bytes, and reparses with `parser.parse(src, Some(&old_tree))`. It
 also bounds the highlights query to the **visible byte range** (`QueryCursor::set_byte_range`) — the real
@@ -297,7 +297,7 @@ test had missed:
 - **Registers** (`apps/tui/tests/vim/registers.rs`). Random yanks, deletes, puts, motions and undos through
   the headless key path against a shadow model of `:help registers` (`"0`, the `"1`-`"9` ring, `"-`, named
   and appended registers, `"_`). The model was checked against nvim v0.12.6 on 300 random sessions.
-- **Keymaps** (`apps/tui/src/input/keymap_check.rs`). The static conflict check of ENG-PROFILE-001
+- **Keymaps** (`apps/tui/src/input/tests/keymap_check.rs`). The static conflict check of ENG-PROFILE-001
   (#1130): no key is bound twice in one table and no prefix is hidden behind a plain binding, over the
   Vim namespace layers, the Emacs tiers and `C-x` map, and the Native leader menu.
 - **Shadow consumers.** The line index refreshed by `(buffer, revision)` equals the `pos` scan after any
@@ -320,7 +320,7 @@ test had missed:
   `#[path]` elsewhere), which scales the cases and the reject budget by `RUSE_PROPTEST_SCALE`. PRs run the
   base counts; the weekly `fuzz.yml` runs the suite at 16x and uploads any new regression line. A
   `proptest!` block with no config reads `PROPTEST_CASES` (4096 there) instead. Left unscaled on purpose,
-  for their cost, are `app/session/cache_tests.rs` and `app/lsp_coordinator/workspace_edit/tests.rs` (#2807).
+  for their cost, are `app/session/tests/cache.rs` and `app/lsp_coordinator/workspace_edit/tests.rs` (#2807).
 - **Coverage-guided fuzzing.** `fuzz/` is a separate cargo-fuzz workspace (excluded from the root build,
   `DEP-LIBFUZZER`) with targets for keystroke sessions, document operations, key decoding, trace parsing,
   journal replay, the terminal grid and the LSP framing; `fuzz.yml` runs each for 15 minutes weekly on
@@ -575,7 +575,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   writes cells (a grapheme cluster, a continuation cell for a wide glyph's right half, a style) and does no IO.
   `Headless::screen` gathers and paints a frame exactly as the event loop does, at the session's size, on a
   terminal without graphics, and repeats the pass while the post-render asks for one (INV-REPAINT). The flush to
-  escape sequences is tested apart: the redraw-equals-repaint property (`ui/render/flush_tests.rs`) replays the
+  escape sequences is tested apart: the redraw-equals-repaint property (`ui/render/tests/flush.rs`) replays the
   diff bytes through the VT emulator (`term_grid.rs`) and compares grids.
 - **The snapshot format** (`headless.rs` `golden`), one file per golden, `tests/terminal-matrix/golden/<name>.txt`:
   1. one line per screen row, `NN|` then the row's clusters; a wide glyph's right half is left out (its width

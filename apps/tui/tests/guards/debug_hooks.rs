@@ -105,7 +105,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
          and the restart with no key typed holds either way",
     ),
     (
-        "crates/core/src/text/document.rs",
+        "crates/core/src/text/document/mod.rs",
         "line_starts_carry_through_several_changes",
         "only the meter's count is under `if cfg!(debug_assertions)`; the line starts it checks hold in \
          release",

@@ -131,8 +131,8 @@ The repository Wiki is disabled (D-035).
 - `rust-macos` (`cargo test --workspace` on `macos-latest`) is **not** a required check (maintainer decision
   2026-12-01, #2037). A merge waits for it only when the diff touches a platform-sensitive path:
   `apps/tui/src/platform/**` (children and their reaper #2470, PTYs, signals, shells, the clipboard, the host
-  terminal), `apps/tui/src/sched.rs` and `apps/tui/src/sched/**` (the Unix waker, a self-sent `SIGWINCH`; #2220
-  was macOS-only, #2264), `apps/tui/src/vterm/buffer.rs` and `apps/tui/src/vterm/buffer/**`,
+  terminal), `apps/tui/src/sched/mod.rs` and `apps/tui/src/sched/**` (the Unix waker, a self-sent `SIGWINCH`; #2220
+  was macOS-only, #2264), `apps/tui/src/vterm/buffer/mod.rs` and `apps/tui/src/vterm/buffer/**`,
   `apps/tui/src/persist/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`, the integration-test
   areas `apps/tui/tests/lifecycle/`, `apps/tui/tests/terminal/`, `apps/tui/tests/vterm/` and
   `apps/tui/tests/remote/` (the PTY, suspend and agent-client tests) and the other PTY tests (`*_pty.rs` and the

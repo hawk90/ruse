@@ -28,7 +28,7 @@ FILE_LIMIT = 1000  # a file with more non-test lines than this is listed in `big
 EXEMPT_FILES = {
     "crates/core/src/chars/case_tables.rs": "generated Unicode case tables",
     "apps/tui/src/input/options/set/table.rs": "the :set option table (one row per option)",
-    "crates/core/src/editor/ex_cmd/samples.rs": "the Ex command sample table",
+    "crates/core/src/editor/ex_cmd/tests/samples.rs": "the Ex command sample table",
 }
 EXEMPT_FNS = {
     ("apps/tui/src/input/emacs.rs", "EmacsProfile::new"): "the Emacs key-binding table",

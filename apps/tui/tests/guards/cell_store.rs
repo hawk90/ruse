@@ -455,8 +455,8 @@ fn each_cell_store_declares_only_its_api() {
 
 /// The impl heads naming the painter's cell value types that the crate may have, by file.
 const VALUE_TYPE_IMPLS: &[(&str, &str)] = &[
-    ("src/screen.rs", "impl Default for CellStyle"),
-    ("src/screen.rs", "impl Cell"),
+    ("src/screen/mod.rs", "impl Default for CellStyle"),
+    ("src/screen/mod.rs", "impl Cell"),
 ];
 
 /// The impl heads in `code` (blanked) that name one of the painter's cell value types.
@@ -511,7 +511,7 @@ fn the_cell_value_types_have_only_their_pinned_impls() {
                 found.push(format!("{rel}: {head}"));
             }
         }
-        if rel == "src/screen.rs" {
+        if rel == "src/screen/mod.rs" {
             let toks = tokens(&code);
             let at = toks
                 .windows(3)
@@ -564,20 +564,23 @@ const IMPORTED_NAMES: &[(&str, &[(&str, &str)])] = &[
     (
         "Cell",
         &[
-            ("apps/tui/src/screen.rs", "struct"),
-            ("apps/tui/src/ui/line_layout.rs", "struct"),
+            ("apps/tui/src/screen/mod.rs", "struct"),
+            ("apps/tui/src/ui/line_layout/mod.rs", "struct"),
         ],
     ),
-    ("CellStyle", &[("apps/tui/src/screen.rs", "struct")]),
-    ("Content", &[("apps/tui/src/screen.rs", "enum")]),
+    ("CellStyle", &[("apps/tui/src/screen/mod.rs", "struct")]),
+    ("Content", &[("apps/tui/src/screen/mod.rs", "enum")]),
     (
         "cluster_width",
         &[
-            ("apps/tui/src/screen.rs", "fn"),
-            ("crates/core/src/chars/cells.rs", "fn"),
+            ("apps/tui/src/screen/mod.rs", "fn"),
+            ("crates/core/src/chars/cells/mod.rs", "fn"),
         ],
     ),
-    ("char_cells", &[("crates/core/src/chars/cells.rs", "fn")]),
+    (
+        "char_cells",
+        &[("crates/core/src/chars/cells/mod.rs", "fn")],
+    ),
 ];
 
 /// The items in `code` (blanked) that define, or import under an alias, one of the [`IMPORTED_NAMES`], as
@@ -735,8 +738,9 @@ fn value_type_definitions(src: &str) -> Vec<String> {
 
 #[test]
 fn the_cell_value_types_keep_their_pinned_definitions() {
-    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/screen.rs"))
-        .expect("screen.rs");
+    let src =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/screen/mod.rs"))
+            .expect("screen.rs");
     let want: Vec<String> = VALUE_TYPES
         .iter()
         .map(|(_, d)| tokens(d).join(" "))

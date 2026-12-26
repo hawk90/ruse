@@ -130,7 +130,7 @@ class TestSourceScan(unittest.TestCase):
 
     def test_comments_and_strings_do_not_count(self):
         # document.rs mentions "View" only in its docs.
-        self.assertFalse(source_scan.scan(["crates/core/src/text/document.rs"], [r"\bView\b"]))
+        self.assertFalse(source_scan.scan(["crates/core/src/text/document/mod.rs"], [r"\bView\b"]))
 
 
 # One planted use per `forbid` pattern of each forbidden edge (ARCH-FORBID-001, RFC-0049 slice 0b): the

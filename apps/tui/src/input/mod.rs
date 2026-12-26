@@ -763,6 +763,8 @@ mod paste;
 mod record;
 mod screen_motion;
 mod state;
+#[cfg(test)]
+mod tests;
 mod unmatched;
 use operator::{Op, OpPending};
 pub use paste::{opens_control_sequence, paste_text};
@@ -823,12 +825,3 @@ pub use ex::{
 };
 #[cfg(test)]
 pub(crate) use ex::{parse_substitute, GlobalSpec};
-
-#[cfg(test)]
-mod unit_tests;
-
-#[cfg(test)]
-mod chord_tests;
-
-#[cfg(test)]
-mod keymap_check;
