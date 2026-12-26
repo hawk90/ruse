@@ -17,6 +17,10 @@ A step's key hashes everything that can change its result:
   step's `env_extra`, minus `step_env.unkeyed`. The step sees nothing else, and the tool probes run in it;
 - HEAD's commit id, for a step whose registry entry says `cache_head` (it also reads the git history).
 
+The machine's own state is not keyed: tools behind PATH other than the probed toolchain, git's, the shell's
+and the SDK's config, and whatever else a test reads at run time (an open set). It is bounded by the registry's
+`cache_ttl_hours` instead: an entry that old is a miss. `--no-cache` covers a machine changed within the TTL.
+
 A step marked `no_cache` (its inputs reach past the tree, e.g. the network) always runs. Only a pass is
 stored, and only when the step's key is the same after the run as before it; an edit made and reverted
 while one step runs is not seen. Entries live in `$(git rev-parse --git-common-dir)/ruse/verify-cache/`,
@@ -38,6 +42,11 @@ from rusekit.verify import stepenv
 
 KEY_VERSION = "ruse-verify-cache/3"
 MAX_AGE_S = 30 * 24 * 3600
+DEFAULT_TTL_HOURS = 24
+
+
+def now() -> float:
+    return time.time()
 
 def _glob_re(pattern: str) -> str:
     out, i = [], 0
@@ -272,7 +281,9 @@ def cache_dir() -> str | None:
                         "ruse", "verify-cache")
 
 
-def lookup(directory: str, key: str) -> dict | None:
+def lookup(directory: str, key: str, ttl_s: float) -> dict | None:
+    """The stored pass for `key`, or None. An entry `ttl_s` or more seconds old is a miss: what the key does not
+    see (the machine's state) is trusted only that long. Its age is returned as `age_s`."""
     try:
         with open(os.path.join(directory, key + ".json"), encoding="utf-8") as fh:
             rec = json.load(fh)
@@ -280,7 +291,13 @@ def lookup(directory: str, key: str) -> dict | None:
         return None
     if not isinstance(rec, dict) or rec.get("key") != key or rec.get("exit_code") != 0:
         return None
-    return rec
+    stored = rec.get("stored_at")
+    if not isinstance(stored, (int, float)) or isinstance(stored, bool):
+        return None
+    age = now() - stored
+    if not 0 <= age < ttl_s:
+        return None
+    return dict(rec, age_s=int(age))
 
 
 def store(directory: str, key: str, rec: dict) -> None:
@@ -291,7 +308,7 @@ def store(directory: str, key: str, rec: dict) -> None:
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(dict(rec, key=key, stored_at=int(time.time())), fh)
+            json.dump(dict(rec, key=key, stored_at=int(now())), fh)
         os.replace(tmp, os.path.join(directory, key + ".json"))
     except BaseException:
         if os.path.exists(tmp):
@@ -301,7 +318,9 @@ def store(directory: str, key: str, rec: dict) -> None:
 
 
 def _prune(directory: str) -> None:
-    cutoff = time.time() - MAX_AGE_S
+    """Drop entries past MAX_AGE_S, not past the TTL: the directory is shared by every worktree of the clone, and
+    another worktree's registry may set a longer TTL; lookup enforces each one's own."""
+    cutoff = now() - MAX_AGE_S
     for name in os.listdir(directory):
         p = os.path.join(directory, name)
         try:

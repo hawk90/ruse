@@ -31,7 +31,8 @@ HOOK_ENV = {"GIT_DIR": "/r/.git/worktrees/w", "GIT_INDEX_FILE": "/i", "GIT_WORK_
             "LIBRARY_PATH": "/usr/local/lib"}
 OUTSIDE = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "TMUX": "/s,1,0", "SSH_TTY": "/dev/ttys1",
            "SSH_CONNECTION": "a b", "DISPLAY": ":0", "NO_COLOR": "1", "CC": "clang", "CFLAGS": "-O0",
-           "MACOSX_DEPLOYMENT_TARGET": "13.0", "XDG_CONFIG_HOME": "/x", "CLIPPY_CONF_DIR": "/c", "EDITOR": "vi"}
+           "MACOSX_DEPLOYMENT_TARGET": "13.0", "XDG_CONFIG_HOME": "/x", "CLIPPY_CONF_DIR": "/c", "EDITOR": "vi",
+           "LC_TERMINAL": "iTerm2", "LC_TERMINAL_VERSION": "3.5", "MISE_SHELL": "zsh"}
 REGISTRY = "version: 1\n" + STEP_ENV + """steps:
   - { name: build, scope: rust, needs: cargo, cmd: [cargo, test], cache_exclude: ["docs/**", "*.md", "spec/**"] }
   - { name: msrv, scope: rust, needs: cargo, cmd: [cargo, "+1.97", check], cache_exclude: ["docs/**", "*.md", "spec/**"] }
@@ -171,7 +172,7 @@ class CacheRepo(unittest.TestCase):
         code, ran, out = self.verify()
         self.assertEqual(code, 0, out)
         self.assertNotIn(step, ran)
-        self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+(\+dirty)?\)")
+        self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+(\+dirty)?, \d+ s ago\)")
 
 
 class KeyCase(CacheRepo):
@@ -316,6 +317,11 @@ class TestWhatReruns(KeyCase):
                 self.assertEqual(k.key(st) != key_before, stepenv.keyed(st, k.env(st)) != env_before)
                 self.env = saved
 
+    def test_the_same_environment_in_another_order(self):
+        before = self.keys()
+        self.env = dict(reversed(list(self.env.items())))
+        self.assertEqual(self.keys(), before)
+
     def test_a_changed_cargo_config_outside_the_tree(self):
         cfg = os.path.join(self.cargo_home, "config.toml")
         self.write_abs(cfg, "[build]\n")
@@ -430,6 +436,52 @@ class TestWhatIsStored(CacheRepo):
         self.env.update(HOOK_ENV, PATH=EXEC_PATH + os.pathsep + self.env["PATH"])
         self.assertEqual(self.verify()[1], ["online"])
 
+    def at(self, seconds):
+        return mock.patch.object(cache, "now", return_value=1_000_000_000 + seconds)
+
+    def test_a_pass_is_reused_until_the_ttl_and_not_after(self):
+        with self.at(0):
+            self.verify()
+        every = ["build", "msrv", "history", "online"]
+        for age, ran in ((24 * 3600 - 1, ["online"]), (24 * 3600, every), (-1, every)):
+            with self.subTest(age=age), self.at(age):
+                self.assertEqual(self.verify()[1], ran)
+
+    def test_the_ttl_comes_from_the_registry(self):
+        with open(os.path.join(self.root, "spec/verification.yaml"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.write("spec/verification.yaml", text.replace("step_env:", "cache_ttl_hours: 2\nstep_env:", 1))
+        with self.at(0):
+            self.verify()
+        with self.at(2 * 3600 - 1):
+            self.assertNotIn("build", self.verify()[1])
+        with self.at(2 * 3600):
+            self.assertIn("build", self.verify()[1])
+
+    def test_the_ttl_is_checked(self):
+        d = tempfile.mkdtemp(prefix="verify-ttl-")
+        self.addCleanup(shutil.rmtree, d)
+        for ttl in ("0", "-1", "721", "true", "'24'"):
+            with self.subTest(ttl=ttl), self.assertRaises(run.RegistryError):
+                path = os.path.join(d, "v.yaml")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(f"cache_ttl_hours: {ttl}\n" + STEP_ENV + "steps:\n  - { name: s, cmd: [x] }\n")
+                run._load_steps(path)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(STEP_ENV + "steps:\n  - { name: s, cmd: [x] }\n")
+        self.assertEqual(run._load_steps(path)[0]["cache_ttl_s"], cache.DEFAULT_TTL_HOURS * 3600)
+
+    def test_an_entry_without_a_stored_time_is_not_a_hit(self):
+        self.verify()
+        cdir = cache.cache_dir()
+        for name in os.listdir(cdir):
+            p = os.path.join(cdir, name)
+            rec = _load(p)
+            del rec["stored_at"]
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+        self.assertIn("build", self.verify()[1])
+
     def test_a_tree_changed_during_the_step_is_not_cached(self):
         self.during["build"] = lambda: self.write("src/lib.rs", "pub fn during() {}\n")
         self.verify()
@@ -442,13 +494,17 @@ class TestWhatIsStored(CacheRepo):
         from a linked worktree whose pre-push hook runs lefthook.yml's own pre-push line: every cacheable step
         hits, through git's own binary and through macOS's /usr/bin/git xcrun shim (SDKROOT, CPATH,
         LIBRARY_PATH). The hook is lefthook when it is installed, else `sh -c` on the same line, as lefthook
-        runs it."""
+        runs it. `python3` on PATH is this interpreter (a wrapper, not a symlink, so a venv's PyYAML stays
+        importable), and the caller's LEFTHOOK* variables (LEFTHOOK=0 skips every hook) are dropped."""
         line = _lefthook_pre_push_line()
         base = os.path.dirname(self.root)
         bindir = os.path.join(base, "bin")
         os.mkdir(bindir)
-        os.symlink(sys.executable, os.path.join(bindir, "python3"))
+        self.write_abs(os.path.join(bindir, "python3"), f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        os.chmod(os.path.join(bindir, "python3"), 0o755)
         os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
+        for k in [k for k in os.environ if k.startswith("LEFTHOOK")]:
+            del os.environ[k]
         os.symlink(_support.TOOLS, os.path.join(self.root, "tools"))
         self.write("spec/verification.yaml", "version: 1\n" + STEP_ENV + "steps:\n"
                    '  - { name: py, scope: spec_docs, needs: python3, cmd: [python3, -c, "pass"] }\n'
@@ -481,6 +537,9 @@ class TestWhatIsStored(CacheRepo):
             with self.subTest(git=name):
                 if not os.path.isfile(git) or (shim_vars and sys.platform != "darwin"):
                     self.skipTest(f"no {name} git here")
+                for stale in (listing, env_dump):
+                    if os.path.exists(stale):
+                        os.remove(stale)
                 push = subprocess.run([git, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
                                        "-c", f"core.hooksPath={hooks}", "push", "-q", os.path.join(base, "remote.git"),
                                        f"HEAD:refs/heads/w{n}"], cwd=wt, capture_output=True, text=True)
@@ -497,7 +556,7 @@ class TestWhatIsStored(CacheRepo):
                 if shim_vars and not all(v in hook_env for v in shim_vars):
                     self.skipTest("/usr/bin/git here is not the xcrun shim")
                 for step in ("py", "narrow"):
-                    self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+\)", out)
+                    self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+, \d+ s ago\)", out)
 
 
 def _lefthook_pre_push_line() -> str:
@@ -520,18 +579,27 @@ class TestReporting(CacheRepo):
         self.assertEqual(cmds["build"]["duration_ms"], 4321)
         self.assertEqual(cmds["build"]["exit_code"], 0)
         self.assertRegex(cmds["build"]["cached_commit"], r"^[0-9a-f]+$")
+        self.assertIsInstance(cmds["build"]["cached_age_s"], int)
         self.assertIs(cmds["online"]["cached"], False)
 
     def test_a_pass_on_a_dirty_tree_says_so(self):
         self.write("src/lib.rs", "pub fn dirty() {}\n")
         self.verify()
-        self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\+dirty\)")
+        self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\+dirty, \d+ s ago\)")
+
+    def test_list_shows_how_old_a_pass_is(self):
+        with mock.patch.object(cache, "now", return_value=1_000_000_000):
+            self.verify()
+        for age, shown in ((59, "59 s ago"), (3 * 60, "3 min ago"), (3 * 3600 + 59, "3 h ago")):
+            with self.subTest(age=age), mock.patch.object(cache, "now", return_value=1_000_000_000 + age):
+                self.assertRegex(self.verify("--list")[2], rf"build: cached \(passed at [0-9a-f]+, {shown}\)")
+        self.assertEqual(run._age(2 * 86400), "2 d ago")
 
     def test_list_shows_which_steps_are_cached(self):
         self.verify()
         code, ran, out = self.verify("--list")
         self.assertEqual(ran, [])
-        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+\)")
+        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+, \d+ s ago\)")
         self.assertIn("online: runs (never cached: asks GitHub)", out)
 
 

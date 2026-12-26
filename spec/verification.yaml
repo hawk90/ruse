@@ -27,12 +27,20 @@
 # Step environment (#2789, tools/rusekit/verify/stepenv.py): a step does not inherit the caller's environment.
 # It gets the variables `step_env.pass` names (a name, or a prefix ending in `*`) plus its own `env_extra`, and
 # the cache key is exactly that environment minus `step_env.unkeyed`. GIT_* never passes (a hook's GIT_DIR or
-# GIT_CONFIG_PARAMETERS would reach the step), and PATH loses the leading `git --exec-path` entry git adds for
-# hooks, so a push and a manual run build the same environment and share passes. Everything else (TERM, TMUX,
+# GIT_CONFIG_PARAMETERS would reach the step), and PATH loses its leading `git --exec-path` entries (git adds one
+# for a hook), so a push and a manual run build the same environment and share passes. PATH is keyed as a
+# string: an entry only one shell has (an agent harness's per-session guard directory) can hold a tool a step
+# runs (that one holds `rm`), so two such shells do not share passes. MISE_* does not pass: mise's shims work
+# from its config files, and MISE_SHELL only names the shell its activation hooks are for. Everything else (TERM, TMUX,
 # SSH_*, DISPLAY, NO_COLOR, CC/CFLAGS, SDKROOT and the other variables /usr/bin/git's xcrun shim sets) is not
 # passed: steps run as on a CI runner. A step that needs another variable gets it by adding it here, to
-# `step_env.pass` or to that step's `env_extra`, in a reviewed change; a name a step only reads for speed or
-# output may go in `unkeyed` too.
+# `step_env.pass` or to that step's `env_extra`, in a reviewed change. A `pass` name a step only reads for speed
+# or output may also go in `unkeyed`; `unkeyed` covers `pass` names only, never an `env_extra` one.
+#
+# Machine state is not keyed: tool versions behind PATH beyond the probed toolchain, git's, the shell's and the
+# SDK's config, and whatever else a test reads at run time (an open set). `cache_ttl_hours` bounds it: a pass
+# that old is not reused (default 24, at most 720). After changing the machine, run `verify --no-cache`.
+cache_ttl_hours: 24
 step_env:
   pass:
     - PATH                 # tool lookup; git's hook prefix is dropped
@@ -41,14 +49,19 @@ step_env:
     - LOGNAME
     - SHELL                # 'shell' defaults to it (shell.rs, shell_options.rs)
     - TMPDIR               # every scratch directory
-    - LANG
-    - LC_*                 # Python's text decoding of subprocess output
+    - LANG                 # the locale categories, not LC_TERMINAL*, which only name the terminal
+    - LC_ALL               # Python's text decoding of subprocess output
+    - LC_CTYPE
+    - LC_COLLATE
+    - LC_MESSAGES
+    - LC_MONETARY
+    - LC_NUMERIC
+    - LC_TIME
     - RUST*                # RUSTUP_HOME/RUSTUP_TOOLCHAIN (rustup), RUSTFLAGS, RUST_TEST_THREADS, RUST_BACKTRACE
     - CARGO_*              # CARGO_HOME, CARGO_TARGET_DIR, CARGO_INCREMENTAL, ...
     - RUSE_*               # RUSE_PROPTEST_SCALE, RUSE_NVIM and the other RUSE_* the tests read
     - PROPTEST_*
     - PYTHON*              # PYTHONPATH may be where PyYAML is found
-    - MISE_*               # mise shims on PATH
     - HTTP_PROXY           # cargo fetch / cargo deny reach crates.io
     - HTTPS_PROXY
     - ALL_PROXY

@@ -6,8 +6,8 @@ here records its actual command, exit code and duration into $(git rev-parse --g
 which `pr check` and `pr render` consume.
 
 A step that passed on the same inputs is not run again (#2783, `cache.py` defines the key): it prints
-`cached (passed at <commit>)` and its evidence record says `"cached": true` with the duration of the run
-that passed. `--no-cache` runs every step; `--list` shows which would be cached. CI does not use the cache.
+`cached (passed at <commit>, <age> ago)` and its evidence record says `"cached": true` with the duration of the
+run that passed and its age (`cached_age_s`). A pass older than the registry's `cache_ttl_hours` is not reused. `--no-cache` runs every step; `--list` shows which would be cached. CI does not use the cache.
 """
 from __future__ import annotations
 
@@ -51,6 +51,10 @@ def _load_steps(path: str | None = None) -> list[dict]:
     if not isinstance(raw, list) or not raw:
         raise RegistryError(f"{REGISTRY} has no `steps:` list")
     env_pass, env_unkeyed = _step_env(data.get("step_env"))
+    ttl = data.get("cache_ttl_hours", cache.DEFAULT_TTL_HOURS)
+    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 0 < ttl <= cache.MAX_AGE_S / 3600:
+        raise RegistryError(f"{REGISTRY} cache_ttl_hours must be a number of hours above 0 and at most "
+                            f"{cache.MAX_AGE_S // 3600}")
     steps = []
     for i, s in enumerate(raw):
         if not isinstance(s, dict) or not s.get("name") or not isinstance(s.get("cmd"), list) or not s["cmd"]:
@@ -67,7 +71,7 @@ def _load_steps(path: str | None = None) -> list[dict]:
                       "gate_on": s.get("gate_on"),
                       "cache_exclude": list(s.get("cache_exclude") or []),
                       "cache_head": s.get("cache_head"), "no_cache": s.get("no_cache"),
-                      "env_pass": env_pass, "env_unkeyed": env_unkeyed,
+                      "env_pass": env_pass, "env_unkeyed": env_unkeyed, "cache_ttl_s": ttl * 3600,
                       "env_extra": list(s.get("env_extra") or []),
                       "cmd": [py if c == "python3" else c for c in s["cmd"]]})
     return steps
@@ -307,13 +311,13 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
         if keyer is None:
             return None, None
         k = keyer.key(st)
-        return k, (cache.lookup(cdir, k) if k and not args.no_cache else None)
+        return k, (cache.lookup(cdir, k, st["cache_ttl_s"]) if k and not args.no_cache else None)
 
     if args.list:
         render.heading("\nWould run")
         for st in selected:
             _, rec = hit(st)
-            state = (f"cached (passed at {rec.get('commit') or '?'})" if rec
+            state = (f"cached ({_passed(rec)})" if rec
                      else f"runs (never cached: {st['no_cache']})" if st.get("no_cache") else "runs")
             render.bullet(f"{st['name']}: {state}: {' '.join(st['cmd'])}")
         for s in skipped:
@@ -334,8 +338,8 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
         if rec:
             results.append({"step": st["name"], "command": " ".join(st["cmd"]), "exit_code": 0,
                             "duration_ms": rec.get("duration_ms"), "cached": True,
-                            "cached_commit": rec.get("commit")})
-            render.ok(f"{st['name']:<16} cached (passed at {rec.get('commit') or '?'})")
+                            "cached_commit": rec.get("commit"), "cached_age_s": rec["age_s"]})
+            render.ok(f"{st['name']:<16} cached ({_passed(rec)})")
             continue
         r = run_step(st, env_of(st))
         r["cached"] = False
@@ -375,6 +379,17 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
     render.result(passed, "verify: all selected checks passed" if passed
                   else "verify: one or more checks failed")
     return 0 if passed else 1
+
+
+def _age(seconds: int) -> str:
+    for unit, size in (("d", 86400), ("h", 3600), ("min", 60)):
+        if seconds >= size:
+            return f"{seconds // size} {unit} ago"
+    return f"{seconds} s ago"
+
+
+def _passed(rec: dict) -> str:
+    return f"passed at {rec.get('commit') or '?'}, {_age(rec['age_s'])}"
 
 
 def _short_head() -> str | None:

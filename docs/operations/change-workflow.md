@@ -234,22 +234,33 @@ Both are wired into `verify`.
   the root and every directory above it;
 - the step's environment, which is all a step sees (#2789, `tools/rusekit/verify/stepenv.py`): `verify` builds it
   from its own environment, keeping only the names and `*` prefixes in `step_env.pass` of `spec/verification.yaml`
-  and the step's `env_extra`; `GIT_*` never passes, and `PATH` loses a leading entry equal to `git --exec-path`
-  (git prepends it for a hook). The key holds the whole built environment except `step_env.unkeyed`
+  and the step's `env_extra`; `GIT_*` never passes, and `PATH` loses its leading entries equal to
+  `git --exec-path` (git prepends one for a hook), and is otherwise keyed as a string, so two shells whose `PATH`
+  differs (an agent harness adds a per-session directory holding its own `rm`) do not share passes. The key holds the whole built environment except `step_env.unkeyed`
   (`CARGO_BUILD_JOBS`, `CARGO_TERM_*`: speed and output only). The tool probes run in it too. So a pre-push hook
   and a manual run build the same environment and share passes, whether git is git's own binary or macOS's
   `/usr/bin/git` xcrun shim (its `SDKROOT`, `CPATH` and `LIBRARY_PATH` are not passed), and a variable a step
   might read but the list leaves out (`TERM`, `TMUX`, `SSH_*`, `DISPLAY`, `NO_COLOR`, `CC`, `CFLAGS`,
-  `XDG_CONFIG_HOME`, …) cannot change a result the key does not see: steps run as on a CI runner, which sets none
+  `XDG_CONFIG_HOME`, `LC_TERMINAL`, `MISE_*`, …) cannot change a result the key does not see: steps run as on a CI runner, which sets none
   of them. A step that needs another variable gets it in a reviewed change to `spec/verification.yaml`: add it
-  to `step_env.pass` (every step) or to that step's `env_extra`, and to `step_env.unkeyed` as well only when it
-  changes neither pass nor fail;
+  to `step_env.pass` (every step) or to that step's `env_extra`; a `pass` name that changes neither pass nor
+  fail may also go in `step_env.unkeyed` (it covers `pass` names only);
 - HEAD, for a `cache_head` step. A `no_cache` step always runs.
+
+The machine's own state is not keyed: tool versions behind `PATH` beyond the probed toolchain (`git`, `sh`,
+`cc`, `perl`, …), git's, the shell's and the SDK's config, and anything else a test reads at run time, which is
+an open set no probe list closes. What the build reads outside the tree is closed (cargo's dep-info names only
+registry sources, which `Cargo.lock` pins, and the probed toolchain). Machine state is bounded by
+`cache_ttl_hours` in `spec/verification.yaml` (24): a pass that old is a miss, never a hit. After changing the
+machine (a git, Xcode or shell config update), run `verify --no-cache`. Local `verify` is a pre-flight check; CI,
+which never uses the cache, is the authority.
 
 Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by every worktree, and
 only when the step's key is the same after the run as before it (an edit made and reverted while one step runs is
-not seen). A skipped step prints `cached (passed at <commit>)` (`<commit>+dirty` when the tree differed from it)
-and its evidence record says `"cached": true` with the original duration. `--no-cache` runs every step (and still
+not seen). A skipped step prints `cached (passed at <commit>, <age> ago)` (`<commit>+dirty` when the tree differed
+from it) and its evidence record says `"cached": true` with the original duration and `cached_age_s`. Entries
+past 30 days are deleted; the TTL is enforced at lookup, since every worktree shares the directory and its
+registry may set another TTL. `--no-cache` runs every step (and still
 stores the passes). CI never uses the cache.
 
 `verify` fails safe (#888): a missing or malformed `spec/verification.yaml` fails it, a step the diff needs

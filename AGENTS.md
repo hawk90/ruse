@@ -29,9 +29,11 @@ cargo test --workspace
 python3 tools/ruse.py verify --full                     # what pre-push (lefthook) runs; the same steps as CI
 ```
 
-`verify` skips a step that passed on the same inputs and prints `cached (passed at <commit>)`; `--no-cache` runs
-every step (#2783, key in `tools/rusekit/verify/cache.py`). A step sees only the variables `step_env` in
-`spec/verification.yaml` lists, never `GIT_*`; a test that needs another adds it there (#2789).
+`verify` skips a step that passed on the same inputs and prints `cached (passed at <commit>, <age> ago)`;
+`--no-cache` runs every step (#2783, key in `tools/rusekit/verify/cache.py`). Machine state is not keyed, only
+bounded by `cache_ttl_hours` (24 h): after changing tools or their config, run `--no-cache`. A step sees only the
+variables `step_env` in `spec/verification.yaml` lists, never `GIT_*`; a test that needs another adds it there
+(#2789).
 
 `python3 tools/ruse.py --help` lists the rest (classify, impact, pr check, bench, gov check).
 
