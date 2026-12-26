@@ -2,19 +2,8 @@
 
 #[cfg(test)]
 mod insert_entry_tests {
+    use crate::editor::tests::{run, run_at, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn open_below_inserts_a_line_and_enters_insert() {
@@ -413,12 +402,7 @@ mod insert_entry_tests {
 
     // Like `run`, but seeds the cursor at the end of `initial` (where a closer would be typed).
     fn run_at_end(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_cursor(BytePos(initial.len()));
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+        run_at(initial, initial.len(), cmds)
     }
 
     #[test]
@@ -770,21 +754,10 @@ mod insert_entry_tests {
 
 #[cfg(test)]
 mod virtual_replace_tests {
+    use crate::editor::tests::{run, run_bytes, text};
     use crate::editor::*;
 
     // Virtual Replace (`gR`) with tab_width = 4 (the EditorState default).
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
-
     #[test]
     fn without_tabs_it_behaves_like_replace() {
         let st = run(
@@ -917,14 +890,6 @@ mod virtual_replace_tests {
         assert_eq!(text(&st), "A\tX");
     }
 
-    fn run_bytes(initial: &[u8], cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
     #[test]
     fn typing_over_a_wider_char_pads_its_leftover_cells() {
         // #1269 (nvim v0.12.6 `ins_char_bytes` under VREPLACE): `x` over `<ff>` (4 cells) leaves 3 spaces,
@@ -1008,19 +973,8 @@ mod virtual_replace_tests {
 /// its marks as one character (nvim v0.13.0, `i2519.jsonl`).
 #[cfg(test)]
 mod insert_cluster_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn replace_overwrites_whole_characters() {

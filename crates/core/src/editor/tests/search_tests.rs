@@ -1,15 +1,8 @@
 //! Search. Split from `editor/tests.rs` (#1397).
 
 use crate::command::SearchOp;
+use crate::editor::tests::{run, run_setup};
 use crate::editor::*;
-
-fn run(initial: &str, cmds: &[Command]) -> EditorState {
-    let mut st = EditorState::new(initial.as_bytes().to_vec());
-    for c in cmds {
-        apply_command(&mut st, c);
-    }
-    st
-}
 
 fn search(pattern: &str) -> Command {
     Command::Search {
@@ -1108,12 +1101,11 @@ fn search_count(count: u32, pattern: &str, backward: bool, op: SearchOp) -> Comm
 
 /// [`run`] under `'nowrapscan'`.
 fn nows(initial: &str, cmds: &[Command]) -> EditorState {
-    let mut st = EditorState::new(initial.as_bytes().to_vec());
-    st.set_option(EditorOption::WrapScan(false));
-    for c in cmds {
-        apply_command(&mut st, c);
-    }
-    st
+    run_setup(
+        initial,
+        |st| st.set_option(EditorOption::WrapScan(false)),
+        cmds,
+    )
 }
 
 /// #1558 (nvim 0.12.6): under 'nowrapscan' `/` and `?` stop at the buffer's edge instead of wrapping, and

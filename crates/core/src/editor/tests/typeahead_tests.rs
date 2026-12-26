@@ -4,17 +4,21 @@
 
 #[cfg(test)]
 mod typeahead_mark_tests {
+    use crate::editor::tests::run_setup;
     use crate::editor::*;
 
     /// Apply `cmds` from `cursor`, each as typeahead when `typeahead` is set.
-    fn run(initial: &str, cursor: usize, typeahead: bool, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_cursor(BytePos(cursor));
-        st.view.typeahead = typeahead;
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+    fn run_typeahead(
+        initial: &str,
+        cursor: usize,
+        typeahead: bool,
+        cmds: &[Command],
+    ) -> EditorState {
+        let setup = |st: &mut EditorState| {
+            st.set_cursor(BytePos(cursor));
+            st.view.typeahead = typeahead;
+        };
+        run_setup(initial, setup, cmds)
     }
 
     fn typed(lead: Command, s: &str) -> Vec<Command> {
@@ -26,7 +30,7 @@ mod typeahead_mark_tests {
 
     /// `'.` after `i{s}<Esc>` from `cursor`.
     fn ins(initial: &str, cursor: usize, typeahead: bool, s: &str) -> usize {
-        dot(&run(
+        dot(&run_typeahead(
             initial,
             cursor,
             typeahead,
@@ -69,7 +73,7 @@ mod typeahead_mark_tests {
         cmds.push(Command::Move(1, Motion::Left));
         cmds.extend("zw".chars().map(Command::InsertChar));
         cmds.push(Command::EnterNormal);
-        assert_eq!(dot(&run("abc\n", 0, true, &cmds)), 1);
+        assert_eq!(dot(&run_typeahead("abc\n", 0, true, &cmds)), 1);
     }
 
     #[test]
@@ -85,13 +89,13 @@ mod typeahead_mark_tests {
         let mut cmds = vec![Command::EnterReplace];
         cmds.extend("xy".chars().map(Command::InsertChar));
         cmds.push(Command::EnterNormal);
-        assert_eq!(dot(&run("abc\n", 0, true, &cmds)), 1);
+        assert_eq!(dot(&run_typeahead("abc\n", 0, true, &cmds)), 1);
     }
 
     #[test]
     fn a_select_replace_starts_the_insert_where_the_area_was() {
         // `lghm<Esc>`: '[ and '. on m at col 1, '] after it.
-        let st = run(
+        let st = run_typeahead(
             "abc\n",
             1,
             false,
@@ -116,7 +120,7 @@ mod typeahead_mark_tests {
     fn a_select_replace_measures_the_line_before_the_char() {
         // nvim's `Insstart_textlen` for 'formatoptions' `l`: "abcdef" with "cd" replaced is "abef" (4
         // cells) when the Insert begins, before the X goes in.
-        let st = run(
+        let st = run_typeahead(
             "abcdef\n",
             2,
             false,

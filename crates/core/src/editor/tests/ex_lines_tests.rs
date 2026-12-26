@@ -6,11 +6,8 @@
 /// line, `:r !cmd` on the LAST, and a `:{range}!` filter on the first line of the replaced region.
 #[cfg(test)]
 mod read_filter_tests {
+    use crate::editor::tests::text;
     use crate::editor::*;
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.doc.bytes().to_vec()).unwrap()
-    }
 
     /// The cursor's 0-based (line, column).
     fn cursor_line_col(st: &EditorState) -> (usize, usize) {
@@ -282,16 +279,9 @@ mod relocate_tests {
 
 #[cfg(test)]
 mod history_list_tests {
+    use crate::editor::tests::run;
     use crate::editor::*;
     use crate::motion::Motion;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     /// #722: typing a word is one undo step, so it is one change-list entry, not one per keystroke; a
     /// change on another line after an undo sync is a new entry, and a third `g;` is past the oldest.
@@ -357,7 +347,7 @@ mod history_list_tests {
 mod chained_ex_undo_tests {
     use crate::editor::*;
 
-    fn text(st: &EditorState) -> &[u8] {
+    fn text_bytes(st: &EditorState) -> &[u8] {
         st.doc.bytes()
     }
 
@@ -367,9 +357,13 @@ mod chained_ex_undo_tests {
         // `:1t0|4t0`: line 4 is counted after the first copy, so it is `c`.
         st.copy_lines(SubRange::Lines(1, 1), LineAddr::Line(0));
         st.copy_lines(SubRange::Lines(4, 4), LineAddr::Line(0));
-        assert_eq!(text(&st), b"c\na\na\nb\nc\nd\n");
+        assert_eq!(text_bytes(&st), b"c\na\na\nb\nc\nd\n");
         st.doc.undo();
-        assert_eq!(text(&st), b"a\nb\nc\nd\n", "one u undoes the whole chain");
+        assert_eq!(
+            text_bytes(&st),
+            b"a\nb\nc\nd\n",
+            "one u undoes the whole chain"
+        );
     }
 
     #[test]
@@ -381,11 +375,11 @@ mod chained_ex_undo_tests {
         st.copy_lines(SubRange::Lines(4, 4), LineAddr::Line(0));
         st.doc.undo();
         assert_eq!(
-            text(&st),
+            text_bytes(&st),
             b"a\na\nb\nc\nd\n",
             "u undoes only the second line"
         );
         st.doc.undo();
-        assert_eq!(text(&st), b"a\nb\nc\nd\n");
+        assert_eq!(text_bytes(&st), b"a\nb\nc\nd\n");
     }
 }

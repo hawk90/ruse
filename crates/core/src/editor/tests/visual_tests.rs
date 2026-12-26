@@ -1,20 +1,12 @@
 //! Visual, blockwise and Select modes and their operators. Split from `editor/tests.rs` (#1397).
 
+use crate::editor::tests::{run, text};
+use crate::editor::*;
+
 #[cfg(test)]
 mod visual_swap_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn swap_then_extend_then_delete() {
@@ -632,20 +624,6 @@ mod visual_swap_tests {
     }
 }
 
-use crate::editor::*;
-
-fn run(initial: &str, cmds: &[Command]) -> EditorState {
-    let mut st = EditorState::new(initial.as_bytes().to_vec());
-    for c in cmds {
-        apply_command(&mut st, c);
-    }
-    st
-}
-
-fn text(st: &EditorState) -> String {
-    String::from_utf8(st.bytes().to_vec()).expect("utf8")
-}
-
 #[test]
 fn visual_case_recases_the_selection() {
     use crate::command::WordCase;
@@ -974,19 +952,8 @@ fn esc_leaves_visual_without_editing() {
 
 #[cfg(test)]
 mod blockwise_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     // Enter blockwise Visual, extend right by `r` columns and down by `d` lines.
     fn block(cols_right: usize, lines_down: usize) -> Vec<Command> {
@@ -1860,19 +1827,8 @@ mod blockwise_tests {
 
 #[cfg(test)]
 mod select_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn ctrl_g_toggles_visual_to_select_preserving_the_selection() {
@@ -2089,20 +2045,9 @@ mod select_tests {
 /// (the `v_*`/`vb_*`/`s_*` oracle fixtures carry the same cases through the real key path).
 #[cfg(test)]
 mod visual_op_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
     use crate::VisualOp;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     fn visual(kind: SelectKind) -> Command {
         Command::EnterVisual { kind }
@@ -2628,15 +2573,8 @@ mod visual_op_tests {
 #[cfg(test)]
 mod raw_mark_column_tests {
     //! The marks keep nvim's raw column through an edit that shortens their line (#1304, #1306).
+    use crate::editor::tests::run;
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     /// Mark `c` as nvim's `getpos()` column: the offset's column plus how far the raw column lies past it.
     fn raw_col(st: &EditorState, c: char) -> Option<usize> {
@@ -2707,16 +2645,14 @@ mod raw_mark_column_tests {
 /// sequence being one (nvim v0.13.0: `vrz` on "é" is "z", `v$rz` on "éaé" is "zzz").
 #[cfg(test)]
 mod visual_replace_cluster_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
 
     fn visual_r(initial: &str, kind: SelectKind, moves: &[Command]) -> String {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        apply_command(&mut st, &Command::EnterVisual { kind });
-        for c in moves {
-            apply_command(&mut st, c);
-        }
-        apply_command(&mut st, &Command::ReplaceSelectionChar('z'));
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
+        let mut cmds = vec![Command::EnterVisual { kind }];
+        cmds.extend_from_slice(moves);
+        cmds.push(Command::ReplaceSelectionChar('z'));
+        text(&run(initial, &cmds))
     }
 
     #[test]

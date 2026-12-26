@@ -3,18 +3,9 @@
 
 #[cfg(test)]
 mod change_mark_tests {
+    use crate::editor::tests::{run_at_space_indent, text};
     use crate::editor::*;
     use crate::VisualOp;
-
-    fn run(initial: &str, cursor: usize, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.view.indent.style = IndentStyle::Space;
-        st.set_cursor(BytePos(cursor));
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     /// `'[` `']` `'.` as `(line, byte col)`, 0-based; `'.` past the buffer's end is the line after its last.
     fn marks(st: &EditorState) -> [(usize, usize); 3] {
@@ -31,10 +22,6 @@ mod change_mark_tests {
         ]
     }
 
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
-
     const SHIFT: &str = "abc def\nghi jkl\nmno\n";
 
     /// `op_shift`: `'[` at the raw column the operator started at, `']` on the last line's last byte, `'.`
@@ -42,11 +29,11 @@ mod change_mark_tests {
     #[test]
     fn shift_marks_the_lines_from_where_it_started() {
         // `w>>`: '[ keeps the cursor's column, though the text moved right under it.
-        let st = run(SHIFT, 4, &[Command::ShiftRight(1)]);
+        let st = run_at_space_indent(SHIFT, 4, &[Command::ShiftRight(1)]);
         assert_eq!(text(&st), "    abc def\nghi jkl\nmno\n");
         assert_eq!(marks(&st), [(0, 4), (0, 10), (0, 0)]);
         // `jw<k`: the motion's end comes first.
-        let st = run(
+        let st = run_at_space_indent(
             SHIFT,
             12,
             &[Command::ShiftMotion {
@@ -57,11 +44,11 @@ mod change_mark_tests {
         );
         assert_eq!(marks(&st), [(0, 4), (1, 6), (0, 0)]);
         // `w<<` at column 0 changes nothing, and still marks the line.
-        let st = run(SHIFT, 4, &[Command::ShiftLeft(1)]);
+        let st = run_at_space_indent(SHIFT, 4, &[Command::ShiftLeft(1)]);
         assert_eq!(text(&st), SHIFT);
         assert_eq!(marks(&st), [(0, 4), (0, 6), (0, 0)]);
         // `Vj>` over an empty last line: '] at its column 0.
-        let st = run(
+        let st = run_at_space_indent(
             "abc def\n\nmno\n",
             0,
             &[
@@ -82,12 +69,12 @@ mod change_mark_tests {
     /// after it, past the buffer's end when the join took the last line.
     #[test]
     fn join_marks_the_seam_and_the_line_after() {
-        let st = run("a\nb\nc\n", 0, &[Command::JoinLines(3)]);
+        let st = run_at_space_indent("a\nb\nc\n", 0, &[Command::JoinLines(3)]);
         assert_eq!(text(&st), "a b c\n");
         assert_eq!(marks(&st), [(0, 1), (0, 5), (1, 0)]);
-        let st = run("a\nb\nc\n", 2, &[Command::JoinLines(2)]);
+        let st = run_at_space_indent("a\nb\nc\n", 2, &[Command::JoinLines(2)]);
         assert_eq!(marks(&st), [(1, 1), (1, 3), (2, 0)]);
-        let st = run("a\n  b\nc\n", 0, &[Command::JoinLinesNoSpace(2)]);
+        let st = run_at_space_indent("a\n  b\nc\n", 0, &[Command::JoinLinesNoSpace(2)]);
         assert_eq!(text(&st), "a  b\nc\n");
         assert_eq!(marks(&st), [(0, 1), (0, 4), (1, 0)]);
     }
@@ -107,7 +94,7 @@ mod change_mark_tests {
         assert_eq!(text(&st), "aa bb\ncc dd\nee\nff\n");
         assert_eq!(marks(&st), [(0, 0), (2, 0), (1, 5)]);
         // `gqj` joins two lines: '. at column 0 of the line after the joined one.
-        let st = run(
+        let st = run_at_space_indent(
             "aa\nbb\ncc\n",
             0,
             &[Command::Format {
@@ -125,15 +112,15 @@ mod change_mark_tests {
     #[test]
     fn delete_marks_its_start() {
         // `3ldd`: the column is kept on the line that moves up.
-        let st = run("abcdef\nxyzuvw\n", 3, &[Command::Delete(1, Motion::Line)]);
+        let st = run_at_space_indent("abcdef\nxyzuvw\n", 3, &[Command::Delete(1, Motion::Line)]);
         assert_eq!(text(&st), "xyzuvw\n");
         assert_eq!(marks(&st), [(0, 3), (0, 3), (0, 0)]);
         // `Gdd`: the marks are on the deleted line's number, past the buffer's end.
-        let st = run("abc\nd\nefg\n", 6, &[Command::Delete(1, Motion::Line)]);
+        let st = run_at_space_indent("abc\nd\nefg\n", 6, &[Command::Delete(1, Motion::Line)]);
         assert_eq!(text(&st), "abc\nd\n");
         assert_eq!(marks(&st), [(2, 0), (2, 0), (2, 0)]);
         // `lvjjd`: charwise over three lines, '. on the line after the start.
-        let st = run(
+        let st = run_at_space_indent(
             "abc\nd\nefg\n",
             1,
             &[
@@ -148,7 +135,7 @@ mod change_mark_tests {
         assert_eq!(text(&st), "ag\n");
         assert_eq!(marks(&st), [(0, 1), (0, 1), (1, 0)]);
         // `x` within a line keeps the default marks.
-        let st = run("abc\n", 1, &[Command::DeleteUnder(1)]);
+        let st = run_at_space_indent("abc\n", 1, &[Command::DeleteUnder(1)]);
         assert_eq!(marks(&st), [(0, 1), (0, 1), (0, 1)]);
     }
 
@@ -168,7 +155,8 @@ mod change_mark_tests {
     #[test]
     fn linewise_delete_keeps_the_raw_column() {
         // `5ldd` over "abcdef": the marks are at column 5 of "gh", whose offsets end at column 2.
-        let mut st = run("abcdef\ngh\nij\n", 5, &[Command::Delete(1, Motion::Line)]);
+        let mut st =
+            run_at_space_indent("abcdef\ngh\nij\n", 5, &[Command::Delete(1, Motion::Line)]);
         assert_eq!(raw_change_marks(&st), [(0, 5), (0, 5)]);
         assert_eq!(
             st.view.change_mark_start(),
@@ -178,11 +166,11 @@ mod change_mark_tests {
         apply_command(&mut st, &Command::GotoChangeMarkStart);
         assert_eq!(st.cursor().0, 1, "`[ rests on the line's last char");
         // `j3ldd` on the last line: the marks are on the line past the buffer's end, column 3.
-        let st = run("ab\ncdef\n", 6, &[Command::Delete(1, Motion::Line)]);
+        let st = run_at_space_indent("ab\ncdef\n", 6, &[Command::Delete(1, Motion::Line)]);
         assert_eq!(text(&st), "ab\n");
         assert_eq!(raw_change_marks(&st), [(1, 3), (1, 3)]);
         // `3ldd` onto "éé": column 3 is inside the second char; the offset is on its first byte.
-        let st = run(
+        let st = run_at_space_indent(
             "abcdef\n\u{e9}\u{e9}\n",
             3,
             &[Command::Delete(1, Motion::Line)],
@@ -190,11 +178,11 @@ mod change_mark_tests {
         assert_eq!(raw_change_marks(&st), [(0, 3), (0, 3)]);
         assert_eq!(st.view.change_mark_start(), Some(BytePos(2)));
         // `j5ldk`: the operator starts where `k` left the cursor, on the last char of "ab", not past it.
-        let st = run("ab\nabcdef\nij\n", 8, &[Command::Delete(1, Motion::Up)]);
+        let st = run_at_space_indent("ab\nabcdef\nij\n", 8, &[Command::Delete(1, Motion::Up)]);
         assert_eq!(text(&st), "ij\n");
         assert_eq!(raw_change_marks(&st), [(0, 1), (0, 1)]);
         // A later change sets fresh marks with no raw column of their own.
-        let mut st = run("abcdef\ngh\n", 5, &[Command::Delete(1, Motion::Line)]);
+        let mut st = run_at_space_indent("abcdef\ngh\n", 5, &[Command::Delete(1, Motion::Line)]);
         apply_command(&mut st, &Command::DeleteUnder(1));
         assert_eq!(raw_change_marks(&st), [(0, 1), (0, 1)]);
     }
@@ -205,20 +193,20 @@ mod change_mark_tests {
     #[test]
     fn inclusive_end_is_the_last_byte() {
         // `y$` over "ab中" (中 is bytes 2..5): '] at column 4.
-        let mut st = run("ab\u{4e2d}\n", 0, &[Command::Yank(1, Motion::LineEnd)]);
+        let mut st = run_at_space_indent("ab\u{4e2d}\n", 0, &[Command::Yank(1, Motion::LineEnd)]);
         assert_eq!(raw_change_marks(&st), [(0, 0), (0, 4)]);
         assert_eq!(st.view.change_mark_end(), Some(BytePos(2)));
         apply_command(&mut st, &Command::GotoChangeMarkEnd);
         assert_eq!(st.cursor().0, 2, "`] rests on the char's first byte");
         // `y2l` over "a中中b": exclusive, '] on the first byte of the last char taken.
-        let st = run(
+        let st = run_at_space_indent(
             "a\u{4e2d}\u{4e2d}b\n",
             0,
             &[Command::Yank(2, Motion::Right)],
         );
         assert_eq!(raw_change_marks(&st), [(0, 0), (0, 1)]);
         // `vly` over "a😀b" (😀 is bytes 1..5): '] at column 4.
-        let st = run(
+        let st = run_at_space_indent(
             "a\u{1f600}b\n",
             0,
             &[
@@ -231,10 +219,10 @@ mod change_mark_tests {
         );
         assert_eq!(raw_change_marks(&st), [(0, 0), (0, 4)]);
         // `>>` on "é" with 'sw' 4: "    é", '] on its last byte.
-        let st = run("\u{e9}\n", 0, &[Command::ShiftRight(1)]);
+        let st = run_at_space_indent("\u{e9}\n", 0, &[Command::ShiftRight(1)]);
         assert_eq!(raw_change_marks(&st), [(0, 0), (0, 5)]);
         // `yyjp`: a linewise put's '] is on the first byte of the last line's last char.
-        let st = run(
+        let st = run_at_space_indent(
             "ab\u{4e2d}\nx\n",
             0,
             &[
@@ -253,7 +241,7 @@ mod change_mark_tests {
     /// `']` on the char before it.
     #[test]
     fn put_and_yank_end_on_a_char() {
-        let st = run(
+        let st = run_at_space_indent(
             "abc\nde\n",
             0,
             &[
@@ -267,7 +255,7 @@ mod change_mark_tests {
         );
         assert_eq!(text(&st), "abc\nde\nabc\nde\n");
         assert_eq!(marks(&st), [(0, 0), (1, 1), (0, 0)]);
-        let st = run(
+        let st = run_at_space_indent(
             "abcdef\nxyz\n",
             1,
             &[
@@ -288,7 +276,7 @@ mod change_mark_tests {
     /// the caret after it.
     #[test]
     fn typed_char_dot_is_on_the_char() {
-        let st = run(
+        let st = run_at_space_indent(
             "abcd\n",
             1,
             &[
@@ -311,7 +299,7 @@ mod change_mark_tests {
             Command::GotoLastChangeLine,
             Command::GotoOlderChange,
         ] {
-            let mut st = run("a\nb\n", 0, &[Command::JoinLines(2)]);
+            let mut st = run_at_space_indent("a\nb\n", 0, &[Command::JoinLines(2)]);
             assert_eq!(marks(&st)[2], (1, 0));
             let effects = apply_command(&mut st, &jump);
             assert!(
@@ -323,7 +311,7 @@ mod change_mark_tests {
             assert_eq!(st.cursor().0, 1, "{jump:?} leaves the cursor on the seam");
         }
         // `x` on an unterminated last line's only char leaves the same bytes, but that line is real: no E19.
-        let mut st = run("a\nb", 2, &[Command::DeleteUnder(1)]);
+        let mut st = run_at_space_indent("a\nb", 2, &[Command::DeleteUnder(1)]);
         apply_command(&mut st, &Command::Move(1, Motion::Up));
         let effects = apply_command(&mut st, &Command::GotoLastChange);
         assert!(!effects.iter().any(|e| matches!(e, Effect::Status(_))));
@@ -344,7 +332,7 @@ mod change_mark_tests {
 
     /// `yiw`, `w`, `viw`, `p`: a charwise Visual put of the first word over the second.
     fn yiw_w_viw_p(initial: &str) -> EditorState {
-        run(
+        run_at_space_indent(
             initial,
             0,
             &[
@@ -385,7 +373,7 @@ mod change_mark_tests {
     #[test]
     fn visual_block_put_marks_the_top_row() {
         // `yiwl<C-v>jp` on `abc/def/ghi`: nvim gives `aabcc/dabcf/ghi`, '[ '] (0,1)-(0,3), '. (1,1).
-        let st = run(
+        let st = run_at_space_indent(
             "abc\ndef\nghi\n",
             0,
             &[

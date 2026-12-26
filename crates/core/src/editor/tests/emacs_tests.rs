@@ -2,19 +2,8 @@
 
 #[cfg(test)]
 mod mark_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     // Emacs `delete-char` (D-026): deletes forward WITHOUT filling the kill ring (unlike Vim `x`), and it
     // crosses the newline (Emacs has no end-of-line boundary).
@@ -658,6 +647,7 @@ mod caret_gravity_tests {
     //! D-050 / RFC-0015: the Emacs profile's caret is BETWEEN characters, so its edits are not Vim-clamped.
     //! These lock the two seams the slice gated (the Normal-mode edit clamp and the charwise-paste cursor)
     //! independent of the parity comparator, and pin that `OnChar` stays byte-identical to Vim.
+    use crate::editor::tests::run_setup;
     use crate::editor::*;
 
     fn run_with(
@@ -666,13 +656,11 @@ mod caret_gravity_tests {
         start: usize,
         cmds: &[Command],
     ) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_caret_gravity(gravity);
-        st.set_cursor(BytePos(start));
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+        let setup = |st: &mut EditorState| {
+            st.set_caret_gravity(gravity);
+            st.set_cursor(BytePos(start));
+        };
+        run_setup(initial, setup, cmds)
     }
 
     #[test]

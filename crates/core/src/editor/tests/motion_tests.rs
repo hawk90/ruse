@@ -43,19 +43,8 @@ mod lazy_wanted_column_tests {
 
 #[cfg(test)]
 mod word_class_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn small_word_stops_at_punctuation() {
@@ -207,19 +196,8 @@ mod word_class_tests {
 
 #[cfg(test)]
 mod bracket_match_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     fn pct() -> Command {
         Command::Move(1, Motion::MatchBracket)
@@ -285,19 +263,8 @@ mod bracket_match_tests {
 
 #[cfg(test)]
 mod line_jump_tests {
+    use crate::editor::tests::{run, run_bytes, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     #[test]
     fn gg_keeps_the_wanted_column() {
@@ -526,35 +493,28 @@ mod line_jump_tests {
 
     // #762: Vim `^` is `beginline(BL_WHITE | BL_FIX)` — on an all-blank line it stops on the LAST blank,
     // under an operator and in Visual too, never on the line break past it. Ground truth: nvim v0.12.6.
-    fn vim(initial: &[u8], cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     #[test]
     fn caret_on_an_all_blank_line_rests_on_the_last_blank() {
         // nvim `^` on ["    ", "x"] -> cursor [1, 3]; on ["\t \t", "x"] -> [1, 2].
-        let st = vim(b"    \nx", &[Command::Move(1, Motion::LineFirstNonBlank)]);
+        let st = run_bytes(b"    \nx", &[Command::Move(1, Motion::LineFirstNonBlank)]);
         assert_eq!(st.view.cursor, 3);
-        let st = vim(b"\t \t\nx", &[Command::Move(1, Motion::LineFirstNonBlank)]);
+        let st = run_bytes(b"\t \t\nx", &[Command::Move(1, Motion::LineFirstNonBlank)]);
         assert_eq!(st.view.cursor, 2);
     }
 
     #[test]
     fn d_caret_on_an_all_blank_line_keeps_the_last_blank() {
         // nvim `0d^` on ["    ", "x"] -> [" ", "x"], register "   " charwise, cursor [1, 0].
-        let st = vim(b"    \nx", &[Command::Delete(1, Motion::LineFirstNonBlank)]);
+        let st = run_bytes(b"    \nx", &[Command::Delete(1, Motion::LineFirstNonBlank)]);
         assert_eq!(text(&st), " \nx");
         assert_eq!(st.register().text(), b"   ");
         assert!(!st.register().is_linewise());
         assert_eq!(st.view.cursor, 0);
         // A count changes nothing (`03d^`), and tabs count as blanks (`0d^` on "\t \t" keeps the last tab).
-        let st = vim(b"    \nx", &[Command::Delete(3, Motion::LineFirstNonBlank)]);
+        let st = run_bytes(b"    \nx", &[Command::Delete(3, Motion::LineFirstNonBlank)]);
         assert_eq!(text(&st), " \nx");
-        let st = vim(
+        let st = run_bytes(
             b"\t \t\nx",
             &[Command::Delete(1, Motion::LineFirstNonBlank)],
         );
@@ -565,13 +525,13 @@ mod line_jump_tests {
     #[test]
     fn c_and_y_caret_on_an_all_blank_line_stop_before_the_last_blank() {
         // nvim `0c^Z<Esc>` -> ["Z ", "x"]; `0y^` yanks "   ".
-        let mut st = vim(b"    \nx", &[Command::Change(1, Motion::LineFirstNonBlank)]);
+        let mut st = run_bytes(b"    \nx", &[Command::Change(1, Motion::LineFirstNonBlank)]);
         assert_eq!(text(&st), " \nx");
         assert_eq!(st.register().text(), b"   ");
         assert_eq!(st.mode(), Mode::Insert);
         apply_command(&mut st, &Command::InsertChar('Z'));
         assert_eq!(text(&st), "Z \nx");
-        let st = vim(b"    \nx", &[Command::Yank(1, Motion::LineFirstNonBlank)]);
+        let st = run_bytes(b"    \nx", &[Command::Yank(1, Motion::LineFirstNonBlank)]);
         assert_eq!(text(&st), "    \nx");
         assert_eq!(st.register().text(), b"   ");
     }
@@ -579,7 +539,7 @@ mod line_jump_tests {
     #[test]
     fn visual_caret_on_an_all_blank_line_does_not_select_the_line_break() {
         // nvim `0v^d` on ["    ", "x"] -> ["", "x"], register "    " charwise: the lines stay apart.
-        let st = vim(
+        let st = run_bytes(
             b"    \nx",
             &[
                 Command::EnterVisual {
@@ -609,6 +569,7 @@ mod line_jump_tests {
 
 #[cfg(test)]
 mod find_char_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
 
     fn find(ch: char, forward: bool, till: bool) -> Motion {
@@ -618,18 +579,6 @@ mod find_char_tests {
             till,
             repeat: false,
         }
-    }
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
     }
 
     #[test]
@@ -691,15 +640,8 @@ mod find_char_tests {
 
 #[cfg(test)]
 mod curswant_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     // The char column of the cursor on its line.
     fn col(st: &EditorState) -> usize {
@@ -777,10 +719,6 @@ mod curswant_tests {
         assert_eq!(st.cursor().0, 10); // the 'n' in "lmnop" (col 2), proving curswant = 2 not MAXCOL
     }
 
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
-
     // Insert-mode append column (Vim i_CTRL-O at EOL). A one-shot CTRL-O routes the next Normal command
     // through the engine while core mode STAYS Insert, so at the core level it is just that Normal command
     // executed in Insert mode; these tests drive that command sequence directly.
@@ -843,18 +781,8 @@ mod section_motion_tests {
     //! Vim section motions `]]` / `[[` / `][` / `[]` — forward/backward to a `{`/`}` (or form-feed) in
     //! column 0. Every `assert` here is pinned to nvim v0.12.4 (see the `section_*` oracle fixtures in
     //! tests/parity/vim/fixtures/corpus.yaml).
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     // Buffer with two brace sections: line starts 0,2,6,10,12,16,18.
     // "{\n  a\n  b\n}\n{\n  c\n}"  (lines: {, "  a", "  b", }, {, "  c", })
@@ -1003,18 +931,8 @@ mod section_motion_tests {
 mod unmatched_bracket_motion_tests {
     //! Vim `[(` / `])` / `[{` / `]}` — jump to the enclosing UNMATCHED paren/brace. Every `assert` is pinned
     //! to nvim v0.12.4 (see the `unmatched_*` oracle fixtures in tests/parity/vim/fixtures/corpus.yaml).
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
 
     // "(abcdef)": ( a b c d e f )  = bytes 0 1 2 3 4 5 6 7. Cursor placed on 'c' (byte 3) via 3 x MoveRight.
     fn on_c(brackets: &str) -> Vec<Command> {
@@ -1199,18 +1117,9 @@ mod method_motion_tests {
     //! Vim `]m`/`[m`/`]M`/`[M` under operators. Every expected buffer/register is pinned to nvim v0.12.4.
     //! The motions are exclusive charwise and take the shared exclusive-linewise reduction, so a target on a
     //! column-0 brace deletes whole lines.
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
 
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
-    fn text(st: &EditorState) -> String {
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
-    }
     // Line 3's first non-blank is `x` (byte 35), inside method a's body.
     const CLASS: &str =
         "class Foo {\n    void a() {\n        x;\n    }\n    void b() {\n        y;\n    }\n}\n";
@@ -1331,7 +1240,7 @@ mod counted_line_jump_tests {
         }
     }
 
-    fn text() -> impl Strategy<Value = Vec<u8>> {
+    fn text_strategy() -> impl Strategy<Value = Vec<u8>> {
         prop::collection::vec(prop::sample::select(vec![b'a', b' ', b'\t', b'\n']), 0..40)
     }
 
@@ -1339,7 +1248,7 @@ mod counted_line_jump_tests {
         /// The planner's line-index landing is the motion layer's own target, for any text and count.
         #[test]
         fn indexed_jumps_land_where_the_motion_layer_does(
-            b in text(),
+            b in text_strategy(),
             count in 0u32..60,
             percent in any::<bool>(),
         ) {
@@ -1356,15 +1265,8 @@ mod counted_line_jump_tests {
 /// (nvim v0.13.0, `i2519.jsonl`).
 #[cfg(test)]
 mod cluster_step_tests {
+    use crate::editor::tests::{run, run_setup};
     use crate::editor::*;
-
-    fn run(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
-    }
 
     /// A batch edit (LSP, `nvim_buf_set_text`) settles the cursor as a typed edit does (#2519): on
     /// "eZ◌́a" with the cursor on `Z`, deleting `Z` leaves it on the head of "é" (nvim v0.13.0: [1,0]),
@@ -1397,13 +1299,11 @@ mod cluster_step_tests {
     #[test]
     fn emacs_char_steps_are_code_points() {
         let emacs = |initial: &str, at: usize, cmds: &[Command]| {
-            let mut st = EditorState::new(initial.as_bytes().to_vec());
-            st.set_caret_gravity(CaretGravity::BetweenChar);
-            st.set_cursor(BytePos(at));
-            for c in cmds {
-                apply_command(&mut st, c);
-            }
-            st.cursor().0
+            let setup = |st: &mut EditorState| {
+                st.set_caret_gravity(CaretGravity::BetweenChar);
+                st.set_cursor(BytePos(at));
+            };
+            run_setup(initial, setup, cmds).cursor().0
         };
         assert_eq!(emacs("e\u{301}x", 0, &[Command::MoveRight]), 1);
         assert_eq!(emacs("e\u{301}x", 3, &[Command::MoveLeft]), 1);
