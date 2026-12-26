@@ -1359,6 +1359,11 @@ class Rewriter:
             kind, ab, _ = self.resolve_segs(segs, sc, crate_old)
             if not ab or kind == "none" or (t.sub == "plain" and kind not in ("crate", "lib")):
                 return p
+            # A test binary's comment may name the library's module as `crate::x` (prose about `src/`):
+            # rewrite it only when `x` is a module of the test crate itself.
+            if (segs[0] == "crate" and len(segs) > 1 and crate_old and crate_old[1] not in ("lib", "bin:main")
+                    and self.old.module_file((crate_old, (segs[1],))) is None):
+                return p
             nab = self.map_mod(ab)
             scope_new = (mod_new[1] if mod_new else ()) + sc.segs[len(mod_old[1]) if mod_old else 0:]
             txt = self.express(kind, ab, nab, segs, crate_new, scope_new, sc)

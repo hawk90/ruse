@@ -317,7 +317,7 @@ fn ident_path(s: &str) -> &str {
 /// not a literal or a pattern: `struct`, `impl`, `for`, `enum`, `union`, `trait`, or a return type `->`.
 fn follows_item_word(head: &str) -> bool {
     let mut h = head.trim_end();
-    // `impl Clone for crate::revision_log_sites::revision_log::RevisionLog {`: look past the path to the word before it.
+    // `impl Clone for crate::revision_log::RevisionLog {`: look past the path to the word before it.
     if h.ends_with("::") {
         h = h
             .trim_end_matches(|c: char| is_ident(c as u8) || c == ':')

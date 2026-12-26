@@ -401,6 +401,14 @@ class AreaTest(Case):
         self.assertTrue(r.exists("apps/tui/tests/session/fuzz.proptest-regressions"))
 
 
+    def test_a_comment_naming_a_library_module_as_crate_path_keeps_it(self):
+        src = "//! The raw `Value` functions are `pub(in crate::lsp)`.\nfn h() {}\n#[test]\nfn f() {}\n"
+        r, _ = self.moved(dict(BASE, **{"apps/tui/tests/boundary.rs": src}),
+                          "apps/tui/tests/boundary.rs\tapps/tui/tests/guards/boundary.rs\n")
+        text = r.read("apps/tui/tests/guards/boundary.rs")
+        self.assertIn("`pub(in crate::lsp)`", text)
+
+
 class LexTest(unittest.TestCase):
     def test_strings_comments_and_lifetimes(self):
         toks = lm.lex("fn f<'a>(x: &'a str) -> char { let s = r#\"crate::a\"#; 'x' } // crate::b\n")

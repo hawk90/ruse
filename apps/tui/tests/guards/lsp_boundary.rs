@@ -5,7 +5,7 @@
 //! The check is by name: it finds the crate path `serde_json` (an import or a qualified path), not a
 //! `Value` reached another way. The type boundary itself is held by visibility, not by this test: what
 //! crosses `lsp/` unread is a `lsp::Opaque`, whose field only `lsp/` can see, and the `lsp/` functions that
-//! take or return a raw `Value` are `pub(in crate::lsp_boundary::lsp)`. [`ALLOWED`] names the files that speak other
+//! take or return a raw `Value` are `pub(in crate::lsp)`. [`ALLOWED`] names the files that speak other
 //! JSON, with why.
 //!
 //! Test code is not scanned (tests script a server's replies as JSON): files named `tests.rs` or
