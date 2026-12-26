@@ -77,7 +77,7 @@ apps/tui/src/ui/file_picker.rs	apps/tui/src/ui/picker/file.rs
 apps/tui/src/ui/line_picker.rs	apps/tui/src/ui/picker/line.rs
 apps/tui/src/ui/marks_picker.rs	apps/tui/src/ui/picker/marks.rs
 apps/tui/src/ui/pos_picker.rs	apps/tui/src/ui/picker/pos.rs
-apps/tui/src/ui/ref_picker.rs	apps/tui/src/ui/picker/ref.rs
+apps/tui/src/ui/ref_picker.rs	apps/tui/src/ui/picker/refs.rs
 apps/tui/src/ui/register_picker.rs	apps/tui/src/ui/picker/register.rs
 apps/tui/src/term_grid.rs	apps/tui/src/vterm/grid.rs
 apps/tui/src/term_grid	apps/tui/src/vterm/grid

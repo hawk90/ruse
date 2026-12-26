@@ -164,6 +164,9 @@ class ValidationTest(Case):
     def test_m1_pair_clash(self):
         self.fails("apps/tui/src/ptyx.rs\tapps/tui/src/pty/mod.rs\n", "M1 clash")
 
+    def test_keyword_module_name(self):
+        self.fails("apps/tui/src/ptyx.rs\tapps/tui/src/ref.rs\n", "Rust keyword")
+
     def test_malformed_row(self):
         self.fails("apps/tui/src/ptyx.rs apps/x.rs\n", "expected `old<TAB>new`")
 
@@ -336,6 +339,42 @@ class RewriteTest(Case):
         self.assertEqual(_git(r1.d, "write-tree"), _git(r2.d, "write-tree"))
         sha = [ln for ln in out1.splitlines() if "sha256" in ln]
         self.assertEqual(sha, [ln for ln in out2.splitlines() if "sha256" in ln])
+
+
+class RewriteRulesTest(Case):
+    FILES = dict(BASE, **{
+        "apps/tui/src/input/mod.rs": (
+            "#![allow(dead_code)]\n"
+            "use crate::term_grid;\n"
+            "use crate::{clipboard as cb, term_grid::{self as tg}};\n"
+            "mod ex_cmd;\n"
+            "pub fn f() -> term_grid::Grid { ex_cmd::run(); term_grid::Grid }\n"
+        ),
+        "apps/tui/src/input/ex_cmd.rs": "pub fn run() {}\n",
+        "apps/tui/src/input/ex.rs": "//! Ex.\n#![allow(unused)]\nuse super::ex_cmd;\npub fn g() { ex_cmd::run() }\n",
+    })
+
+    def test_renamed_module_keeps_its_binding_name(self):
+        r, _ = self.moved(self.FILES, "apps/tui/src/term_grid.rs\tapps/tui/src/vterm/grid.rs\n")
+        inp = r.read("apps/tui/src/input/mod.rs")
+        self.assertIn("use crate::vterm::grid as term_grid;", inp)
+        self.assertIn("term_grid::Grid { ex_cmd::run(); term_grid::Grid }", inp)
+        self.assertIn("use crate::{clipboard as cb, vterm::grid as tg};", inp)
+
+    def test_private_child_moved_into_a_group_keeps_its_reach(self):
+        m = "apps/tui/src/input/ex_cmd.rs\tapps/tui/src/input/cmds/ex_cmd.rs\n"
+        r, _ = self.moved(self.FILES, m)
+        self.assertEqual(r.read("apps/tui/src/input/cmds/mod.rs"), "pub(super) mod ex_cmd;\n")
+        inp = r.read("apps/tui/src/input/mod.rs")
+        self.assertIn("}};\nmod cmds;\npub fn", inp)
+        self.assertIn("crate::input::cmds::ex_cmd::run()", inp)
+
+    def test_child_inserted_after_inner_attributes(self):
+        m = "apps/tui/src/input/ex_cmd.rs\tapps/tui/src/input/ex/cmd.rs\n"
+        r, _ = self.moved(self.FILES, m)
+        ex = r.read("apps/tui/src/input/ex.rs")
+        self.assertTrue(ex.startswith("//! Ex.\n#![allow(unused)]\npub(super) mod cmd;\n"), ex)
+        self.assertIn("use crate::input::ex::cmd as ex_cmd;", ex)
 
 
 class LexTest(unittest.TestCase):

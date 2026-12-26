@@ -55,6 +55,13 @@ EXPECTED_RESIDUE = [
 ]
 
 
+RUST_KEYWORDS = {"as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if",
+                 "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self",
+                 "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while",
+                 "async", "await", "dyn", "abstract", "become", "box", "do", "final", "macro", "override",
+                 "priv", "typeof", "unsized", "virtual", "yield", "try", "gen"}
+
+
 class Fail(Exception):
     pass
 
@@ -414,6 +421,10 @@ def resolve(rows: list[tuple[int, str, str]], files: list[str], untracked: list[
             errs.append(f"M1 clash: `{dst}` and `{dst[:-3]}/mod.rs` would both exist")
         elif base != "mod.rs" and dst[:-3] in final_dirs and dst[:-3] + ".rs" == dst:
             pass  # `x.rs` beside `x/`: the self-named form, legal until the module-form phase
+    for dst in sorted(set(resolved.values())):
+        stem = posixpath.basename(dst)[:-3] if dst.endswith(".rs") else None
+        if stem in RUST_KEYWORDS:
+            errs.append(f"`{dst}`: `{stem}` is a Rust keyword and cannot name a module")
     order = _move_order(resolved)
     if order is None:
         errs.append("the moves form a cycle (a target is also a source that is never freed)")
@@ -909,13 +920,20 @@ class Rewriter:
             if decl:
                 text = re.sub(r"\bmod\s+" + re.escape(decl.name) + r"\s*;", f"mod {name};", decl.text)
                 vis = decl.vis
-                # A private item of the crate root, or a `pub(super)` one a level down, was visible crate-wide.
-                if (vis == "" and len(old_parent[1]) == 0) or (vis == "pub(super)" and len(old_parent[1]) == 1):
-                    text = re.sub(r"(^|\n)((?:pub\s*\(\s*super\s*\)\s*)?)mod " + name + ";",
-                                  lambda m: m.group(1) + "pub(crate) mod " + name + ";", text)
-                    vis = "pub(crate)"
-                elif vis == "pub(super)" or vis.startswith("pub(in"):
+                # Keep the declaration's reach: private at P is visible in P, which `pub(super)` gives one
+                # level below P; anything else widens to `pub(crate)`.
+                mp = self.map_mod(old_parent)
+                want = vis
+                if vis in ("", "pub(self)") and new_parent != mp:
+                    want = "pub(super)" if new_parent[0] == mp[0] and new_parent[1][:-1] == mp[1] else "pub(crate)"
+                elif vis == "pub(super)" and new_parent != mp:
+                    want = "pub(crate)"
+                elif vis.startswith("pub(in"):
                     self.report.residue.append(f"{d}: declared `{vis}`; its reach changed with the move")
+                if want != vis:
+                    text = re.sub(r"(^|\n)(?:pub\s*\([^)]*\)\s*)?mod " + name + ";",
+                                  lambda m: m.group(1) + want + " mod " + name + ";", text)
+                    vis = want
                 cfgs = list(decl.cfgs)
             else:
                 text, vis, cfgs = f"mod {name};", "", []
@@ -947,7 +965,9 @@ class Rewriter:
                 gen[gfile].insert(0, hdr.rstrip("\n")) if hdr else None
                 continue
             gp = (parent[0], parent[1][:-1])
-            vis = max((k[1] for k in kids), key=vis_rank) if kids else ""
+            # The group is declared in gp: a child's `pub(super)` (visible in gp) needs no more than private.
+            vis = max((("" if k[1] == "pub(super)" else ("pub(crate)" if k[1].startswith("pub(in") else k[1]))
+                       for k in kids), key=vis_rank) if kids else ""
             common = set.intersection(*(set(k[2]) for k in kids)) if kids else set()
             text = "".join(c + "\n" for c in sorted(common)) + (vis + " " if vis else "") + f"mod {parent[1][-1]};"
             children.setdefault(gp, []).append((parent[1][-1], vis, sorted(common), text))
@@ -1137,7 +1157,7 @@ class Rewriter:
                     kind, ab, _ = self.resolve_segs(lf.segs, sc, crate_old) if lf.segs[0] != name or \
                         lf.segs[0] in ("crate", "self", "super") or len(lf.segs) > 1 else ("none", None, 0)
                     if ab and self.map_mod(ab) != ab and self._is_module(ab):
-                        sc.binds[name] = (ab, lf.segs[-1], lf.alias is not None)
+                        sc.binds[name] = (ab, lf.segs[-1], True)  # pass 2 keeps the name with an alias
                 k = j + 1
                 continue
             k += 1
@@ -1172,6 +1192,9 @@ class Rewriter:
                     changed = True
                     newsegs = txt.split("::") if not txt.startswith("::") else [""] + txt[2:].split("::")
                     alias = lf.alias
+                    # A renamed module keeps its old binding name, so every use of it in scope still resolves.
+                    if alias is None and not lf.glob and newsegs[-1] != segs[-1]:
+                        alias = segs[-1]
                     out.append((newsegs, alias, lf.glob))
             if changed:
                 edits.append((stmt.start, stmt.end, "use " + render_use(out)))
@@ -1260,13 +1283,32 @@ class Rewriter:
             elif live:
                 p = min(d.start for d in live)
             else:
-                p = 0
-                for m in re.finditer(r"(?m)^(//!.*|#!\[[^\n]*\]|\s*)\n", text):
-                    if m.start() != p:
-                        break
-                    p = m.end()
+                p = self._header_end(text, toks)
             out.append((p, ins + "\n"))
         return out
+
+    @staticmethod
+    def _header_end(text: str, toks: list[Tok]) -> int:
+        """The line end after the leading inner attributes and comments."""
+        p, k = 0, 0
+        while k < len(toks):
+            t = toks[k]
+            if t.kind == "comment":
+                p, k = t.end, k + 1
+                continue
+            if t.text == "#" and k + 2 < len(toks) and toks[k + 1].text == "!" and toks[k + 2].text == "[":
+                depth, j = 0, k + 2
+                while j < len(toks):
+                    depth += toks[j].text == "["
+                    depth -= toks[j].text == "]"
+                    if depth == 0:
+                        break
+                    j += 1
+                p, k = toks[j].end, j + 1
+                continue
+            break
+        nl = text.find("\n", p)
+        return len(text) if nl == -1 else nl + 1
 
     _CMT_PATH = re.compile(r"(?<![\w:])((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)")
 
