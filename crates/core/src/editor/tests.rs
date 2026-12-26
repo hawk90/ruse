@@ -17,28 +17,44 @@ mod typeahead_tests;
 mod unchanged_tests;
 mod visual_tests;
 
-pub(super) fn run_bytes(initial: &[u8], cmds: &[Command]) -> EditorState {
-    let mut st = EditorState::new(initial.to_vec());
+fn apply_all(st: &mut EditorState, cmds: &[Command]) {
     for c in cmds {
-        apply_command(&mut st, c);
+        apply_command(st, c);
     }
+}
+
+fn run_bytes(initial: &[u8], cmds: &[Command]) -> EditorState {
+    let mut st = EditorState::new(initial.to_vec());
+    apply_all(&mut st, cmds);
     st
 }
 
-pub(super) fn run(initial: &str, cmds: &[Command]) -> EditorState {
+fn run(initial: &str, cmds: &[Command]) -> EditorState {
     run_bytes(initial.as_bytes(), cmds)
 }
 
-pub(super) fn run_at_space_indent(initial: &str, cursor: usize, cmds: &[Command]) -> EditorState {
+fn run_setup(initial: &str, setup: impl FnOnce(&mut EditorState), cmds: &[Command]) -> EditorState {
     let mut st = EditorState::new(initial.as_bytes().to_vec());
-    st.view.indent.style = IndentStyle::Space;
-    st.set_cursor(BytePos(cursor));
-    for c in cmds {
-        apply_command(&mut st, c);
-    }
+    setup(&mut st);
+    apply_all(&mut st, cmds);
     st
 }
 
-pub(super) fn text(st: &EditorState) -> String {
+fn run_at(initial: &str, cursor: usize, cmds: &[Command]) -> EditorState {
+    run_setup(initial, |st| st.set_cursor(BytePos(cursor)), cmds)
+}
+
+fn run_at_space_indent(initial: &str, cursor: usize, cmds: &[Command]) -> EditorState {
+    run_setup(
+        initial,
+        |st| {
+            st.view.indent.style = IndentStyle::Space;
+            st.set_cursor(BytePos(cursor));
+        },
+        cmds,
+    )
+}
+
+fn text(st: &EditorState) -> String {
     String::from_utf8(st.bytes().to_vec()).expect("utf8")
 }

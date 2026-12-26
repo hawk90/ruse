@@ -1459,16 +1459,11 @@ mod single_key_edit_tests {
 
 #[cfg(test)]
 mod shift_tests {
-    use crate::editor::tests::{run, text};
+    use crate::editor::tests::{run, run_setup, text};
     use crate::editor::*;
 
     fn run_indent(initial: &str, tw: usize, style: IndentStyle, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_indent(tw, style);
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+        run_setup(initial, |st| st.set_indent(tw, style), cmds)
     }
 
     #[test]
@@ -1682,16 +1677,15 @@ mod shift_tests {
 
 #[cfg(test)]
 mod format_tests {
-    use crate::editor::tests::text;
+    use crate::editor::tests::{run_setup, text};
     use crate::editor::*;
 
     fn run_tw(initial: &str, tw: usize, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_option(EditorOption::TextWidth(tw));
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+        run_setup(
+            initial,
+            |st| st.set_option(EditorOption::TextWidth(tw)),
+            cmds,
+        )
     }
 
     #[test]

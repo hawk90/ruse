@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod typeahead_mark_tests {
+    use crate::editor::tests::run_setup;
     use crate::editor::*;
 
     /// Apply `cmds` from `cursor`, each as typeahead when `typeahead` is set.
@@ -13,13 +14,11 @@ mod typeahead_mark_tests {
         typeahead: bool,
         cmds: &[Command],
     ) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_cursor(BytePos(cursor));
-        st.view.typeahead = typeahead;
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+        let setup = |st: &mut EditorState| {
+            st.set_cursor(BytePos(cursor));
+            st.view.typeahead = typeahead;
+        };
+        run_setup(initial, setup, cmds)
     }
 
     fn typed(lead: Command, s: &str) -> Vec<Command> {

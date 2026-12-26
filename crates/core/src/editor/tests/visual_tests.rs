@@ -1,5 +1,8 @@
 //! Visual, blockwise and Select modes and their operators. Split from `editor/tests.rs` (#1397).
 
+use crate::editor::tests::{run, text};
+use crate::editor::*;
+
 #[cfg(test)]
 mod visual_swap_tests {
     use crate::editor::tests::{run, text};
@@ -620,9 +623,6 @@ mod visual_swap_tests {
         assert!(st.selection_span().is_none());
     }
 }
-
-use crate::editor::tests::{run, text};
-use crate::editor::*;
 
 #[test]
 fn visual_case_recases_the_selection() {
@@ -2645,16 +2645,14 @@ mod raw_mark_column_tests {
 /// sequence being one (nvim v0.13.0: `vrz` on "é" is "z", `v$rz` on "éaé" is "zzz").
 #[cfg(test)]
 mod visual_replace_cluster_tests {
+    use crate::editor::tests::{run, text};
     use crate::editor::*;
 
     fn visual_r(initial: &str, kind: SelectKind, moves: &[Command]) -> String {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        apply_command(&mut st, &Command::EnterVisual { kind });
-        for c in moves {
-            apply_command(&mut st, c);
-        }
-        apply_command(&mut st, &Command::ReplaceSelectionChar('z'));
-        String::from_utf8(st.bytes().to_vec()).expect("utf8")
+        let mut cmds = vec![Command::EnterVisual { kind }];
+        cmds.extend_from_slice(moves);
+        cmds.push(Command::ReplaceSelectionChar('z'));
+        text(&run(initial, &cmds))
     }
 
     #[test]

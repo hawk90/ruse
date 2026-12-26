@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod insert_entry_tests {
-    use crate::editor::tests::{run, text};
+    use crate::editor::tests::{run, run_at, text};
     use crate::editor::*;
 
     #[test]
@@ -402,12 +402,7 @@ mod insert_entry_tests {
 
     // Like `run`, but seeds the cursor at the end of `initial` (where a closer would be typed).
     fn run_at_end(initial: &str, cmds: &[Command]) -> EditorState {
-        let mut st = EditorState::new(initial.as_bytes().to_vec());
-        st.set_cursor(BytePos(initial.len()));
-        for c in cmds {
-            apply_command(&mut st, c);
-        }
-        st
+        run_at(initial, initial.len(), cmds)
     }
 
     #[test]
