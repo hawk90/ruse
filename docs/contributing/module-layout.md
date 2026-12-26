@@ -20,6 +20,11 @@ related:
 
 # ruse — Module Layout and Test-File Conventions
 
+> **Proposed replacement:** [RFC-0054](../rfc/proposed/RFC-0054-findable-source-and-test-layout.md) (D-097,
+> proposed) replaces these rules with a prescriptive layout (thin `x/mod.rs`, two unit-test forms, one test
+> binary per area, domain folders). Until D-097 is decided, the rules below hold. Its first checker PR rewrites
+> this file and `tools/rusekit/docs/module_layout.py` together (RFC-0054 Appendix A).
+
 This file writes down what the code already does. Each rule gives the measured count it rests on and the
 known exceptions. It does not ask for existing files to be renamed or moved. The counts are
 re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measuring)).

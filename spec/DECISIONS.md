@@ -2799,3 +2799,53 @@ related:
   cross-binary scheduler; a nextest release breaks the required check twice in a milestone.
 - Refs: [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), D-034, D-070, RA-RUSE-006,
   #2791, #2792, #2786, #2562, #2610, #2783.
+
+## D-097 — The source and test layout is prescribed for findability: thin `mod.rs`, two unit-test forms, one test binary per area, domain folders · open (proposed)
+- **Context:** [RFC-0054](../docs/rfc/proposed/RFC-0054-findable-source-and-test-layout.md). Measured at
+  `28e1a8f0`: 53 entries at the top of `apps/tui/src`, 42 at the top of `crates/core/src`, 126 integration-test
+  targets (115 flat in `apps/tui/tests`, 49 of them named `pty_*` for the harness), 16 `x/mod.rs` against 71
+  `x.rs` + `x/` directories, and unit tests in three forms (161 inline, 38 `tests.rs`, 78 `*_tests.rs`).
+  `docs/contributing/module-layout.md` describes this mix and forbids moves. The maintainer asked for a
+  layout in which folders and code are found by name, and accepted the breakage of the move.
+- **Proposed decision:**
+  - **Paths are code.** The path is the module path. Folders are domain nouns, and files are named for the
+    one concept they hold and read as `parent::file`. No stutter, no generic names (`tests/support/`
+    excepted), no two code files of a crate sharing `parent/file`. Test files are named for the behaviour.
+    Name-content agreement is a review rule. Acceptance criterion: every file is found by a fuzzy finder with
+    at most two path segments.
+  - **Module form:** a module with children is `foo/mod.rs` (clippy `self_named_module_files`, `deny` in both
+    crates). `mod.rs` and `lib.rs` are thin: docs, comments, attributes, `mod` and `use` declarations only. A
+    leaf is `foo.rs`.
+  - **Unit tests:** inline `mod tests { … }` in a leaf, whatever its size (a test module over 300 lines is a
+    split trigger, not a gate); `foo/tests.rs`, or a hub `foo/tests/mod.rs` + `foo/tests/<topic>.rs`, in a
+    directory module. `*_tests.rs` and `unit_tests` are retired; test-only files live under `tests/` or are
+    `tests.rs`, which is the one path rule the size scan, the source scan and dupfind share.
+  - **Integration tests:** `<crate>/tests/<area>/main.rs` with `mod <file>;`. Areas by behaviour: 14 in
+    `apps/tui` (`cmdline`, `emacs`, `files`, `guards`, `lifecycle`, `lsp`, `messages`, `remote`, `screen`,
+    `session`, `terminal`, `trace`, `vim`, `vterm`), 5 in `crates/core` (`document`, `editor`, `guards`,
+    `pattern`, `properties`). `tests/support/` is the one helper folder, included by one `#[path]` per area
+    root. Tests that re-run themselves derive their name from `module_path!()` and assert the copy ran.
+    After RFC-0053 slice 2. This amends D-096's "Rejected" line: merging the binaries stays rejected as a
+    speed measure, and is adopted for findability; its gain in build time and disk is to be measured.
+  - **Source top level:** `apps/tui/src` in 13 domain folders (`app`, `config`, `input`, `lsp`, `observe`,
+    `persist`, `platform`, `remote`, `sched`, `syntax`, `ui`, `view`, `vterm`) plus `headless.rs`,
+    `fuzz_entry.rs` and the crate roots. `crates/core/src` in `text` (the document layer; the INV-DOC-VIEW
+    scan becomes a glob), `chars`, `register`, `command`, `motion`, `editor`, `pattern`, `workspace` plus five
+    crate-wide files. The folders are domains, not a dependency layering: the non-test module graph has one
+    23-module cycle.
+  - **Enforcement:** that clippy lint, and `tools/rusekit/docs/module_layout.py` evolved to place files (a
+    file outside an allowed place is an error), with one exception table in `module-layout.md` (a reason per
+    row; ratchet rows only shrink; a row matching nothing is an error). No other layout guard. A new rule
+    kind is an amendment to this decision; a new top-level folder is a table row.
+  - **Mechanics:** pure-move PRs (`git mv` plus the declaration, path and name-string edits a move needs),
+    one area per PR when no open PR touches its paths, each listed in a new `.git-blame-ignore-revs` (by the
+    next PR, since the squash hash is known only after merge), each proving its `--list` set unchanged
+    modulo the prefix, each waiting for `rust-macos`. Order: integration tests; the checker; one PR per
+    `apps/tui/src` area doing folder, form and unit tests together; the thin extraction (a refactor, not a
+    move); `crates/core/src`. Rollback is a revert.
+- **Open:** Q1-Q10 of RFC-0054 (module form, thin rule, unit-test threshold, areas, shared helpers, the
+  names `observe` and `vterm`, whether `crates/core` is regrouped, the order, self-re-running tests).
+- **Re-evaluate if:** the 23-module cycle is broken (then a folder dependency direction); permanent exception
+  rows keep accumulating; a test needs its own process under `cargo test`; nextest is rolled back.
+- Refs: [RFC-0054](../docs/rfc/proposed/RFC-0054-findable-source-and-test-layout.md), D-076, D-096,
+  [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), #1689, #2813.
