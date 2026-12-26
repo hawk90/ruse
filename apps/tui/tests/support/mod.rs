@@ -1380,7 +1380,9 @@ pub fn run_detached_env(
 }
 
 /// A fresh pseudo-terminal, as (master, slave). The slave can stand in as a child's stdin or stdout, so a
-/// test can give the binary a terminal on one side only.
+/// test can give the binary a terminal on one side only. Both are close-on-exec: a child holds only the
+/// copies its stdio names, so no other child (the test's own, or a sibling test's forked meanwhile) holds the
+/// master, and dropping the harness's is the hang-up (#2794).
 pub fn open_pty() -> (File, File) {
     let (mut master, mut slave) = (-1, -1);
     let started = Instant::now();
@@ -1407,8 +1409,12 @@ pub fn open_pty() -> (File, File) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    // SAFETY: openpty returned two fresh fds that nothing else owns.
-    unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) }
+    // SAFETY: openpty returned two fresh fds that nothing else owns; `fcntl` only sets their fd flags.
+    unsafe {
+        libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
+        (File::from_raw_fd(master), File::from_raw_fd(slave))
+    }
 }
 
 impl Editor {
@@ -1458,10 +1464,9 @@ impl OnSlave {
             ws_ypixel: 0,
         };
         // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads. The master is
-        // close-on-exec, so the editor holds no copy of it: dropping the harness's is the hang-up.
+        // close-on-exec (`open_pty`), so the editor holds no copy of it: dropping ours is the hang-up.
         unsafe {
             assert_eq!(libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size), 0);
-            libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
         }
         let home = scratch.0.join("home");
         let child = ruse()

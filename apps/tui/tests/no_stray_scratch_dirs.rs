@@ -872,7 +872,11 @@ fn every_test_spawn_of_the_binary_leaves_the_runners_terminal() {
         seen.insert(rel.clone());
         match BIN_NAMERS.iter().find(|(p, ..)| *p == rel) {
             Some((_, n, _)) if *n == sites.len() => {}
-            _ => problems.push(format!(
+            Some((_, n, _)) => problems.push(format!(
+                "{rel}:{sites:?}: has {}, BIN_NAMERS says {n}",
+                sites.len()
+            )),
+            None => problems.push(format!(
                 "{rel}:{sites:?}: names the binary under test outside `tests/support/mod.rs`; a child \
                  spawned from it keeps the runner's controlling terminal: start it with `support::ruse()` \
                  (#2794), or name the file in BIN_NAMERS with why"
