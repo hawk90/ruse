@@ -393,11 +393,11 @@ class RewriteRulesTest(Case):
 
 
 class AreaTest(Case):
-    def test_a_test_root_joins_a_generated_area_binary(self):
+    def test_a_test_root_joins_a_generated_area_root(self):
         files = dict(BASE, **{"apps/tui/tests/session_fuzz.rs": "#![cfg(unix)]\nfn h() {}\n#[test]\nfn f() { crate::h(); }\n"})
         r, _ = self.moved(files, "apps/tui/tests/session_fuzz.rs\tapps/tui/tests/session/fuzz.rs\n")
-        self.assertEqual(r.read("apps/tui/tests/session/main.rs"), "#![cfg(unix)]\nmod fuzz;\n")
-        self.assertIn("crate::fuzz::h()", r.read("apps/tui/tests/session/fuzz.rs"))
+        self.assertEqual(r.read("apps/tui/tests/session.rs"), "#![cfg(unix)]\nmod session {\n    mod fuzz;\n}\n")
+        self.assertIn("crate::session::fuzz::h()", r.read("apps/tui/tests/session/fuzz.rs"))
         self.assertTrue(r.exists("apps/tui/tests/session/fuzz.proptest-regressions"))
 
 

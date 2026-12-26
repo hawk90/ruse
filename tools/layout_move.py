@@ -253,15 +253,14 @@ class Layout:
             if len(rest) == 1:
                 return ((pkg, f"{top}:{rest[0]}"), ())
             area = rest[0]
-            if posixpath.join(pkg, top, area, "main.rs") in self.files or (
-                    top == "tests" and area not in SHARED_TEST_DIRS
-                    and posixpath.join(pkg, top, area + ".rs") not in self.files):
-                inner = rest[1:]
-                if inner in (["main"],):
-                    inner = []
-                if inner and inner[-1] == "mod":
-                    inner = inner[:-1]
-                return ((pkg, f"{top}:{area}"), tuple(inner))
+            inner = rest[1:]
+            if inner and inner[-1] == "mod":
+                inner = inner[:-1]
+            if posixpath.join(pkg, top, area, "main.rs") in self.files:
+                return ((pkg, f"{top}:{area}"), tuple(i for i in inner if i != "main"))
+            if top == "tests" and area not in SHARED_TEST_DIRS:
+                # D-097 amended: the root `tests/<area>.rs` wraps its files in an inline `mod <area> {}`.
+                return ((pkg, f"{top}:{area}"), (area, *inner))
             inner = rest[:-1] if rest[-1] == "mod" else rest
             return ((pkg, f"shared:{top}"), tuple(inner))
         return (("file", path), ())
@@ -276,10 +275,16 @@ class Layout:
                 return posixpath.join(base, "lib.rs" if kind == "lib" else "main.rs")
         elif kind.startswith(tuple(f"{t}:" for t in TARGET_DIRS)):
             top, area = kind.split(":", 1)
+            single = posixpath.join(pkg, top, area + ".rs")
+            main = posixpath.join(pkg, top, area, "main.rs")
             if not segs:
-                single = posixpath.join(pkg, top, area + ".rs")
-                return single if single in self.files else posixpath.join(pkg, top, area, "main.rs")
-            base = posixpath.join(pkg, top, area)
+                return single if single in self.files or main not in self.files else main
+            if main in self.files:
+                base = posixpath.join(pkg, top, area)
+            elif segs == (area,):
+                return None
+            else:
+                base, segs = posixpath.join(pkg, top), segs
         else:
             return None
         stem = posixpath.join(base, *segs)
@@ -291,14 +296,14 @@ class Layout:
     def grouping_file(self, mod: Mod) -> str:
         """Where a generated module file for `mod` goes: `<dir>/mod.rs`, or `main.rs` for an area root."""
         (pkg, kind), segs = mod
-        if not segs:
+        if not segs or (kind.startswith("tests:") and segs == (kind[6:],)):
             top, area = kind.split(":", 1)
-            return posixpath.join(pkg, top, area, "main.rs")
+            return posixpath.join(pkg, top, area + ".rs")
         if kind in ("lib", "bin:main"):
             base = posixpath.join(pkg, "src")
         else:
             top, area = kind.split(":", 1)
-            base = posixpath.join(pkg, top, area)
+            base = posixpath.join(pkg, top)
         return posixpath.join(base, *segs, "mod.rs")
 
 
@@ -861,7 +866,7 @@ class Rewriter:
     # -- module map
     def _build_modmap(self) -> None:
         self.generated: dict[str, Mod] = {}
-        # A test root moved under `<pkg>/tests/<area>/` joins the area binary, whose `main.rs` is generated.
+        # A test root moved under `<pkg>/tests/<area>/` joins the area binary, whose root `<area>.rs` is generated.
         for s, d in self.plan.rows:
             mo = self.old.module(s)
             pkg = self.old.pkg_of(d)
@@ -869,10 +874,10 @@ class Rewriter:
                 continue
             rest = d[len(pkg) + 1:].split("/") if pkg else d.split("/")
             if len(rest) >= 3 and rest[0] in TARGET_DIRS:
-                main = posixpath.join(pkg, rest[0], rest[1], "main.rs")
-                if main not in self.old.files:
-                    self.new.files.add(main)
-                    self.generated[main] = ((pkg, f"{rest[0]}:{rest[1]}"), ())
+                root = posixpath.join(pkg, rest[0], rest[1] + ".rs")
+                if root not in self.old.files:
+                    self.new.files.add(root)
+                    self.generated[root] = ((pkg, f"{rest[0]}:{rest[1]}"), (rest[1],))
         for s, d in self.plan.rows:
             mo, mn = self.old.module(s), self.new.module(d)
             if mo and mn and mo != mn and mo[0][0] != "file":
@@ -970,8 +975,17 @@ class Rewriter:
                 continue
             gfile = self.new.grouping_file(parent)
             self.generated[gfile] = parent
-            gen.setdefault(gfile, []).extend(k[3] for k in kids)
             self.new.files.add(gfile)
+            if parent[0][1].startswith("tests:") and parent[1] == (parent[0][1][6:],):
+                if gfile in self.old.files:
+                    self.report.residue.append(f"{gfile}: add {', '.join(k[0] for k in kids)} to `mod {parent[1][0]} {{}}`")
+                    continue
+                common = set.intersection(*(set(k[2]) for k in kids)) if kids else set()
+                hdr = "".join(c.replace("#[", "#![", 1) + "\n" for c in sorted(common))
+                body = "".join("".join("    " + ln + "\n" for ln in k[3].split("\n")) for k in kids)
+                gen.setdefault(gfile, []).append(hdr + f"mod {parent[1][0]} {{\n" + body + "}")
+                continue
+            gen.setdefault(gfile, []).extend(k[3] for k in kids)
             if not parent[1]:
                 common = set.intersection(*(set(k[2]) for k in kids)) if kids else set()
                 hdr = "".join(c.replace("#[", "#![", 1) + "\n" for c in sorted(common))
