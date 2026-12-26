@@ -120,8 +120,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    /// A liveness bound only: what must happen happens at once; past this it never will.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
     /// Names the one probe a fresh copy of this test binary runs: the passes below signal every member
     /// of this process's registry, so they run where no other test's server is a member.
     const PROBE_ENV: &str = "RUSE_GROUPS_PROBE";

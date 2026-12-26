@@ -652,11 +652,9 @@ mod tests {
         }
     }
 
-    /// A liveness bound: generous enough that no load makes a healthy run reach it, so reaching it means
-    /// "never", not "slow" (#2290). It is never scaled by load. The tools the bounded tests run sleep
-    /// past it (300 s), so only the timeout under test can end them within it.
+    // The tools the bounded tests run sleep past it (300 s), so only the timeout under test ends them in it.
     #[cfg(unix)]
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     /// That a bounded call that ended its tool took `took`, for a `timeout`: the deadline is the contract
     /// and load can only lengthen it, so the lower bound is strict; the upper bound is only a hang guard,
@@ -817,13 +815,7 @@ mod tests {
             bound *= 4;
         };
         // Killed, the grandchild is reaped by its new parent (init), not by us: wait for that, bounded.
-        let until = Instant::now() + HANG_GUARD;
-        // SAFETY: signal 0 only probes whether `pid` exists.
-        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // SAFETY: as above.
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        let alive = !crate::gone_within(pid, HANG_GUARD);
         if alive {
             // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
             unsafe { libc::kill(pid, libc::SIGKILL) };

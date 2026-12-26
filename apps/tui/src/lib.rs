@@ -125,22 +125,6 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     s
 }
 
-/// The CPU time the calling thread has used so far: what a test bounds to check work is cheap, since a
-/// loaded machine stretches wall time but barely this (#2297).
-#[cfg(test)]
-pub(crate) fn thread_cpu() -> std::time::Duration {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid, writable timespec.
-    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
-    let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
-    let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
-    std::time::Duration::new(secs, nanos)
-}
-
 /// A test's scratch directory (#1366, #2023), and the wait a test script that ignores SIGHUP uses so it
 /// dies with a killed test run (#2311): one helper for the unit tests, the integration tests and the
 /// benches (`tests/support/hygiene.rs`).
@@ -155,6 +139,11 @@ mod hygiene;
 pub(crate) use hygiene::{detached, output_tethered, spawn_tethered};
 #[cfg(test)]
 pub(crate) use hygiene::{TestDir, ALIVE, UNTIL_ORPHANED};
+// The tests' liveness bound and process probes (`tests/support/proc_probe.rs`, #2807), which hygiene loads.
+#[cfg(test)]
+pub(crate) use hygiene::proc_probe::{assert_shutdown_then_exit, wait_until, HANG_GUARD};
+#[cfg(all(test, unix))]
+pub(crate) use hygiene::proc_probe::{gone_now, gone_within, thread_cpu, threads};
 
 /// The one builder of `sh`-scripted fake language servers (#2547, #2529): read before reply, the same under
 /// dash and bash, no wait past the test (`tests/support/fake_lsp.rs`).
@@ -168,22 +157,12 @@ mod fake_lsp;
 #[cfg(all(test, unix))]
 pub(crate) use fake_lsp::FakeServer;
 
-/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject
-/// budget scaled alike so a filtering test does not abort a long run.
+/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`crates/core/tests/common/proptest_cases.rs`).
 #[cfg(test)]
-pub(crate) fn test_cases(n: u32) -> proptest::prelude::ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let base = proptest::prelude::ProptestConfig::default();
-    proptest::prelude::ProptestConfig {
-        cases: n.saturating_mul(scale),
-        max_global_rejects: base.max_global_rejects.saturating_mul(scale),
-        ..base
-    }
-}
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+#[cfg(test)]
+pub(crate) use proptest_cases::cases as test_cases;
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -191,12 +170,8 @@ mod tests {
     //! and removed whatever a test left in it, and `UNTIL_ORPHANED` ends when the process that started it dies.
 
     use std::os::unix::fs::PermissionsExt;
-    use std::time::{Duration, Instant};
 
-    use crate::{TestDir, UNTIL_ORPHANED};
-
-    /// A liveness bound: what must happen is waited for up to this long, never slept for.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::{TestDir, HANG_GUARD, UNTIL_ORPHANED};
 
     /// #2199, #2000: a leftover of an earlier run whose process had this pid is never reused, whatever it
     /// holds: the next free name is taken. Leftovers are planted at the names this process's next dirs would
@@ -333,17 +308,38 @@ mod tests {
             .trim()
             .parse()
             .expect("the waiter's pid");
-        let deadline = Instant::now() + HANG_GUARD;
-        // SAFETY: signal 0 only probes whether `pid` (the test's orphaned grandchild) exists.
-        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // SAFETY: as above.
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        let alive = !crate::gone_within(pid, HANG_GUARD);
         if alive {
             // SAFETY: `pid` is this test's own grandchild; do not leak it past a failure.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
         assert!(!alive, "the waiter outlived its parent");
+    }
+
+    /// #2807: a pid is gone only when `kill(pid, 0)` fails with ESRCH. Pid 1 runs (another user's process
+    /// answers EPERM to a test that is not root), a zombie still has its pid, and a reaped child is gone.
+    #[test]
+    fn a_pid_is_gone_only_when_no_process_has_it() {
+        assert!(!crate::gone_now(1), "pid 1 is alive, whoever owns it");
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn sh");
+        let pid = libc::pid_t::try_from(child.id()).expect("the pid fits");
+        // SAFETY: an all-zero siginfo_t is a valid out-value; WNOWAIT leaves the exited child unreaped.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid, writable siginfo_t; `pid` is this test's own child.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                libc::id_t::try_from(pid).expect("a positive pid"),
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        assert_eq!(rc, 0, "waitid");
+        assert!(!crate::gone_now(pid), "a zombie still has its pid");
+        child.wait().expect("reap sh");
+        assert!(crate::gone_now(pid), "a reaped child is gone");
     }
 }

@@ -13,7 +13,7 @@
 
 #[allow(
     dead_code,
-    reason = "the shared test hygiene module: this file uses only its TestDir and UNTIL_ORPHANED"
+    reason = "the shared test hygiene module: this file uses only its TestDir, UNTIL_ORPHANED and thread_cpu"
 )]
 #[path = "support/hygiene.rs"]
 mod hygiene;
@@ -34,22 +34,8 @@ const BOUNDED: Duration = Duration::from_secs(10);
 /// is loose enough that no amount of scheduling delay on a loaded machine reaches it.
 const HANG_GUARD: Duration = Duration::from_secs(300);
 
-/// CPU time consumed by the calling thread so far: unlike wall time, it does not grow while the thread
-/// waits for a core.
 #[cfg(unix)]
-fn thread_cpu_time() -> Duration {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid, writable timespec; CLOCK_THREAD_CPUTIME_ID exists on Linux and macOS.
-    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut ts) };
-    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
-    Duration::new(
-        u64::try_from(ts.tv_sec).expect("non-negative seconds"),
-        u32::try_from(ts.tv_nsec).expect("nanoseconds below one second"),
-    )
-}
+use hygiene::proc_probe::thread_cpu as thread_cpu_time;
 
 /// No thread CPU clock off Unix: no reading, so every measured cost is zero and only the wall-clock
 /// [`HANG_GUARD`] applies there. Wall time standing in for CPU would make [`BOUNDED`] a load-sensitive
@@ -407,21 +393,9 @@ const COMMANDS: &[&str] = &[
     "<C-o>", "g;", "<C-e>", "<C-y>", "<C-f>", "<C-b>", "<C-d>", "<C-u>", "zt", "*", "#",
 ];
 
-/// `n` cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject budget
-/// scaled alike so a filtering test does not abort a long run.
-fn cases(n: u32) -> ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let base = ProptestConfig::default();
-    ProptestConfig {
-        cases: n.saturating_mul(scale),
-        max_global_rejects: base.max_global_rejects.saturating_mul(scale),
-        ..base
-    }
-}
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+use proptest_cases::cases;
 
 proptest! {
     #![proptest_config(cases(96))]

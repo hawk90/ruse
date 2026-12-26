@@ -315,9 +315,12 @@ test had missed:
 - **File round trip.** `apps/tui/tests/file_roundtrip.rs` opens and writes back, through the real binary,
   every file in `apps/tui/tests/fixtures/files/` (line-ending mixes, BOMs, no final newline, lone CR, NUL,
   invalid UTF-8, UTF-16, Latin-1, a long line); `persist/encoding.rs` holds the pure property.
-- **Deep tier.** Every proptest takes its case count from `cases(n)` / `test_cases(n)`, scaled by
-  `RUSE_PROPTEST_SCALE`. PRs run the base counts; the weekly `fuzz.yml` runs the suite at 16x and uploads
-  any new regression line.
+- **Deep tier.** Every scaled proptest takes its case count from the one `cases(n)`
+  (`crates/core/tests/common/proptest_cases.rs`, std and proptest only; `crate::test_cases` in both libs,
+  `#[path]` elsewhere), which scales the cases and the reject budget by `RUSE_PROPTEST_SCALE`. PRs run the
+  base counts; the weekly `fuzz.yml` runs the suite at 16x and uploads any new regression line. A
+  `proptest!` block with no config reads `PROPTEST_CASES` (4096 there) instead. Left unscaled on purpose,
+  for their cost, are `app/session/cache_tests.rs` and `app/lsp_coordinator/workspace_edit/tests.rs` (#2807).
 - **Coverage-guided fuzzing.** `fuzz/` is a separate cargo-fuzz workspace (excluded from the root build,
   `DEP-LIBFUZZER`) with targets for keystroke sessions, document operations, key decoding, trace parsing,
   journal replay, the terminal grid and the LSP framing; `fuzz.yml` runs each for 15 minutes weekly on
@@ -927,6 +930,10 @@ transformation pipeline stays dumpable (§3.2).
   breaking change, not silently re-recorded.
 - **A test leaves nothing behind** (#2023, #2311, #2552, #2553). One owner: `apps/tui/tests/support/hygiene.rs`,
   shared by the unit tests (`crate::TestDir`), the integration tests and the benches.
+  - Its `proc_probe` (`tests/support/proc_probe.rs`, #2807) is the one definition of `HANG_GUARD`,
+    `wait_until`, `thread_cpu`, `threads(pid)`, `gone_now`/`gone_within` and `assert_shutdown_then_exit`:
+    `crate::…` in unit tests, `support::…` or `hygiene::proc_probe::…` elsewhere. A pid is gone only when
+    `kill(pid, 0)` fails with `ESRCH`; `EPERM` is a live process.
   - Every scratch directory is a `TestDir` (or a `TestFile`, one file in its own). It is fresh (made with
     `create_dir`, so a leftover of an earlier run with the same pid is never reused), short
     (`/tmp/ruse-{tag}-{pid}-{n}` on Unix, so a socket in it fits `sun_path` and its width is the same in

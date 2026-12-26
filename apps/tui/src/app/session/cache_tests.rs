@@ -183,6 +183,7 @@ fn indent_folds_follow_shiftwidth_and_tabstop() {
 }
 
 proptest! {
+    // 32 cases, unscaled: ~0.7 s a case in debug, and the deep tier has no room for its 16x (#2807).
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]

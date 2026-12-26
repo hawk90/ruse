@@ -1,10 +1,6 @@
 //! A language server that stops reading its stdin (#1930), through the real binary on a PTY: editing a
 //! file far larger than the pipe buffer and `:q!` still work, and the editor exits promptly.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: `kill(pid, 0)` checks whether the editor's language server is gone"
-)]
 #![cfg(unix)]
 
 mod support;
@@ -12,7 +8,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use support::fake_lsp::FakeServer;
-use support::{wait_until, Editor, Scratch, HANG_GUARD};
+use support::{gone_within, wait_until, Editor, Scratch, HANG_GUARD};
 
 /// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request) once it
 /// read it, then never reads stdin again, and ends only when the editor ends it or the test is gone
@@ -77,7 +73,6 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
         .parse()
         .expect("a pid");
     // The server waits while the test runs, so it is gone only if the editor ended it.
-    // SAFETY: signal 0 only probes whether the pid exists.
-    let gone = wait_until(HANG_GUARD, || unsafe { libc::kill(pid, 0) != 0 });
+    let gone = gone_within(pid, HANG_GUARD);
     assert!(gone, "the server was ended with the editor");
 }

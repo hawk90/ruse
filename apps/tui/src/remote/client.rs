@@ -376,9 +376,7 @@ mod tests {
     }
 
     const SHORT: Duration = Duration::from_millis(150);
-    /// A liveness bound, never a latency check: a call that must end (by its own short deadline, an
-    /// error, or a reply) and has not by now never will; a 5 s bound failed slow healthy runs (#2297).
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     #[test]
     fn a_silent_peer_times_out_and_the_connection_is_unusable() {

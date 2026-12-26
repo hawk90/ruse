@@ -584,8 +584,7 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    /// A liveness bound only: a wait that must end does so at once; past this it never will.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     fn sleeper(class: ChildClass) -> ChildHandle {
         let mut spec = Spec::new("sleep");

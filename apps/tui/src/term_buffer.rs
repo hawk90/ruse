@@ -446,9 +446,7 @@ pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// A liveness bound: how long a test waits for something that must happen before it calls the run
-    /// hung. Generous enough that no load reaches it, so a failure means "never", not "slow" (#2297).
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     #[test]
     fn a_paste_is_bracketed_only_when_the_child_asked_and_carries_no_escape() {

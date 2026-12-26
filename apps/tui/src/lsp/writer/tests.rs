@@ -6,8 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// A deadline for waiting on the writer thread, never a measure of its speed.
-const HANG_GUARD: Duration = Duration::from_secs(60);
+use crate::HANG_GUARD;
 
 fn snapshot(text: &str) -> DocumentSnapshot {
     Document::new(DocumentId::FIRST, text).snapshot()

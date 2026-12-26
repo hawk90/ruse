@@ -13,7 +13,12 @@
 
 pub mod fake_lsp;
 pub mod hygiene;
+pub use hygiene::proc_probe;
 pub use hygiene::TestDir;
+#[allow(unused_imports, reason = "each test binary uses a subset")]
+pub use proc_probe::{
+    assert_shutdown_then_exit, gone_now, gone_within, thread_cpu, threads, wait_until, HANG_GUARD,
+};
 
 use std::ffi::CString;
 use std::fs::File;
@@ -177,12 +182,6 @@ pub fn home_at_cwd(scratch: &Scratch) -> String {
 /// The Emacs profile's `C-x C-f` prompt in a scratch started with [`home_at_cwd`]: whole, and fixed.
 pub const FIND_FILE_PROMPT: &str = "Find file: ~/";
 
-/// A liveness bound: how long a test waits for something that must happen before it calls the run hung.
-/// A hang guard, not a latency check: generous enough that no load makes a healthy run reach it, so a
-/// failure means "never", not "slow". What a tight budget used to guard (work that costs too much) is
-/// checked on the child's CPU time instead ([`Editor::cpu_time`]), which load barely inflates.
-pub const HANG_GUARD: Duration = Duration::from_secs(60);
-
 /// The CPU time (user + system) live process `pid` has used so far: the task's totals from `proc_pidinfo`
 /// (`PROC_PIDTASKINFO`, which keeps the time of threads that ended), in Mach absolute-time units that are
 /// not nanoseconds on arm64, so converted with `mach_timebase_info`.
@@ -239,44 +238,11 @@ fn process_cpu(_: libc::pid_t) -> Option<Duration> {
     None
 }
 
-/// The CPU time (user + system) the calling thread has used so far: for in-process work (a [`Headless`]
-/// session runs on the test's own thread), where the process total would count the tests running beside
-/// it. Like [`Editor::cpu_time`] it barely grows with the machine's load, so a test can bound the work a
-/// step costs without failing on a busy machine (#2297).
-///
-/// [`Headless`]: ruse_tui::headless::Headless
-pub fn thread_cpu() -> Duration {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid, writable timespec.
-    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
-    let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
-    let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
-    Duration::new(secs, nanos)
-}
-
 /// A `timeval` from `rusage` as a [`Duration`] (the field types differ between macOS and Linux).
 fn timeval(t: libc::timeval) -> Duration {
     let secs = u64::try_from(t.tv_sec).unwrap_or(0);
     let micros = u32::try_from(t.tv_usec).unwrap_or(0);
     Duration::from_secs(secs) + Duration::from_micros(u64::from(micros))
-}
-
-/// Wait (bounded) until `cond` holds; whether it did.
-pub fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + limit;
-    loop {
-        if cond() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// Read `path` until it holds `want` or a bounded deadline passes, then return what it holds. On a loaded CI

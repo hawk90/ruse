@@ -454,10 +454,7 @@ fn output_past_the_limit_is_cut_off_and_the_command_killed() {
     assert_eq!(out.raw, b"abc");
 }
 
-/// A liveness bound: how long a test waits for something that must happen before it calls the run hung.
-/// A hang guard, not a latency check: generous enough that no load makes a healthy run reach it, so a
-/// failure means "never", not "slow" (#2290). It is never scaled by load.
-const HANG_GUARD: Duration = Duration::from_secs(60);
+use crate::{gone_within, HANG_GUARD};
 
 /// What a command that waits to be interrupted runs: a wait that lasts while this test runs
 /// ([`crate::UNTIL_ORPHANED`]), so a command whose signal was lost outlives every bound and fails the test
@@ -524,19 +521,6 @@ fn interrupted<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> (T, Du
     got
 }
 
-/// Whether process `pid` is gone, waiting up to [`HANG_GUARD`] for it to be killed and reaped.
-fn gone(pid: libc::pid_t) -> bool {
-    let until = Instant::now() + HANG_GUARD;
-    while Instant::now() < until {
-        // SAFETY: signal 0 checks for existence only; nothing is delivered.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    false
-}
-
 /// The pid a command wrote to `file`.
 fn pid_in(file: &std::path::Path) -> libc::pid_t {
     std::fs::read_to_string(file)
@@ -591,7 +575,7 @@ fn an_interrupt_kills_the_running_command_and_its_group() {
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     let pid = pid_in(&pidfile);
     assert!(
-        gone(pid),
+        gone_within(pid, HANG_GUARD),
         "the background `sleep` {pid} outlived the interrupt"
     );
 }
@@ -636,7 +620,7 @@ fn an_interrupt_kills_a_command_that_ignores_sigterm() {
     // The cancel returns `Interrupted` even if the shell outlived it, so check that it is gone.
     let pid = pid_in(&shell);
     assert!(
-        gone(pid),
+        gone_within(pid, HANG_GUARD),
         "the shell {pid} that ignores SIGTERM was never killed"
     );
     // The 2 s grace is the contract (nvim's `KILL_TIMEOUT_MS`), timed from the interrupt: load can only
@@ -674,7 +658,7 @@ fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
     });
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     let pid = pid_in(&pidfile);
-    let alive = !gone(pid);
+    let alive = !gone_within(pid, HANG_GUARD);
     if alive {
         // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
         unsafe { libc::kill(pid, libc::SIGKILL) };
@@ -703,7 +687,10 @@ fn an_interrupt_ends_a_command_that_closed_its_output() {
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     assert!(took < HANG_GUARD, "the command was never ended: {took:?}");
     let pid = pid_in(&shell);
-    assert!(gone(pid), "the shell {pid} outlived the interrupt");
+    assert!(
+        gone_within(pid, HANG_GUARD),
+        "the shell {pid} outlived the interrupt"
+    );
 }
 
 /// #1837: the shell has no controlling terminal and leads its own session and group, as nvim's `:!`
@@ -914,7 +901,7 @@ fn an_interrupted_filter_does_not_wait_for_a_member_that_ignores_sigterm() {
         interrupted_taken(&[&trapped, &ready], || filter(&SH, &cmd, b"one\n"))
     });
     let pid = pid_in(&pidfile);
-    if !gone(pid) {
+    if !gone_within(pid, HANG_GUARD) {
         // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }

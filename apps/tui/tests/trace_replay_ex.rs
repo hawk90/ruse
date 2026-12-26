@@ -431,11 +431,13 @@ const EMACS_PIECES: &[&str] = &[
     "<C-Space><C-f><C-w>",
 ];
 
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 64,
         failure_persistence: None,
-        ..ProptestConfig::default()
+        ..proptest_cases::cases(64)
     })]
 
     /// Any session of keys and Ex edits, replayed from its trace, ends in the live document and cursor.

@@ -23,6 +23,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+/// The tests' liveness bound and process probes, loaded here so that every includer of this file has them
+/// once (the sweep uses [`proc_probe::gone_now`]).
+#[path = "proc_probe.rs"]
+pub mod proc_probe;
+
 /// The variable that names the test process to a grandchild (set by the PTY harness on the editor, which
 /// passes it on to its own children). [`ALIVE`] watches it as well as the parent.
 pub const TEST_PID_ENV: &str = "RUSE_TEST_PID";
@@ -348,14 +353,10 @@ pub fn test_dir_pid(name: &str) -> Option<u32> {
 /// SIGKILL, and a later run never reuses such a name, so the dir would stay on disk. A dir is removed only
 /// when all hold: its name is a `TestDir`'s ([`test_dir_pid`]); it is a directory, not a link (its own
 /// entry is not followed, and `remove_dir_all` follows no link inside it); this user owns it; its pid is
-/// not this process's; and no process has that pid (`kill(pid, 0)` fails with `ESRCH`: `EPERM` is another
-/// user's live process). A pid reused since is a live process, and its dir stays until a later sweep.
+/// not this process's; and no process has that pid ([`proc_probe::gone_now`]: `EPERM` is another user's
+/// live process). A pid reused since is a live process, and its dir stays until a later sweep.
 /// The dirs removed, for the test that checks this.
 #[cfg(unix)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: `kill(pid, 0)` only asks whether a dead run's pid is gone"
-)]
 pub fn sweep_stale(base: &Path) -> Vec<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let mut removed = Vec::new();
@@ -378,10 +379,7 @@ pub fn sweep_stale(base: &Path) -> Vec<PathBuf> {
         let Ok(pid) = libc::pid_t::try_from(pid) else {
             continue;
         };
-        // SAFETY: signal 0 only probes whether `pid` exists.
-        let dead = unsafe { libc::kill(pid, 0) } == -1
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if dead {
+        if proc_probe::gone_now(pid) {
             let dir = TestDir(e.path());
             dir.remove();
             if !dir.0.exists() {

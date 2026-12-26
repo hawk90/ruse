@@ -364,9 +364,7 @@ pub(crate) mod tests {
         assert!(!lines.join("\n").contains("not-json"));
     }
 
-    /// How long a test waits for the reader thread before it calls the wait a hang. Only a deadline: no
-    /// assertion depends on how fast the thread is (#2297).
-    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     /// A reader held on a full lane (RFC-0038 B4) waits on the lane, not on its input, so closing the loop's
     /// half (as `LspClient`'s `Drop` does before its bounded join) must end it.

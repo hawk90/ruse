@@ -889,18 +889,9 @@ fn lone_wide_half(g: &Grid) -> Option<(u16, u16)> {
         })
 }
 
-/// `n` cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920).
-fn cases(n: u32) -> ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    ProptestConfig {
-        cases: n.saturating_mul(scale),
-        ..ProptestConfig::default()
-    }
-}
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+use proptest_cases::cases;
 
 /// One piece of terminal output, weighted toward multi-byte units a read boundary can cut: CSI (with `;`
 /// and `:` parameters and private markers), OSC (BEL or ST), DCS, multi-byte and invalid UTF-8, C0, raw bytes.

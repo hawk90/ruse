@@ -474,7 +474,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(2048))]
+        #![proptest_config(crate::test_cases(2048))]
         /// `.` and `\w` as [`whole`] spells them take the cluster the owner gives from their first char,
         /// as if the text began there.
         #[test]

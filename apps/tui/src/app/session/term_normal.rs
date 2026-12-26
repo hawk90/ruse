@@ -250,8 +250,7 @@ mod hidden_snapshot_tests {
     use super::super::{Session, SessionInit, TermInfo};
     use crate::term_buffer::Terminal;
 
-    /// The longest the child may take to print what a step waits for.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     /// A session on `x`, with `/bin/sh` running in a terminal buffer no window shows yet: the session,
     /// its scratch dir, the editing buffer and the terminal's. `None` without a PTY (sandbox).
