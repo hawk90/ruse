@@ -995,17 +995,12 @@ fn g_normal_skips_lines_an_earlier_pass_deleted_or_joined() {
 #[test]
 fn a_failed_motion_ends_a_recursive_macro() {
     // `qaq` empties `a`, then `qa0xj@aq` records a macro that calls itself; replaying it stops when `j`
-    // fails on the last line, instead of running on to the replay key cap (#1085, nvim v0.12.6).
-    // Running on to the cap costs work, so it is bounded on this thread's CPU (the session runs on it),
-    // which load barely inflates, not on wall time (#2297).
-    let started = support::thread_cpu();
+    // fails on the last line, instead of running on to the replay key cap (#1085, nvim v0.12.6). The
+    // recording ran line 1, so the replay is `0xj@a` on lines 2 and 3 and `0xj` on line 4: 13 keys, counted
+    // exactly rather than bounded in CPU time, which a run to the cap stays under on a fast machine (#2786).
     let h = run("a1\na2\na3\na4\n", "qaqqa0xj@aq@a");
-    let cost = support::thread_cpu() - started;
+    assert_eq!(h.replayed_keys(), 13);
     assert_eq!(h.text(), "1\n2\n3\n4\n");
-    assert!(
-        cost < std::time::Duration::from_secs(10),
-        "took {cost:?} of CPU"
-    );
     // Keys typed after the failure still run: only the replay is flushed.
     assert_eq!(run("abc\n", "$wx").text(), "ab\n");
 }
