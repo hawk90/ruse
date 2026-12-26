@@ -20,12 +20,13 @@ import sys
 import time
 
 from rusekit import repo, render  # noqa: E402
-from rusekit.verify import cache
+from rusekit.verify import cache, stepenv
 
 # Steps come from the ONE registry (spec/verification.yaml) so verify, lefthook and CI cannot drift.
 #   scope: "spec_docs" | "rust"  · needs: tool that must exist · heavy: excluded from --changed
 #   gate_on: a file that must exist or the step is skipped.  "python3" in cmd → this interpreter.
 #   cache_exclude / cache_head / no_cache: the pass cache's inputs (cache.py).
+#   env_extra: variables this step gets beyond the registry's `step_env` (stepenv.py).
 REGISTRY = "spec/verification.yaml"
 
 
@@ -49,6 +50,7 @@ def _load_steps(path: str | None = None) -> list[dict]:
     raw = data.get("steps") if isinstance(data, dict) else None
     if not isinstance(raw, list) or not raw:
         raise RegistryError(f"{REGISTRY} has no `steps:` list")
+    env_pass, env_unkeyed = _step_env(data.get("step_env"))
     steps = []
     for i, s in enumerate(raw):
         if not isinstance(s, dict) or not s.get("name") or not isinstance(s.get("cmd"), list) or not s["cmd"]:
@@ -57,13 +59,33 @@ def _load_steps(path: str | None = None) -> list[dict]:
         if scope not in SCOPES:
             raise RegistryError(f"{REGISTRY} step {s['name']}: scope must be one of {sorted(SCOPES)}")
         _check_cache_fields(s)
+        why = stepenv.check_entries(s.get("env_extra") or [], f"{REGISTRY} step {s['name']}: env_extra")
+        if why:
+            raise RegistryError(why)
         steps.append({"name": s["name"], "scope": scope,
                       "needs": s.get("needs", "python3"), "heavy": bool(s.get("heavy")),
                       "gate_on": s.get("gate_on"),
                       "cache_exclude": list(s.get("cache_exclude") or []),
                       "cache_head": s.get("cache_head"), "no_cache": s.get("no_cache"),
+                      "env_pass": env_pass, "env_unkeyed": env_unkeyed,
+                      "env_extra": list(s.get("env_extra") or []),
                       "cmd": [py if c == "python3" else c for c in s["cmd"]]})
     return steps
+
+
+def _step_env(spec) -> tuple[list[str], list[str]]:
+    """The registry's `step_env`: what every step gets, and what of that its key leaves out."""
+    if not isinstance(spec, dict) or not spec.get("pass") or set(spec) - {"pass", "unkeyed"}:
+        raise RegistryError(f"{REGISTRY} needs a `step_env:` with a `pass:` list (and optionally `unkeyed:`)")
+    for field in ("pass", "unkeyed"):
+        why = stepenv.check_entries(spec.get(field) or [], f"{REGISTRY} step_env.{field}")
+        if why:
+            raise RegistryError(why)
+    stray = [e for e in spec.get("unkeyed") or [] if e not in spec["pass"]
+             and not stepenv.matches(e.rstrip("*"), spec["pass"])]
+    if stray:
+        raise RegistryError(f"{REGISTRY} step_env.unkeyed names what `pass` does not: {stray}")
+    return list(spec["pass"]), list(spec.get("unkeyed") or [])
 
 
 def _check_cache_fields(s: dict) -> None:
@@ -206,11 +228,11 @@ def _current_load() -> tuple[float | None, int | None]:
         return None, os.cpu_count()
 
 
-def _run_step(st: dict) -> dict:
+def _run_step(st: dict, env: dict[str, str]) -> dict:
     t0 = time.time()
     limit, why = step_timeout(*_current_load())
     try:
-        p = subprocess.run(st["cmd"], cwd=repo.ROOT, capture_output=True, text=True,
+        p = subprocess.run(st["cmd"], cwd=repo.ROOT, capture_output=True, text=True, env=env,
                            timeout=limit)
         code, out, errtxt = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
@@ -267,11 +289,17 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
     render.field("Scope", ", ".join(sorted(scopes)) or "(none)")
     render.field("Changed files", f"{len(cs.files)} (source: {cs.source})")
 
+    environ = dict(os.environ)
+    exec_path = stepenv.git_exec_path(environ) if selected else None
+
+    def env_of(st: dict) -> dict[str, str]:
+        return keyer.env(st) if keyer is not None else stepenv.build(st, environ, exec_path)
+
     cdir = cache.cache_dir()
     keyer = None
     if cdir and selected:
         t0 = time.time()
-        keyer = (keyer_factory or (lambda: cache.Keyer(repo.ROOT)))()
+        keyer = (keyer_factory or (lambda: cache.Keyer(repo.ROOT, environ=environ, exec_path=lambda _: exec_path)))()
         note = "lookups off (--no-cache); passes are still stored" if args.no_cache else repo.show(cdir)
         render.field("Cache", f"{note} (tree hashed in {int((time.time() - t0) * 1000)}ms)")
 
@@ -309,7 +337,7 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
                             "cached_commit": rec.get("commit")})
             render.ok(f"{st['name']:<16} cached (passed at {rec.get('commit') or '?'})")
             continue
-        r = run_step(st)
+        r = run_step(st, env_of(st))
         r["cached"] = False
         excerpt = r.pop("_excerpt")   # printed, not recorded: evidence keeps the short stderr tail
         results.append(r)

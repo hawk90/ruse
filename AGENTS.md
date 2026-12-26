@@ -30,7 +30,8 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
 ```
 
 `verify` skips a step that passed on the same inputs and prints `cached (passed at <commit>)`; `--no-cache` runs
-every step (#2783, key in `tools/rusekit/verify/cache.py`).
+every step (#2783, key in `tools/rusekit/verify/cache.py`). A step sees only the variables `step_env` in
+`spec/verification.yaml` lists, never `GIT_*`; a test that needs another adds it there (#2789).
 
 `python3 tools/ruse.py --help` lists the rest (classify, impact, pr check, bench, gov check).
 

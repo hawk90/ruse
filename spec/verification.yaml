@@ -23,6 +23,47 @@
 #   cache_head: <reason> — the step also reads the git history, so HEAD's commit joins its key.
 #   no_cache: <reason> — the step's inputs reach past the tree (the network, remote refs); it always runs.
 # None of them changes `cmd`, so CI-equals-local is unaffected.
+#
+# Step environment (#2789, tools/rusekit/verify/stepenv.py): a step does not inherit the caller's environment.
+# It gets the variables `step_env.pass` names (a name, or a prefix ending in `*`) plus its own `env_extra`, and
+# the cache key is exactly that environment minus `step_env.unkeyed`. GIT_* never passes (a hook's GIT_DIR or
+# GIT_CONFIG_PARAMETERS would reach the step), and PATH loses the leading `git --exec-path` entry git adds for
+# hooks, so a push and a manual run build the same environment and share passes. Everything else (TERM, TMUX,
+# SSH_*, DISPLAY, NO_COLOR, CC/CFLAGS, SDKROOT and the other variables /usr/bin/git's xcrun shim sets) is not
+# passed: steps run as on a CI runner. A step that needs another variable gets it by adding it here, to
+# `step_env.pass` or to that step's `env_extra`, in a reviewed change; a name a step only reads for speed or
+# output may go in `unkeyed` too.
+step_env:
+  pass:
+    - PATH                 # tool lookup; git's hook prefix is dropped
+    - HOME                 # rustup, cargo, gh and Python's user site; Rust tests expand `~`
+    - USER
+    - LOGNAME
+    - SHELL                # 'shell' defaults to it (shell.rs, shell_options.rs)
+    - TMPDIR               # every scratch directory
+    - LANG
+    - LC_*                 # Python's text decoding of subprocess output
+    - RUST*                # RUSTUP_HOME/RUSTUP_TOOLCHAIN (rustup), RUSTFLAGS, RUST_TEST_THREADS, RUST_BACKTRACE
+    - CARGO_*              # CARGO_HOME, CARGO_TARGET_DIR, CARGO_INCREMENTAL, ...
+    - RUSE_*               # RUSE_PROPTEST_SCALE, RUSE_NVIM and the other RUSE_* the tests read
+    - PROPTEST_*
+    - PYTHON*              # PYTHONPATH may be where PyYAML is found
+    - MISE_*               # mise shims on PATH
+    - HTTP_PROXY           # cargo fetch / cargo deny reach crates.io
+    - HTTPS_PROXY
+    - ALL_PROXY
+    - NO_PROXY
+    - http_proxy
+    - https_proxy
+    - all_proxy
+    - no_proxy
+    - SSL_CERT_FILE
+    - SSL_CERT_DIR
+  # rustc's parallelism and cargo's progress and colour: they change how fast a step runs or how its output
+  # looks, never whether it passes (RUST_TEST_THREADS does and stays keyed).
+  unkeyed:
+    - CARGO_BUILD_JOBS
+    - CARGO_TERM_*
 
 # Files no cargo step reads, each glob scoped to an extension: prose, the Python tooling and CI config.
 # Rust reads spec/config-schema.yaml, spec/parity/** and tools/parity/fixtures/**, so those stay in the key.
@@ -64,7 +105,8 @@ steps:
   - { name: spec-validate,    scope: spec_docs, needs: python3, cmd: [python3, tools/spec-validate.py] }
   - { name: docs-check,       scope: spec_docs, needs: python3, cmd: [python3, tools/ruse.py, docs, check] }
   - { name: gov-check,        scope: spec_docs, needs: python3, cmd: [python3, tools/ruse.py, gov, check],
-      no_cache: "reads GitHub (issue closers, the branch's PR) and the merge base with origin/main" }
+      no_cache: "reads GitHub (issue closers, the branch's PR) and the merge base with origin/main",
+      env_extra: [GH_*, GITHUB_*, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_STATE_HOME] }
   - { name: tools-tests,      scope: spec_docs, needs: python3, cmd: [python3, -m, unittest, discover, -s, tools/tests, -t, .],
       cache_head: "test_context_digest reads the real commit log" }
   - { name: actionlint,       scope: spec_docs, needs: actionlint, cmd: [actionlint, -color, -shellcheck=],

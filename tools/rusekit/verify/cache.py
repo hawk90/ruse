@@ -13,7 +13,8 @@ A step's key hashes everything that can change its result:
   `actionlint -version`; this interpreter and PyYAML for a step it runs; and, for a cargo step, cargo's
   config files (`$CARGO_HOME/config{,.toml}` and `.cargo/config{,.toml}` in the root and every directory
   above it);
-- the environment variables that can change a result (`result_env`), PATH included;
+- the environment `verify` builds for the step (`stepenv.py`): the registry's `step_env` allowlist and the
+  step's `env_extra`, minus `step_env.unkeyed`. The step sees nothing else, and the tool probes run in it;
 - HEAD's commit id, for a step whose registry entry says `cache_head` (it also reads the git history).
 
 A step marked `no_cache` (its inputs reach past the tree, e.g. the network) always runs. Only a pass is
@@ -33,125 +34,10 @@ import tempfile
 import time
 
 from rusekit import repo
+from rusekit.verify import stepenv
 
-KEY_VERSION = "ruse-verify-cache/2"
+KEY_VERSION = "ruse-verify-cache/3"
 MAX_AGE_S = 30 * 24 * 3600
-
-# Variables that change only how fast or how verbosely a step runs, never whether it passes.
-ENV_IGNORED = {"CARGO_BUILD_JOBS"}
-# git exports these to every hook (captured from a real pre-push, in a main checkout and a linked worktree:
-# GIT_PREFIX= and GIT_EXEC_PATH=<git --exec-path>, plus GIT_DIR in a worktree; a commit hook adds
-# GIT_INDEX_FILE). The locators only find the repository, whose tree and tracked flags the key already reads;
-# GIT_PREFIX is the hook's cwd prefix. GIT_EDITOR (an agent harness sets it to `true`) answers an
-# interactive prompt no step opens. Keying them would split one tree's key between a hook run and a manual run.
-# git also prepends its exec path to a hook's PATH and hands it `-c` settings in GIT_CONFIG_PARAMETERS; those
-# are normalised, not dropped (`_normalised`).
-ENV_HOOK = {"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_EDITOR"}
-ENV_IGNORED_PREFIXES = ("CARGO_TERM_",)
-ENV_PREFIXES = ("RUST", "CARGO_", "CLIPPY_", "PROPTEST_", "RUSE_", "PYTHON", "LC_", "GIT_", "XDG_",
-                "CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_", "TARGET_", "HOST_", "PKG_CONFIG", "DYLD_")
-ENV_NAMES = ("PATH", "HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR", "COLORTERM", "TERM_PROGRAM",
-             "DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION",
-             # What a C toolchain reads, through rustc's linker call or a cc-built dependency. macOS's
-             # /usr/bin/git (an xcrun shim) hands its hooks SDKROOT, CPATH and LIBRARY_PATH; SDKROOT moves
-             # rustc's link from the SDK `xcrun --sdk macosx` names to the shim's, so they stay keyed.
-             "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CPATH", "C_INCLUDE_PATH",
-             "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "LD_LIBRARY_PATH", "CC", "CXX", "AR",
-             "LD", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS")
-# GIT_CONFIG_PARAMETERS entries a `git -c k=v push` hands its hook that change how git reaches a remote,
-# never what a step computes (git keys: section and name are case-insensitive).
-CONFIG_IGNORED = re.compile(r"(?i)(credential\..*|remote\..*\.(url|pushurl)|core\.hookspath|push\..*)\Z")
-# Set per session (socket path and pid): only whether it is set reaches the code that reads it.
-ENV_PRESENCE = ("TMUX",)
-
-
-def git_exec_path() -> str | None:
-    """The PATH git's own exec path, read with GIT_EXEC_PATH unset (git echoes that variable otherwise)."""
-    env = {k: v for k, v in os.environ.items() if k != "GIT_EXEC_PATH"}
-    try:
-        p = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, env=env, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return p.stdout.strip() if p.returncode == 0 else None
-
-
-def config_parameters(value: str) -> list[tuple[str, str]] | None:
-    """GIT_CONFIG_PARAMETERS as (key, value) pairs, None when it does not parse. git writes each entry
-    sq-quoted: `'key'='value'` (or the older `'key=value'`), `'` inside as `'\\''` and `!` as `'\\!'`,
-    entries separated by spaces."""
-    entries, cur, sep, quoted, i = [], [], None, False, 0
-    while i < len(value):
-        c = value[i]
-        if quoted:
-            if c == "'":
-                quoted = False
-            else:
-                cur.append(c)
-        elif c == "'":
-            quoted = True
-        elif c == "\\" and i + 1 < len(value):
-            i += 1
-            cur.append(value[i])
-        elif c == "=" and sep is None:
-            sep = len(cur)
-        elif c == " ":
-            if cur or sep is not None:
-                entries.append(("".join(cur), sep))
-            cur, sep = [], None
-        else:
-            return None
-        i += 1
-    if quoted:
-        return None
-    if cur or sep is not None:
-        entries.append(("".join(cur), sep))
-    out = []
-    for text, at in entries:
-        if at is None:
-            key, eq, val = text.partition("=")
-            if not eq:
-                return None
-        else:
-            key, val = text[:at], text[at:]
-        out.append((key, val))
-    return out
-
-
-def _normalised(k: str, v: str, exec_path: str | None) -> str | None:
-    """The value keyed for `k`, None to leave it out. A hook's PATH starts with `exec_path`, and its
-    GIT_EXEC_PATH is `exec_path`; neither changes which tools a step runs."""
-    if k == "GIT_EXEC_PATH" and exec_path is not None and v == exec_path:
-        return None
-    if k == "PATH" and exec_path:
-        parts = v.split(os.pathsep)
-        while parts and parts[0].rstrip("/") == exec_path.rstrip("/"):
-            parts.pop(0)
-        return os.pathsep.join(parts)
-    if k == "GIT_CONFIG_PARAMETERS":
-        pairs = config_parameters(v)
-        if pairs is None:
-            return v
-        kept = [p for p in pairs if not CONFIG_IGNORED.match(p[0])]
-        return json.dumps(kept) if kept else None
-    return v
-
-
-def result_env(environ: dict[str, str] | None = None, exec_path: str | None = None) -> list[str]:
-    """The result-changing variables, each normalised so a hook's env keys like a manual one; `exec_path`
-    is the exec path of the git on PATH."""
-    env = os.environ if environ is None else environ
-    out = []
-    for k in sorted(env):
-        if k in ENV_IGNORED or k in ENV_HOOK or k.startswith(ENV_IGNORED_PREFIXES):
-            continue
-        if k in ENV_NAMES or k.startswith(ENV_PREFIXES):
-            v = _normalised(k, env[k], exec_path)
-            if v is not None:
-                out.append(f"{k}={v}")
-        elif k in ENV_PRESENCE:
-            out.append(f"{k} set")
-    return out
-
 
 def _glob_re(pattern: str) -> str:
     out, i = [], 0
@@ -249,10 +135,11 @@ def tree_digest(entries: list[tuple[str, str]], exclude: list[str]) -> str:
     return h.hexdigest()
 
 
-def probe(argv: list[str], cwd: str) -> str | None:
-    """A tool's version output, None when it cannot be read (the step is then not cached)."""
+def probe(argv: list[str], cwd: str, env: dict[str, str]) -> str | None:
+    """A tool's version output in the step's environment, None when it cannot be read (the step is then
+    not cached)."""
     try:
-        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=30)
+        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, env=env, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
@@ -266,8 +153,8 @@ def _rust_probes(cmd: list[str]) -> list[list[str]]:
     return [["rustc", *tc, "-vV"], ["cargo", *tc, "-vV"], ["python3", "--version"]]
 
 
-def _cargo_configs(root: str, environ: dict[str, str]) -> list[str]:
-    home = environ.get("CARGO_HOME") or os.path.join(environ.get("HOME") or os.path.expanduser("~"), ".cargo")
+def _cargo_configs(root: str, env: dict[str, str]) -> list[str]:
+    home = env.get("CARGO_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".cargo")
     dirs = [home]
     cur = os.path.abspath(root)
     while True:
@@ -294,8 +181,9 @@ def python_version() -> str:
         return f"python {sys.version} pyyaml absent"
 
 
-def tool_versions(step: dict, root: str, run_probe=probe, environ: dict[str, str] | None = None) -> list[str] | None:
-    """The versions of every tool the step runs, None if one cannot be read or the tool is unknown here."""
+def tool_versions(step: dict, root: str, run_probe, env: dict[str, str]) -> list[str] | None:
+    """The versions of every tool the step runs, as `run_probe(argv, cwd)` reads them in the step's
+    environment `env`; None if one cannot be read or the tool is unknown here."""
     cmd, needs = step["cmd"], step.get("needs", "python3")
     probes: list[list[str]] = []
     rust = cmd[0] == "cargo" or needs in ("cargo", "cargo-deny")
@@ -314,32 +202,36 @@ def tool_versions(step: dict, root: str, run_probe=probe, environ: dict[str, str
     if cmd[0] == sys.executable:
         out.append(python_version())
     if rust:
-        out += _cargo_configs(root, os.environ if environ is None else environ)
+        out += _cargo_configs(root, env)
     return out
 
 
 class Keyer:
-    """Computes step keys over one snapshot of the tree; tool probes are run once per argv."""
+    """Computes step keys over one snapshot of the tree; a tool probe runs once per argv and environment."""
 
     def __init__(self, root: str, run_probe=probe, environ: dict[str, str] | None = None, head=None,
-                 exec_path=git_exec_path):
+                 exec_path=stepenv.git_exec_path):
         self.root = root
-        self._probe_cache: dict[tuple[str, ...], str | None] = {}
+        self._probe_cache: dict[tuple, str | None] = {}
         self._run_probe = run_probe
         self.environ = dict(os.environ if environ is None else environ)
-        self.env = result_env(self.environ, exec_path())
+        self.exec_path = exec_path(self.environ)
         self._head = head
         self.entries = tree_entries(root)
         self._stale = False
+
+    def env(self, step: dict) -> dict[str, str]:
+        """The environment the step runs in, and the only one its key sees."""
+        return stepenv.build(step, self.environ, self.exec_path)
 
     def invalidate(self) -> None:
         """The tree may have changed (a step ran): the next key re-reads it."""
         self._stale = True
 
-    def _cached_probe(self, argv: list[str], cwd: str) -> str | None:
-        k = tuple(argv)
+    def _cached_probe(self, argv: list[str], cwd: str, env: dict[str, str]) -> str | None:
+        k = (tuple(argv), tuple(sorted(env.items())))
         if k not in self._probe_cache:
-            self._probe_cache[k] = self._run_probe(argv, cwd)
+            self._probe_cache[k] = self._run_probe(argv, cwd, env)
         return self._probe_cache[k]
 
     def head(self) -> str | None:
@@ -356,12 +248,13 @@ class Keyer:
             self.entries, self._stale = tree_entries(self.root), False
         if self.entries is None:
             return None
-        tools = tool_versions(step, self.root, self._cached_probe, self.environ)
+        env = self.env(step)
+        tools = tool_versions(step, self.root, lambda argv, cwd: self._cached_probe(argv, cwd, env), env)
         if tools is None:
             return None
         parts = [KEY_VERSION, "cmd " + json.dumps(step["cmd"]),
                  "tree " + tree_digest(self.entries, list(step.get("cache_exclude") or [])),
-                 *(f"tool {t}" for t in tools), *(f"env {e}" for e in self.env)]
+                 *(f"tool {t}" for t in tools), *(f"env {e}" for e in stepenv.keyed(step, env))]
         if step.get("cache_head"):
             head = self.head()
             if head is None:

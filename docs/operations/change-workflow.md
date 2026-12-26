@@ -232,20 +232,18 @@ Both are wired into `verify`.
   `python3 --version` for a cargo step, `cargo deny --version`, `actionlint -version`, and the interpreter and
   PyYAML for a Python step; for a cargo step also `$CARGO_HOME/config{,.toml}` and `.cargo/config{,.toml}` in
   the root and every directory above it;
-- the environment: `PATH`, `HOME`, `SHELL`, `TERM`, `LANG`, `TMPDIR`, `NO_COLOR`, `COLORTERM`, `TERM_PROGRAM`,
-  `DISPLAY`, `WAYLAND_DISPLAY`, `SSH_TTY`, `SSH_CONNECTION`; what a C toolchain reads (`SDKROOT`, `DEVELOPER_DIR`,
-  `MACOSX_DEPLOYMENT_TARGET`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `LIBRARY_PATH`,
-  `LD_LIBRARY_PATH`, `CC`, `CXX`, `AR`, `LD`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS` and every `CC_*`, `CXX_*`,
-  `AR_*`, `CFLAGS_*`, `CXXFLAGS_*`, `TARGET_*`, `HOST_*`, `PKG_CONFIG*`, `DYLD_*`); and every `RUST*`, `CARGO_*`,
-  `CLIPPY_*`, `PROPTEST_*`, `RUSE_*`, `PYTHON*`, `LC_*`, `GIT_*` and `XDG_*` variable, except `CARGO_BUILD_JOBS`,
-  `CARGO_TERM_*`, `GIT_EDITOR` and the locators git exports to a hook (`GIT_DIR`, `GIT_INDEX_FILE`,
-  `GIT_WORK_TREE`, `GIT_PREFIX`); and whether `TMUX` is set. A hook's env is normalised so it keys like a manual
-  one (#2789): a leading `PATH` entry equal to `git --exec-path` is dropped, `GIT_EXEC_PATH` is dropped when it
-  equals that path, and `GIT_CONFIG_PARAMETERS` is parsed with git's quoting and keyed without its
-  `credential.*`, `remote.*.url`, `remote.*.pushurl`, `core.hooksPath` and `push.*` entries. macOS's
-  `/usr/bin/git` is an xcrun shim that hands its hooks `SDKROOT`, `CPATH` and `LIBRARY_PATH`; `SDKROOT` moves
-  rustc's link to another SDK than the one it picks when unset (`xcrun --sdk macosx`), so they stay keyed, and a
-  push through that shim misses what a manual run stored unless the shell sets the same values;
+- the step's environment, which is all a step sees (#2789, `tools/rusekit/verify/stepenv.py`): `verify` builds it
+  from its own environment, keeping only the names and `*` prefixes in `step_env.pass` of `spec/verification.yaml`
+  and the step's `env_extra`; `GIT_*` never passes, and `PATH` loses a leading entry equal to `git --exec-path`
+  (git prepends it for a hook). The key holds the whole built environment except `step_env.unkeyed`
+  (`CARGO_BUILD_JOBS`, `CARGO_TERM_*`: speed and output only). The tool probes run in it too. So a pre-push hook
+  and a manual run build the same environment and share passes, whether git is git's own binary or macOS's
+  `/usr/bin/git` xcrun shim (its `SDKROOT`, `CPATH` and `LIBRARY_PATH` are not passed), and a variable a step
+  might read but the list leaves out (`TERM`, `TMUX`, `SSH_*`, `DISPLAY`, `NO_COLOR`, `CC`, `CFLAGS`,
+  `XDG_CONFIG_HOME`, …) cannot change a result the key does not see: steps run as on a CI runner, which sets none
+  of them. A step that needs another variable gets it in a reviewed change to `spec/verification.yaml`: add it
+  to `step_env.pass` (every step) or to that step's `env_extra`, and to `step_env.unkeyed` as well only when it
+  changes neither pass nor fail;
 - HEAD, for a `cache_head` step. A `no_cache` step always runs.
 
 Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by every worktree, and

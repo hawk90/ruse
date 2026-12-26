@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 from unittest import mock
@@ -103,7 +104,7 @@ class TestStepTimeout(unittest.TestCase):
         st = {"name": "slow", "cmd": [sys.executable, "-c", "import time; time.sleep(5)"]}
         with mock.patch.object(run, "_current_load", return_value=(24.0, 12)), \
                 mock.patch.object(run, "STEP_TIMEOUT_S", 1):
-            r = run._run_step(st)
+            r = run._run_step(st, dict(os.environ))
         self.assertEqual(r["exit_code"], 124)
         self.assertEqual((r["timeout_s"], r["timeout_reason"]), (2, "load 24.0 on 12 CPUs"))
         self.assertIn("timed out after 2s (load 24.0 on 12 CPUs)", r["stderr_tail"])

@@ -70,7 +70,8 @@ CAP-*, crate names) — that is exactly the part you replace. A checker that nam
 ## Adoption checklist
 
 - [ ] Copy `tools/` (engine) and `lefthook.yml`.
-- [ ] Author `spec/verification.yaml` (steps for your stack) + `spec/architecture.yaml` (your modules).
+- [ ] Author `spec/verification.yaml` (steps for your stack, and the `step_env` variables they need; a step sees
+  no other) + `spec/architecture.yaml` (your modules).
 - [ ] Add `spec/change-kinds.yaml`, `spec/waivers.yaml`; then constitution / fitness / contracts as needed.
 - [ ] `lefthook install`; add a CI job calling `ruse verify --full`.
 - [ ] Confirm `python3 tools/ruse.py gov check` and `verify --full` pass on a clean tree.
