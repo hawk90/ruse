@@ -13,7 +13,7 @@ mod unchanged_change_tests {
         p.map(|p| {
             let p = p.0;
             (
-                crate::pos::raw::line_of(b, p),
+                crate::text::pos::raw::line_of(b, p),
                 p - crate::motion::line_start(b, p),
             )
         })

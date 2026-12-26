@@ -38,7 +38,7 @@ last change present when the macro runs — Vim's behaviour, and the resolution 
 
 ## 2. Storage: the shared a-z registers
 
-A macro lives in the SAME named register as yank/paste (`crates/core/src/register.rs`), stored as **raw
+A macro lives in the SAME named register as yank/paste (`crates/core/src/register/mod.rs`), stored as **raw
 bytes** — Vim's model, where a register is one thing:
 
 - `"ap` pastes register `a`'s bytes as text (so you can see/edit a recorded macro), and

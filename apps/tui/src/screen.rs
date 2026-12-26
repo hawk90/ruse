@@ -86,16 +86,16 @@ impl Cell {
 
 /// The display width, in terminal columns, of the grapheme cluster `g`: its base char's width
 /// (1 for normal, 2 for wide/CJK/emoji), floored at 1 for any non-empty cluster so a cluster always
-/// occupies at least one cell. The core's [`ruse_core::cells::cluster_width`], which its virtual columns
+/// occupies at least one cell. The core's [`ruse_core::chars::cells::cluster_width`], which its virtual columns
 /// count with too (#1251).
 #[must_use]
 pub fn cluster_width(g: &str) -> u16 {
-    u16::try_from(ruse_core::cells::cluster_width(g)).unwrap_or(u16::MAX)
+    u16::try_from(ruse_core::chars::cells::cluster_width(g)).unwrap_or(u16::MAX)
 }
 
 // How nvim shows what it does not print (`^X`, `<xx>`, `<xxxx>`, #1181) is the core's width model, so the
 // cells painted and the virtual columns counted are one rule (#1251).
-pub use ruse_core::cells::{is_control, transcribe, unprintable};
+pub use ruse_core::chars::cells::{is_control, transcribe, unprintable};
 
 /// A `cols × rows` grid of cells, row-major. Repainted each frame, then diffed against the prior one. Its
 /// cells live in a store private to `screen/cells.rs`, whose one put keeps a wide glyph's pair (INV-CELL).

@@ -431,7 +431,7 @@ const EMACS_PIECES: &[&str] = &[
     "<C-Space><C-f><C-w>",
 ];
 
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 
 proptest! {

@@ -109,7 +109,7 @@ fn undo_all(raw: &[u8], text: &[u8]) -> Vec<u8> {
     t
 }
 
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 
 proptest! {

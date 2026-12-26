@@ -5,7 +5,7 @@
 //! `pub(crate)` (the `planner/` modules' `use super::{..}` imports and `View::{selection_span,block_spans}`
 //! resolve these names through that re-export).
 
-use crate::cells::CellRules;
+use crate::chars::cells::CellRules;
 use crate::command::ForcedWise;
 use crate::motion::{self, line_end, line_start, next_boundary, prev_boundary, Motion};
 
@@ -227,8 +227,8 @@ pub(crate) fn op_span_full(b: &[u8], cur: usize, m: Motion, count: u32) -> OpSpa
         // Word, sentence, bracket and quote objects: Vim's object range, reduced by the exclusive-linewise
         // rule — so `di{` over a block whose closer sits alone (after any indent) on its line deletes the
         // whole inner lines linewise, and `dis` on a sentence ending its line takes that line.
-        m if crate::textobj::owns(m) => {
-            let (s, e, exclusive_at_col0) = crate::textobj::op_range(b, cur, m, count);
+        m if crate::motion::textobj::owns(m) => {
+            let (s, e, exclusive_at_col0) = crate::motion::textobj::op_range(b, cur, m, count);
             if exclusive_at_col0 {
                 exclusive_op_span(b, s, e)
             } else {
@@ -536,7 +536,7 @@ pub(crate) fn selection_range(
 /// One display cluster at byte `i` of a line ending at `le`, starting at virtual column `v`: its end byte
 /// and its width in cells. A grapheme cluster is one cell run (a combining mark rides on its base); a
 /// `<Tab>` reaches the next tab stop of `rules`; anything else takes the cells the renderer paints it in
-/// ([`crate::cells`], #1251): `<ff>` for a byte that is not UTF-8, `^A` for a control char (`<01>` under
+/// ([`crate::chars::cells`], #1251): `<ff>` for a byte that is not UTF-8, `^A` for a control char (`<01>` under
 /// `'display'` `uhex`, #1640), else its base char's terminal width, at least 1.
 pub(crate) fn cluster_cells(
     b: &[u8],
@@ -563,7 +563,7 @@ pub(crate) fn cluster_cells(
                 && motion::char_len_at(b, motion::prev_boundary(b, i)).is_none();
             rules.text_cells(s, after_invalid)
         }
-        Err(_) => crate::cells::INVALID_BYTE_CELLS,
+        Err(_) => crate::chars::cells::INVALID_BYTE_CELLS,
     };
     (j, w)
 }
@@ -870,8 +870,10 @@ pub(crate) fn block_at(
         lo + width.max(1) - 1
     };
     let ls = line_start(b, cursor);
-    let last =
-        crate::pos::raw::nth_line_start(b, crate::pos::raw::line_of(b, ls) + height.max(1) - 1);
+    let last = crate::text::pos::raw::nth_line_start(
+        b,
+        crate::text::pos::raw::line_of(b, ls) + height.max(1) - 1,
+    );
     block_from(b, ls, last.max(ls), lo, hi, ts)
 }
 
@@ -942,16 +944,19 @@ mod grapheme_end_tests {
         let b = line.as_bytes();
         let stops: Vec<String> = (1..=64).map(|n| (n % 7 + 2).to_string()).collect();
         for (name, tabs) in [
-            ("ts=8", crate::cells::Tabs::uniform(8)),
+            ("ts=8", crate::chars::cells::Tabs::uniform(8)),
             (
                 "vts=4,8",
-                crate::cells::Tabs::new(8, crate::cells::VarStops::parse("4,8").unwrap()),
+                crate::chars::cells::Tabs::new(
+                    8,
+                    crate::chars::cells::VarStops::parse("4,8").unwrap(),
+                ),
             ),
             (
                 "vts=64 stops",
-                crate::cells::Tabs::new(
+                crate::chars::cells::Tabs::new(
                     8,
-                    crate::cells::VarStops::parse(&stops.join(",")).unwrap(),
+                    crate::chars::cells::VarStops::parse(&stops.join(",")).unwrap(),
                 ),
             ),
         ] {

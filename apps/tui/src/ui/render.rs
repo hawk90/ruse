@@ -186,7 +186,7 @@ fn the_exit_notice_paints_over_the_terminal_grid() {
 fn grid_cell_text(text: &str) -> std::borrow::Cow<'_, str> {
     match text.chars().next() {
         None => " ".into(),
-        Some(base) if ruse_core::cells::zero_width(base) => format!(" {text}").into(),
+        Some(base) if ruse_core::chars::cells::zero_width(base) => format!(" {text}").into(),
         Some(_) => text.into(),
     }
 }

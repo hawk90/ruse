@@ -1186,7 +1186,7 @@ mod counted_line_jump_tests {
     //! #2335: `{count}G` and `{count}%` find their line through the document's line index, not by counting
     //! the lines before it in the text.
     use crate::editor::*;
-    use crate::pos::scan_meter;
+    use crate::text::pos::scan_meter;
     use proptest::prelude::*;
 
     /// About 2 MB of 80-byte lines, the cursor on the first.

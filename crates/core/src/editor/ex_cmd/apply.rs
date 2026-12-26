@@ -167,12 +167,12 @@ impl EditorState {
     /// `nonblank` (the `'` / `` ` `` jump-mark path) or at its start (a named mark).
     fn apply_ex_mark(&mut self, line: usize, name: char, nonblank: bool) -> ExOutcome {
         let b = self.doc.bytes();
-        let n = crate::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-        let start = crate::pos::raw::nth_line_start(b, line.clamp(1, n.max(1)) - 1);
+        let n = crate::text::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
+        let start = crate::text::pos::raw::nth_line_start(b, line.clamp(1, n.max(1)) - 1);
         let at = if nonblank {
             // `beginline(BL_WHITE | BL_FIX)`: the first non-blank, or a blank line's last char.
             let nb = crate::motion::first_non_blank(b, start);
-            let end = crate::pos::raw::line_end(b, start);
+            let end = crate::text::pos::raw::line_end(b, start);
             if nb == end && end > start {
                 end - 1
             } else {

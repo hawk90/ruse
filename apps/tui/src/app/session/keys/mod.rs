@@ -112,8 +112,8 @@ impl Session {
                     let pane = ws.focused();
                     let b = pane.doc.bytes();
                     if let Some((BytePos(s), BytePos(e))) = pane.view.selection_span(b) {
-                        let first = ruse_core::pos::line_of(b, ruse_core::BytePos(s));
-                        let last = ruse_core::pos::line_of(
+                        let first = ruse_core::text::pos::line_of(b, ruse_core::BytePos(s));
+                        let last = ruse_core::text::pos::line_of(
                             b,
                             ruse_core::BytePos(e.saturating_sub(1).max(s)),
                         );
@@ -322,9 +322,9 @@ impl Session {
             // `c_CTRL-R_CTRL-L`: the buffer line under the cursor, without its newline.
             Feed::CmdlineInsertLine => {
                 let b = ws.focused().doc.bytes();
-                let line = ruse_core::pos::line_of(b, ws.focused().view.cursor());
-                let start = ruse_core::pos::nth_line_start(b, line).0.min(b.len());
-                let end = ruse_core::pos::line_end(b, ruse_core::BytePos(start)).0;
+                let line = ruse_core::text::pos::line_of(b, ws.focused().view.cursor());
+                let start = ruse_core::text::pos::nth_line_start(b, line).0.min(b.len());
+                let end = ruse_core::text::pos::line_end(b, ruse_core::BytePos(start)).0;
                 let text = ruse_core::pattern::as_typed(&b[start..end]).into_owned();
                 engine.cmdline_splice(&text);
             }
@@ -432,9 +432,10 @@ impl Session {
             // nvim seeds `:.,.+{count-1}` (`:.` for 1); the lines are the same, and a range past the last line
             // is E16 when it runs, as there.
             Feed::CountCmdline { count } => {
-                let first =
-                    ruse_core::pos::line_of(ws.focused().doc.bytes(), ws.focused().view.cursor())
-                        + 1;
+                let first = ruse_core::text::pos::line_of(
+                    ws.focused().doc.bytes(),
+                    ws.focused().view.cursor(),
+                ) + 1;
                 let last = first + count as usize - 1;
                 engine.open_filter_cmdline(&if count == 1 {
                     format!("{first}")

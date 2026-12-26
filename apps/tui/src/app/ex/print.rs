@@ -1,7 +1,7 @@
 //! The text the Ex print commands show (#609): `:p`, `:l`, `:nu`/`:#`, `:z`, and the `p`/`#`/`l` flags of
 //! `:s` — each line the way nvim's `print_line` writes it into the message area.
 
-use ruse_core::cells::{self, Glyph};
+use ruse_core::chars::cells::{self, Glyph};
 
 use crate::input::PrintFlags;
 

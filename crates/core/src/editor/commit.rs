@@ -258,7 +258,7 @@ struct Entry {
     /// Whether the command starts a new change for `U` (see [`commit`]).
     new_command: bool,
     /// How the plan's edits map onto Vim undo entries ([`Plan::undo_entry`], #1612).
-    undo_entry: crate::undo_cursor::UndoEntry,
+    undo_entry: crate::text::undo_cursor::UndoEntry,
     /// Whether the change saves its line for `U` (not `=`, #2516).
     saves_line: bool,
 }
@@ -273,7 +273,7 @@ struct Applied {
     /// cannot); it overrides the plan's cursor.
     nav_target: Option<usize>,
     /// The lines an undo/redo leaves `[`, `]` and `.` on (#1168).
-    undo_marks: Option<crate::undo_cursor::ChangeMarks>,
+    undo_marks: Option<crate::text::undo_cursor::ChangeMarks>,
     /// Effects the commit itself adds (a failed `g;`/`CTRL-O`), after the plan's own.
     extra: Vec<Effect>,
 }
@@ -408,7 +408,7 @@ fn undo_nav(
     st: &mut EditorState,
     out: &mut Applied,
     mode: Mode,
-    step: impl FnOnce(&mut Document, &mut [Tracked]) -> Option<crate::undo_cursor::UndoCursor>,
+    step: impl FnOnce(&mut Document, &mut [Tracked]) -> Option<crate::text::undo_cursor::UndoCursor>,
 ) {
     let placed = undo_step(st, st.view.cursor, step);
     out.nav_target = placed.map(|p| undo_target(st, p, mode));
@@ -632,7 +632,7 @@ pub fn apply_command(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
 
 fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
     // `%` follows the View's `'lisp'` rules while the command runs (#1163).
-    let _lisp = crate::findmatch::lisp_scope(st.view.format.lisp);
+    let _lisp = crate::motion::findmatch::lisp_scope(st.view.format.lisp);
     // A resolved Ex edit (RFC-0020) runs the same `EditorState` method the live Ex command runs; it has no
     // plan of its own.
     if let Command::Ex(ex) = cmd {
@@ -672,7 +672,7 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
                 | Action::UndoChrono { .. }
         )
     {
-        return vec![Effect::Status(crate::document::E21.to_string())];
+        return vec![Effect::Status(crate::text::document::E21.to_string())];
     }
     // A linewise change (`cc`, `S`, `Vc`) leaves its line with the kept indent and nothing typed: the
     // same autoindent cleanup an opened line gets applies (nvim's `op_change` sets `did_ai`).
@@ -836,7 +836,7 @@ fn lisp_reindent(
             ) && st.doc.revision() != entry_rev))
     {
         let b = st.doc.bytes();
-        let row = crate::pos::raw::line_of(b, st.view.cursor);
+        let row = crate::text::pos::raw::line_of(b, st.view.cursor);
         let cols = lisp::line_indent(b, row, st.view.indent.tabs(), &st.view.format.lispwords);
         let fix = planner::plan_set_indents(st, row, row, &[Some(cols)], GroupHint::Continue);
         return commit(st, fix);
@@ -912,7 +912,7 @@ fn refuse_unwritable_register(st: &EditorState, cmd: &Command, p: &Plan) -> Opti
         set_anchor: None,
         set_mark: None,
         op_marks: None,
-        undo_entry: crate::undo_cursor::UndoEntry::PerEdit,
+        undo_entry: crate::text::undo_cursor::UndoEntry::PerEdit,
         unchanged: None,
         saves_no_line: false,
     })

@@ -725,7 +725,7 @@ fn joins(text: &str, c: char) -> bool {
     if plain(last) && plain(c) {
         return false;
     }
-    ruse_core::cells::zero_width(c) || continues(text, c)
+    ruse_core::chars::cells::zero_width(c) || continues(text, c)
 }
 
 /// Whether `c` is a printable char of a plain run: two such chars side by side never share a UAX #29 cluster.
@@ -1582,7 +1582,7 @@ mod tests {
             .filter(|&c| super::plain(c))
         {
             assert!(models.iter().any(|&m| like(c, m)), "{c:?} is not plain");
-            assert!(!ruse_core::cells::zero_width(c), "{c:?}");
+            assert!(!ruse_core::chars::cells::zero_width(c), "{c:?}");
             checked += 1;
         }
         assert!(checked > 39_000, "{checked}");

@@ -88,7 +88,7 @@ impl View {
     /// and `]`, `0`–`9` (kept, as file marks are), then the change list and the jumplist. The cursor is the command's to place, so it is not
     /// here; the Emacs mark stays a snapped offset (a byte anchor moved it off Emacs's in-place casing).
     pub(crate) fn tracked(&self) -> Vec<Tracked> {
-        use crate::anchor::{LineGravity::Drop, LineGravity::Keep};
+        use crate::text::anchor::LineGravity::{Drop, Keep};
         // A mark carries its raw column (#1304).
         let mark = |m: Option<Mark>, g| {
             Tracked::line(m.map(|m| BytePos(m.at)), g).past(m.map_or(0, |m| m.past))
@@ -505,7 +505,7 @@ impl View {
     /// appears once, at its newest place; then, with the cursor past the newest entry, drop that entry when
     /// it is on the cursor's line `now` (a phantom jump, nvim #9805). The walk cursor follows its entry.
     fn clean_jumps(&mut self, b: &[u8], now: usize) {
-        let line = |p: usize| crate::pos::raw::line_of(b, p.min(b.len()));
+        let line = |p: usize| crate::text::pos::raw::line_of(b, p.min(b.len()));
         let lines: Vec<usize> = self.jumps.iter().map(|&p| line(p)).collect();
         let len = self.jumps.len();
         let mut kept = Vec::with_capacity(len);
@@ -682,8 +682,8 @@ impl View {
     /// How this View counts a line's cells: its tab stops and `'display'` `uhex` (#1640). Every core
     /// virtual column (`|`, `j`/`k`, blockwise Visual, `gR`) is measured with these.
     #[must_use]
-    pub fn cell_rules(&self) -> crate::cells::CellRules {
-        crate::cells::CellRules::new(self.indent.tabs(), self.uhex)
+    pub fn cell_rules(&self) -> crate::chars::cells::CellRules {
+        crate::chars::cells::CellRules::new(self.indent.tabs(), self.uhex)
     }
 
     /// This View's effective `'shiftwidth'` in columns (`editor.shift_width`, `:set shiftwidth`): one indent
@@ -961,8 +961,8 @@ impl View {
         // nvim compares `getpos('.')` with `getpos('v')`: a later line, or on the same line a later column
         // (charwise), any column but the first (linewise), a later column on any line (blockwise).
         let (cl, al) = (
-            crate::pos::raw::line_of(bytes, cur),
-            crate::pos::raw::line_of(bytes, anchor),
+            crate::text::pos::raw::line_of(bytes, cur),
+            crate::text::pos::raw::line_of(bytes, anchor),
         );
         let (cc, ac) = (
             cur - line_start(bytes, cur),

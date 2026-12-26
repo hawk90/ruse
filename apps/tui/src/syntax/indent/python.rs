@@ -78,7 +78,7 @@ impl<'a> Buf<'a> {
         let mut lines = Vec::new();
         let mut ls = 0usize;
         loop {
-            let le = ruse_core::pos::line_end(bytes, ruse_core::BytePos(ls)).0;
+            let le = ruse_core::text::pos::line_end(bytes, ruse_core::BytePos(ls)).0;
             let mut fnb = ls;
             while fnb < le && matches!(bytes[fnb], b' ' | b'\t') {
                 fnb += 1;

@@ -15,7 +15,7 @@
 //!
 //! Pure: no terminal and no buffer, unit-tested against nvim screens.
 
-use ruse_core::cells::{self, Glyph};
+use ruse_core::chars::cells::{self, Glyph};
 
 pub(crate) use crate::input::options::display::{
     parse_briopt, parse_listchars, BriOpt, ListChars, BREAKAT_DEFAULT, LISTCHARS_DEFAULT,

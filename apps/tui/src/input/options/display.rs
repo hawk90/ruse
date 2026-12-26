@@ -4,11 +4,11 @@
 //! parsed forms.
 
 /// Whether `g` (one char, or one cluster) takes exactly one cell, as nvim's option checks ask
-/// (`char2cells`/`ptr2cells` != 1 is `E1512`/`E595`): the core's width model ([`ruse_core::cells`],
+/// (`char2cells`/`ptr2cells` != 1 is `E1512`/`E595`): the core's width model ([`ruse_core::chars::cells`],
 /// INV-WIDTH), which counts a control char `^X` (2), a char nvim does not print `<xxxx>`, a lone regional
 /// indicator or `🏳` 2, and a lone combining mark 1, as nvim v0.13.0's `strdisplaywidth()` does.
 fn one_cell(g: &str) -> bool {
-    ruse_core::cells::text_cells(g, false, false) == 1
+    ruse_core::chars::cells::text_cells(g, false, false) == 1
 }
 
 /// [`one_cell`] of one char.

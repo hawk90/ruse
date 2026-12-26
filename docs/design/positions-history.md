@@ -574,7 +574,7 @@ line. A transaction's `UndoEntry` says how its edits map onto Vim undo entries:
 | not a divergence: the oracle feeds `xyz` as one batch, so nvim puts `'.` on the run's first char, as it does for typeahead; keys typed one by one put it on the last (checked over RPC, one key per event-loop turn) | `cm_insert_typed_run` | #1622 |
 
 Unit tests: `crates/core/src/editor/tests/op_marks_tests.rs`, `typeahead_tests.rs`; undo-entry shapes are tested in
-`crates/core/src/undo_cursor.rs`.
+`crates/core/src/text/undo_cursor.rs`.
 
 #### 4.4 Emacs mark ring + global ring (EMACS-REGION-2)
 

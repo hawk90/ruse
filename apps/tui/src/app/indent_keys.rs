@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use ruse_core::pos::{line_end, line_of, line_start};
+use ruse_core::text::pos::{line_end, line_of, line_start};
 use ruse_core::{BytePos, CinKey, Command, DocumentId, EditorOption, Mode, Workspace};
 
 use crate::syntax::highlight::CachedHighlight;
@@ -411,7 +411,7 @@ fn go_case_indent(
     let mut end = ls;
     let mut prev = None;
     while end > 0 {
-        let start = ruse_core::pos::line_start(b, ruse_core::BytePos(end - 1)).0;
+        let start = ruse_core::text::pos::line_start(b, ruse_core::BytePos(end - 1)).0;
         let line = &b[start..end - 1];
         if !line.iter().all(|&c| c.is_ascii_whitespace()) {
             prev = Some(line);
@@ -459,7 +459,7 @@ fn prev_line_indent(b: &[u8], ls: usize, ts: impl Into<ruse_core::Tabs>) -> usiz
     let ts: ruse_core::Tabs = ts.into();
     let mut end = ls;
     while end > 0 {
-        let start = ruse_core::pos::line_start(b, ruse_core::BytePos(end - 1)).0;
+        let start = ruse_core::text::pos::line_start(b, ruse_core::BytePos(end - 1)).0;
         let line = &b[start..end - 1];
         if !line.iter().all(|&c| c.is_ascii_whitespace()) {
             return indent_cols(line, ts);

@@ -193,7 +193,7 @@ fn can_redo(ws: &Workspace) -> bool {
     ws.focused().doc.can_redo()
 }
 
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 use proptest_cases::cases;
 

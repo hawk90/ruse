@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ruse_core::keymap::{Resolved, UnmatchedKey};
+use ruse_core::command::keymap::{Resolved, UnmatchedKey};
 use ruse_core::VisualOp;
 use ruse_core::{
     BlockInsertKind, Command, ForcedWise, GlobalCmd, LineAddr, Mode, Motion, OpKind, SearchOffset,

@@ -55,7 +55,7 @@ impl Session {
         ) {
             return;
         }
-        let line = ruse_core::pos::line_of(pane.doc.bytes(), pane.view.cursor());
+        let line = ruse_core::text::pos::line_of(pane.doc.bytes(), pane.view.cursor());
         if let Some(fv) = self.folds.get_mut(&self.ed.ws.focused_view()) {
             crate::ui::window::folds::open_at(fv, line);
         }
@@ -249,8 +249,8 @@ impl Session {
         }
         let b = self.ed.ws.focused().doc.bytes();
         let cur = self.ed.ws.focused().view.cursor().0.min(b.len());
-        let line = ruse_core::pos::line_of(b, ruse_core::BytePos(cur));
-        let start = ruse_core::pos::nth_line_start(b, line).0.min(b.len());
+        let line = ruse_core::text::pos::line_of(b, ruse_core::BytePos(cur));
+        let start = ruse_core::text::pos::nth_line_start(b, line).0.min(b.len());
         let at_eol = cur > start && b.get(cur).is_none_or(|&c| c == b'\n');
         let place = if at_eol { prev_char_start(b, cur) } else { cur };
         let Session { ed, .. } = self;
@@ -272,7 +272,7 @@ impl Session {
             && b.get(next_char_start(b, cur)).is_none_or(|&c| c == b'\n');
         let step = if ret.at_eol
             && on_last
-            && ruse_core::pos::line_of(b, ruse_core::BytePos(cur)) == ret.line
+            && ruse_core::text::pos::line_of(b, ruse_core::BytePos(cur)) == ret.line
         {
             Step::InsertAfter
         } else {
@@ -304,7 +304,7 @@ impl Session {
                     }
                     let b = s.ed.ws.focused().doc.bytes();
                     let last = crate::app::dispatch::line_count(b).max(1);
-                    let off = ruse_core::pos::nth_line_start(b, lnum.min(last) - 1).0;
+                    let off = ruse_core::text::pos::nth_line_start(b, lnum.min(last) - 1).0;
                     place_cursor(&mut s.ed.ws, &mut s.ed.recorded, off);
                     s.normal_pass(&events, frame);
                 }

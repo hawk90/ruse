@@ -1,8 +1,8 @@
 use super::{ExCmd, GroupKind, SubAnswer};
 use crate::editor::{CaretGravity, EditorOption, GlobalCmd, SortKind, SortOptions, SubFlags};
-use crate::pos::BytePos;
 use crate::register::Register;
-use crate::transaction::TransactionOrigin;
+use crate::text::pos::BytePos;
+use crate::text::transaction::TransactionOrigin;
 
 /// One of each [`ExCmd`] shape, for the codec round-trip test (`round_trips_every_variant`).
 #[cfg(test)]
@@ -112,7 +112,7 @@ pub(crate) fn samples() -> Vec<ExCmd> {
             first: 1,
             last: 2,
             bang: true,
-            tabstop: crate::cells::VarStops::parse("8"),
+            tabstop: crate::chars::cells::VarStops::parse("8"),
         },
         ExCmd::Retab {
             first: 1,

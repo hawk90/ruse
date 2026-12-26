@@ -5,7 +5,7 @@
 //! The public types stay `pub` and remain reachable at the crate root via `crate::lib`'s re-export.
 
 use crate::pattern::{Match, Regex};
-use crate::pos::BytePos;
+use crate::text::pos::BytePos;
 use crate::{motion, Edit, EditList, EditorState, RegexError};
 
 mod confirm;
@@ -356,12 +356,12 @@ impl CaseState {
                 // nvim's `do_upper` / `do_lower`: `mb_toupper` / `mb_tolower`, one character to one
                 // (`\U` on `ß` gives `ẞ`, not `SS`).
                 Some(Case::Upper) => out.extend_from_slice(
-                    crate::casemap::vim_toupper(ch)
+                    crate::chars::casemap::vim_toupper(ch)
                         .encode_utf8(&mut buf)
                         .as_bytes(),
                 ),
                 Some(Case::Lower) => out.extend_from_slice(
-                    crate::casemap::vim_tolower(ch)
+                    crate::chars::casemap::vim_tolower(ch)
                         .encode_utf8(&mut buf)
                         .as_bytes(),
                 ),
@@ -458,7 +458,7 @@ impl EditorState {
         range: SubRange,
     ) -> SubOutcome {
         let bytes = self.doc.bytes();
-        let cursor_line = crate::pos::raw::line_of(bytes, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(bytes, self.view.cursor);
         let lines = resolve_line_range(range, &line_spans(bytes), cursor_line);
         self.apply_substitutions_over(subs, Some(lines))
     }
@@ -470,7 +470,7 @@ impl EditorState {
     fn substitute_join(&mut self, range: SubRange) -> SubOutcome {
         let bytes = self.doc.bytes();
         let lines = line_spans(bytes);
-        let cursor_line = crate::pos::raw::line_of(bytes, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(bytes, self.view.cursor);
         let (first, last) = resolve_line_range(range, &lines, cursor_line);
         let joined = last - first + 1 + usize::from(last + 1 < lines.len());
         if joined <= 1 {
@@ -534,7 +534,7 @@ impl EditorState {
         // (start, end-excluding-newline) per line, without the slot after a final newline, so a zero-width
         // pattern (`^`, `$`, `x*`) never substitutes there (`:%s/^/#/` on "abc\ndef\n" appends no line).
         let lines = line_spans(hay.as_str());
-        let cursor_line = crate::pos::raw::line_of(bytes, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(bytes, self.view.cursor);
         // 1-based inclusive from the user, clamped into range and put in order.
         let (first, last) = resolve_line_range(range, &lines, cursor_line);
 
@@ -586,7 +586,7 @@ impl EditorState {
     /// `line1`/`line2` for a count too (v0.12.x: `:1,4s/a//n` with no match on line 4 still puts `']`
     /// there). Nothing else moves: no `'.`, no cursor, no change-list entry.
     pub(crate) fn set_count_marks(&mut self, range: SubRange) {
-        let cursor_line = crate::pos::raw::line_of(self.doc.bytes(), self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(self.doc.bytes(), self.view.cursor);
         let (first, last) = resolve_lines(range, line_count(&self.doc), cursor_line);
         self.view.change_start = Some(super::Mark::at(line_span(&self.doc, first).0));
         self.view.change_end = Some(super::Mark::at(line_span(&self.doc, last).0));
@@ -654,7 +654,7 @@ impl EditorState {
             // line), at its first non-blank (`beginline(BL_WHITE | BL_FIX)`).
             let nb = self.doc.bytes();
             let end = end.min(nb.len());
-            let line_start = crate::pos::raw::line_start(nb, end);
+            let line_start = crate::text::pos::raw::line_start(nb, end);
             self.view.cursor = motion::first_non_blank(nb, line_start);
         }
         self.settle_offsets();

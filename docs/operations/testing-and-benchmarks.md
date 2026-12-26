@@ -213,7 +213,7 @@ the **on-disk format** each kind takes, so a fixture author has one shape to fol
 | Kind | ci-cd layer | Lives in | Format |
 | --- | --- | --- | --- |
 | Unit | L1 | in-crate `#[test]`, `crates/core/tests/`, `apps/tui/tests/` | Rust test functions; table-driven where inputs enumerate |
-| Property | L2 | `crates/core/tests/properties.rs`, `reference_model.rs`; `apps/tui/tests/session_fuzz.rs` and others; shrunk failures in the `*.proptest-regressions` beside them | `proptest` generators + shrink; invariants below |
+| Property | L2 | `crates/core/tests/properties/invariants.rs`, `reference_model.rs`; `apps/tui/tests/session_fuzz.rs` and others; shrunk failures in the `*.proptest-regressions` beside them | `proptest` generators + shrink; invariants below |
 | Differential parity | L3 | `tests/parity/<profile>/fixtures/corpus.yaml` | Declarative YAML fixture (§1.3), optional stock-editor oracle |
 | Plugin-compat | L3 | `tests/plugin-compat/<api>-<fixture>/` *(planned; no plugin API yet, F-016)* | WASM built with a **previous** SDK + expectation manifest |
 | Protocol fixtures | L3 | `tests/protocol-fixtures/<version>/`, `.../malformed/` *(planned)*; today the LSP frame decoder is fuzzed (`fuzz/fuzz_targets/lsp_frames.rs`) | Versioned golden payloads + malformed/unknown-variant cases |
@@ -238,10 +238,10 @@ counterexample. The four load-bearing invariants (from [ci-cd-and-release.md §2
 guarding [anti-patterns](../anti-patterns/anti-patterns.md) TEST-5/6/7):
 
 - **Undo round-trip** — for any edit sequence, `apply` then `undo` restores the exact prior document
-  (bytes + revision relationship). Anchors valid before are valid after. (`crates/core/tests/properties.rs`.)
+  (bytes + revision relationship). Anchors valid before are valid after. (`crates/core/tests/properties/invariants.rs`.)
 - **Anchor-transform invariants** — for any edit and any anchor set, transformed anchors respect affinity
-  and never point outside the document; cost is not O(anchors × edits). (`crates/core/tests/properties.rs`,
-  `crates/core/src/anchor.rs`.)
+  and never point outside the document; cost is not O(anchors × edits). (`crates/core/tests/properties/invariants.rs`,
+  `crates/core/src/text/anchor.rs`.)
 - **Transaction atomicity** — a transaction applies fully or not at all; a failed transaction leaves no
   partial mutation and does not advance the revision (guards CMD-16, upholds INV-TXN).
 - **Serialization round-trip** — `decode(encode(x)) == x` for every serializable contract (document,
@@ -249,7 +249,7 @@ guarding [anti-patterns](../anti-patterns/anti-patterns.md) TEST-5/6/7):
 
 Each failing case **must be reduced to a saved deterministic fixture** (§1.10), never left as a seed.
 
-#### v0 status — SHIPPED (`crates/core/tests/properties.rs`)
+#### v0 status — SHIPPED (`crates/core/tests/properties/invariants.rs`)
 
 The property layer is **live** for the v0 semantic core (the first mechanized test-quality layer beyond
 example tests). Seven invariants run under `proptest` (a dev-dependency, not linked into the core crate):
@@ -286,7 +286,7 @@ test had missed:
   view position inside the text on a char boundary, window, view and buffer-list consistency, and no
   positions left pinned. The command-sequence property, `session_fuzz` (after every key) and the fuzz
   targets call it, so every random test checks the whole state, not only the buffer.
-- **Reference model** (`crates/core/tests/reference_model.rs`). A naive cell model (bytes and anchors in one
+- **Reference model** (`crates/core/tests/properties/reference_model.rs`). A naive cell model (bytes and anchors in one
   list) runs next to `Document` through random transactions, undo, redo, saves, anchor creation and removal
   and snapshots, and must agree on the bytes, each anchor's offset and `invalidated` flag (bias and
   span-delete policy, touching edits applied left to right, #758), and the modified flag at the save point.
@@ -316,7 +316,7 @@ test had missed:
   every file in `apps/tui/tests/fixtures/files/` (line-ending mixes, BOMs, no final newline, lone CR, NUL,
   invalid UTF-8, UTF-16, Latin-1, a long line); `persist/encoding.rs` holds the pure property.
 - **Deep tier.** Every scaled proptest takes its case count from the one `cases(n)`
-  (`crates/core/tests/common/proptest_cases.rs`, std and proptest only; `crate::test_cases` in both libs,
+  (`crates/core/tests/support/proptest_cases.rs`, std and proptest only; `crate::test_cases` in both libs,
   `#[path]` elsewhere), which scales the cases and the reject budget by `RUSE_PROPTEST_SCALE`. PRs run the
   base counts; the weekly `fuzz.yml` runs the suite at 16x and uploads any new regression line. A
   `proptest!` block with no config reads `PROPTEST_CASES` (4096 there) instead. Left unscaled on purpose,

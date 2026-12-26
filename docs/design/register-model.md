@@ -81,7 +81,7 @@ kill ring, the clipboard bridge). Per RFC-0012 that superset is **deferred**; bu
 is used daily is exactly the over-investment the pivot rejects. What **ships in v0** is the smallest slice
 that gets the *hard-to-retrofit* semantics right:
 
-- **A typed register store** (`crates/core/src/register.rs`), owned by the `Workspace` and lent into the
+- **A typed register store** (`crates/core/src/register/mod.rs`), owned by the `Workspace` and lent into the
   focused View for one command (D-057 slice 2, #944), so every buffer and split shares it: the unnamed `""`, named `"a`–`"z` / append `"A`–`"Z`, yank `"0`, numbered `"1`–`"9`, small-delete `"-`,
   blackhole `"_`, the clipboard `"+`/`"*` through an injected provider, the expression `"=`, and read-only specials.
 - **A charwise/linewise type** governing **paste geometry**. This is the load-bearing decision: charwise
@@ -94,7 +94,7 @@ that gets the *hard-to-retrofit* semantics right:
 **Deferred, and purely additive over the v0 `Register` type** (no rework of the above): the Emacs kill ring +
 `yank-pop` (consecutive kills already coalesce through `RegWrite::KillAppend`/`KillPrepend`), and the OSC-52
 bridge. The store grows from typed slots to typed slots + policy views; the type and its paste geometry stay.
-Implementation: `crates/core/src/register.rs`, wired through `editor::plan`/`commit`.
+Implementation: `crates/core/src/register/mod.rs`, wired through `editor::plan`/`commit`.
 
 ## Terminology
 

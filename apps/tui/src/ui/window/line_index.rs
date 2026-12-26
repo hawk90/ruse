@@ -2,7 +2,7 @@
 //! per-frame line math is O(log n) lookups, not O(buffer) scans.
 //!
 //! `render` asks "what row is the cursor on" and "where does line N start" once per pane per frame; the
-//! shared `ruse_core::pos` helpers answer each by scanning newlines from byte 0, which the `line_math`
+//! shared `ruse_core::text::pos` helpers answer each by scanning newlines from byte 0, which the `line_math`
 //! bench measured at 0.6–2.1 ms on a 100k-line buffer. A [`LineIndex`] holds the core's
 //! [`DocumentSnapshot`] instead (RFC-0039 slice 1): the core carries its line starts through each edit
 //! (≈18 µs at 100,000 lines, against a 1.38 ms rescan), so a refresh is an `Arc` clone plus that carry,
@@ -164,7 +164,7 @@ impl PaneIndexes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruse_core::pos;
+    use ruse_core::text::pos;
 
     #[test]
     fn matches_the_shared_pos_helpers() {

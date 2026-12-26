@@ -66,14 +66,14 @@ fn assert_index_fresh(what: &str, idx: &LineIndex, bytes: &[u8]) {
     for l in 0..=lines {
         assert_eq!(
             idx.nth_line_start(l),
-            ruse_core::pos::nth_line_start(bytes, l).0,
+            ruse_core::text::pos::nth_line_start(bytes, l).0,
             "{what}: start of line {l}"
         );
     }
     for b in 0..=bytes.len() {
         assert_eq!(
             idx.line_of(b),
-            ruse_core::pos::line_of(bytes, BytePos(b)),
+            ruse_core::text::pos::line_of(bytes, BytePos(b)),
             "{what}: line of byte {b}"
         );
     }

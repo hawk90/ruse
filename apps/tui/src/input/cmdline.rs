@@ -553,7 +553,7 @@ impl CmdLine {
 /// Render `text` for the command-line row and the DISPLAY column of char index `caret`: a control char is
 /// shown as `^X` (two cells, nvim's `^M` for a literal `<CR>`), a char nvim does not print at the width of
 /// its `<xx>` (the screen draws it so), and any other grapheme cluster at the cells the buffer gives it
-/// ([`ruse_core::cells::text_cells`]: `❤️` and `🇰🇷` are two cells, #830). A caret inside a cluster sits on
+/// ([`ruse_core::chars::cells::text_cells`]: `❤️` and `🇰🇷` are two cells, #830). A caret inside a cluster sits on
 /// the cluster. Under `'display'` `uhex` (`uhex`) a control char is `<xx>`, four cells, as nvim draws it there
 /// (#1640).
 #[must_use]
@@ -573,7 +573,7 @@ pub fn display_with_caret(text: &str, caret: usize, uhex: bool) -> (String, usiz
             // A control is a cluster of its own (`\r\n` one of two): each shows as `^X`, or `<xx>`.
             for c in g.chars() {
                 if uhex {
-                    let shown = ruse_core::cells::unprintable(c, true).unwrap_or_default();
+                    let shown = ruse_core::chars::cells::unprintable(c, true).unwrap_or_default();
                     col += shown.len();
                     out.push_str(&shown);
                     continue;
@@ -588,7 +588,7 @@ pub fn display_with_caret(text: &str, caret: usize, uhex: bool) -> (String, usiz
             }
         } else {
             // A char nvim does not print (a C1 control, U+200B) is drawn as its `<85>`/`<200b>` (#1269).
-            col += ruse_core::cells::text_cells(g, false, uhex);
+            col += ruse_core::chars::cells::text_cells(g, false, uhex);
             out.push_str(g);
         }
     }

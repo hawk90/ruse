@@ -84,7 +84,7 @@ features:
     trace:
       parity: []
       design: [../docs/architecture/architecture.md#3]
-      verify: [../crates/core/tests/properties.rs, ../crates/core/tests/reference_model.rs, ../crates/core/tests/change_log.rs, ../crates/core/src/document.rs]
+      verify: [../crates/core/tests/properties/invariants.rs, ../crates/core/tests/properties/reference_model.rs, ../crates/core/tests/document/change_log.rs, ../crates/core/src/text/document.rs]
     acceptance:
       - Undo after an edit restores the byte-identical original document.
       - Every change records an origin and a revision.
@@ -117,7 +117,7 @@ features:
     trace:
       parity: []
       design: [../docs/architecture/architecture.md#3, ../docs/design/positions-history.md]
-      verify: [../crates/core/src/anchor.rs, ../crates/core/tests/long_line_columns.rs, ../crates/core/tests/grapheme_conformance.rs, ../crates/core/tests/no_usize_coords.rs]
+      verify: [../crates/core/src/text/anchor.rs, ../crates/core/tests/editor/long_line_columns.rs, ../crates/core/tests/editor/graphemes.rs, ../crates/core/tests/guards/usize_coords.rs]
     acceptance:
       - Cursor/decoration positions survive edits via anchors, not raw offsets.
       - Wide/emoji/combining/ZWJ clusters do not desync the cursor from logical text.
@@ -137,7 +137,7 @@ features:
     stage: mvp
     priority: must
     # done (#104 namespaces + #105 layer-owned state + #106 return-address): the keymap layer router
-    # (crates/core/src/keymap.rs LayerStack: rank-ordered resolve, sealed-stops-walk, DuplicateRank,
+    # (crates/core/src/command/keymap.rs LayerStack: rank-ordered resolve, sealed-stops-walk, DuplicateRank,
     # collapse) + the Vim profile as eight addressable depth-1 SEALED namespaces (apps/tui/src/input/
     # VimProfile), each declaring its census unmatched-key policy (KL-OBL-1/2/3). The five open policies
     # are exercised through the router — insert/replace-selection/overwrite live, append via feed_cmdline,
@@ -162,7 +162,7 @@ features:
       parity: [nvim.mapmode.norm, nvim.mapmode.opr]   # was VIM-MODE-1/6 — repointed onto the map_mode census (D-043)
       contract: [../spec/parity/contracts/keymap-layers.yaml, ../spec/parity/contracts/vim-style.yaml]
       design: [../docs/design/input-engine.md, ../docs/design/editing-language.md]
-      verify: [../crates/core/src/keymap.rs, ../apps/tui/tests/vim_pending_grammar.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
+      verify: [../crates/core/src/command/keymap.rs, ../apps/tui/tests/vim_pending_grammar.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
     acceptance:
       - "Resolution walks an ordered layer stack highest-rank-first until a layer binds; a `sealed` layer stops the walk whether or not it bound (KL-OBL-1..3). The Vim profile declares depth 1 and sealed — depth is an OBLIGATION of the profile, not an accident of having one layer active, or `closed/ignore` starts leaking into a lower layer."
       - "The same router at depth 9, unsealed and buffer-selected, resolves an Emacs-style stack, and a depth-2 `[override, base]` resolves a derived mode; neither needs a code path of its own. Build-time collapse of a derived layer is observably identical to consulting it at dispatch (KL-OBL-6)."
@@ -202,7 +202,7 @@ features:
     # count sets; under the Native profile CTRL-F/CTRL-B stay the file / buffer pickers. Modified cursor keys:
     # <S-Left>/<C-Left> = b, <S-Right>/<C-Right> = w, <C-Home> = gg, <C-End>, g<Down>/g<Up>/g<Home>/g<End>.
     # `U` (#605) undoes the latest changes on the last changed line as one undoable change (a second `U`
-    # redoes, `.` does not repeat it); see crates/core/src/line_undo.rs for the save/drop rules and the one
+    # redoes, `.` does not repeat it); see crates/core/src/text/line_undo.rs for the save/drop rules and the one
     # deliberate divergence (the saved line follows lines added or deleted above it). `u`/CTRL-R/`g-`/`g+`
     # (#1063) put the cursor where the change began, as nvim's `u_undoredo` does (crates/core/src/
     # undo_cursor.rs). Also #605: `{count}:`
@@ -251,7 +251,7 @@ features:
       parity: [nvim.key.text_object.aw, nvim.key.text_object.aW, nvim.key.text_object.iw, nvim.key.text_object.iW, nvim.key.text_object.ap, nvim.key.text_object.ip, nvim.key.text_object.as, nvim.key.text_object.is, nvim.key.text_object.at, nvim.key.text_object.it, nvim.key.text_object.ab, nvim.key.text_object.aB, nvim.key.text_object.ib, nvim.key.text_object.iB, nvim.key.text_object.ax28, nvim.key.text_object.ax29, nvim.key.text_object.ix28, nvim.key.text_object.ix29, nvim.key.text_object.ax7b, nvim.key.text_object.ax7d, nvim.key.text_object.ix7b, nvim.key.text_object.ix7d, nvim.key.text_object.ax5b, nvim.key.text_object.ax5d, nvim.key.text_object.ix5b, nvim.key.text_object.ix5d, nvim.key.text_object.a, nvim.key.text_object.i, nvim.key.text_object.ax22, nvim.key.text_object.ix22, nvim.key.text_object.ax27, nvim.key.text_object.ix27, nvim.key.text_object.ax60, nvim.key.text_object.ix60]
       contract: [../spec/parity/contracts/vim-style.yaml]
       design: [../docs/design/editing-language.md]
-      verify: [../crates/core/src/textobj.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
+      verify: [../crates/core/src/motion/textobj.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
     acceptance:
       - "diw / daw / di( / da\" select the inner/around span; usable as an operator operand (diw) and to extend a visual selection."
       - "Inner vs around differ by the surrounding whitespace/delimiters per the vim.md L2 checklist."
@@ -266,8 +266,8 @@ features:
     # selection key + p/P within mode_key.normal (the operators that WRITE registers stay under F-023).
     # NOW IMPLEMENTED (register.rs; unit-tested — census-tracing/formal acceptance is a follow-up): the
     # numbered ring `"1`-`"9`, small-delete `"-`, and black-hole `"_` registers, plus `:registers`/`:reg`
-    # (F-026 command engine + a picker). Also implemented: expression `"=` (crates/core/src/expr.rs) and
-    # clipboard `"+`/`"*` (crates/core/src/clipboard.rs); open register bugs include #708 and #796 (#749, #816
+    # (F-026 command engine + a picker). Also implemented: expression `"=` (crates/core/src/register/expr.rs) and
+    # clipboard `"+`/`"*` (crates/core/src/register/clipboard.rs); open register bugs include #708 and #796 (#749, #816
     # and #1022 fixed: ring rules, "1p. walking the ring, read-only and unknown names).
     # Visual `p`/`P` shapes the put by the selection and register kinds, as nvim does (#704).
     # MACROS (q record / @ replay) ship per D-055, with open bug #812 (#787 fixed: the recursion cap now
@@ -286,7 +286,7 @@ features:
       parity: [nvim.key.normal.x22x7bregisterx7d, nvim.key.normal.x5bx22xx5dp, nvim.key.normal.x5bx22xx5dP]
       contract: [../spec/parity/contracts/vim-style.yaml]
       design: [../docs/design/register-model.md, ../docs/design/macros.md]
-      verify: [../crates/core/src/register.rs, ../apps/tui/tests/register_model.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
+      verify: [../crates/core/src/register/mod.rs, ../apps/tui/tests/register_model.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
     acceptance:
       - "The unnamed and yank-only (reg 0) registers behave per the L2 checklist; `\"ayy` / `\"ap` address a named register."
       - "Register entries carry a SHAPE (charwise/linewise/blockwise) that survives round-trip (CONCEPT-REGISTER-STORE); dd then p opens a line."
@@ -331,7 +331,7 @@ features:
     # buffer without an indenter. Not built: `*`/`!` keys other than `!^F`, :set nocindent in a C buffer
     # (still C rules), 'indentkeys' as an option (docs/design/indent-engines.md).
     # #1163 (oracle-verified vs nvim v0.12.6, `vts_*`, `pct_*`): 'vartabstop' and 'varsofttabstop' are built.
-    # One tab-stop model (`crates/core/src/cells.rs` Tabs: nvim's tabstop_padding/at/start/fromto) lays out
+    # One tab-stop model (`crates/core/src/chars/cells.rs` Tabs: nvim's tabstop_padding/at/start/fromto) lays out
     # rendering, cursor columns, blockwise Visual, indents built with tabs, `:retab [N,N...]` (which then
     # sets 'vartabstop' or 'tabstop' as nvim does), Insert <Tab>/<BS> ('varsofttabstop' wins over
     # 'softtabstop') and `>>`/`<<` with sw=0 (stop to stop). `%` follows nvim's findmatchlimit: brackets in
@@ -526,7 +526,7 @@ features:
     title: Semantic command engine + palette
     stage: mvp
     priority: must
-    # done (#114 registry + #115 palette): the C-COMMAND registry (crates/core/src/registry.rs —
+    # done (#114 registry + #115 palette): the C-COMMAND registry (crates/core/src/command/registry.rs —
     # CommandSpec{id,title,category,args,when,command}, command_by_id, available(ctx)) makes named,
     # namespaced commands invocable by STABLE id independent of any key (#1); metadata (typed ArgSchema,
     # category, when) is introspectable (#3); the frontend palette (C-P) lists context-appropriate
@@ -556,7 +556,7 @@ features:
       # command-registry/palette this feature ships, so it is READY-WITH-SCOPE (carve-out), not a blocker.
       parity: []
       design: [../docs/design/command-engine.md, ../docs/architecture/architecture.md#2, ../docs/design/render-and-frontends.md]
-      verify: [../crates/core/src/registry.rs, ../crates/core/src/command/mod.rs, ../apps/tui/src/ui/palette.rs]
+      verify: [../crates/core/src/command/registry.rs, ../crates/core/src/command/mod.rs, ../apps/tui/src/ui/palette.rs]
     acceptance:
       - Commands are invocable by stable namespaced ID independent of any key binding.
       - The palette lists only context-appropriate commands and shows each command's current binding.
@@ -567,7 +567,7 @@ features:
     stage: mvp
     priority: must
     # done (#96): the branching undo model is ruse KERNEL ARCHITECTURE (C-UNDO/C-TRANSACTION,
-    # crates/core/src/undo.rs). All three acceptance criteria met + tested: insert-session single
+    # crates/core/src/text/undo.rs). All three acceptance criteria met + tested: insert-session single
     # step (editor_spine::an_insert_session_is_one_undo_step); origin grouping — a formatter/LSP
     # edit never merges into typing (undo::same_origin..different_origin + properties::f005_a_
     # different_origin_never_merges); branching g-/g+ chronological traversal ACROSS branches —
@@ -589,7 +589,7 @@ features:
     trace:
       parity: []
       design: [../docs/architecture/architecture.md#3, ../docs/design/editing-language.md, ../docs/design/persistence-and-recovery.md]
-      verify: [../crates/core/src/undo.rs, ../apps/tui/tests/vim_line_undo.rs, ../apps/tui/tests/filter_undo.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
+      verify: [../crates/core/src/text/undo.rs, ../apps/tui/tests/vim_line_undo.rs, ../apps/tui/tests/filter_undo.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
     acceptance:
       - "An i…<Esc> insert session is a single undo step, not one step per keystroke."
       - Formatter/LSP edits group as separate undo units from user edits.
@@ -932,7 +932,7 @@ features:
       # as F-003/F-025 shipped done.
       parity: []
       design: [../docs/design/vim-regex.md]
-      verify: [../crates/core/src/editor/search.rs, ../crates/core/tests/pattern_oracle.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
+      verify: [../crates/core/src/editor/search.rs, ../crates/core/tests/pattern/oracle.rs, ../tests/parity/vim/fixtures/corpus.yaml, ../apps/tui/tests/parity_compare.rs]
     acceptance:
       - Incremental highlight of matches with smartcase (case-smart) search.
       - "Range :s///[flags] substitutes with g/c/i flags and honors gdefault inversion."
@@ -1513,7 +1513,7 @@ features:
     trace:
       parity: []
       design: [../docs/rfc/accepted/RFC-0012-collapse-to-two-crate-editor.md, ../docs/rfc/accepted/RFC-0020-ex-edits-in-the-trace.md]
-      verify: [../crates/core/tests/editor_spine.rs, ../crates/core/tests/properties.rs, ../apps/tui/tests/trace_replay_ex.rs, ../apps/tui/tests/trace_save_check.rs, ../apps/tui/tests/pty_trace_replay.rs]
+      verify: [../crates/core/tests/editor/spine.rs, ../crates/core/tests/properties/invariants.rs, ../apps/tui/tests/trace_replay_ex.rs, ../apps/tui/tests/trace_save_check.rs, ../apps/tui/tests/pty_trace_replay.rs]
     acceptance:
       - Same initial document + same command trace → byte-identical final state (determinism is the contract).
       - "`:trace save` writes the session's command list; `ruse --replay <trace> <file>` reproduces the edits."

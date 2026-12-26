@@ -9,19 +9,19 @@ use super::line::content_end;
 // stop of its own (#746) and an operator's last word stops at its line end (#742).
 
 /// Vim `cls()` of the char at byte `p`: 0 for a blank (a line break and the buffer end included), else
-/// its Vim class ([`crate::charclass::vim_class`]: 1 punctuation, 2 word, 3 emoji, a per-script value), or 1
+/// its Vim class ([`crate::chars::charclass::vim_class`]: 1 punctuation, 2 word, 3 emoji, a per-script value), or 1
 /// for any non-blank when `big`. A combining mark or the rest of a cluster is never asked: callers step by
 /// grapheme cluster, so `p` is a cluster's first char. A byte that is not UTF-8 has the class of the
-/// Latin-1 char of its value ([`crate::charclass::cell_class`], #1243).
+/// Latin-1 char of its value ([`crate::chars::charclass::cell_class`], #1243).
 pub(crate) fn char_cls(b: &[u8], p: usize, big: bool) -> u32 {
-    use crate::charclass::{vim_class, WORD};
+    use crate::chars::charclass::{vim_class, WORD};
     let Some(&lead) = b.get(p) else {
         return 0;
     };
     let class = if lead < 0x80 {
         vim_class(char::from(lead))
     } else {
-        crate::charclass::cell_class(b, p).unwrap_or(WORD)
+        crate::chars::charclass::cell_class(b, p).unwrap_or(WORD)
     };
     match class {
         _ if lead == b'\n' => 0,
@@ -278,7 +278,7 @@ pub(super) fn cluster_class(b: &[u8], p: usize) -> u32 {
     if at_nul(b, p) {
         return 0;
     }
-    crate::charclass::cell_class(b, p).unwrap_or(0)
+    crate::chars::charclass::cell_class(b, p).unwrap_or(0)
 }
 
 #[cfg(test)]

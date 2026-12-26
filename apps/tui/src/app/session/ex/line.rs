@@ -47,7 +47,7 @@ impl Session {
                 let at = ed.ws.focused().view.cursor().0;
                 ed.step(Step::Normal);
                 let b = ed.ws.focused().doc.bytes();
-                if at < ruse_core::pos::line_end(b, ruse_core::BytePos(at)).0 {
+                if at < ruse_core::text::pos::line_end(b, ruse_core::BytePos(at)).0 {
                     place_cursor(&mut ed.ws, &mut ed.recorded, at);
                 }
             }
@@ -68,7 +68,7 @@ impl Session {
             ed.step(Step::Normal);
             let pane = ed.ws.focused();
             let b = pane.doc.bytes();
-            let end = ruse_core::pos::line_end(b, pane.view.cursor()).0;
+            let end = ruse_core::text::pos::line_end(b, pane.view.cursor()).0;
             place_cursor(&mut ed.ws, &mut ed.recorded, end);
         }
         ed.step(enter);

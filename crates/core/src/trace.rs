@@ -649,7 +649,7 @@ mod tests {
                 cmds.push(Command::Ex(ExCmd::Begin(crate::editor::GroupKind::Normal)));
             }
             for at in [0, 2] {
-                cmds.push(Command::Ex(ExCmd::Place(crate::pos::BytePos(at))));
+                cmds.push(Command::Ex(ExCmd::Place(crate::text::pos::BytePos(at))));
                 cmds.push(Command::AppendLineEnd);
                 cmds.push(Command::InsertChar('x'));
                 cmds.push(Command::EnterNormal);
@@ -674,10 +674,13 @@ mod tests {
         let t = Trace::from_text(text).unwrap();
         assert_eq!(
             t.commands,
-            vec![Command::Ex(ExCmd::Place(crate::pos::BytePos(4)))]
+            vec![Command::Ex(ExCmd::Place(crate::text::pos::BytePos(4)))]
         );
         assert_eq!(t.to_text(), text);
-        assert_eq!(t.replay(initial).unwrap().cursor(), crate::pos::BytePos(4));
+        assert_eq!(
+            t.replay(initial).unwrap().cursor(),
+            crate::text::pos::BytePos(4)
+        );
     }
 
     /// A saved trace starts from the session's options, whatever the replaying defaults are.

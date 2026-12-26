@@ -243,10 +243,10 @@ mod substitute_confirm_tests {
     /// The change marks `'[` `']` `'.` as 0-based `(line, byte col)`.
     fn change_marks(st: &EditorState) -> [Option<(usize, usize)>; 3] {
         let b = st.doc.bytes();
-        let lc = |p: Option<crate::pos::BytePos>| {
+        let lc = |p: Option<crate::text::pos::BytePos>| {
             p.map(|p| {
                 let ls = crate::motion::line_start(b, p.0);
-                (crate::pos::raw::line_of(b, p.0), p.0 - ls)
+                (crate::text::pos::raw::line_of(b, p.0), p.0 - ls)
             })
         };
         [
@@ -260,7 +260,7 @@ mod substitute_confirm_tests {
     fn cursor(st: &EditorState) -> (usize, usize) {
         let (b, c) = (st.doc.bytes(), st.view.cursor);
         (
-            crate::pos::raw::line_of(b, c),
+            crate::text::pos::raw::line_of(b, c),
             c - crate::motion::line_start(b, c),
         )
     }

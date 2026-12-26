@@ -401,7 +401,7 @@ pub(super) fn resolve_screen_motion(
                 && landing.line >= line
                 && !(line..=landing.line)
                     .any(|l| crate::ui::window::folds::closed_range(folds, l).is_some())
-                && ruse_core::cells::last_glyph(text.line(landing.line))
+                && ruse_core::chars::cells::last_glyph(text.line(landing.line))
                     .is_none_or(|i| i == landing.byte) =>
         {
             *want = None;
@@ -421,7 +421,7 @@ pub(super) fn resolve_screen_motion(
                 // An inclusive motion under an operator reaches the byte after its char.
                 let line_text = text.line(landing.line);
                 byte = start
-                    + ruse_core::cells::glyphs(line_text)
+                    + ruse_core::chars::cells::glyphs(line_text)
                         .map(|(i, g)| i + g.len())
                         .find(|&e| e > landing.byte)
                         .unwrap_or(line_text.len());

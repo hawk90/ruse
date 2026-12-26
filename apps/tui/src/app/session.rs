@@ -652,7 +652,7 @@ mod info_tests {
     use ruse_core::{Command, Workspace};
 
     // End-to-end for the frontend-resolve seam: a Workspace + cursor -> the exact status message. The
-    // byte-precise format assertions live in `ruse_core::info`; here we prove the wiring reads the focused
+    // byte-precise format assertions live in `ruse_core::editor::info`; here we prove the wiring reads the focused
     // buffer's bytes, cursor, name, and modified flag and routes each Command to the right helper.
     #[test]
     fn ascii_info_reads_char_under_cursor() {

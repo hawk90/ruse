@@ -128,8 +128,8 @@ impl Session {
 /// by the run's earlier lines runs on the last line, as in Vim). A final `\n` ends the last line; it does
 /// not start another.
 fn line_run_start(b: &[u8], line: usize) -> usize {
-    let lines = ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-    ruse_core::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0
+    let lines = ruse_core::text::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
+    ruse_core::text::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0
 }
 
 #[cfg(test)]

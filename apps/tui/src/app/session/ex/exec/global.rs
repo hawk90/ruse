@@ -46,7 +46,7 @@ impl Session {
                 status.error("E147: Cannot do :global recursive with a range");
                 return;
             }
-            let line = ruse_core::pos::line_of(b, ws.focused().view.cursor()) + 1;
+            let line = ruse_core::text::pos::line_of(b, ws.focused().view.cursor()) + 1;
             ruse_core::SubRange::Lines(line, line)
         } else {
             spec.range

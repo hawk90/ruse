@@ -15,6 +15,7 @@
     dead_code,
     reason = "a shared module: this scan uses its literal and test-code blanking and file listing"
 )]
+#[path = "../../../crates/core/tests/support/source_scan.rs"]
 mod source_scan;
 
 use std::path::Path;

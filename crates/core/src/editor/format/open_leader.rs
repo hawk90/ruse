@@ -9,7 +9,7 @@
 //!    the `extra_space` blank.
 
 use super::{leader_len, skipwhite, white, ComPart};
-use crate::cells::Tabs;
+use crate::chars::cells::Tabs;
 use crate::editor::indent::indent_cols;
 
 /// What a line opened from `saved` takes from its comment leader (the leader half of nvim's `open_line`).

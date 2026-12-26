@@ -51,7 +51,7 @@ pub(super) fn plan_join(
     // the latest line part, none after an empty one). An empty line taking part adds nothing, so
     // `a`+``+`b` joins to `a b`, and `foo`+`` to `foo` (#677).
     let mut sum = le > first_ls;
-    let last_two = crate::charclass::last_two_chars;
+    let last_two = crate::chars::charclass::last_two_chars;
     let (mut end1, mut end2) = if insert_space {
         last_two(&b[first_ls..le])
     } else {
@@ -85,7 +85,7 @@ pub(super) fn plan_join(
         };
         let mut sep: Vec<u8> = Vec::new();
         if insert_space && content < next_le && b[content] != b')' && sum && end1 != Some('\t') {
-            let c0 = crate::charclass::cell_char(b, content).unwrap_or('\0');
+            let c0 = crate::chars::charclass::cell_char(b, content).unwrap_or('\0');
             let e1 = end1.unwrap_or('\0');
             let narrow = |c: char| u32::from(c) < 0x100;
             let mbyte_ok = (!fc.has('M') || (narrow(c0) && narrow(e1)))
@@ -328,7 +328,7 @@ pub(super) fn plan_format_lines(
     } else {
         last
     };
-    let top = crate::pos::raw::line_of(b, start);
+    let top = crate::text::pos::raw::line_of(b, start);
     if new[..] == b[start..end] {
         // nvim's `op_format` saved the lines and marked them, `']` where the cursor ends (#2514, #2515).
         let (end_line, end_col) = super::op_marks::line_col(&st.doc, last);
@@ -346,7 +346,7 @@ pub(super) fn plan_format_lines(
         (top + fb.lines.len(), last - (start + new_len) - 1)
     } else {
         let head = &new[..last - start];
-        let line_start = crate::pos::raw::line_start(head, head.len());
+        let line_start = crate::text::pos::raw::line_start(head, head.len());
         let lines = head.iter().filter(|&&c| c == b'\n').count();
         (top + lines, head.len() - line_start)
     };
@@ -379,9 +379,9 @@ pub(super) fn plan_comment(
     hint: GroupHint,
 ) -> Plan {
     let b = st.bytes();
-    let start = crate::pos::raw::nth_line_start(b, first);
-    let end = line_end(b, crate::pos::raw::nth_line_start(b, last));
-    let at_line = crate::pos::raw::line_of(b, at).clamp(first, last);
+    let start = crate::text::pos::raw::nth_line_start(b, first);
+    let end = line_end(b, crate::text::pos::raw::nth_line_start(b, last));
+    let at_line = crate::text::pos::raw::line_of(b, at).clamp(first, last);
     let at_col = at - line_start(b, at);
     let lines: Vec<&[u8]> = b[start..end].split(|&c| c == b'\n').collect();
     let Some(new_lines) = format::toggle_comment(&lines, &st.view.format.commentstring) else {

@@ -10,8 +10,8 @@
 
 use super::MAX_PUT_BYTES;
 use super::{IndentConfig, IndentStyle};
-use crate::cells::{CellRules, Tabs};
-use crate::pos::raw::{line_end, line_start};
+use crate::chars::cells::{CellRules, Tabs};
+use crate::text::pos::raw::{line_end, line_start};
 
 /// `'cinwords'` at its nvim default: the keywords after which `'smartindent'` indents the next line.
 pub(crate) const DEFAULT_CINWORDS: &str = "if,else,while,do,for,switch";
@@ -399,7 +399,7 @@ impl IndentConfig {
         let pad = if smart {
             sw - vcol % sw
         } else if self.soft_tabs_on() {
-            crate::cells::padding(vcol, self.soft_tab_width(), &self.vsts)
+            crate::chars::cells::padding(vcol, self.soft_tab_width(), &self.vsts)
         } else {
             ts.padding(vcol)
         };
@@ -448,7 +448,7 @@ impl IndentConfig {
             let sw = self.shift_width();
             (vcol - 1) / sw * sw
         } else {
-            crate::cells::start_col(vcol - 1, self.soft_tab_width(), &self.vsts)
+            crate::chars::cells::start_col(vcol - 1, self.soft_tab_width(), &self.vsts)
         };
         let (mut from, mut v) = (cur, vcol);
         while v > want && from > ls && is_white(b[from - 1]) {

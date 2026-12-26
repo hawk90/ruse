@@ -460,7 +460,7 @@ pub struct WriteBackDescriptor {
 }
 ```
 
-<!-- design-code-ack: BufferKind — the code (crates/core/src/document.rs) has D-081's nvim 'buftype'
+<!-- design-code-ack: BufferKind — the code (crates/core/src/text/document.rs) has D-081's nvim 'buftype'
      names { Normal, NoFile, Terminal } (RFC-0040 R4, slice 3); the mutation-contract kinds above
      (ReadOnly, Generated, Streaming, Interactive) are the later design, added as variants when a
      consumer arrives. The design is ahead of the code by intent. -->

@@ -31,12 +31,12 @@
 //!   gives meaning to is either honoured or rejected.
 //!
 //! The ground truth for every behaviour here is the differential table in
-//! `crates/core/tests/pattern_oracle.rs`, captured from the pinned Neovim by
+//! `crates/core/tests/pattern/oracle.rs`, captured from the pinned Neovim by
 //! `tools/parity/pattern_oracle.py`.
 
 use regex::Regex as RawRegex;
 
-use crate::pos::BytePos;
+use crate::text::pos::BytePos;
 
 mod bytes;
 mod classes;
@@ -135,10 +135,10 @@ pub struct Regex {
     /// buffer for it instead of one line at a time.
     multiline: bool,
     /// The pattern opens with `\<`, dropped from `inner` and checked on each candidate's start with
-    /// Vim's class rule instead (#745, [`crate::charclass::at_word_start`]).
+    /// Vim's class rule instead (#745, [`crate::chars::charclass::at_word_start`]).
     bow: bool,
     /// The pattern closes with `\>`, dropped from `inner` and checked on each candidate's end
-    /// ([`crate::charclass::at_word_end`]).
+    /// ([`crate::chars::charclass::at_word_end`]).
     eow: bool,
     /// For a pattern whose end can vary and that holds no other zero-width assertion: `^(?:inner)\z`, run
     /// on a slice `[start, end)` to try the other ends at a start whose first end failed the closing `\>`
@@ -373,7 +373,7 @@ impl Regex {
             if stop() {
                 return true;
             }
-            let le = crate::pos::raw::line_end(hay.as_bytes(), ls);
+            let le = crate::text::pos::raw::line_end(hay.as_bytes(), ls);
             let mut next = le + 1;
             let mut col = ls;
             let mut prev_end: Option<usize> = None;
@@ -387,7 +387,7 @@ impl Regex {
                 let whole = hit.whole.0;
                 if whole > le {
                     // The leftmost match starts on a later line: no line before it has one.
-                    next = crate::pos::raw::line_start(hay.as_bytes(), whole);
+                    next = crate::text::pos::raw::line_start(hay.as_bytes(), whole);
                     break;
                 }
                 let m = hit.rep;
@@ -454,7 +454,7 @@ impl Regex {
             };
             let byte = self.byte_start && hay[s..].chars().next().and_then(escaped_byte).is_some();
             let start = self.mid_start || starts_a_character(hay, s);
-            if start && !byte && (!self.bow || crate::charclass::at_word_start(hay, s)) {
+            if start && !byte && (!self.bow || crate::chars::charclass::at_word_start(hay, s)) {
                 if self.end_ok(hay, e) {
                     return Some(found.unwrap_or_else(|| self.resolve(hay, s, e)));
                 }
@@ -469,7 +469,7 @@ impl Regex {
     /// Whether a whole match may end at `e`: not before a composing char, and at a word end for a
     /// closing `\>`.
     fn end_ok(&self, hay: &str, e: usize) -> bool {
-        !before_composing(hay, e) && (!self.eow || crate::charclass::at_word_end(hay, e))
+        !before_composing(hay, e) && (!self.eow || crate::chars::charclass::at_word_end(hay, e))
     }
 
     /// The match at `[s, e)` found by `inner`, with its reported span.
@@ -513,7 +513,7 @@ impl Regex {
         let limit = if self.multiline {
             hay.len()
         } else {
-            crate::pos::raw::line_end(hay.as_bytes(), e)
+            crate::text::pos::raw::line_end(hay.as_bytes(), e)
         };
         let mut tries = 0;
         let mut attempt = |end: usize| -> Option<Hit> {

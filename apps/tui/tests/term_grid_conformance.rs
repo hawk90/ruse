@@ -877,7 +877,7 @@ fn lone_wide_half(g: &Grid) -> Option<(u16, u16)> {
     let (rows, cols) = g.size();
     let wide = |r: u16, c: u16| {
         g.cell(r, c)
-            .is_some_and(|(t, _)| ruse_core::cells::cluster_width(t) == 2)
+            .is_some_and(|(t, _)| ruse_core::chars::cells::cluster_width(t) == 2)
     };
     (0..rows)
         .flat_map(|r| (0..cols).map(move |c| (r, c)))
@@ -889,7 +889,7 @@ fn lone_wide_half(g: &Grid) -> Option<(u16, u16)> {
         })
 }
 
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 use proptest_cases::cases;
 

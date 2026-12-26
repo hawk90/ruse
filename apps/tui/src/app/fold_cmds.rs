@@ -178,7 +178,7 @@ fn search_start(c: &Over, cmd: &Command) -> Option<usize> {
         return Some(c.at(s));
     }
     let ls = c.at(e);
-    let le = ruse_core::pos::line_end(c.snapshot, ruse_core::BytePos(ls)).0;
+    let le = ruse_core::text::pos::line_end(c.snapshot, ruse_core::BytePos(ls)).0;
     let mut last_char = le;
     while last_char > ls {
         last_char -= 1;
@@ -418,7 +418,7 @@ pub(crate) fn visual_over_folds(
         start = doc.nth_line_start(s).0;
     }
     if let Some((_, e)) = folds::closed_range(folds, doc.line_of(BytePos(end))) {
-        end = ruse_core::pos::line_end(doc.bytes(), doc.nth_line_start(e)).0;
+        end = ruse_core::text::pos::line_end(doc.bytes(), doc.nth_line_start(e)).0;
     }
     let out = if anchor_first {
         (start, end)

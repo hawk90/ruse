@@ -211,7 +211,7 @@ const SAME_BUFFER: &[&str] = &[
 /// Keys that leave it.
 const OTHER_BUFFER: &[&str] = &[":enew<CR>", ":b1<CR>", ":bn<CR>", "ixy<Esc>"];
 
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 
 proptest! {

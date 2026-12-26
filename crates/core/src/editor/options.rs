@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use super::{cindent, format, indent, lisp, OptionValueError};
-use crate::cells::{Tabs, VarStops};
+use crate::chars::cells::{Tabs, VarStops};
 
 /// The indentation unit a shift operator (`>>`/`<<`) applies, derived from the two editor config keys
 /// `editor.indent_style` (space|tab) and `editor.tab_width`. Modelled here rather than as ad-hoc constants

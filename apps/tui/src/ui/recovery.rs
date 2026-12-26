@@ -515,7 +515,7 @@ pub(crate) fn wrap(s: &str, cols: usize) -> Vec<String> {
         let mut end = rest.len();
         let mut last_space = None;
         for (i, g) in rest.grapheme_indices(true) {
-            w += ruse_core::cells::str_cells(g, false);
+            w += ruse_core::chars::cells::str_cells(g, false);
             if w > cols {
                 end = i;
                 break;
@@ -545,7 +545,7 @@ fn clip(s: &str, cols: usize) -> String {
     let mut w = 0;
     s.graphemes(true)
         .take_while(|g| {
-            w += ruse_core::cells::str_cells(g, false);
+            w += ruse_core::chars::cells::str_cells(g, false);
             w <= cols
         })
         .collect()

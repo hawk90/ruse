@@ -1,7 +1,7 @@
 //! The terminal grid's cell store and its one put (INV-CELL, RFC-0049 slice 4, #2478).
 //!
 //! A wide glyph's two halves exist only as a pair: a left half whose text is two columns wide in the core's
-//! width model (INV-WIDTH, [`ruse_core::cells`]) is followed by its continuation, and a continuation follows
+//! width model (INV-WIDTH, [`ruse_core::chars::cells`]) is followed by its continuation, and a continuation follows
 //! such a left half. The one exception is a 1-column screen, which holds a wide glyph alone.
 //!
 //! The storage is private to this module, so the compiler refuses a write anywhere else: `GridCell` and
@@ -20,7 +20,7 @@
 //! those or move whole rows, which carry their pairs with them.
 
 use crate::screen::CellStyle;
-use ruse_core::cells::{char_cells, cluster_width};
+use ruse_core::chars::cells::{char_cells, cluster_width};
 
 /// Combining marks kept per cell; further marks are dropped (#780). xterm keeps 2 by default (up to 10 with
 /// `combiningChars`); 8 covers stacked diacritics and Hebrew points with cantillation and still bounds a cell.
@@ -80,7 +80,7 @@ impl GridCell {
 type Row = Vec<GridCell>;
 
 /// The columns a glyph (a char with the marks and chars that joined it) takes: its cluster's cells in the
-/// core's one width model ([`ruse_core::cells::cluster_width`], INV-WIDTH), as nvim v0.13.0's vterm measures
+/// core's one width model ([`ruse_core::chars::cells::cluster_width`], INV-WIDTH), as nvim v0.13.0's vterm measures
 /// a cluster (`utf_ClusterInfo_len().cells`): `🏳`, a lone `🇰`, `🇰🇷` and `❤️` two, `1️⃣` and `é` one, a
 /// lone mark one. The screen paints it with the same model, so the two agree on every glyph.
 fn glyph_cols(text: &str) -> u16 {
@@ -92,7 +92,7 @@ fn glyph_cols(text: &str) -> u16 {
 }
 
 /// The columns a lone char takes as a glyph: [`glyph_cols`] of the one-char cluster, which for one char is its
-/// [`ruse_core::cells::char_cells`] (a mark alone is one column, as libvterm counts it).
+/// [`ruse_core::chars::cells::char_cells`] (a mark alone is one column, as libvterm counts it).
 fn char_cols(c: char) -> u16 {
     if char_cells(c) >= 2 {
         2

@@ -232,7 +232,7 @@ fn check(h: &Headless, m: &Model, after: &[String]) -> Result<(), TestCaseError>
     Ok(())
 }
 
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 use proptest_cases::cases;
 

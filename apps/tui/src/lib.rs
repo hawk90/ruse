@@ -115,9 +115,9 @@ mod fake_lsp;
 #[cfg(all(test, unix))]
 pub(crate) use fake_lsp::FakeServer;
 
-/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`crates/core/tests/common/proptest_cases.rs`).
+/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`crates/core/tests/support/proptest_cases.rs`).
 #[cfg(test)]
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 #[cfg(test)]
 pub(crate) use proptest_cases::cases as test_cases;
