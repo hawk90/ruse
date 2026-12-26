@@ -29,6 +29,9 @@ cargo test --workspace
 python3 tools/ruse.py verify --full                     # what pre-push (lefthook) runs; the same steps as CI
 ```
 
+`verify` skips a step that passed on the same inputs and prints `cached (passed at <commit>)`; `--no-cache` runs
+every step (#2783, key in `tools/rusekit/verify/cache.py`).
+
 `python3 tools/ruse.py --help` lists the rest (classify, impact, pr check, bench, gov check).
 
 ## Change rules

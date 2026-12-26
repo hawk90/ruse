@@ -100,6 +100,16 @@ class TestCiMatchesRegistry(unittest.TestCase):
         self.assertEqual(len(installs), 1)
         self.assertIn(f"rustup toolchain install {declared} ", installs[0])
 
+    def test_the_cache_fields_pass_the_loader_and_leave_every_command_as_ci_runs_it(self):
+        # #2783: the pass cache decides whether a step runs locally, never what it runs.
+        import sys
+        from rusekit.verify import run
+        loaded = {s["name"]: s for s in run._load_steps(REGISTRY)}
+        for step in self.steps:
+            with self.subTest(step=step["name"]):
+                cmd = [sys.executable if c == "python3" else c for c in step["cmd"]]
+                self.assertEqual(loaded[step["name"]]["cmd"], cmd)
+
     def test_ci_only_entries_exist_and_give_a_reason(self):
         keys = {_key(st) for steps in self.ci.values() for st in steps}
         for key, reason in self.ci_only.items():

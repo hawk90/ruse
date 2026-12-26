@@ -51,7 +51,7 @@ python3 tools/ruse.py <command>
 | `impact --from <ID>` / `impact --changed` | What a spec ID or the diff ripples into |
 | `context build --issue <id>` / `context check` | Task-scoped context pack for an AI + staleness lock |
 | `plan validate [path]` | Check a plan covers every required perspective |
-| `verify --changed` / `verify --full` | Run only the checks the diff needs; record real evidence |
+| `verify --changed` / `verify --full` | Run only the checks the diff needs; record real evidence; skip a step that passed on the same inputs (`--no-cache` runs it) |
 | `spec validate` / `spec generate` | Reference checker + change-workflow extensions / (P1) generator |
 | `pr render` / `pr check` | Generate the PR body / run the merge gate |
 | `status` | Show the active change workspace |
@@ -220,6 +220,15 @@ spec-validate) and `arch deps` / `dependency-check` (spec/dependencies.yaml `all
 crate dependency-cycle detection; enforces an explicit `crate_layers:` direction map if one is added to
 spec/dependencies.yaml; the source rules of spec/architecture.yaml; and RFC-0049 R3's INV exemption rule).
 Both are wired into `verify`.
+
+`verify` caches passes (#2783, `tools/rusekit/verify/cache.py`). A step's key hashes every tracked and
+untracked-not-ignored file of the worktree as it is on disk, minus the step's `cache_exclude` globs in
+`spec/verification.yaml` (a path not listed means a rerun, never a skip), plus its command, the versions of the tools
+it runs and the environment variables that can change its result; a `cache_head` step adds HEAD, and a `no_cache`
+step always runs. Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by
+every worktree, and only when the tree did not change while the step ran. A skipped step prints
+`cached (passed at <commit>)` and its evidence record says `"cached": true` with the original duration. `--no-cache`
+runs every step (and still stores the passes). CI never uses the cache.
 
 `verify` fails safe (#888): a missing or malformed `spec/verification.yaml` fails it, a step the diff needs
 whose tool (`cargo`) is missing fails it instead of being skipped, and a changed file no scope rule

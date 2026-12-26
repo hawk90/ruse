@@ -93,6 +93,11 @@ Before pushing, run every CI step that has a local counterpart at once (the Left
 python3 tools/ruse.py verify --full
 ```
 
+A step that already passed on the same inputs is not run again: it prints `cached (passed at <commit>)`.
+The inputs are the worktree (uncommitted edits included, minus each step's `cache_exclude` paths in
+[`spec/verification.yaml`](spec/verification.yaml)), the toolchain and the result-changing environment
+(#2783). `--no-cache` runs every step; `--list` shows which would be cached. CI never uses the cache.
+
 CI enforces these; run them locally before pushing. Development uses the toolchain pinned in
 `rust-toolchain.toml`; the workspace must also build on its declared minimum, `rust-version` in `Cargo.toml`
 (the `msrv` step of `python3 tools/ruse.py verify --full` checks it). Raise the minimum only in the PR that
