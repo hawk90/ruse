@@ -1,0 +1,30 @@
+# Checks that every open issue title is `type(scope): description` with a type from github-workflow.md §8, the home of
+# an issue's type and area (§1). It reads GitHub state, not a diff, so it runs on a schedule and never on PRs; a failed
+# scheduled run files an issue through scheduled-failure.yml.
+name: issue-titles
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+permissions: { contents: read, issues: read }
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/lint-issue-titles.py
+            tools/lint-commit-msg.py
+            docs/operations/github-workflow.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: open issue titles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 tools/lint-issue-titles.py

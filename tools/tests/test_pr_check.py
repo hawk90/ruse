@@ -26,10 +26,10 @@ def _run(files, actor):
 class TestPrCheckBotGate(unittest.TestCase):
     def test_untrusted_author_without_block_fails(self):
         # A human PR with no gate block is rejected (the gate of record needs the declaration).
-        self.assertEqual(_run([".github/labeler.yml"], actor="some-human"), 1)
+        self.assertEqual(_run([".github/labels.yml"], actor="some-human"), 1)
 
     def test_missing_actor_without_block_fails(self):
-        self.assertEqual(_run([".github/labeler.yml"], actor=None), 1)
+        self.assertEqual(_run([".github/labels.yml"], actor=None), 1)
 
     def test_trusted_bot_build_change_passes(self):
         # Dependabot bumping a CI action → derived kind 'build' (no required artifacts) → passes.
@@ -116,13 +116,13 @@ class TestPrCheckAiDisclosure(unittest.TestCase):
         self.assertFalse(pr_check._ai_disclosure("We tick [x] AI-assisted below.\n")[0])
 
     def test_human_body_without_the_tick_fails_the_check(self):
-        self.assertEqual(_run_body(_GATE, [".github/labeler.yml"]), 1)
+        self.assertEqual(_run_body(_GATE, [".github/labels.yml"]), 1)
 
     def test_human_body_with_the_tick_passes_the_check(self):
-        self.assertEqual(_run_body(_GATE + "\n- [x] AI-assisted\n", [".github/labeler.yml"]), 0)
+        self.assertEqual(_run_body(_GATE + "\n- [x] AI-assisted\n", [".github/labels.yml"]), 0)
 
     def test_trusted_bot_is_exempt(self):
-        self.assertEqual(_run_body(_GATE, [".github/labeler.yml"], actor="renovate[bot]"), 0)
+        self.assertEqual(_run_body(_GATE, [".github/labels.yml"], actor="renovate[bot]"), 0)
 
 
 if __name__ == "__main__":
