@@ -10,35 +10,95 @@
 # interpreter) · ci: `<workflow file>#<step name>` when CI runs the step through an action instead of
 # `run:` with the same command. `-q` is ignored when a cmd is compared with CI. `gov-check` fans out to every tools/rusekit/gov/*.py checker (auto-discovered), so adding a governance
 # checker needs NO edit here.
+#
+# Pass cache (#2783, tools/rusekit/verify/cache.py): a step that passed on the same inputs is not run again
+# locally; CI never uses it. The key hashes the whole worktree, so these fields only narrow it:
+#   cache_exclude: repo-relative globs the step cannot depend on (`*` stays in one segment, `**` spans).
+#     A path left out means a rerun, never a skip. A `.rs` file is never excluded, whatever the glob says:
+#     apps/tui/tests/no_stray_scratch_dirs.rs reads every `.rs` file under the root. tools/tests/test_verify_cache.py
+#     fails when an exclusion names no file extension, when it matches a file a Rust directory walk reads
+#     (its table of walkers must list every Rust file that calls `read_dir` beside CARGO_MANIFEST_DIR), or
+#     when a Rust string literal, a `.join("…")` chain or a bare top-level file name resolves to an excluded
+#     path or to a directory holding one. A path built at run time any other way is not seen.
+#   cache_head: <reason> — the step also reads the git history, so HEAD's commit joins its key.
+#   no_cache: <reason> — the step's inputs reach past the tree (the network, remote refs); it always runs.
+# None of them changes `cmd`, so CI-equals-local is unaffected.
+
+# Files no cargo step reads, each glob scoped to an extension: prose, the Python tooling and CI config.
+# Rust reads spec/config-schema.yaml, spec/parity/** and tools/parity/fixtures/**, so those stay in the key.
+not_rust_inputs: &not_rust_inputs
+  - "docs/**/*.md"
+  - "*.md"
+  - "spec/*.md"
+  - "spec/templates/*.md"
+  - "spec/templates/*.yaml"
+  - "spec/contracts/*.yaml"
+  - "spec/PRD.yaml"
+  - "spec/capabilities.yaml"
+  - "spec/phases.yaml"
+  - "spec/design-requirements.yaml"
+  - "spec/review-axes.yaml"
+  - "spec/fitness.yaml"
+  - "spec/waivers.yaml"
+  - "spec/glossary.yaml"
+  - "spec/parity-backlog.yaml"
+  - "spec/constitution.yaml"
+  - "spec/context-profiles.yaml"
+  - "spec/POLICY.yaml"
+  - "spec/change-kinds.yaml"
+  - "spec/verification.yaml"
+  - "spec/dependencies.yaml"
+  - "spec/architecture.yaml"
+  - ".github/**/*.yml"
+  - ".github/**/*.md"
+  - "tools/rusekit/**/*.py"
+  - "tools/tests/**/*.py"
+  - "tools/*.py"
+  - "lefthook.yml"
+  - "renovate.json"
+  - "pyproject.toml"
 
 version: 1
 
 steps:
   - { name: spec-validate,    scope: spec_docs, needs: python3, cmd: [python3, tools/spec-validate.py] }
   - { name: docs-check,       scope: spec_docs, needs: python3, cmd: [python3, tools/ruse.py, docs, check] }
-  - { name: gov-check,        scope: spec_docs, needs: python3, cmd: [python3, tools/ruse.py, gov, check] }
-  - { name: tools-tests,      scope: spec_docs, needs: python3, cmd: [python3, -m, unittest, discover, -s, tools/tests, -t, .] }
+  - { name: gov-check,        scope: spec_docs, needs: python3, cmd: [python3, tools/ruse.py, gov, check],
+      no_cache: "reads GitHub (issue closers, the branch's PR) and the merge base with origin/main" }
+  - { name: tools-tests,      scope: spec_docs, needs: python3, cmd: [python3, -m, unittest, discover, -s, tools/tests, -t, .],
+      cache_head: "test_context_digest reads the real commit log" }
   - { name: actionlint,       scope: spec_docs, needs: actionlint, cmd: [actionlint, -color, -shellcheck=],
       ci: "spec-check.yml#workflow lint (actionlint 1.7.12)" }
   - { name: dependency-check, scope: rust,      needs: cargo,   cmd: [python3, tools/ruse.py, arch, deps] }
-  - { name: cargo-lock,       scope: rust,      needs: cargo,   gate_on: Cargo.toml, cmd: [cargo, fetch, --locked] }
-  - { name: cargo-fmt,        scope: rust,      needs: cargo,   gate_on: Cargo.toml, cmd: [cargo, fmt, --all, --check] }
-  - { name: cargo-clippy,     scope: rust,      needs: cargo,   heavy: true, gate_on: Cargo.toml, cmd: [cargo, clippy, --workspace, --all-targets, -q, --, -D, warnings] }
-  - { name: cargo-test,       scope: rust,      needs: cargo,   heavy: true, gate_on: Cargo.toml, cmd: [cargo, test, --workspace, --no-fail-fast, -q] }
-  - { name: msrv,             scope: rust,      needs: cargo,   heavy: true, gate_on: Cargo.toml, cmd: [cargo, "+1.97", check, --locked, --workspace, --all-targets, --target-dir, target/msrv] }
-  - { name: cargo-deny,       scope: rust,      needs: cargo-deny, gate_on: deny.toml, cmd: [cargo, deny, check, licenses, bans, sources] }
+  - { name: cargo-lock,       scope: rust,      needs: cargo,   gate_on: Cargo.toml, cmd: [cargo, fetch, --locked],
+      cache_exclude: *not_rust_inputs }
+  - { name: cargo-fmt,        scope: rust,      needs: cargo,   gate_on: Cargo.toml, cmd: [cargo, fmt, --all, --check],
+      cache_exclude: *not_rust_inputs }
+  - { name: cargo-clippy,     scope: rust,      needs: cargo,   heavy: true, gate_on: Cargo.toml, cmd: [cargo, clippy, --workspace, --all-targets, -q, --, -D, warnings],
+      cache_exclude: *not_rust_inputs }
+  - { name: cargo-test,       scope: rust,      needs: cargo,   heavy: true, gate_on: Cargo.toml, cmd: [cargo, test, --workspace, --no-fail-fast, -q],
+      cache_exclude: *not_rust_inputs }
+  - { name: msrv,             scope: rust,      needs: cargo,   heavy: true, gate_on: Cargo.toml, cmd: [cargo, "+1.97", check, --locked, --workspace, --all-targets, --target-dir, target/msrv],
+      cache_exclude: *not_rust_inputs }
+  - { name: cargo-deny,       scope: rust,      needs: cargo-deny, gate_on: deny.toml, cmd: [cargo, deny, check, licenses, bans, sources],
+      cache_exclude: *not_rust_inputs }
   - { name: fuzz-check,       scope: rust,      needs: cargo,   heavy: true, gate_on: fuzz/Cargo.toml,
       cmd: [cargo, check, --locked, --manifest-path, fuzz/Cargo.toml, --all-targets, --target-dir, target/fuzz-check,
-            --config, 'build.rustflags=["--cfg","fuzzing"]'] }
+            --config, 'build.rustflags=["--cfg","fuzzing"]'],
+      cache_exclude: *not_rust_inputs }
   - { name: dupfind-fmt,      scope: rust,      needs: cargo,   gate_on: tools/dupfind/Cargo.toml,
-      cmd: [cargo, fmt, --manifest-path, tools/dupfind/Cargo.toml, --check] }
+      cmd: [cargo, fmt, --manifest-path, tools/dupfind/Cargo.toml, --check],
+      cache_exclude: *not_rust_inputs }
   - { name: dupfind-check,    scope: rust,      needs: cargo,   heavy: true, gate_on: tools/dupfind/Cargo.toml,
       cmd: [cargo, clippy, --locked, --manifest-path, tools/dupfind/Cargo.toml, --all-targets, --target-dir, target/dupfind-check,
-            --, -D, warnings] }
+            --, -D, warnings],
+      cache_exclude: *not_rust_inputs }
   - { name: dupfind-deny,     scope: rust,      needs: cargo-deny, gate_on: tools/dupfind/Cargo.toml,
-      cmd: [cargo, deny, --manifest-path, tools/dupfind/Cargo.toml, check, licenses, bans, sources] }
+      cmd: [cargo, deny, --manifest-path, tools/dupfind/Cargo.toml, check, licenses, bans, sources],
+      cache_exclude: *not_rust_inputs }
   - { name: dupfind-test,     scope: rust,      needs: cargo,   heavy: true, gate_on: tools/dupfind/Cargo.toml,
-      cmd: [cargo, test, --locked, --manifest-path, tools/dupfind/Cargo.toml, --target-dir, target/dupfind-check] }
+      cmd: [cargo, test, --locked, --manifest-path, tools/dupfind/Cargo.toml, --target-dir, target/dupfind-check],
+      cache_exclude: *not_rust_inputs }
 
 # ci_only — CI steps with no local counterpart, each with the reason. Keyed by the CI step's `name:`, else its
 # `id:`, else its whole `run:` line. test_ci_registry.py fails on a CI command missing from both lists.

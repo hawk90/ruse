@@ -138,7 +138,8 @@ The repository Wiki is disabled (D-035).
   the PTY, suspend and agent-client integration tests under `apps/tui/tests/`, the shell-spawning integration tests
   `apps/tui/tests/resource_bounds.rs` (it interrupts a running `:{range}!` filter) and
   `apps/tui/tests/shell_options.rs` (`:!`, `:r !`, `:w !`, `:terminal`), or `.github/**`. Every other PR
-  relies on the local pre-push `verify --full` (the full suite on the maintainer's macOS machine) and on `main`'s
+  relies on the local pre-push `verify --full` (the full suite on the maintainer's macOS machine; a step it reports
+  as cached passed there on the same inputs, #2783) and on `main`'s
   own `rust-macos` runs as the backstop.
 - A `cancelled` `rust-macos` job is not a pass, and has one of two causes. Tell them apart on the job page or with
   `gh api repos/{owner}/{repo}/actions/jobs/<job-id>` (`runner_name`, `steps`, `created_at`, `started_at`) and the

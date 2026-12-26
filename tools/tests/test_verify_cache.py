@@ -1,0 +1,594 @@
+"""The verify pass cache (#2783): a step that passed on the same inputs is skipped, and only then."""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from . import _support  # noqa: F401
+from rusekit import repo
+from rusekit.verify import cache, run
+
+REGISTRY = """version: 1
+steps:
+  - { name: build, scope: rust, needs: cargo, cmd: [cargo, test], cache_exclude: ["docs/**", "*.md", "spec/**"] }
+  - { name: msrv, scope: rust, needs: cargo, cmd: [cargo, "+1.97", check], cache_exclude: ["docs/**", "*.md", "spec/**"] }
+  - { name: history, scope: spec_docs, needs: python3, cmd: [python3, h.py], cache_head: "reads the log" }
+  - { name: online, scope: spec_docs, needs: python3, cmd: [python3, n.py], no_cache: "asks GitHub" }
+"""
+FILES = {"spec/verification.yaml": REGISTRY, "src/lib.rs": "pub fn f() {}\n", "Cargo.lock": "version = 4\n",
+         "docs/guide.md": "# guide\n", "README.md": "# readme\n", ".gitignore": "dist/\n"}
+
+
+def _load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _git(root, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                   cwd=root, check=True, capture_output=True)
+
+
+def _hookless_environ():
+    """A pre-push hook in a linked worktree exports GIT_DIR (and a commit hook GIT_INDEX_FILE); a temp
+    repo's git would then write to the real repository."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    for k in [k for k in os.environ if k.startswith("GIT_")]:
+        del os.environ[k]
+    return env.stop
+
+
+_TEMPLATE = []
+
+
+def _template() -> str:
+    """One committed repo per process; each case copies it instead of running git init/add/commit."""
+    if not _TEMPLATE:
+        stop = _hookless_environ()
+        try:
+            d = tempfile.mkdtemp(prefix="verify-cache-template-")
+            unittest.addModuleCleanup(shutil.rmtree, d)
+            for rel, text in FILES.items():
+                CacheRepo.write_abs(os.path.join(d, rel), text)
+            _git(d, "init", "-q")
+            _git(d, "add", "-A")
+            _git(d, "commit", "-qm", "init")
+            _TEMPLATE.append(d)
+        finally:
+            stop()
+    return _TEMPLATE[0]
+
+
+class CacheRepo(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(_hookless_environ())
+        base = tempfile.mkdtemp(prefix="verify-cache-")
+        self.addCleanup(shutil.rmtree, base)
+        self.root = os.path.join(base, "repo")
+        shutil.copytree(_template(), self.root, symlinks=True)
+        self.cargo_home = os.path.join(base, "cargo-home")
+        os.mkdir(self.cargo_home)
+        self.versions = {"rustc -vV": "rustc 1.100.1", "cargo -vV": "cargo 1.100.1",
+                         "rustc +1.97 -vV": "rustc 1.97.0", "cargo +1.97 -vV": "cargo 1.97.0",
+                         "python3 --version": "Python 3.15.0"}
+        self.env = {"HOME": "/h", "RUST_TEST_THREADS": "6", "CARGO_BUILD_JOBS": "6",
+                    "CARGO_HOME": self.cargo_home, "PATH": "/usr/bin:/bin"}
+        self.codes = {}
+        self.ran = []
+        self.during = {}
+        changes = repo.ChangeSet(files=[], source="explicit")
+        for target, attr, value in ((repo, "ROOT", self.root), (run.shutil, "which", lambda _t: "/usr/bin/true"),
+                                    (repo, "active_issue", lambda: None),
+                                    (repo, "resolve_changeset", lambda **_kw: changes)):
+            patcher = mock.patch.object(target, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write(self, rel, text):
+        self.write_abs(os.path.join(self.root, rel), text)
+
+    @staticmethod
+    def write_abs(p, text):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def commit(self, msg="change"):
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-qm", msg)
+
+    def _probe(self, argv, _cwd):
+        return self.versions.get(" ".join(argv))
+
+    def _run_step(self, st):
+        self.ran.append(st["name"])
+        if st["name"] in self.during:
+            self.during[st["name"]]()
+        return {"step": st["name"], "command": " ".join(st["cmd"]), "exit_code": self.codes.get(st["name"], 0),
+                "duration_ms": 4321, "stderr_tail": "", "_excerpt": []}
+
+    def keyer(self):
+        return cache.Keyer(self.root, run_probe=self._probe, environ=dict(self.env))
+
+    def verify(self, *args, root=None):
+        self.ran = []
+        out = io.StringIO()
+        root = root or self.root
+        factory = lambda: cache.Keyer(root, run_probe=self._probe, environ=dict(self.env))  # noqa: E731
+        argv = ["--full", *args] if "--issue" in args else ["--full", "--no-record", *args]
+        with mock.patch.object(repo, "ROOT", root), contextlib.redirect_stdout(out):
+            code = run.main(argv, run_step=self._run_step, keyer_factory=factory)
+        return code, list(self.ran), out.getvalue()
+
+    def assert_cached(self, step, change=lambda: None):
+        self.verify()
+        change()
+        code, ran, out = self.verify()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(step, ran)
+        self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+(\+dirty)?\)")
+
+
+class KeyCase(CacheRepo):
+    """Key-level cases: the key a fresh Keyer computes before and after one change."""
+
+    def steps(self):
+        return {s["name"]: s for s in run._load_steps(os.path.join(self.root, "spec/verification.yaml"))}
+
+    def keys(self):
+        k = self.keyer()
+        return {name: k.key(st) for name, st in self.steps().items()}
+
+    def assert_key_changes(self, change, step="build"):
+        before = self.keys()[step]
+        self.assertIsNotNone(before)
+        change()
+        self.assertNotEqual(self.keys()[step], before)
+
+    def assert_key_holds(self, change, step="build"):
+        before = self.keys()[step]
+        change()
+        self.assertEqual(self.keys()[step], before)
+
+
+class TestWhatSkips(CacheRepo):
+    def test_a_docs_only_change_skips_the_cargo_step(self):
+        def docs():
+            self.write("docs/guide.md", "# guide, edited\n")
+            self.write("README.md", "# readme, edited\n")
+            self.commit()
+        self.assert_cached("build", docs)
+        self.assertNotIn("msrv", self.ran)
+
+    def test_unchanged_inputs_skip_every_cacheable_step(self):
+        self.assertEqual(self.verify()[1], ["build", "msrv", "history", "online"])
+        self.assertEqual(self.verify()[1], ["online"])
+
+    def test_a_changed_input_reruns_through_main(self):
+        self.verify()
+        self.write("src/lib.rs", "pub fn g() {}\n")
+        self.assertEqual(self.verify()[1], ["build", "msrv", "history", "online"])
+
+
+class TestWhatKeysHold(KeyCase):
+    def test_a_job_count(self):
+        self.assert_key_holds(lambda: self.env.update(CARGO_BUILD_JOBS="2", CARGO_TERM_COLOR="never"))
+
+    def test_what_git_exports_to_a_hook(self):
+        self.assert_key_holds(lambda: self.env.update(
+            GIT_DIR="/r/.git/worktrees/w", GIT_INDEX_FILE="/i", GIT_WORK_TREE="/w", GIT_PREFIX="sub/",
+            GIT_EDITOR="true", GIT_EXEC_PATH=cache.git_exec_path()))
+
+    def test_an_ignored_rust_file_under_target_or_a_dot_dir(self):
+        self.write(".gitignore", "dist/\ntarget/\n.hidden/\n")
+        self.commit()
+        self.assert_key_holds(lambda: (self.write("target/x.rs", "1\n"), self.write(".hidden/y.rs", "2\n")))
+
+    def test_a_docs_change(self):
+        self.assert_key_holds(lambda: self.write("docs/guide.md", "# edited\n"))
+
+
+class TestWhatReruns(KeyCase):
+    def test_a_changed_rust_file(self):
+        def rs():
+            self.write("src/lib.rs", "pub fn g() {}\n")
+            self.commit()
+        self.assert_key_changes(rs)
+
+    def test_a_changed_cargo_lock(self):
+        self.assert_key_changes(lambda: self.write("Cargo.lock", "version = 4\n# changed\n"))
+
+    def test_an_untracked_file(self):
+        self.assert_key_changes(lambda: self.write("src/fixture.txt", "\n"))
+
+    def test_a_file_git_starts_tracking(self):
+        self.write("src/new.rs", "\n")
+        self.assert_key_changes(lambda: _git(self.root, "add", "src/new.rs"))
+
+    def test_an_executable_bit(self):
+        self.assert_key_changes(lambda: os.chmod(os.path.join(self.root, "src/lib.rs"), 0o755))
+
+    def test_a_deleted_file(self):
+        self.assert_key_changes(lambda: os.remove(os.path.join(self.root, "Cargo.lock")))
+
+    def test_a_changed_toolchain(self):
+        self.assert_key_changes(lambda: self.versions.update({"rustc -vV": "rustc 1.101.0"}))
+
+    def test_the_msrv_toolchain_keys_only_its_step(self):
+        before = self.keys()
+        self.versions["rustc +1.97 -vV"] = "rustc 1.97.1"
+        after = self.keys()
+        self.assertEqual([n for n in before if before[n] != after[n]], ["msrv"])
+
+    def test_an_unreadable_toolchain_is_not_cached(self):
+        del self.versions["cargo -vV"]
+        self.assertIsNone(self.keys()["build"])
+
+    def test_a_changed_key_env_var(self):
+        for var, value in (("RUST_TEST_THREADS", "1"), ("PROPTEST_CASES", "10"), ("RUSE_SCHED", "x"),
+                           ("RUSTFLAGS", "-Cdebuginfo=0"), ("HOME", "/other"), ("PATH", "/opt/bin:/usr/bin"),
+                           ("GIT_CONFIG_PARAMETERS", "'core.autocrlf=true'"),
+                           ("GIT_EXEC_PATH", "/elsewhere/git-core"), ("XDG_CONFIG_HOME", "/x"),
+                           ("CLIPPY_CONF_DIR", "/c"), ("COLORTERM", "truecolor"), ("SSH_TTY", "/dev/ttys1"),
+                           ("DISPLAY", ":0")):
+            with self.subTest(var=var):
+                saved = dict(self.env)
+                self.assert_key_changes(lambda: self.env.update({var: value}))
+                self.env = saved
+
+    def test_a_changed_cargo_config_outside_the_tree(self):
+        cfg = os.path.join(self.cargo_home, "config.toml")
+        self.write_abs(cfg, "[build]\n")
+        self.assert_key_changes(lambda: self.write_abs(cfg, "[build]\nrustflags = ['-Dwarnings']\n"))
+
+    def test_a_cargo_config_in_the_root_is_keyed_even_when_ignored(self):
+        self.write(".gitignore", "dist/\n.cargo/\n")
+        self.write(".cargo/config.toml", "[build]\n")
+        self.assert_key_changes(lambda: self.write(".cargo/config.toml", "[build]\njobs = 1\n"))
+
+    def test_a_changed_python_reruns_a_python_step(self):
+        before = self.keys()["history"]
+        with mock.patch.object(cache, "python_version", return_value="python 9.9 pyyaml 1"):
+            self.assertNotEqual(self.keys()["history"], before)
+
+    def test_a_changed_python3_on_path_reruns_a_cargo_step(self):
+        self.assert_key_changes(lambda: self.versions.update({"python3 --version": "Python 3.16.0"}))
+
+    def test_a_rust_file_under_an_excluded_glob(self):
+        self.assert_key_changes(lambda: self.write("docs/x.rs", "fn main() {}\n"))
+
+    def test_an_ignored_rust_file_a_root_walker_reads(self):
+        self.write("dist/x.rs", "fn a() {}\n")
+        self.assert_key_changes(lambda: self.write("dist/x.rs", "fn b() {}\n"))
+
+    def test_a_changed_command(self):
+        def cmd():
+            with open(os.path.join(self.root, "spec/verification.yaml"), encoding="utf-8") as fh:
+                text = fh.read()
+            self.write("spec/verification.yaml", text.replace("cmd: [cargo, test]", "cmd: [cargo, test, -q]"))
+        self.assert_key_changes(cmd)
+
+    def test_a_cache_head_step_reruns_on_a_new_commit_only(self):
+        self.assert_key_holds(lambda: None, "history")
+        self.assert_key_changes(lambda: _git(self.root, "commit", "-q", "--allow-empty", "-m", "next"), "history")
+
+    def test_a_no_cache_step_has_no_key(self):
+        self.assertIsNone(self.keys()["online"])
+
+
+class TestWhatIsStored(CacheRepo):
+    def test_an_uncommitted_edit_reruns(self):
+        self.verify()
+        self.write("src/lib.rs", "pub fn h() {}\n")
+        self.assertIn("build", self.verify()[1])
+
+    def test_a_no_cache_step_always_runs(self):
+        self.verify()
+        self.assertIn("online", self.verify()[1])
+
+    def test_no_cache_runs_every_step_and_still_stores(self):
+        self.verify()
+        code, ran, out = self.verify("--no-cache")
+        self.assertEqual(ran, ["build", "msrv", "history", "online"])
+        self.assertNotIn("cached (passed", out)
+        shutil.rmtree(cache.cache_dir())
+        self.verify("--no-cache")
+        self.assertNotIn("build", self.verify()[1])
+
+    def test_a_failed_step_is_never_cached(self):
+        self.codes["build"] = 1
+        self.assertEqual(self.verify()[0], 1)
+        code, ran, _ = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("build", ran)
+        stored = [_load(os.path.join(cache.cache_dir(), f)) for f in os.listdir(cache.cache_dir())]
+        self.assertNotIn("build", [r["step"] for r in stored])
+
+    def test_a_failed_or_corrupt_entry_is_not_a_hit(self):
+        self.verify()
+        cdir = cache.cache_dir()
+        names = sorted(os.listdir(cdir))
+        self.assertTrue(names)
+        self.assertFalse([n for n in names if n.startswith(".tmp-")])
+        for name in names:
+            p = os.path.join(cdir, name)
+            rec = _load(p)
+            self.assertEqual(rec["exit_code"], 0)
+            rec["exit_code"] = 1
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+        self.assertIn("build", self.verify()[1])
+        for name in os.listdir(cdir):
+            with open(os.path.join(cdir, name), "w") as fh:
+                fh.write("{")
+        self.assertIn("build", self.verify()[1])
+
+    def test_a_tree_changed_during_the_step_is_not_cached(self):
+        self.during["build"] = lambda: self.write("src/lib.rs", "pub fn during() {}\n")
+        self.verify()
+        self.during.clear()
+        self.write("src/lib.rs", "pub fn f() {}\n")
+        self.assertIn("build", self.verify()[1])
+
+    def _pre_push_env(self, wt: str) -> dict[str, str]:
+        """The GIT_* variables a real pre-push hook receives in the linked worktree `wt`."""
+        base = os.path.dirname(self.root)
+        dump = os.path.join(base, "hook-env")
+        hook = os.path.join(self.root, ".git", "hooks", "pre-push")
+        self.write_abs(hook, f'#!/bin/sh\nenv | grep "^GIT_" > "{dump}"\nexit 0\n')
+        os.chmod(hook, 0o755)
+        _git(base, "init", "-q", "--bare", "remote.git")
+        subprocess.run(["git", "push", "-q", os.path.join(base, "remote.git"), "HEAD:refs/heads/w"],
+                       cwd=wt, check=True, capture_output=True)
+        with open(dump, encoding="utf-8") as fh:
+            return dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
+
+    def test_a_hook_run_in_a_linked_worktree_shares_a_manual_run_of_the_same_tree(self):
+        wt = os.path.join(os.path.dirname(self.root), "wt")
+        _git(self.root, "worktree", "add", "-q", "--detach", wt)
+        hook_env = self._pre_push_env(wt)
+        self.assertEqual(hook_env.get("GIT_DIR"), os.path.realpath(os.path.join(self.root, ".git", "worktrees", "wt")))
+        self.assertTrue({"GIT_PREFIX", "GIT_EXEC_PATH"} <= set(hook_env), hook_env)
+        self.verify()
+        self.env.update(hook_env)
+        with mock.patch.dict(os.environ, hook_env):
+            code, ran, out = self.verify(root=wt)
+        self.assertNotIn("build", ran, out)
+        self.assertNotIn("history", ran, out)
+
+
+class TestReporting(CacheRepo):
+    def test_the_evidence_records_a_cached_step_with_its_original_duration(self):
+        work = tempfile.mkdtemp(prefix="verify-work-")
+        self.addCleanup(shutil.rmtree, work)
+        with mock.patch.object(repo, "work_dir", return_value=work):
+            self.verify("--issue", "1")
+            self.verify("--issue", "1")
+        with open(os.path.join(work, "evidence.json"), encoding="utf-8") as fh:
+            cmds = {c["step"]: c for c in json.load(fh)["commands"]}
+        self.assertIs(cmds["build"]["cached"], True)
+        self.assertEqual(cmds["build"]["duration_ms"], 4321)
+        self.assertEqual(cmds["build"]["exit_code"], 0)
+        self.assertRegex(cmds["build"]["cached_commit"], r"^[0-9a-f]+$")
+        self.assertIs(cmds["online"]["cached"], False)
+
+    def test_a_pass_on_a_dirty_tree_says_so(self):
+        self.write("src/lib.rs", "pub fn dirty() {}\n")
+        self.verify()
+        self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\+dirty\)")
+
+    def test_list_shows_which_steps_are_cached(self):
+        self.verify()
+        code, ran, out = self.verify("--list")
+        self.assertEqual(ran, [])
+        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+\)")
+        self.assertIn("online: runs (never cached: asks GitHub)", out)
+
+
+class TestKeyParts(unittest.TestCase):
+    def test_globs(self):
+        m = cache.matcher(["*.md", "docs/**", "spec/*.yaml"])
+        self.assertTrue(m("README.md"))
+        self.assertFalse(m("apps/tui/tests/fixtures/journal/README.md"))
+        self.assertTrue(m("docs/a/b.md"))
+        self.assertFalse(m("docsx/a"))
+        self.assertTrue(m("spec/PRD.yaml"))
+        self.assertFalse(m("spec/parity/upstreams.yaml"))
+        self.assertTrue(cache.matcher(["**/*.rs"])("a.rs"))
+        self.assertFalse(cache.matcher([])("a"))
+
+    def test_result_env(self):
+        env = {"RUST_TEST_THREADS": "6", "CARGO_BUILD_JOBS": "6", "CARGO_TERM_COLOR": "always",
+               "CARGO_HOME": "/c", "PROPTEST_CASES": "9", "RUSE_X": "1", "PATH": "/bin", "TMUX": "/s,1,0",
+               "EDITOR": "vi", "GIT_DIR": "/g", "GIT_INDEX_FILE": "/i", "GIT_WORK_TREE": "/w",
+               "GIT_CONFIG_PARAMETERS": "'a.b=c'", "SSH_CONNECTION": "a b"}
+        self.assertEqual(cache.result_env(env), ["CARGO_HOME=/c", "GIT_CONFIG_PARAMETERS='a.b=c'", "PATH=/bin",
+                                                 "PROPTEST_CASES=9", "RUSE_X=1", "RUST_TEST_THREADS=6",
+                                                 "SSH_CONNECTION=a b", "TMUX set"])
+
+    def test_registry_cache_fields_are_checked(self):
+        bad = ({"cache_exclude": "docs/**"}, {"cache_exclude": ["/abs"]}, {"cache_exclude": ["!neg"]},
+               {"cache_head": ""}, {"no_cache": True}, {"no_cache": "r", "cache_exclude": ["docs/**"]})
+        for extra in bad:
+            with self.subTest(extra=extra):
+                with self.assertRaises(run.RegistryError):
+                    run._check_cache_fields({"name": "x", **extra})
+
+
+class TestHookEnvironment(unittest.TestCase):
+    """B1: under a hook's GIT_DIR the temp-repo tests must leave the repository GIT_DIR names untouched."""
+
+    def test_a_case_run_under_git_dir_leaves_that_repo_alone(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        scratch = tempfile.mkdtemp(prefix="verify-hook-")
+        self.addCleanup(shutil.rmtree, scratch)
+        with open(os.path.join(scratch, "f"), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+        for args in (["init", "-q"], ["add", "f"], ["commit", "-qm", "base"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                           cwd=scratch, env=env, check=True, capture_output=True)
+        gitdir = os.path.join(scratch, ".git")
+
+        def state():
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=scratch, env=env, capture_output=True,
+                                  text=True, check=True).stdout
+            with open(os.path.join(gitdir, "index"), "rb") as fh:
+                return head, fh.read()
+
+        before = state()
+        p = subprocess.run([sys.executable, "-m", "unittest",
+                            "tools.tests.test_verify_cache.TestWhatReruns.test_a_changed_rust_file"],
+                           cwd=os.path.dirname(_support.TOOLS), env=dict(env, GIT_DIR=gitdir),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(state(), before)
+
+
+LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+JOIN_CHAIN = re.compile(r'(?:\.join\(\s*"[^"\\\n]*"\s*\)\s*)+')
+JOIN_PART = re.compile(r'\.join\(\s*"([^"\\\n]*)"\s*\)')
+
+# Every Rust file that walks a directory under CARGO_MANIFEST_DIR (`read_dir`), and what it reads:
+# (directory prefix from the repo root, extension; None = every file). Helpers called with a root path
+# from another file (source_scan::rust_files, no_unregistered_threads' and lsp_raw_boundary's
+# rust_files) read only `.rs`, which no exclusion removes.
+WALKERS = {
+    "apps/tui/tests/no_stray_scratch_dirs.rs": [("", "rs")],
+    "crates/core/tests/no_usize_coords.rs": [("crates/core/src/", "rs")],
+    "crates/core/src/trace.rs": [("crates/core/src/command/", "rs")],
+    "apps/tui/tests/no_process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
+    "apps/tui/src/input/ex_cmd/resolver_tests.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),
+                                                    ("tools/parity/fixtures/nvim/", None)],
+    "apps/tui/tests/file_roundtrip.rs": [("apps/tui/tests/fixtures/files/", None)],
+    "apps/tui/src/input/ex/blank.rs": [("apps/tui/src/", None)],
+}
+PATTERN_EXT = re.compile(r"\.([A-Za-z0-9]+)\Z")
+
+
+def _norm(path: str) -> str | None:
+    p = os.path.normpath(path).replace(os.sep, "/")
+    return None if p.startswith("..") or p in (".", "") else p
+
+
+def _excluded(path: str, m) -> bool:
+    return not path.endswith(".rs") and m(path)
+
+
+def path_candidates(rel: str, text: str, crate_dir: str, top_level: set[str]) -> set[str]:
+    """Repo-relative paths a Rust source may name: string literals and `.join("…")` chains, resolved
+    against the root (leading `/`, `./`, `../` stripped), the crate directory and the file's directory,
+    plus bare literals that are a top-level file's name."""
+    raw = []
+    for lit in LITERAL.findall(text):
+        if any(c in lit for c in " \\{}\t"):
+            continue
+        if "/" in lit:
+            raw.append(lit)
+        elif lit in top_level:
+            raw.append(lit)
+    for chain in JOIN_CHAIN.findall(text):
+        raw.append("/".join(JOIN_PART.findall(chain)))
+    out = set()
+    for lit in raw:
+        for base in ("", crate_dir, os.path.dirname(rel)):
+            target = re.sub(r"^(?:\.?/|\.\./)+", "", lit) if base == "" else os.path.join(base, lit.lstrip("/"))
+            p = _norm(target)
+            if p:
+                out.add(p)
+    return out
+
+
+# Literals that name a file in the user's project, not in this repo (LSP root markers).
+NOT_REPO_PATHS = {("apps/tui/src/lsp/roots.rs", "pyproject.toml"),
+                  ("apps/tui/src/app/lsp_coordinator/folder_tests.rs", "pyproject.toml")}
+
+
+def excluded_names(rel: str, candidates: set[str], steps: list[dict], excluded_files: dict) -> list[str]:
+    """Candidates that are an excluded repo file, or a directory holding one."""
+    found = []
+    for st in steps:
+        files = set(excluded_files[st["name"]])
+        for c in sorted(candidates):
+            if (rel, c) in NOT_REPO_PATHS:
+                continue
+            if c in files or any(f.startswith(c + "/") for f in files):
+                found.append(f"{rel}: names {c!r}, excluded from {st['name']}'s key")
+    return found
+
+
+class TestRustReadsNoExcludedPath(unittest.TestCase):
+    """The cargo steps' exclusions hold only while no Rust code reads an excluded path."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steps = list({json.dumps(s["cache_exclude"]): s for s in run._load_steps() if s["cache_exclude"]}.values())
+        code, out = repo._git("ls-files", "-co", "--exclude-standard")
+        cls.files = [f for f in out.split("\n") if f] if code == 0 else []
+
+    def setUp(self):
+        if not self.files:
+            self.skipTest("no git")
+
+    def _rust(self):
+        for rel in self.files:
+            if rel.endswith(".rs") and os.path.isfile(repo.path(rel)):
+                with open(repo.path(rel), encoding="utf-8", errors="replace") as fh:
+                    yield rel, fh.read()
+
+    def test_every_exclusion_is_scoped_to_a_file_extension(self):
+        for st in self.steps:
+            for pat in st["cache_exclude"]:
+                with self.subTest(step=st["name"], pattern=pat):
+                    ext = PATTERN_EXT.search(pat)
+                    self.assertTrue(ext and not any(c in ext.group(0) for c in "*?"), pat)
+                    self.assertNotEqual(ext.group(1), "rs")
+
+    def test_the_walker_table_lists_every_rust_directory_walk(self):
+        found = {rel for rel, text in self._rust() if "read_dir" in text and "CARGO_MANIFEST_DIR" in text}
+        self.assertEqual(found - set(WALKERS), set(), "a new Rust directory walk: add it to WALKERS")
+        self.assertEqual(set(WALKERS) - found, set(), "a WALKERS entry no longer walks: drop it")
+
+    def test_no_exclusion_matches_a_file_a_walker_reads(self):
+        exts = sorted({PATTERN_EXT.search(p).group(1) for st in self.steps for p in st["cache_exclude"]})
+        for walker, reads in WALKERS.items():
+            for prefix, ext in reads:
+                probes = [f"{prefix}{d}x.{e}" for e in ([ext] if ext else exts) for d in ("", "a/b/")]
+                for st in self.steps:
+                    m = cache.matcher(st["cache_exclude"])
+                    hits = [p for p in probes if _excluded(p, m)]
+                    self.assertEqual(hits, [], f"{walker} reads {prefix}*.{ext or '*'}: {st['name']} excludes it")
+
+    def test_no_rust_source_names_an_excluded_path(self):
+        top = {f for f in self.files if "/" not in f}
+        excluded_files = {st["name"]: [f for f in self.files if _excluded(f, cache.matcher(st["cache_exclude"]))]
+                          for st in self.steps}
+        crates = sorted((os.path.dirname(f) for f in self.files if f.endswith("Cargo.toml")), key=len, reverse=True)
+        found = []
+        for rel, text in self._rust():
+            crate = next((c for c in crates if c == "" or rel.startswith(c + "/")), "")
+            found += excluded_names(rel, path_candidates(rel, text, crate, top), self.steps, excluded_files)
+        self.assertEqual(found, [])
+
+    def test_the_scan_sees_literals_joins_and_bare_names(self):
+        steps = [{"name": "t", "cache_exclude": ["docs/**/*.md", "*.md"]}]
+        files = {"t": ["docs/a/x.md", "docs/x.md", "README.md", "c.md.bak"]}
+        src = ('include_str!("../../../docs/x.md"); concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");\n'
+               'root.join("../..").join("docs").join("a"); p.join("docs"); dir.join("c.md"); let r = "README.md";\n'
+               'let a = "see docs/x.md"; let b = "img.md"; let c = "../../spec/parity/upstreams.yaml";\n'
+               'let d = "docs/x.rs";')
+        names = excluded_names("apps/tui/src/a.rs", path_candidates("apps/tui/src/a.rs", src, "apps/tui", {"README.md"}),
+                               steps, files)
+        named = {n.split("'")[1] for n in names}
+        self.assertEqual(named, {"docs/x.md", "README.md", "docs", "docs/a"})
+
+
+if __name__ == "__main__":
+    unittest.main()
