@@ -2844,7 +2844,9 @@ related:
     permanent rows (a reason each) and generated per-file ratchet rows (ceilings that fail on growth); the
     seed rule extends `gov proptest_seeds`. No other layout guard. A new rule kind amends this decision; a
     new folder, area or crate is a table row.
-  - **Mechanics:** fix-the-rule PRs and a tested `tools/layout_move.py` first. Each move PR is generated from
+  - **Mechanics:** fix-the-rule PRs and a tested `tools/layout_move.py` first; the seed fix (slice 0 (b))
+    needs #2817 merged, since it extends #2817's `proptest_cases.rs`; the intra-doc link check denies
+    `rustdoc::broken_intra_doc_links` in each crate's `Cargo.toml` (the root is a virtual manifest). Each move PR is generated from
     one mapping (`tools/layout_moves/<slice>.tsv`) in a dedicated worktree: a `git mv` per row (an R100
     commit), then a derived rewrite of declarations, references and doc links (token-aware, not `sed`), the
     inline-test cut, and the residue `cargo check` reports; broken intra-doc links are denied. Every file mapped exactly once, an empty `--list` diff, a `.git-blame-ignore-revs` entry, a

@@ -320,9 +320,16 @@ counts as a child (R2).
   - `crates/core/src/editor/ex_cmd/samples.rs`, which stays `pub(crate)` for `command/tests.rs`.
 - The 38 `tests.rs` basenames are accepted, because F1 finds them as `<module> tests`.
 
-**The test-path predicate.** Seven sites decide by path whether a file is test code. U4 reduces them to one
+**The test-path predicate.** Eight sites decide by path whether a file is test code. U4 reduces them to one
 rule: a `tests` path segment, or a file named `tests.rs`.
 - The `*_tests.rs` clauses stay until the last such file is renamed, and are removed in that PR.
+- Guard self-tests that encode the old rule are flagged for hand review, not rewritten blindly:
+  - `no_unregistered_threads.rs:292` uses `"apps/tui/src/pty/lifecycle_tests.rs"` as a test-file example. The
+    string pass would rewrite it to `…/pty/tests/lifecycle.rs`, which is still a test file under the new rule,
+    but the self-test then checks the new predicate instead of the suffix.
+  - `lsp_raw_boundary.rs:132` uses `new_tests.rs`, a planted name that exists only to hit the suffix clause.
+  - **The rule:** the move script lists every string it rewrites inside a guard's own self-tests, and the PR
+    body reviews each one.
 - P2 refuses any new `*_tests.rs`.
 
 | Site | Today | After U4 |
@@ -334,6 +341,7 @@ rule: a `tests` path segment, or a file named `tests.rs`.
 | `tools/rusekit/gov/design_code.py:167` | skips `/tests/` and `*_test.rs` | unchanged. Hub topic files are skipped as non-design surface, which is the intent |
 | `apps/tui/tests/debug_hook_guards.rs:232` | `/tests/` or `is_test_file` | the same predicate |
 | `apps/tui/tests/no_process_ids.rs:166` | a `tests` component | unchanged |
+| `apps/tui/tests/source_scan/mod.rs:374-377` `is_test_file` (users: `lsp_raw_boundary.rs:67`, `no_unregistered_threads.rs:106`) | `tests.rs` or `*_tests.rs`; no `tests/` segment | a `tests` segment or `tests.rs`, in slice 2. Without the change, the INV guards would scan hub topic files as production code: after U3 those files lose the suffix, and they carry no `#[cfg(test)]` of their own |
 
 ## R3. Integration tests: one binary per area
 
@@ -469,6 +477,15 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
   - **Integration tests** use `beside(n)`.
   - **`src/` unit tests** keep `cases(n)` through `crate::test_cases`, and so keep proptest's default
     `SourceParallel` (below).
+  - **`beside(n)` changes only where seeds are written, never how many cases run.** It inherits #2817's
+    scaling decision unchanged. That includes #2817 putting `trace_save_check` (64) and `journal_roundtrip`
+    (48) under `RUSE_PROPTEST_SCALE` on purpose. The measured 16× deep-tier cost and its criterion are in
+    #2817's PR body; this RFC makes no new scaling change.
+  - **Dead code.** `beside` is unused in the two lib unit-test builds, and some area binaries leave items of
+    core's `tests/support/` unused.
+    - Each include carries a scoped `#[allow(dead_code, reason = "shared test support; not every binary uses
+      every helper")]` on the `mod` item, not crate-wide, so `clippy -D warnings` stays quiet.
+    - `beside` carries no `cfg` of its own, so one file serves every caller.
 - **Every config under `tests/`.** There are 11 files: 10 persist seeds, and 1 does not. 5 have committed
   seeds:
 
@@ -720,7 +737,7 @@ with 26 and `app` with 21.
 | `src/input/` | 36 stems (+ `keys`) | 20 | **`ex/`** (N7): `ex`, `ex_cmd` → `ex/cmd/`, `ex_extra` → `ex/extra`, `ex_resolve` → `ex/resolve`, `ex_table` → `ex/table`. **`feed/`** (N7): `feed_cmdline`, `feed_emacs`, `feed_insert`, `feed_normal` → `feed/{cmdline, emacs, insert, normal}`. **`options/`** (by N1; no shared token): `display_opts` → `display`, `nvim_options` → `nvim_names`, `key_option` → `key`, `cpoptions`, `set_cmd` → `set/`. **`tests/`**: from `unit_tests`, `chord_tests`, `keymap_check` |
 | `src/input/ex/` | 17 entries, plus 4 | 20 | its `*_tests.rs` go to `ex/tests/`, where the four `*_parse` topics form `ex/tests/parse/` (N7). `dt2_lines.txt` stays |
 | `src/app/` | 21 stems (+ `health`) | 20 | **`ex/`** (N7): `ex_more`, `ex_print`, `ex_range` → `ex/{more, print, range}` |
-| `src/app/session/` | 26 stems | 20 (with `mod.rs`) | **`ex/`** (N7): `ex_exec` → `ex/exec/`, `ex_line` → `ex/line`, and `ex_helpers` named by its content (N4). **`keys/`** (by N1): `keys` → `keys/mod.rs`, `snippet_keys` → `keys/snippet`, `route` → `keys/route`. `intercepts/` stays a sibling, so `intercepts/normal_keys/*.rs` keeps its depth. **`frame/`**: `frame` → `frame/mod.rs`, `frame_gather` → `frame/gather`. **`tests/`**: from `cache_tests`, `config_defaults_tests`. The key-intercepts scan lists `apps/tui/src/app/session/snippet_keys.rs` explicitly; it becomes `app/session/keys/snippet.rs` (rewritten, R6), and `intercepts/**` is unchanged |
+| `src/app/session/` | 26 stems | 21 (20 stems, plus the `mod.rs` M1 adds) | **`ex/`** (N7): `ex_exec` → `ex/exec/`, `ex_line` → `ex/line`, and `ex_helpers` named by its content (N4). **`keys/`** (by N1): `keys` → `keys/mod.rs`, `snippet_keys` → `keys/snippet`, `route` → `keys/route`. `intercepts/` stays a sibling, so `intercepts/normal_keys/*.rs` keeps its depth. **`frame/`**: `frame` → `frame/mod.rs`, `frame_gather` → `frame/gather`. **`tests/`**: from `cache_tests`, `config_defaults_tests`. The key-intercepts scan lists `apps/tui/src/app/session/snippet_keys.rs` explicitly; it becomes `app/session/keys/snippet.rs` (rewritten, R6), and `intercepts/**` is unchanged |
 | `src/ui/` | 23 stems | 15 (with `image/`, `codes`, `window/`) | **`picker/`** (N7): the ten `*_picker` files → `picker/{action, buffer, diag, digraph, file, line, marks, pos, ref, register}`, with `picker.rs`'s behaviour in a child named for it. **`image/`**: `graphics`, `files`, `format` |
 
 **N7 over the whole proposed tree finds 8 groups**, all listed above:
@@ -1014,14 +1031,21 @@ The old tree stays available as the reference throughout: it is `main` itself, r
   - generators assert that their output path exists;
   - `gov proptest_seeds` fails on a misplaced seed;
   - the self-re-running tests use `module_path!()`;
-  - broken intra-doc links fail. `[lints.rustdoc] broken_intra_doc_links = "deny"` goes in the workspace
-    `Cargo.toml`, and a `cargo-doc` verification step runs
-    `cargo doc --workspace --no-deps --document-private-items`. `--document-private-items` is required
-    because most links sit on private items.
+  - broken intra-doc links fail. `[lints.rustdoc] broken_intra_doc_links = "deny"` goes in **each crate's**
+    `Cargo.toml`: `apps/tui/Cargo.toml` beside its existing `[lints.rust]` table, and `crates/core/Cargo.toml`.
+    The per-crate tables mirror the per-crate clippy plan (R1).
+    - The root `Cargo.toml` is a virtual manifest, and a `[lints]` table there fails to parse (probed in
+      round 3: cargo exits 101).
+    - `[workspace.lints]` would bind only crates that set `lints.workspace = true`, and that key cannot sit
+      beside `apps/tui`'s local `[lints.rust]`.
+    - A `cargo-doc` verification step runs `cargo doc --workspace --no-deps --document-private-items`.
+      `--document-private-items` is required because most links sit on private items.
+    - The PR shows the lint is applied: a planted broken link fails the step on its first run.
 - **The `cargo-doc` step needs a CI twin.** `tools/tests/test_ci_registry.py` requires every
   `spec/verification.yaml` step to run in CI, so the step needs a matching `ci.yml` step.
   - `.github/workflows/**` is merge-gated, so that slice-0 PR goes to the maintainer.
-  - No step environment change is needed: the lint level lives in `Cargo.toml`, not in `RUSTDOCFLAGS`.
+  - No step environment change is needed: the lint level lives in the crates' `Cargo.toml`, not in
+    `RUSTDOCFLAGS`.
 - **Code paths** fail to compile.
 - **`clippy.toml` paths** fail through their canaries.
 - **`quarantine.yaml` and PRD `verify:` paths** fail `gov quarantine` and `spec-validate`.
@@ -1066,7 +1090,7 @@ The old tree stays available as the reference throughout: it is `main` itself, r
 
 | Slice | What | Why here |
 | --- | --- | --- |
-| 0 | **Fix-the-rule PRs and the move script, before any move:**<br>(a) the 11 self-re-running sites move to `module_path!()`, with `N passed` assertions and a mutant (R3.5);<br>(b) after #2817, `proptest_cases::beside` with `WithSource`, used by every integration config; `proptest_seeds` extended (R3.4);<br>(c) `source_scan` fails when a non-glob scan path matches no file, and each generator asserts its output path exists before writing (R7);<br>(d) `tools/layout_move.py` with its tests: mapping validation, exactly-once `git mv`, the R100 check, the inline-test cut with the seed rename, and the token-aware rewrite on fixture trees (identifier boundaries, bare first segments, `use` trees, `super::`, doc links, `"src/…"` strings, `#[path]`, `include_str!`), plus declaration generation;<br>(e) the intra-doc link check: `[lints.rustdoc]`, the `cargo-doc` verification step and its `ci.yml` twin (maintainer-merged) | Every silent break in R7 is loud, and the move tool is tested, before the first move |
+| 0 | **Fix-the-rule PRs and the move script, before any move:**<br>(a) the 11 self-re-running sites move to `module_path!()`, with `N passed` assertions and a mutant (R3.5);<br>(b) after #2817, `proptest_cases::beside` with `WithSource`, used by every integration config; `proptest_seeds` extended (R3.4);<br>(c) `source_scan` fails when a non-glob scan path matches no file, and each generator asserts its output path exists before writing (R7);<br>(d) `tools/layout_move.py` with its tests: mapping validation, exactly-once `git mv`, the R100 check, the inline-test cut with the seed rename, and the token-aware rewrite on fixture trees (identifier boundaries, bare first segments, `use` trees, `super::`, doc links, `"src/…"` strings, `#[path]`, `include_str!`), plus declaration generation;<br>(e) the intra-doc link check: `[lints.rustdoc]` in `apps/tui/Cargo.toml` and `crates/core/Cargo.toml`, the `cargo-doc` verification step (proven by a planted broken link) and its `ci.yml` twin (maintainer-merged) | Every silent break in R7 is loud, and the move tool is tested, before the first move |
 | 1 | The `apps/tui/tests` areas, one or two per PR, `guards` first (it needs no PTY), then `crates/core/tests`, with core's `common/` → `support/` and `source_scan` moved to core (R3.3). Also `.git-blame-ignore-revs` and the R3.6 measurement | Nothing imports a test file except `support/`. After RFC-0053 slice 2 |
 | 2 | The checker (P1-P5, P7), the generated ratchet, the rewritten `module-layout.md` (Appendix A), the R2 predicates, and the `arch deps` tally | Rules are checked before the bulk moves, so later PRs only delete rows |
 | 3 | One PR per `apps/tui/src` folder of R4.1, each carrying its R4.2 groups, its unit-test cut (R6.2 step 3) and its renames. Then the clippy lint for `apps/tui` | Each file moves once |
@@ -1420,7 +1444,8 @@ Should-fix:
 5. **Intra-doc links.**
    - The pass rewrites module paths in doc comments (214 links).
    - Slice 0 (e) adds `[lints.rustdoc] broken_intra_doc_links = "deny"` and a `cargo-doc` step with
-     `--document-private-items`.
+     `--document-private-items`. Round 3 corrected where the lint goes: each crate's `Cargo.toml`, not the
+     virtual root.
    - `test_ci_registry.py` requires a `ci.yml` twin for that step, which is merge-gated. A `Cargo.toml` lint
      needs no `RUSTDOCFLAGS` or `step_env` change.
 6. **The unit-test cut** is a named script step (R6.2 step 3), with the seed rename rule (R3.4).
@@ -1433,7 +1458,7 @@ Should-fix:
    - `highlight`'s charter now reads "parses injected slices only to colour them".
 9. **`app/session`.** It is regrouped as `keys/` (with `snippet` and `route`), `frame/` and `ex/`, with
    `intercepts` left as a sibling.
-   - Measured: 26 stems become 20 entries.
+   - Measured: 26 stems become 20, plus the `mod.rs` M1 adds: 21 entries (corrected in round 3).
    - The key-intercepts scan's explicit `snippet_keys.rs` path is rewritten.
 
 Nits:
@@ -1443,6 +1468,29 @@ Nits:
   every child is unix-only.
 - `caps` is merged (Q20).
 - Case 5 notes the `ruse-tui` library dependency.
+
+**Round 3 (independent review, 2026-12-26): NOT READY.** One must-fix, two should-fix and three nits.
+
+Must-fix:
+1. **`[lints.rustdoc]` cannot go in the workspace root.** The root is a virtual manifest, and the reviewer
+   probed it: cargo fails to parse the manifest (rc=101). `[workspace.lints]` would also need opt-in, which
+   clashes with `apps/tui`'s local `[lints.rust]`.
+   - The table now goes in each crate's `Cargo.toml` (R6.3, slice 0 (e)).
+   - The first run of the `cargo-doc` step shows that a planted broken link fails it.
+
+Should-fix:
+2. **`source_scan::is_test_file` was missing from the R2 predicate table.** It is now in the table, and moves
+   to the `tests`-segment rule in slice 2.
+   - The guard self-test fixtures that encode the old suffix rule are flagged: `no_unregistered_threads.rs:292`
+     and `lsp_raw_boundary.rs:132`.
+   - The move script now lists every string it rewrites inside a guard's self-tests, for review.
+3. **Deep-tier counts.** `beside(n)` inherits #2817's scaling decision unchanged. The RFC points to #2817 for
+   the measured 16× cost.
+
+Nits:
+- The `app/session` count is now 21.
+- The dead-code plan is a scoped `#[allow(dead_code, reason = …)]` on each support include.
+- D-097 names #2817 as the prerequisite of slice 0 (b).
 
 ## Slice plan
 
