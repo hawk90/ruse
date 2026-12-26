@@ -1385,12 +1385,13 @@ class Rewriter:
                     edits.append((a, b, nval))
                     self.report.includes.append(f"{path_new}: {val} -> {nval}")
                 continue
-            if not in_tests or " " in val or "/" not in val:
+            if " " in val or "/" not in val:
                 continue
             nval = None
             for base in ((pkg + "/") if pkg else "", ""):
                 cand = base + val
-                q = map_file(self.fwd, self.plan.dir_map, cand)
+                # Outside `tests/`, only a string naming a mapped file exactly (a source-scan unit test's table).
+                q = map_file(self.fwd, self.plan.dir_map, cand) if in_tests else self.fwd.get(cand, cand)
                 if q != cand:
                     nval = q[len(base):] if q.startswith(base) else None
                     break

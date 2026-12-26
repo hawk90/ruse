@@ -33,7 +33,7 @@ BASE = {
         "pub fn open() { crate::clipboard::copy(); crate::ptyx::x(); }\n"
     ),
     "apps/tui/src/pty/spawn.rs": "pub fn go() { super::open(); super::super::clipboard::copy(); }\n",
-    "apps/tui/src/ptyx.rs": "pub fn x() { crate::pty::open(); }\n",
+    "apps/tui/src/ptyx.rs": 'pub fn x() { crate::pty::open(); }\nconst T: [&str; 2] = ["src/pty.rs", "src/pty/"];\n',
     "apps/tui/src/term_grid.rs": (
         "pub struct Grid;\n"
         "#[cfg(test)]\n"
@@ -253,6 +253,8 @@ class RewriteTest(Case):
         r, _ = self.moved()
         self.assertIn("crate::platform::clipboard::copy(); crate::ptyx::x();", r.read("apps/tui/src/platform/pty.rs"))
         self.assertIn("crate::platform::pty::open()", r.read("apps/tui/src/ptyx.rs"))
+        # In src, a string is rewritten only when it names a mapped file exactly.
+        self.assertIn('["src/platform/pty.rs", "src/pty/"]', r.read("apps/tui/src/ptyx.rs"))
 
     def test_super_depth_change(self):
         r, _ = self.moved(mapping="apps/tui/src/pty/spawn.rs\tapps/tui/src/platform/spawn.rs\n")
