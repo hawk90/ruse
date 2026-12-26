@@ -93,13 +93,18 @@ Before pushing, run every CI step that has a local counterpart at once (the Left
 python3 tools/ruse.py verify --full
 ```
 
-A step that already passed on the same inputs is not run again: it prints `cached (passed at <commit>)`, or
-`<commit>+dirty` when the tree differed from that commit. The inputs are the worktree's tracked and untracked
+A step that already passed on the same inputs is not run again: it prints `cached (passed at <commit>, <age> ago)`,
+with `<commit>+dirty` when the tree differed from that commit. The inputs are the worktree's tracked and untracked
 files as on disk (and ignored `.rs` files a Rust test reads), minus each step's `cache_exclude` globs in
 [`spec/verification.yaml`](spec/verification.yaml) (never a `.rs` file); the step's command; the versions of
-the tools it runs, cargo's config files and, for cargo steps, `python3`; and the environment variables that can
-change a result, `PATH` and `GIT_*` included (except what git exports to a hook, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_PREFIX` and
-`GIT_EXEC_PATH` when it is the `PATH` git's own, and `GIT_EDITOR`) (#2783, `tools/rusekit/verify/cache.py`). `--no-cache` runs every
+the tools it runs, cargo's config files and, for cargo steps, `python3`; and the step's environment. A step does
+not inherit yours: `verify` passes only the variables `step_env` in `spec/verification.yaml` lists (and the
+step's `env_extra`), never `GIT_*`, with git's hook `PATH` prefix dropped, and keys exactly that, so a push and a
+manual run share passes (#2783, #2789, `tools/rusekit/verify/stepenv.py`). A step that needs another variable
+gets it by adding the name to `step_env.pass` or the step's `env_extra` in a reviewed change. The machine's own
+state (tool versions behind `PATH` beyond the probed toolchain, git's, the shell's and the SDK's config) is not
+keyed; a pass older than `cache_ttl_hours` (24) is not reused, and after changing the machine run with
+`--no-cache`. `--no-cache` runs every
 step; `--list` shows which would be cached. CI never uses the cache.
 
 CI enforces these; run them locally before pushing. Development uses the toolchain pinned in

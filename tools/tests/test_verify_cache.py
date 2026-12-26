@@ -1,4 +1,5 @@
-"""The verify pass cache (#2783): a step that passed on the same inputs is skipped, and only then."""
+"""The verify pass cache (#2783): a step that passed on the same inputs is skipped, and only then; and the
+environment `verify` builds for a step (#2789): the step sees only it, and the key is exactly it."""
 import contextlib
 import io
 import json
@@ -13,13 +14,30 @@ from unittest import mock
 
 from . import _support  # noqa: F401
 from rusekit import repo
-from rusekit.verify import cache, run
+from rusekit.verify import cache, run, stepenv
 
-REGISTRY = """version: 1
-steps:
+EXEC_PATH = "/git-core"
+WHICH = shutil.which
+STEP_ENV = """step_env:
+  pass: [PATH, HOME, RUST*, CARGO_*, PROPTEST_*, RUSE_*]
+  unkeyed: [CARGO_BUILD_JOBS, CARGO_TERM_*]
+"""
+# What git adds to a pre-push hook's environment (GIT_EDITOR comes from an agent's shell), and what macOS's
+# /usr/bin/git xcrun shim adds on top; PATH gains EXEC_PATH in front.
+HOOK_ENV = {"GIT_DIR": "/r/.git/worktrees/w", "GIT_INDEX_FILE": "/i", "GIT_WORK_TREE": "/w", "GIT_PREFIX": "",
+            "GIT_EDITOR": "true", "GIT_EXEC_PATH": EXEC_PATH,
+            "GIT_CONFIG_PARAMETERS": "'credential.helper'='' 'core.autocrlf'='true'",
+            "SDKROOT": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk", "CPATH": "/usr/local/include",
+            "LIBRARY_PATH": "/usr/local/lib"}
+OUTSIDE = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "TMUX": "/s,1,0", "SSH_TTY": "/dev/ttys1",
+           "SSH_CONNECTION": "a b", "DISPLAY": ":0", "NO_COLOR": "1", "CC": "clang", "CFLAGS": "-O0",
+           "MACOSX_DEPLOYMENT_TARGET": "13.0", "XDG_CONFIG_HOME": "/x", "CLIPPY_CONF_DIR": "/c", "EDITOR": "vi",
+           "LC_TERMINAL": "iTerm2", "LC_TERMINAL_VERSION": "3.5", "MISE_SHELL": "zsh"}
+REGISTRY = "version: 1\n" + STEP_ENV + """steps:
   - { name: build, scope: rust, needs: cargo, cmd: [cargo, test], cache_exclude: ["docs/**", "*.md", "spec/**"] }
   - { name: msrv, scope: rust, needs: cargo, cmd: [cargo, "+1.97", check], cache_exclude: ["docs/**", "*.md", "spec/**"] }
-  - { name: history, scope: spec_docs, needs: python3, cmd: [python3, h.py], cache_head: "reads the log" }
+  - { name: history, scope: spec_docs, needs: python3, cmd: [python3, h.py], cache_head: "reads the log",
+      env_extra: [HISTORY_*] }
   - { name: online, scope: spec_docs, needs: python3, cmd: [python3, n.py], no_cache: "asks GitHub" }
 """
 FILES = {"spec/verification.yaml": REGISTRY, "src/lib.rs": "pub fn f() {}\n", "Cargo.lock": "version = 4\n",
@@ -38,12 +56,27 @@ def _git(root, *args):
 
 def _hookless_environ():
     """A pre-push hook in a linked worktree exports GIT_DIR (and a commit hook GIT_INDEX_FILE); a temp
-    repo's git would then write to the real repository."""
+    repo's git would then write to the real repository. The user's global and system config (a
+    core.hooksPath, an identity) are shut out too: git reads an empty global file and no system file."""
     env = mock.patch.dict(os.environ)
     env.start()
     for k in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[k]
+    os.environ["GIT_CONFIG_GLOBAL"] = _empty_config()
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
     return env.stop
+
+
+_EMPTY_CONFIG = []
+
+
+def _empty_config() -> str:
+    if not _EMPTY_CONFIG:
+        fd, path = tempfile.mkstemp(prefix="verify-cache-gitconfig-")
+        os.close(fd)
+        unittest.addModuleCleanup(os.remove, path)
+        _EMPTY_CONFIG.append(path)
+    return _EMPTY_CONFIG[0]
 
 
 _TEMPLATE = []
@@ -83,6 +116,8 @@ class CacheRepo(unittest.TestCase):
                     "CARGO_HOME": self.cargo_home, "PATH": "/usr/bin:/bin"}
         self.codes = {}
         self.ran = []
+        self.step_envs = {}
+        self.probe_envs = []
         self.during = {}
         changes = repo.ChangeSet(files=[], source="explicit")
         for target, attr, value in ((repo, "ROOT", self.root), (run.shutil, "which", lambda _t: "/usr/bin/true"),
@@ -105,24 +140,27 @@ class CacheRepo(unittest.TestCase):
         _git(self.root, "add", "-A")
         _git(self.root, "commit", "-qm", msg)
 
-    def _probe(self, argv, _cwd):
+    def _probe(self, argv, _cwd, env):
+        self.probe_envs.append(env)
         return self.versions.get(" ".join(argv))
 
-    def _run_step(self, st):
+    def _run_step(self, st, env):
         self.ran.append(st["name"])
+        self.step_envs[st["name"]] = env
         if st["name"] in self.during:
             self.during[st["name"]]()
         return {"step": st["name"], "command": " ".join(st["cmd"]), "exit_code": self.codes.get(st["name"], 0),
                 "duration_ms": 4321, "stderr_tail": "", "_excerpt": []}
 
     def keyer(self):
-        return cache.Keyer(self.root, run_probe=self._probe, environ=dict(self.env))
+        return cache.Keyer(self.root, run_probe=self._probe, environ=dict(self.env), exec_path=lambda _e: EXEC_PATH)
 
     def verify(self, *args, root=None):
         self.ran = []
         out = io.StringIO()
         root = root or self.root
-        factory = lambda: cache.Keyer(root, run_probe=self._probe, environ=dict(self.env))  # noqa: E731
+        factory = lambda: cache.Keyer(root, run_probe=self._probe, environ=dict(self.env),  # noqa: E731
+                                      exec_path=lambda _e: EXEC_PATH)
         argv = ["--full", *args] if "--issue" in args else ["--full", "--no-record", *args]
         with mock.patch.object(repo, "ROOT", root), contextlib.redirect_stdout(out):
             code = run.main(argv, run_step=self._run_step, keyer_factory=factory)
@@ -134,7 +172,7 @@ class CacheRepo(unittest.TestCase):
         code, ran, out = self.verify()
         self.assertEqual(code, 0, out)
         self.assertNotIn(step, ran)
-        self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+(\+dirty)?\)")
+        self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+(\+dirty)?, \d+ s ago\)")
 
 
 class KeyCase(CacheRepo):
@@ -182,10 +220,16 @@ class TestWhatKeysHold(KeyCase):
     def test_a_job_count(self):
         self.assert_key_holds(lambda: self.env.update(CARGO_BUILD_JOBS="2", CARGO_TERM_COLOR="never"))
 
-    def test_what_git_exports_to_a_hook(self):
-        self.assert_key_holds(lambda: self.env.update(
-            GIT_DIR="/r/.git/worktrees/w", GIT_INDEX_FILE="/i", GIT_WORK_TREE="/w", GIT_PREFIX="sub/",
-            GIT_EDITOR="true", GIT_EXEC_PATH=cache.git_exec_path()))
+    def test_what_a_hook_adds(self):
+        for step in ("build", "history"):
+            with self.subTest(step=step):
+                saved = dict(self.env)
+                self.assert_key_holds(lambda: self.env.update(HOOK_ENV, PATH=EXEC_PATH + os.pathsep + self.env["PATH"]),
+                                      step)
+                self.env = saved
+
+    def test_a_variable_outside_the_allowlist(self):
+        self.assert_key_holds(lambda: self.env.update(OUTSIDE))
 
     def test_an_ignored_rust_file_under_target_or_a_dot_dir(self):
         self.write(".gitignore", "dist/\ntarget/\n.hidden/\n")
@@ -232,17 +276,51 @@ class TestWhatReruns(KeyCase):
         del self.versions["cargo -vV"]
         self.assertIsNone(self.keys()["build"])
 
-    def test_a_changed_key_env_var(self):
+    def test_a_changed_allowlisted_variable(self):
         for var, value in (("RUST_TEST_THREADS", "1"), ("PROPTEST_CASES", "10"), ("RUSE_SCHED", "x"),
-                           ("RUSTFLAGS", "-Cdebuginfo=0"), ("HOME", "/other"), ("PATH", "/opt/bin:/usr/bin"),
-                           ("GIT_CONFIG_PARAMETERS", "'core.autocrlf=true'"),
-                           ("GIT_EXEC_PATH", "/elsewhere/git-core"), ("XDG_CONFIG_HOME", "/x"),
-                           ("CLIPPY_CONF_DIR", "/c"), ("COLORTERM", "truecolor"), ("SSH_TTY", "/dev/ttys1"),
-                           ("DISPLAY", ":0")):
-            with self.subTest(var=var):
+                           ("RUSTFLAGS", "-Cdebuginfo=0"), ("RUSTUP_TOOLCHAIN", "1.97"), ("HOME", "/other"),
+                           ("PATH", "/opt/bin:/usr/bin"), ("PATH", "/usr/bin:/bin" + os.pathsep + EXEC_PATH),
+                           ("CARGO_TARGET_DIR", "/t"), ("CARGO_BUILD_JOBSX", "1")):
+            with self.subTest(var=var, value=value):
                 saved = dict(self.env)
                 self.assert_key_changes(lambda: self.env.update({var: value}))
                 self.env = saved
+
+    def test_a_step_keys_its_own_env_extra_only(self):
+        before = self.keys()
+        self.env["HISTORY_DEPTH"] = "9"
+        after = self.keys()
+        self.assertEqual([n for n in before if before[n] != after[n]], ["history"])
+
+    def test_each_step_probes_its_tools_in_its_own_environment(self):
+        self.env["HISTORY_X"] = "1"
+        st = self.steps()["build"]
+        wide = dict(st, env_extra=["HISTORY_*"])
+        k = self.keyer()
+        k.key(st)
+        k.key(wide)
+        self.assertEqual({e.get("HISTORY_X") for e in self.probe_envs}, {None, "1"})
+
+    def test_the_key_changes_exactly_when_the_keyed_built_env_does(self):
+        st = self.steps()["build"]
+        changes = [dict(RUST_LOG="x"), dict(TERM="dumb"), dict(CARGO_BUILD_JOBS="1"), dict(GIT_DIR="/g"),
+                   dict(PATH=EXEC_PATH + os.pathsep + "/usr/bin:/bin"), dict(PATH="/bin"), dict(CC="gcc"),
+                   dict(CARGO_TERM_COLOR="always"), dict(HISTORY_X="1"), dict(PROPTEST_CASES="1")]
+        for change in changes:
+            with self.subTest(change=change):
+                k = self.keyer()
+                env_before = stepenv.keyed(st, k.env(st))
+                key_before = k.key(st)
+                saved = dict(self.env)
+                self.env.update(change)
+                k = self.keyer()
+                self.assertEqual(k.key(st) != key_before, stepenv.keyed(st, k.env(st)) != env_before)
+                self.env = saved
+
+    def test_the_same_environment_in_another_order(self):
+        before = self.keys()
+        self.env = dict(reversed(list(self.env.items())))
+        self.assertEqual(self.keys(), before)
 
     def test_a_changed_cargo_config_outside_the_tree(self):
         cfg = os.path.join(self.cargo_home, "config.toml")
@@ -312,6 +390,25 @@ class TestWhatIsStored(CacheRepo):
         stored = [_load(os.path.join(cache.cache_dir(), f)) for f in os.listdir(cache.cache_dir())]
         self.assertNotIn("build", [r["step"] for r in stored])
 
+    def test_prune_keeps_an_entry_past_the_ttl_and_drops_one_past_30_days(self):
+        d = tempfile.mkdtemp(prefix="verify-prune-")
+        self.addCleanup(shutil.rmtree, d)
+        t0, h = 1_000_000_000, 3600
+        rec = {"step": "s", "command": "c", "exit_code": 0, "duration_ms": 1, "commit": "abc"}
+        with mock.patch.object(cache, "now", return_value=t0):
+            cache.store(d, "late", rec)
+            cache.store(d, "old", rec)
+        os.utime(os.path.join(d, "late.json"), (t0, t0))
+        os.utime(os.path.join(d, "old.json"), (t0 - 6 * 24 * h, t0 - 6 * 24 * h))
+        with mock.patch.object(cache, "now", return_value=t0 + 25 * h):
+            cache.store(d, "new", rec)
+            self.assertTrue(os.path.exists(os.path.join(d, "late.json")))
+            self.assertIsNone(cache.lookup(d, "late", 24 * h))
+            self.assertIsNotNone(cache.lookup(d, "late", 26 * h))
+        with mock.patch.object(cache, "now", return_value=t0 + 25 * 24 * h):
+            cache.store(d, "newer", rec)
+        self.assertEqual(sorted(os.listdir(d)), ["late.json", "new.json", "newer.json"])
+
     def test_a_failed_or_corrupt_entry_is_not_a_hit(self):
         self.verify()
         cdir = cache.cache_dir()
@@ -331,6 +428,79 @@ class TestWhatIsStored(CacheRepo):
                 fh.write("{")
         self.assertIn("build", self.verify()[1])
 
+    def test_a_step_sees_only_the_environment_built_for_it(self):
+        self.env.update(HOOK_ENV, **OUTSIDE, HISTORY_DEPTH="9", PATH=EXEC_PATH + os.pathsep + "/usr/bin:/bin")
+        base = {"HOME": "/h", "RUST_TEST_THREADS": "6", "CARGO_BUILD_JOBS": "6", "CARGO_HOME": self.cargo_home,
+                "PATH": "/usr/bin:/bin"}
+        self.verify("--no-cache")
+        self.assertEqual(self.step_envs, {"build": base, "msrv": base, "online": base,
+                                          "history": dict(base, HISTORY_DEPTH="9")})
+        self.assertTrue(self.probe_envs)
+        for env in self.probe_envs:
+            self.assertIn(env, (base, dict(base, HISTORY_DEPTH="9")))
+
+    def test_a_step_run_without_a_cache_sees_only_the_built_environment(self):
+        os.environ.update(HOOK_ENV, **OUTSIDE, RUSE_X="1", PATH=EXEC_PATH + os.pathsep + os.environ["PATH"])
+        want = stepenv.build({"env_pass": ["PATH", "HOME", "RUST*", "CARGO_*", "PROPTEST_*", "RUSE_*"]},
+                             dict(os.environ), EXEC_PATH)
+        self.assertFalse(os.environ["PATH"].startswith(want["PATH"]))
+        with mock.patch.object(cache, "cache_dir", return_value=None), \
+                mock.patch.object(stepenv, "git_exec_path", return_value=EXEC_PATH):
+            self.verify()
+        self.assertEqual(self.step_envs, dict.fromkeys(("build", "msrv", "history", "online"), want))
+        self.assertEqual(want["RUSE_X"], "1")
+
+    def test_a_hook_run_hits_what_a_manual_run_stored(self):
+        self.verify()
+        self.env.update(HOOK_ENV, PATH=EXEC_PATH + os.pathsep + self.env["PATH"])
+        self.assertEqual(self.verify()[1], ["online"])
+
+    def at(self, seconds):
+        return mock.patch.object(cache, "now", return_value=1_000_000_000 + seconds)
+
+    def test_a_pass_is_reused_until_the_ttl_and_not_after(self):
+        with self.at(0):
+            self.verify()
+        every = ["build", "msrv", "history", "online"]
+        for age, ran in ((24 * 3600 - 1, ["online"]), (24 * 3600, every), (-1, every)):
+            with self.subTest(age=age), self.at(age):
+                self.assertEqual(self.verify()[1], ran)
+
+    def test_the_ttl_comes_from_the_registry(self):
+        with open(os.path.join(self.root, "spec/verification.yaml"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.write("spec/verification.yaml", text.replace("step_env:", "cache_ttl_hours: 2\nstep_env:", 1))
+        with self.at(0):
+            self.verify()
+        with self.at(2 * 3600 - 1):
+            self.assertNotIn("build", self.verify()[1])
+        with self.at(2 * 3600):
+            self.assertIn("build", self.verify()[1])
+
+    def test_the_ttl_is_checked(self):
+        d = tempfile.mkdtemp(prefix="verify-ttl-")
+        self.addCleanup(shutil.rmtree, d)
+        for ttl in ("0", "-1", "721", "true", "'24'"):
+            with self.subTest(ttl=ttl), self.assertRaises(run.RegistryError):
+                path = os.path.join(d, "v.yaml")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(f"cache_ttl_hours: {ttl}\n" + STEP_ENV + "steps:\n  - { name: s, cmd: [x] }\n")
+                run._load_steps(path)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(STEP_ENV + "steps:\n  - { name: s, cmd: [x] }\n")
+        self.assertEqual(run._load_steps(path)[0]["cache_ttl_s"], cache.DEFAULT_TTL_HOURS * 3600)
+
+    def test_an_entry_without_a_stored_time_is_not_a_hit(self):
+        self.verify()
+        cdir = cache.cache_dir()
+        for name in os.listdir(cdir):
+            p = os.path.join(cdir, name)
+            rec = _load(p)
+            del rec["stored_at"]
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+        self.assertIn("build", self.verify()[1])
+
     def test_a_tree_changed_during_the_step_is_not_cached(self):
         self.during["build"] = lambda: self.write("src/lib.rs", "pub fn during() {}\n")
         self.verify()
@@ -338,31 +508,81 @@ class TestWhatIsStored(CacheRepo):
         self.write("src/lib.rs", "pub fn f() {}\n")
         self.assertIn("build", self.verify()[1])
 
-    def _pre_push_env(self, wt: str) -> dict[str, str]:
-        """The GIT_* variables a real pre-push hook receives in the linked worktree `wt`."""
+    def test_a_real_push_hits_what_a_manual_run_stored(self):
+        """#2789: `verify --full` run by hand in the main checkout, then a real `git -c credential.helper=… push`
+        from a linked worktree whose pre-push hook runs lefthook.yml's own pre-push line: every cacheable step
+        hits, through git's own binary and through macOS's /usr/bin/git xcrun shim (SDKROOT, CPATH,
+        LIBRARY_PATH). The hook is lefthook when it is installed, else `sh -c` on the same line, as lefthook
+        runs it. `python3` on PATH is this interpreter (a wrapper, not a symlink, so a venv's PyYAML stays
+        importable), and the caller's LEFTHOOK* variables (LEFTHOOK=0 skips every hook) are dropped."""
+        line = _lefthook_pre_push_line()
         base = os.path.dirname(self.root)
-        dump = os.path.join(base, "hook-env")
-        hook = os.path.join(self.root, ".git", "hooks", "pre-push")
-        self.write_abs(hook, f'#!/bin/sh\nenv | grep "^GIT_" > "{dump}"\nexit 0\n')
-        os.chmod(hook, 0o755)
-        _git(base, "init", "-q", "--bare", "remote.git")
-        subprocess.run(["git", "push", "-q", os.path.join(base, "remote.git"), "HEAD:refs/heads/w"],
-                       cwd=wt, check=True, capture_output=True)
-        with open(dump, encoding="utf-8") as fh:
-            return dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
-
-    def test_a_hook_run_in_a_linked_worktree_shares_a_manual_run_of_the_same_tree(self):
-        wt = os.path.join(os.path.dirname(self.root), "wt")
+        bindir = os.path.join(base, "bin")
+        os.mkdir(bindir)
+        self.write_abs(os.path.join(bindir, "python3"), f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        os.chmod(os.path.join(bindir, "python3"), 0o755)
+        os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
+        for k in [k for k in os.environ if k.startswith("LEFTHOOK")]:
+            del os.environ[k]
+        os.symlink(_support.TOOLS, os.path.join(self.root, "tools"))
+        self.write("spec/verification.yaml", "version: 1\n" + STEP_ENV + "steps:\n"
+                   '  - { name: py, scope: spec_docs, needs: python3, cmd: [python3, -c, "pass"] }\n'
+                   '  - { name: narrow, scope: spec_docs, needs: python3, cmd: [python3, -c, "0"],'
+                   ' cache_exclude: ["docs/**/*.md"] }\n')
+        env_dump, listing = os.path.join(base, "hook-env"), os.path.join(base, "hook-out")
+        lefthook = WHICH("lefthook")
+        if lefthook:
+            self.write("lefthook.yml", "pre-push:\n  piped: true\n  commands:\n"
+                       f"    a-env:\n      run: env > '{env_dump}'\n"
+                       f"    b-verify:\n      run: {line} > '{listing}' 2>&1\n")
+        self.commit()
+        hooks = os.path.join(self.root, ".git", "hooks")
+        if lefthook:
+            subprocess.run([lefthook, "install"], cwd=self.root, check=True, capture_output=True)
+        else:
+            self.write_abs(os.path.join(hooks, "pre-push"), f"#!/bin/sh\nenv > '{env_dump}'\n"
+                           f"exec sh -c '{line}' > '{listing}' 2>&1\n")
+            os.chmod(os.path.join(hooks, "pre-push"), 0o755)
+        wt = os.path.join(base, "wt")
         _git(self.root, "worktree", "add", "-q", "--detach", wt)
-        hook_env = self._pre_push_env(wt)
-        self.assertEqual(hook_env.get("GIT_DIR"), os.path.realpath(os.path.join(self.root, ".git", "worktrees", "wt")))
-        self.assertTrue({"GIT_PREFIX", "GIT_EXEC_PATH"} <= set(hook_env), hook_env)
-        self.verify()
-        self.env.update(hook_env)
-        with mock.patch.dict(os.environ, hook_env):
-            code, ran, out = self.verify(root=wt)
-        self.assertNotIn("build", ran, out)
-        self.assertNotIn("history", ran, out)
+        _git(base, "init", "-q", "--bare", "remote.git")
+        manual = subprocess.run(["sh", "-c", line], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(manual.returncode, 0, manual.stdout + manual.stderr)
+        self.assertNotIn("cached (passed", manual.stdout)
+        exec_path = stepenv.git_exec_path(dict(os.environ))
+        gits = [("git-core", os.path.join(exec_path or "", "git"), ()),
+                ("xcrun shim", "/usr/bin/git", ("SDKROOT", "CPATH", "LIBRARY_PATH"))]
+        for n, (name, git, shim_vars) in enumerate(gits):
+            with self.subTest(git=name):
+                if not os.path.isfile(git) or (shim_vars and sys.platform != "darwin"):
+                    self.skipTest(f"no {name} git here")
+                for stale in (listing, env_dump):
+                    if os.path.exists(stale):
+                        os.remove(stale)
+                push = subprocess.run([git, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                                       "-c", f"core.hooksPath={hooks}", "push", "-q", os.path.join(base, "remote.git"),
+                                       f"HEAD:refs/heads/w{n}"], cwd=wt, capture_output=True, text=True)
+                self.assertEqual(push.returncode, 0, push.stderr)
+                self.assertTrue(os.path.isfile(listing), f"the hook did not run: {push.stdout}{push.stderr}")
+                with open(listing, encoding="utf-8") as fh:
+                    out = fh.read()
+                with open(env_dump, encoding="utf-8") as fh:
+                    hook_env = dict(ln.rstrip("\n").split("=", 1) for ln in fh if "=" in ln)
+                self.assertIn("credential.helper", hook_env.get("GIT_CONFIG_PARAMETERS", ""))
+                self.assertEqual(os.path.realpath(hook_env.get("GIT_DIR", "")),
+                                 os.path.realpath(os.path.join(self.root, ".git", "worktrees", "wt")))
+                self.assertTrue(hook_env["PATH"].startswith(exec_path + os.pathsep), hook_env["PATH"])
+                if shim_vars and not all(v in hook_env for v in shim_vars):
+                    self.skipTest("/usr/bin/git here is not the xcrun shim")
+                for step in ("py", "narrow"):
+                    self.assertRegex(out, rf"{step}\s+cached \(passed at [0-9a-f]+, \d+ s ago\)", out)
+
+
+def _lefthook_pre_push_line() -> str:
+    """The `run:` line lefthook.yml gives its pre-push `verify-full` command."""
+    import yaml
+    with open(os.path.join(os.path.dirname(_support.TOOLS), "lefthook.yml"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)["pre-push"]["commands"]["verify-full"]["run"]
 
 
 class TestReporting(CacheRepo):
@@ -378,18 +598,27 @@ class TestReporting(CacheRepo):
         self.assertEqual(cmds["build"]["duration_ms"], 4321)
         self.assertEqual(cmds["build"]["exit_code"], 0)
         self.assertRegex(cmds["build"]["cached_commit"], r"^[0-9a-f]+$")
+        self.assertIsInstance(cmds["build"]["cached_age_s"], int)
         self.assertIs(cmds["online"]["cached"], False)
 
     def test_a_pass_on_a_dirty_tree_says_so(self):
         self.write("src/lib.rs", "pub fn dirty() {}\n")
         self.verify()
-        self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\+dirty\)")
+        self.assertRegex(self.verify()[2], r"build\s+cached \(passed at [0-9a-f]+\+dirty, \d+ s ago\)")
+
+    def test_list_shows_how_old_a_pass_is(self):
+        with mock.patch.object(cache, "now", return_value=1_000_000_000):
+            self.verify()
+        for age, shown in ((59, "59 s ago"), (3 * 60, "3 min ago"), (3 * 3600 + 59, "3 h ago")):
+            with self.subTest(age=age), mock.patch.object(cache, "now", return_value=1_000_000_000 + age):
+                self.assertRegex(self.verify("--list")[2], rf"build: cached \(passed at [0-9a-f]+, {shown}\)")
+        self.assertEqual(run._age(2 * 86400), "2 d ago")
 
     def test_list_shows_which_steps_are_cached(self):
         self.verify()
         code, ran, out = self.verify("--list")
         self.assertEqual(ran, [])
-        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+\)")
+        self.assertRegex(out, r"build: cached \(passed at [0-9a-f]+, \d+ s ago\)")
         self.assertIn("online: runs (never cached: asks GitHub)", out)
 
 
@@ -405,14 +634,66 @@ class TestKeyParts(unittest.TestCase):
         self.assertTrue(cache.matcher(["**/*.rs"])("a.rs"))
         self.assertFalse(cache.matcher([])("a"))
 
-    def test_result_env(self):
-        env = {"RUST_TEST_THREADS": "6", "CARGO_BUILD_JOBS": "6", "CARGO_TERM_COLOR": "always",
-               "CARGO_HOME": "/c", "PROPTEST_CASES": "9", "RUSE_X": "1", "PATH": "/bin", "TMUX": "/s,1,0",
-               "EDITOR": "vi", "GIT_DIR": "/g", "GIT_INDEX_FILE": "/i", "GIT_WORK_TREE": "/w",
-               "GIT_CONFIG_PARAMETERS": "'a.b=c'", "SSH_CONNECTION": "a b"}
-        self.assertEqual(cache.result_env(env), ["CARGO_HOME=/c", "GIT_CONFIG_PARAMETERS='a.b=c'", "PATH=/bin",
-                                                 "PROPTEST_CASES=9", "RUSE_X=1", "RUST_TEST_THREADS=6",
-                                                 "SSH_CONNECTION=a b", "TMUX set"])
+    def test_build_filters_by_the_allowlist_and_never_passes_git(self):
+        st = {"env_pass": ["PATH", "RUST*", "GITHUB_*"], "env_extra": ["X"]}
+        env = {"PATH": "/bin", "RUSTFLAGS": "-x", "RUSTUP_HOME": "/r", "X": "1", "XY": "2", "TERM": "t",
+               "GIT_DIR": "/g", "GITHUB_TOKEN": "t", "RUS": "no"}
+        self.assertEqual(stepenv.build(st, env, None), {"PATH": "/bin", "RUSTFLAGS": "-x", "RUSTUP_HOME": "/r",
+                                                        "X": "1", "GITHUB_TOKEN": "t"})
+        self.assertEqual(stepenv.build({"env_pass": ["GIT_DIR"]}, env, None), {})
+
+    def test_a_hook_path_prefix_is_dropped(self):
+        st = {"env_pass": ["PATH"]}
+        path = os.pathsep.join(["/git-core", "/git-core/", "/usr/bin", "/git-core"])
+        self.assertEqual(stepenv.build(st, {"PATH": path}, "/git-core"), {"PATH": f"/usr/bin{os.pathsep}/git-core"})
+        self.assertEqual(stepenv.build(st, {"PATH": "/usr/bin"}, "/git-core"), {"PATH": "/usr/bin"})
+        self.assertEqual(stepenv.build(st, {"PATH": path}, None), {"PATH": path})
+
+    def test_the_key_leaves_out_only_unkeyed(self):
+        st = {"env_unkeyed": ["CARGO_BUILD_JOBS", "CARGO_TERM_*"]}
+        env = {"CARGO_BUILD_JOBS": "6", "CARGO_TERM_COLOR": "never", "CARGO_HOME": "/c", "PATH": "/bin"}
+        self.assertEqual(stepenv.keyed(st, env), ["CARGO_HOME=/c", "PATH=/bin"])
+
+    def test_git_exec_path_ignores_an_exported_one(self):
+        self.assertEqual(stepenv.git_exec_path({**os.environ, "GIT_EXEC_PATH": "/elsewhere"}),
+                         stepenv.git_exec_path({k: v for k, v in os.environ.items() if k != "GIT_EXEC_PATH"}))
+
+    def test_a_probe_runs_in_the_given_environment(self):
+        code = "import os; print(os.environ.get('X'), os.environ.get('LEAK'))"
+        with mock.patch.dict(os.environ, {"LEAK": "1"}):
+            out = cache.probe([sys.executable, "-c", code], ".", {"PATH": os.environ.get("PATH", ""), "X": "1"})
+        self.assertEqual(out, "1 None")
+
+    def test_run_step_runs_in_the_given_environment(self):
+        code = "import os, sys; sys.exit(0 if 'LEAK' not in os.environ and os.environ.get('X') == '1' else 3)"
+        with mock.patch.dict(os.environ, {"LEAK": "1"}):
+            r = run._run_step({"name": "e", "cmd": [sys.executable, "-c", code]},
+                              {"PATH": os.environ.get("PATH", ""), "X": "1"})
+        self.assertEqual(r["exit_code"], 0, r["stderr_tail"])
+
+    def test_registry_step_env_is_checked(self):
+        for spec in (None, {}, {"pass": []}, {"pass": ["PATH"], "other": []}, {"pass": ["GIT_DIR"]},
+                     {"pass": ["GIT_*"]}, {"pass": ["G*"]}, {"pass": ["*"]}, {"pass": ["a-b"]},
+                     {"pass": ["PATH"], "unkeyed": ["CARGO_BUILD_JOBS"]}, {"pass": "PATH"}):
+            with self.subTest(spec=spec), self.assertRaises(run.RegistryError):
+                run._step_env(spec)
+        self.assertEqual(run._step_env({"pass": ["PATH", "CARGO_*", "GITHUB_*"], "unkeyed": ["CARGO_TERM_*"]}),
+                         (["PATH", "CARGO_*", "GITHUB_*"], ["CARGO_TERM_*"]))
+        d = tempfile.mkdtemp(prefix="verify-registry-")
+        self.addCleanup(shutil.rmtree, d)
+        for extra in ("[GIT_DIR]", "[GIT*]", "x"):
+            with self.subTest(env_extra=extra), self.assertRaises(run.RegistryError):
+                path = os.path.join(d, "v.yaml")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(STEP_ENV + f"steps:\n  - {{ name: s, cmd: [x], env_extra: {extra} }}\n")
+                run._load_steps(path)
+
+    def test_the_real_registry_passes_no_variable_a_shim_or_a_hook_sets(self):
+        for st in run._load_steps():
+            with self.subTest(step=st["name"]):
+                self.assertEqual(stepenv.build(st, HOOK_ENV, None), {})
+                if not st["env_extra"]:
+                    self.assertEqual(stepenv.build(st, OUTSIDE, None), {})
 
     def test_registry_cache_fields_are_checked(self):
         bad = ({"cache_exclude": "docs/**"}, {"cache_exclude": ["/abs"]}, {"cache_exclude": ["!neg"]},
