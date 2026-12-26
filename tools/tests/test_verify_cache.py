@@ -38,12 +38,27 @@ def _git(root, *args):
 
 def _hookless_environ():
     """A pre-push hook in a linked worktree exports GIT_DIR (and a commit hook GIT_INDEX_FILE); a temp
-    repo's git would then write to the real repository."""
+    repo's git would then write to the real repository. The user's global and system config (a
+    core.hooksPath, an identity) are shut out too: git reads an empty global file and no system file."""
     env = mock.patch.dict(os.environ)
     env.start()
     for k in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[k]
+    os.environ["GIT_CONFIG_GLOBAL"] = _empty_config()
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
     return env.stop
+
+
+_EMPTY_CONFIG = []
+
+
+def _empty_config() -> str:
+    if not _EMPTY_CONFIG:
+        fd, path = tempfile.mkstemp(prefix="verify-cache-gitconfig-")
+        os.close(fd)
+        unittest.addModuleCleanup(os.remove, path)
+        _EMPTY_CONFIG.append(path)
+    return _EMPTY_CONFIG[0]
 
 
 _TEMPLATE = []
@@ -367,6 +382,7 @@ class TestWhatIsStored(CacheRepo):
         exec_path = cache.git_exec_path()
         git = os.path.join(exec_path, "git") if exec_path and os.path.isfile(os.path.join(exec_path, "git")) else "git"
         subprocess.run([git, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                        "-c", f"core.hooksPath={os.path.join(self.root, '.git', 'hooks')}",
                         "push", "-q", os.path.join(base, "remote.git"), "HEAD:refs/heads/w"],
                        cwd=wt, check=True, capture_output=True)
         with open(env_dump, encoding="utf-8") as fh:
