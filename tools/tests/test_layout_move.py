@@ -350,7 +350,7 @@ class RewriteRulesTest(Case):
             "mod ex_cmd;\n"
             "pub fn f() -> term_grid::Grid { ex_cmd::run(); term_grid::Grid }\n"
         ),
-        "apps/tui/src/input/ex_cmd.rs": "pub fn run() {}\n",
+        "apps/tui/src/input/ex_cmd.rs": "pub fn run() {}\npub(super) fn near() {}\nmod t {\n    pub(super) fn x() {}\n}\n",
         "apps/tui/src/input/ex.rs": "//! Ex.\n#![allow(unused)]\nuse super::ex_cmd;\npub fn g() { ex_cmd::run() }\n",
     })
 
@@ -368,6 +368,13 @@ class RewriteRulesTest(Case):
         inp = r.read("apps/tui/src/input/mod.rs")
         self.assertIn("}};\nmod cmds;\npub fn", inp)
         self.assertIn("crate::input::cmds::ex_cmd::run()", inp)
+
+    def test_pub_super_keeps_aiming_at_the_old_parent(self):
+        m = "apps/tui/src/input/ex_cmd.rs\tapps/tui/src/input/ex/cmd.rs\n"
+        r, _ = self.moved(self.FILES, m)
+        c = r.read("apps/tui/src/input/ex/cmd.rs")
+        self.assertIn("pub(in crate::input) fn near()", c)
+        self.assertIn("    pub(super) fn x()", c)
 
     def test_child_inserted_after_inner_attributes(self):
         m = "apps/tui/src/input/ex_cmd.rs\tapps/tui/src/input/ex/cmd.rs\n"

@@ -831,6 +831,7 @@ class Report:
     residue: list[str] = field(default_factory=list)
     texts: dict = field(default_factory=dict)
     paths: int = 0
+    visibility: int = 0
     files: set = field(default_factory=set)
     generated: list[str] = field(default_factory=list)
 
@@ -1249,6 +1250,16 @@ class Rewriter:
                         edits.append((spans[0].start, spans[-1].end, txt))
                         self.report.paths += 1
             k = max(j, k + 1)
+        # pass 3b: `pub(super)` at a moved file's top level aims at its old parent; keep that reach.
+        if mod_old and mod_new and mod_old[1] and mod_new[1] and path_new in self.back:
+            mp = self.map_mod((mod_old[0], mod_old[1][:-1]))
+            if mp != (mod_new[0], mod_new[1][:-1]) and mp[0] == mod_new[0]:
+                vis = "pub(crate)" if not mp[1] else "pub(in " + "::".join(("crate",) + mp[1]) + ")"
+                for k in range(len(code) - 3):
+                    if code[k].text == "pub" and code[k + 1].text == "(" and code[k + 2].text == "super" \
+                            and code[k + 3].text == ")" and self.scope_at(scopes, code[k].start) is scopes[0]:
+                        edits.append((code[k].start, code[k + 3].end, vis))
+                        self.report.visibility += 1
         # pass 4: #[path] and include_*! arguments, strings in tests
         self._rewrite_strings(path_old, path_new, toks, edits)
         # declarations
@@ -1500,7 +1511,8 @@ Rewriter._fmt = _fmt_mod
 
 
 def _print_report(r: Report, changed: dict) -> None:
-    print(f"rewrite: {len(changed)} files changed, {r.paths} path edits, {len(r.generated)} generated")
+    print(f"rewrite: {len(changed)} files changed, {r.paths} path edits, {r.visibility} `pub(super)` re-aimed, "
+          f"{len(r.generated)} generated")
     for g in r.generated:
         print(f"  generated {g}")
     sections = [
