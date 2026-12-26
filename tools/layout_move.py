@@ -480,7 +480,7 @@ def map_file(plan_map: dict[str, str], dir_map: dict[str, str], p: str) -> str:
     if q in dir_map:
         return dir_map[q] + ("/" if p.endswith("/") else "")
     d = posixpath.dirname(q)
-    while d:
+    while d and d != "/":
         if d in dir_map:
             return dir_map[d] + q[len(d):] + ("/" if p.endswith("/") else "")
         d = posixpath.dirname(d)
@@ -635,7 +635,8 @@ def find_mod_decls(text: str, toks: list[Tok]) -> list[Decl]:
             ti -= 1
         while ti >= 0:
             tk = toks[ti]
-            if tk.kind == "comment" and tk.sub == "doc_outer":
+            if tk.kind == "comment" and tk.text.startswith("//") and text[tk.end:start].count("\n") <= 1 \
+                    and (tk.sub == "doc_outer" or tk.sub == "plain") and not text[text.rfind("\n", 0, tk.start) + 1:tk.start].strip():
                 start = tk.start
                 ti -= 1
                 continue
@@ -1248,11 +1249,12 @@ class Rewriter:
         out = []
         for ins in sorted(inserts, key=lambda s: re.search(r"mod (\w+);", s).group(1)):
             name = re.search(r"mod (\w+);", ins).group(1)
-            after = [d for d in decls if d.name > name]
-            if after:
-                p = min(d.start for d in after)
-            elif decls:
-                p = max(d.end for d in decls)
+            live = [d for d in decls if not any("test" in c for c in d.cfgs)] or decls
+            before = [d for d in live if d.name < name]
+            if before:
+                p = max(before, key=lambda d: d.name).end
+            elif live:
+                p = min(d.start for d in live)
             else:
                 p = 0
                 for m in re.finditer(r"(?m)^(//!.*|#!\[[^\n]*\]|\s*)\n", text):

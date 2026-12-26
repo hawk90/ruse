@@ -16,6 +16,7 @@ BASE = {
     "apps/tui/Cargo.toml": CARGO,
     "apps/tui/src/lib.rs": (
         "//! The crate.\n"
+        "// The clipboard.\n"
         "pub mod clipboard;\n"
         "#[cfg(unix)]\n"
         "pub(crate) mod pty;\n"
@@ -230,9 +231,10 @@ class RewriteTest(Case):
     def test_grouping_mod_rs_takes_widest_visibility_and_common_cfg(self):
         r, out = self.moved()
         self.assertEqual(r.read("apps/tui/src/platform/mod.rs"),
-                         "pub mod clipboard;\n#[cfg(unix)]\npub(crate) mod pty;\n")
+                         "// The clipboard.\npub mod clipboard;\n#[cfg(unix)]\npub(crate) mod pty;\n")
         lib = r.read("apps/tui/src/lib.rs")
-        self.assertIn("pub mod platform;\n", lib)
+        self.assertIn("pub mod input;\npub mod platform;\n", lib)
+        self.assertNotIn("The clipboard", lib)
         self.assertNotIn("mod clipboard;", lib)
         self.assertNotIn("mod pty;", lib)
         self.assertIn("mod ptyx;", lib)
