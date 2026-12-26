@@ -1346,7 +1346,7 @@ class Rewriter:
             return new
         return None
 
-    _CITE = re.compile(r"(?<![\w./-])((?:apps|crates|fuzz|tools)/[A-Za-z0-9_./-]*[A-Za-z0-9_/])")
+    _CITE = re.compile(r"(?:(?<=\.\./)|(?<![\w./-]))((?:apps|crates|fuzz|tools)/[A-Za-z0-9_./-]*[A-Za-z0-9_/])")
 
     def _cite(self, s: str) -> str:
         def sub(m: re.Match) -> str:

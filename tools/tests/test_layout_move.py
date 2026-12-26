@@ -62,6 +62,7 @@ BASE = {
     "apps/tui/benches/c.rs": "use ruse_tui::term_grid;\nfn f() -> term_grid::Grid { term_grid::Grid }\n",
     "apps/tui/benches/b.rs": '#[path = "../src/clipboard.rs"]\nmod clip;\nconst S: &str = include_str!("../src/pty.rs");\n',
     "clippy.toml": 'disallowed-methods = [{ path = "ruse_tui::clipboard::copy" }, { path = "ruse_tui::clipboardx::y" }]\n',
+    "spec/PRD.yaml": "verify: [../apps/tui/src/clipboard.rs, x/apps/tui/src/clipboard.rs]\n",
     "docs/design/x.md": "See `apps/tui/src/clipboard.rs:3` and `apps/tui/src/pty/**`, not apps/tui/src/clipboardx.rs.\n",
     "docs/reviews/old.md": "apps/tui/src/clipboard.rs\n",
 }
@@ -316,6 +317,8 @@ class RewriteTest(Case):
         self.assertIn("`apps/tui/src/platform/pty/**`", d)
         self.assertIn("apps/tui/src/clipboardx.rs", d)
         self.assertEqual(r.read("docs/reviews/old.md"), "apps/tui/src/clipboard.rs\n")
+        self.assertEqual(r.read("spec/PRD.yaml"),
+                         "verify: [../apps/tui/src/platform/clipboard.rs, x/apps/tui/src/clipboard.rs]\n")
 
     def test_rewrite_is_staged_not_committed(self):
         r, _ = self.moved()
