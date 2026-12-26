@@ -80,11 +80,11 @@ fn the_check_catches_a_planted_conflict() {
         vec![('u', true)]
     );
     let mut profile = EmacsProfile::new();
-    let mut extra = ruse_core::keymap::Layer::new(
+    let mut extra = ruse_core::command::keymap::Layer::new(
         "emacs.keymaptier.06.minor-mode-map-alist.test",
         450,
         false,
-        ruse_core::keymap::UnmatchedKey::Ignore,
+        ruse_core::command::keymap::UnmatchedKey::Ignore,
     );
     let cx = super::emacs::EmacsKey::of(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Char('x'),

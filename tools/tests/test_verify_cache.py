@@ -743,7 +743,7 @@ JOIN_PART = re.compile(r'\.join\(\s*"([^"\\\n]*)"\s*\)')
 # rust_files) read only `.rs`, which no exclusion removes.
 WALKERS = {
     "apps/tui/tests/guards/scratch_dirs.rs": [("", "rs")],
-    "crates/core/tests/no_usize_coords.rs": [("crates/core/src/", "rs")],
+    "crates/core/tests/guards/usize_coords.rs": [("crates/core/src/", "rs")],
     "crates/core/src/trace.rs": [("crates/core/src/command/", "rs")],
     "apps/tui/tests/guards/process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
     "apps/tui/src/input/ex/cmd/resolver_tests.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),

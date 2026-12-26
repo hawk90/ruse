@@ -11,7 +11,7 @@
 
 use super::{char_at, col_at_cell, leader_len, next_col, prev_col, shift_col, vcol, white};
 use super::{FmtBuf, FmtOpts};
-use crate::cells::Tabs;
+use crate::chars::cells::Tabs;
 use crate::editor::range::cluster_cells;
 
 /// Whether the cursor line already fits `tw` with `c` (or the char under the cursor) at `startcol`.
@@ -20,7 +20,7 @@ fn fits(line: &[u8], startcol: usize, c: Option<char>, tw: usize, ts: Tabs) -> b
         let mut tmp = [0u8; 4];
         let s = ch.encode_utf8(&mut tmp);
         // As `format::step`: no View reaches the formatter, so no `'display'` `uhex` (#1640).
-        let rules = crate::cells::CellRules::new(ts, false);
+        let rules = crate::chars::cells::CellRules::new(ts, false);
         cluster_cells(s.as_bytes(), 0, s.len(), vcol(line, startcol, ts), rules).1
     };
     let under = c.or_else(|| char_at(line, startcol));

@@ -4,7 +4,7 @@
 //! stay in the engine core, keeping the Feed/Command/Mode coupling there (a deliberate PARTIAL split).
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ruse_core::keymap::{Layer, LayerStack, UnmatchedKey};
+use ruse_core::command::keymap::{Layer, LayerStack, UnmatchedKey};
 use ruse_core::{Command, Motion};
 
 /// The motion a movement key names, shared by Normal (bare move / operator) and Visual (extend selection).
@@ -288,7 +288,7 @@ impl VimProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruse_core::keymap::UnmatchedKey;
+    use ruse_core::command::keymap::UnmatchedKey;
 
     /// F-003 #3 (VS-OBL-4 / KL-OBL-1): each of the eight Vim map-mode namespaces is addressable in its
     /// own right, and F-003 #1 (KL-OBL-3): the Vim profile is depth-1 and SEALED — declared, not an

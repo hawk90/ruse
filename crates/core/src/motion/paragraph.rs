@@ -1,6 +1,6 @@
 //! Paragraph (`{` `}` `ip` `ap`) and section (`[[` `]]` `[]` `][`) geometry.
 
-use crate::pos::raw::{line_end, line_start};
+use crate::text::pos::raw::{line_end, line_start};
 
 use super::boundary::prev_grapheme;
 use super::line::{content_end, first_non_blank, last_line_start};

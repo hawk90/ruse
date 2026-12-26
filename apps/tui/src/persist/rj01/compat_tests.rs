@@ -6,7 +6,7 @@
 use super::*;
 use crate::persist::journal::Journals;
 use crate::persist::Recovery;
-use ruse_core::undo::MonotonicSeq;
+use ruse_core::text::undo::MonotonicSeq;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!(

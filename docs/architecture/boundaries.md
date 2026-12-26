@@ -30,10 +30,10 @@ and this page is the bug. Status words: **yes** / **no** = observed in the code 
 
 | State | Owner (type) | Scope | Code | Refs |
 |---|---|---|---|---|
-| Text, revision, undo tree, anchor store | `Document` | per buffer | `crates/core/src/document.rs` | D-003, INV-DOC-VIEW, INV-TXN, INV-UNDO, INV-ANCHOR |
+| Text, revision, undo tree, anchor store | `Document` | per buffer | `crates/core/src/text/document.rs` | D-003, INV-DOC-VIEW, INV-TXN, INV-UNDO, INV-ANCHOR |
 | Buffer arena: `Document`s and `View`s by id, `buffer_order`, alternate buffer `#` | `Workspace` | editor | `crates/core/src/workspace/mod.rs` | D-057, INV-HANDLE |
 | Registers (unnamed, `a`-`z`, numbered ring, `"#`); macros live in them | `Workspace` (lent to the focused `View` per command) | editor | `crates/core/src/workspace/mod.rs` (`registers`, `lend`), `crates/core/src/workspace/registers.rs` | D-026, D-055, D-057 |
-| `"+` / `"*` clipboard | the OS, reached through an injected provider | outside ruse | `crates/core/src/clipboard.rs` (seam), `apps/tui/src/platform/clipboard.rs` (shell-out provider) | — |
+| `"+` / `"*` clipboard | the OS, reached through an injected provider | outside ruse | `crates/core/src/register/clipboard.rs` (seam), `apps/tui/src/platform/clipboard.rs` (shell-out provider) | — |
 | Cursor, mode, scroll (`top`, `leftcol`, `skipcol`), window-local options | `View` | per window | `crates/core/src/editor/mod.rs` (`View`) | D-003, INV-DOC-VIEW |
 | Marks `a`-`z`, `A`-`Z`, `0`-`9`, jumplist, change list | `View` | per window (uppercase marks kept with their buffer) | `crates/core/src/editor/mod.rs` (`named_marks`, `jumps`, `changes`) | D-027, D-057 (cross-buffer global marks: F-032, not done) |
 | Command-line and search history rings | input engine | session | `apps/tui/src/input/history.rs` | — |
@@ -53,16 +53,16 @@ for one command, built by `Workspace::lend` and taken apart again (`crates/core/
 | Actor | May produce | May mutate a `Document`? | Path | Refs |
 |---|---|---|---|---|
 | Input engines (`vim`, `emacs`, `native`, `cmdline`, `repeat`) | semantic `Command`s | no — commands only | `apps/tui/src/input/`, `crates/core/src/command/mod.rs` (`Command`) | INV-CMD-SEMANTIC, D-006 |
-| Editor core (command execution) | `Transaction`s | yes, only through `Document::apply` (stale `base_revision` refused) | `crates/core/src/document.rs` (`apply`), `crates/core/src/transaction.rs` | D-001, INV-TXN, INV-ORIGIN |
+| Editor core (command execution) | `Transaction`s | yes, only through `Document::apply` (stale `base_revision` refused) | `crates/core/src/text/document.rs` (`apply`), `crates/core/src/text/transaction.rs` | D-001, INV-TXN, INV-ORIGIN |
 | Ex commands | resolved semantic commands (`ExCmd`) | through the same transaction path | `crates/core/src/editor/ex_cmd/` | D-061 |
 | LSP coordinator (rename, code action, format) | `ExCmd::Edits` with `TransactionOrigin::Lsp` | yes, through a transaction | `apps/tui/src/app/lsp_coordinator.rs` | INV-ORIGIN, INV-TRUST-1 |
-| File re-read from disk (`'autoread'`) | a transaction with its own origin | yes, through a transaction | `crates/core/src/transaction.rs` (`TransactionOrigin`) | INV-ORIGIN |
+| File re-read from disk (`'autoread'`) | a transaction with its own origin | yes, through a transaction | `crates/core/src/text/transaction.rs` (`TransactionOrigin`) | INV-ORIGIN |
 | LSP / PTY raw I/O | status, diagnostics, grid updates | no; not recorded as `Command`s; `--replay` ignores it | `apps/tui/src/lsp/mod.rs`, `apps/tui/src/vterm/buffer.rs` (module docs) | F-022 |
 | Terminal (PTY) | grid updates only | no; the grid lives in the frontend, and Terminal-Normal writes its lines into a `Terminal`-kind `Document` by snapshot, with no undo (`Workspace::replace_snapshot`) | `apps/tui/src/vterm/buffer.rs`, `apps/tui/src/app/session/term_normal.rs` | INV-BUFFER-KIND (partly enforced) |
 | Plugins | — | no plugin host exists | — | D-004 (deferred by D-039), D-009, INV-PLUGIN-NO-CORE |
 | Frontend | view-only state (scroll, folds, rendering) | no; `Document` never depends on `View` | `apps/tui/src/` | INV-DOC-VIEW |
 
-`TransactionOrigin` (`crates/core/src/transaction.rs`) has `UserInput`, `Macro`, `Plugin`, `Lsp`, `AiAgent`,
+`TransactionOrigin` (`crates/core/src/text/transaction.rs`) has `UserInput`, `Macro`, `Plugin`, `Lsp`, `AiAgent`,
 `RemotePeer` and a disk re-read origin; `Plugin`, `AiAgent` and `RemotePeer` have no producer today.
 
 ## 3. External processes

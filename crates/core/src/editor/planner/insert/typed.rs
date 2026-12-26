@@ -279,7 +279,7 @@ fn auto_wrap(st: &EditorState, b: &[u8], cur: usize, c: char, hint: GroupHint) -
     // 'formatoptions' `l`: a line already longer than 'textwidth' when this insert began is left alone.
     if st.view.format.has('l') {
         if let Some((line, len)) = st.view.insstart_line {
-            if line == crate::pos::raw::line_of(b, cur) && len > tw {
+            if line == crate::text::pos::raw::line_of(b, cur) && len > tw {
                 return None;
             }
         }

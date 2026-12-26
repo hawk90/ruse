@@ -276,7 +276,7 @@ impl Session {
         } = self;
         // INFO commands (`ga`/`:ascii`, `CTRL-G`, `g CTRL-G`): print to the status line, no buffer
         // mutation. Like `*`/`gd`, the engine has no buffer, so the frontend reads the focused
-        // buffer's bytes + cursor here and formats the message via the pure `ruse_core::info` helpers.
+        // buffer's bytes + cursor here and formats the message via the pure `ruse_core::editor::info` helpers.
         let read_only = readonly.get(files, ws.focused_buffer());
         let final_newline = writes_final_newline(files, ws);
         if let Some(msg) = info_status(cmd, ws, final_newline, &files.shortmess, read_only) {

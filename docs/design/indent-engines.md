@@ -72,7 +72,7 @@ number; the core's `=` (`plan_reindent`) and the frontend's key path (`app/inden
 
 ## Tab stops (#1163)
 
-`'tabstop'` and `'vartabstop'` are one model, `ruse_core::Tabs` (`crates/core/src/cells.rs`): a port of
+`'tabstop'` and `'vartabstop'` are one model, `ruse_core::Tabs` (`crates/core/src/chars/cells.rs`): a port of
 nvim's `tabstop_padding`, `tabstop_at`, `tabstop_start` and `tabstop_fromto`. Every width that meets a
 `<Tab>` goes through it: the renderer's line layout, cursor columns and the wanted column, blockwise
 Visual, `:retab`, the indents the engines build with tabs, `'list'` tabs. `'varsofttabstop'` steps an

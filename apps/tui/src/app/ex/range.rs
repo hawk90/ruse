@@ -628,7 +628,7 @@ fn mark_line(ws: &Workspace, c: u8, visual: Option<(i64, i64)>) -> Option<Option
         _ => return None,
     };
     let b = ws.focused().doc.bytes();
-    Some(pos.map(|p| ruse_core::pos::line_of(b, p) as i64 + 1))
+    Some(pos.map(|p| ruse_core::text::pos::line_of(b, p) as i64 + 1))
 }
 
 /// The pattern of a `/pat/` or `?pat?` address that starts at byte `from` of `s`: the text up to the next

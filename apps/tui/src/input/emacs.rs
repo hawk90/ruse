@@ -6,7 +6,7 @@
 //! through `pub(crate)` types / accessors.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ruse_core::keymap::{Layer, LayerStack, UnmatchedKey};
+use ruse_core::command::keymap::{Layer, LayerStack, UnmatchedKey};
 use ruse_core::{Command, Motion, WordCase};
 
 use super::Feed;

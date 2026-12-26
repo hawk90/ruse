@@ -341,7 +341,7 @@ fn buffer_list_flags_alternate_and_cycling() {
 /// and removing it removes no other owner's anchor.
 #[test]
 fn an_anchor_id_from_before_a_replace_never_resolves_after_it() {
-    use crate::anchor::{AnchorPolicy, Bias};
+    use crate::text::anchor::{AnchorPolicy, Bias};
     type Replace = fn(&mut Workspace, DocumentId);
     let reload: Replace = |w, _| w.reload_focused(b"0123456789abcdefghij\n".to_vec());
     let snapshot: Replace = |w, id| {
@@ -415,7 +415,7 @@ proptest::proptest! {
             0..60,
         ),
     ) {
-        use crate::anchor::{AnchorPolicy, Bias};
+        use crate::text::anchor::{AnchorPolicy, Bias};
         let mut w = Workspace::new(b"ab\ncd\nef\n".to_vec());
         let id = w.focused_buffer();
         let mut live = Vec::new();

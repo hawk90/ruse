@@ -35,8 +35,8 @@ pub(crate) fn open(diags: &[Diag], bytes: &[u8]) -> Picker<usize> {
 /// enough for a picker label; the jump uses the exact byte offset).
 fn line_col(bytes: &[u8], off: usize) -> (usize, usize) {
     let off = off.min(bytes.len());
-    let line = ruse_core::pos::count_newlines(&bytes[..off]) + 1;
-    let line_start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(off)).0;
+    let line = ruse_core::text::pos::count_newlines(&bytes[..off]) + 1;
+    let line_start = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(off)).0;
     (line, off - line_start + 1)
 }
 

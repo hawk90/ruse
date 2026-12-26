@@ -13,7 +13,7 @@ mod change_mark_tests {
         let lc = |p: Option<BytePos>| {
             let p = p.expect("mark set").0;
             let ls = crate::motion::line_start(b, p);
-            (crate::pos::raw::line_of(b, p), p - ls)
+            (crate::text::pos::raw::line_of(b, p), p - ls)
         };
         [
             lc(st.view.change_mark_start()),
@@ -146,7 +146,7 @@ mod change_mark_tests {
         st.view.change_marks_raw().map(|m| {
             let (p, past) = m.expect("mark set");
             let ls = crate::motion::line_start(b, p.0);
-            (crate::pos::raw::line_of(b, p.0), p.0 - ls + past)
+            (crate::text::pos::raw::line_of(b, p.0), p.0 - ls + past)
         })
     }
 
@@ -269,7 +269,7 @@ mod change_mark_tests {
         let b = st.doc.bytes();
         let end = st.view.change_mark_end().expect("'] set").0;
         assert_eq!(st.view.change_mark_start(), Some(BytePos(1)));
-        assert_eq!((crate::pos::raw::line_of(b, end), end), (0, 5));
+        assert_eq!((crate::text::pos::raw::line_of(b, end), end), (0, 5));
     }
 
     /// A char typed in Insert puts `'.` on that char, where nvim's `ins_char` calls `changed_bytes`, not on

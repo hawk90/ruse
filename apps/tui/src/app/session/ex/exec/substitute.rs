@@ -205,7 +205,7 @@ impl Session {
     pub(in crate::app::session) fn repeat_substitute_lines(&mut self, count: usize) {
         let ws = &self.ed.ws;
         let bytes = ws.focused().doc.bytes();
-        let first = ruse_core::pos::line_of(bytes, ws.focused().view.cursor()) + 1;
+        let first = ruse_core::text::pos::line_of(bytes, ws.focused().view.cursor()) + 1;
         let lines = bytes.split(|b| *b == b'\n').count() - usize::from(bytes.ends_with(b"\n"));
         let last = first + count.max(1) - 1;
         if self.last_substitute.is_some() && last > lines.max(1) {
@@ -367,7 +367,7 @@ impl Session {
                 Some(pflags) => {
                     let pane = ws.focused();
                     let b = pane.doc.bytes();
-                    let line = ruse_core::pos::line_of(b, pane.view.cursor()) + 1;
+                    let line = ruse_core::text::pos::line_of(b, pane.view.cursor()) + 1;
                     let uhex = ui_opts.display.uhex();
                     let ts = pane.view.tabs();
                     crate::app::ex::print::rows(b, line, line, pflags, ts, uhex, &|_| true)

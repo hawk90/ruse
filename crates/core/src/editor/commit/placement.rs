@@ -4,12 +4,12 @@
 
 use super::super::{range, EditorState, Mode};
 use super::is_text_entry;
-use crate::anchor::Tracked;
 use crate::command::SelectKind;
-use crate::document::Document;
-use crate::edit::{Edit, EditList};
 use crate::editor::CaretGravity;
 use crate::motion::{at_col, col_of, line_end, line_start, prev_grapheme, snap};
+use crate::text::anchor::Tracked;
+use crate::text::document::Document;
+use crate::text::edit::{Edit, EditList};
 
 /// The `(start, end)` byte span (half-open, POST-edit coordinates) the `[`/`]` change marks bracket for an
 /// [`EditList`]: `start` is the first edit's position (nothing before it moved), and `end` is the end of the
@@ -106,8 +106,8 @@ pub(super) fn change_start(
 pub(super) fn undo_step(
     st: &mut EditorState,
     from: usize,
-    f: impl FnOnce(&mut Document, &mut [Tracked]) -> Option<crate::undo_cursor::UndoCursor>,
-) -> Option<crate::undo_cursor::UndoCursor> {
+    f: impl FnOnce(&mut Document, &mut [Tracked]) -> Option<crate::text::undo_cursor::UndoCursor>,
+) -> Option<crate::text::undo_cursor::UndoCursor> {
     let saved = (st.view.jumps.clone(), st.view.jump_idx);
     st.view.push_jump(from);
     let placed = st.with_tracked(f);
@@ -121,7 +121,7 @@ pub(super) fn undo_step(
 /// Normal mode as Vim's `check_cursor` does), or the sticky column when Vim would `beginline`.
 pub(super) fn undo_target(
     st: &EditorState,
-    placed: crate::undo_cursor::UndoCursor,
+    placed: crate::text::undo_cursor::UndoCursor,
     mode: Mode,
 ) -> usize {
     let b = st.doc.bytes();

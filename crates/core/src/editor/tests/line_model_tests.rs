@@ -241,10 +241,10 @@ mod final_newline_slot_tests {
     #[test]
     fn info_and_completion_skip_the_phantom_line() {
         // `g CTRL-G` on the slot reads as the last line, not `Line 2 of 1`.
-        let info = crate::info::cursor_pos_info(
+        let info = crate::editor::info::cursor_pos_info(
             b"abc\n",
             BytePos(4),
-            crate::cells::CellRules::plain(8),
+            crate::chars::cells::CellRules::plain(8),
             true,
         );
         assert!(info.contains("Line 1 of 1"), "{info}");

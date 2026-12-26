@@ -124,8 +124,8 @@ impl Session {
 /// `at` as a Normal-mode cursor in `bytes`: on its line's last char when it lies past the line's text.
 fn normal_cursor(bytes: &[u8], at: usize) -> usize {
     let at = at.min(bytes.len());
-    let start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(at)).0;
-    let end = ruse_core::pos::line_end(bytes, ruse_core::BytePos(start)).0;
+    let start = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(at)).0;
+    let end = ruse_core::text::pos::line_end(bytes, ruse_core::BytePos(start)).0;
     if at < end {
         return at;
     }
@@ -444,7 +444,7 @@ mod hidden_snapshot_tests {
             let p = s.ed.ws.focused();
             let bytes = p.doc.bytes();
             let start = p.doc.nth_line_start(p.doc.line_of(p.view.cursor())).0;
-            let end = ruse_core::pos::line_end(bytes, BytePos(start)).0;
+            let end = ruse_core::text::pos::line_end(bytes, BytePos(start)).0;
             String::from_utf8_lossy(&bytes[start..end]).into_owned()
         };
         // Each pass: the lines fed, and a lowered 'scrollback' before them.

@@ -42,7 +42,7 @@ items:
       - Each core concept has a language-independent state machine
     evidence:
       - docs/invariants/reference-invariants.md
-      - crates/core/tests/properties.rs
+      - crates/core/tests/properties/invariants.rs
     legacy_ids:
       - DR-SPEC-2
     source:
@@ -270,8 +270,8 @@ items:
       - The externally observed file version is tracked
       - The recovery-journal position is tracked
     evidence:
-      - crates/core/src/document.rs::mark_saved
-      - crates/core/src/document.rs::is_modified
+      - crates/core/src/text/document.rs::mark_saved
+      - crates/core/src/text/document.rs::is_modified
       - docs/design/persistence-and-recovery.md
     legacy_ids:
       - DR-PERSIST-1
@@ -437,7 +437,7 @@ items:
     acceptance:
       - The core command path is IO-free; side effects are returned as Effects for the frontend
     evidence:
-      - crates/core/src/effect.rs::Effect
+      - crates/core/src/command/effect.rs::Effect
       - crates/core/Cargo.toml
       - crates/core/src/trace.rs::doc_hash
     legacy_ids:
@@ -472,7 +472,7 @@ items:
       - Same initial document + same trace => same final state, in-library and at the process boundary
     evidence:
       - crates/core/src/trace.rs::replay
-      - crates/core/tests/properties.rs::trace_replay_is_deterministic
+      - crates/core/tests/properties/invariants.rs::trace_replay_is_deterministic
       - apps/tui/tests/trace/replay/system.rs::replay_is_deterministic_across_runs
     legacy_ids:
       - DR-DET-3
@@ -515,7 +515,7 @@ items:
     evidence:
       - apps/tui/tests/session/fuzz.rs
       - apps/tui/proptest-regressions
-      - crates/core/tests/properties.proptest-regressions
+      - crates/core/tests/properties/invariants.proptest-regressions
     legacy_ids:
       - DR-DET-6
     source:
@@ -723,13 +723,13 @@ items:
     acceptance:
       - Every ID type declares its scope
     evidence:
-      - crates/core/src/document.rs::DocumentId
+      - crates/core/src/text/document.rs::DocumentId
       - crates/core/src/workspace/mod.rs::ViewId
-      - crates/core/src/anchor.rs::AnchorId
-      - crates/core/src/pos.rs::Revision
-      - crates/core/src/undo.rs::MonotonicSeq
-      - crates/core/src/anchor.rs::AnchorNs
-      - crates/core/src/cause.rs::Cause
+      - crates/core/src/text/anchor.rs::AnchorId
+      - crates/core/src/text/pos.rs::Revision
+      - crates/core/src/text/undo.rs::MonotonicSeq
+      - crates/core/src/text/anchor.rs::AnchorNs
+      - crates/core/src/text/cause.rs::Cause
       - docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md
     legacy_ids:
       - DR-ID-1
@@ -749,8 +749,8 @@ items:
       - Anchor handles are generation-checked
       - Workspace/view IDs are never reused or generation-checked (D-081)
     evidence:
-      - crates/core/src/anchor.rs::AnchorId
-      - crates/core/src/anchor.rs::stale_id_is_not_resolvable
+      - crates/core/src/text/anchor.rs::AnchorId
+      - crates/core/src/text/anchor.rs::stale_id_is_not_resolvable
       - crates/core/src/workspace/tests/buffers_tests.rs::an_anchor_id_from_before_a_replace_never_resolves_after_it
       - crates/core/src/workspace/tests/buffers_tests.rs::a_buffer_number_names_only_a_live_buffer_and_is_never_reused
       - crates/core/src/workspace/mod.rs::assert_invariants
@@ -790,8 +790,8 @@ items:
       - Ordering uses a monotonic sequence, not wall clock
       - Timeouts use a monotonic clock
     evidence:
-      - crates/core/src/undo.rs::MonotonicSeq
-      - crates/core/src/pos.rs::Revision
+      - crates/core/src/text/undo.rs::MonotonicSeq
+      - crates/core/src/text/pos.rs::Revision
       - apps/tui/src/lsp/client.rs
     legacy_ids:
       - DR-ID-4
@@ -853,7 +853,7 @@ items:
       - A concurrency model is chosen
       - Conflicting-transaction rules are specified
     evidence:
-      - crates/core/src/document.rs
+      - crates/core/src/text/document.rs
       - spec/DECISIONS.md
     legacy_ids:
       - DR-MULTI-3

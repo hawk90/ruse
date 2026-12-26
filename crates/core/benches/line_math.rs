@@ -3,7 +3,7 @@
 //! asserting it. Worst case is a cursor at the END of the buffer (the scan covers the whole thing).
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use ruse_core::pos;
+use ruse_core::text::pos;
 
 fn source(lines: usize) -> Vec<u8> {
     "    let value = compute(x, y) + offset;\n"

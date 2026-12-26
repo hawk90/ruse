@@ -65,7 +65,7 @@ pub(in crate::app::session) fn with_shell_failure(
 /// in column 2).
 pub(in crate::app::session) fn goto_line(line: usize, ed: &mut Editing) {
     let b = ed.ws.focused().doc.bytes();
-    let here = ruse_core::pos::line_of(b, ed.ws.focused().view.cursor()) + 1;
+    let here = ruse_core::text::pos::line_of(b, ed.ws.focused().view.cursor()) + 1;
     if line != here {
         ed.step(Step::Lines(line.abs_diff(here) as u32, line > here));
     }

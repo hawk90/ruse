@@ -1,6 +1,6 @@
 //! The trace codec for [`ExCmd`]: one trace line per command and back.
 
-use crate::cells::VarStops;
+use crate::chars::cells::VarStops;
 use std::fmt::Write as _;
 
 use super::{ExCmd, GroupKind, SubAnswer, MAX_APPLY_EDITS, MAX_APPLY_EDIT_BYTES, MAX_SHIFT_LEVELS};
@@ -9,9 +9,9 @@ use crate::editor::{
     CaretGravity, EditorOption, GlobalCmd, SortKind, SortOptions, SubFlags, MAX_OPTION_INT,
     MAX_TABSTOP,
 };
-use crate::pos::BytePos;
 use crate::register::{RegKind, Register, RegisterStore, MAX_REGISTER_BYTES};
-use crate::transaction::TransactionOrigin;
+use crate::text::pos::BytePos;
+use crate::text::transaction::TransactionOrigin;
 
 // ---- the trace codec -------------------------------------------------------------------------------------
 //

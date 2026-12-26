@@ -5,7 +5,7 @@
 //! buffer counted the newlines before the cursor several times over (the fold follower, the line report,
 //! the change list, `U`), and `u` again in the undo replay and its cursor placement.
 
-use ruse_core::pos::scan_meter;
+use ruse_core::text::pos::scan_meter;
 use ruse_tui::headless::Headless;
 
 /// About 2 MB of 80-byte lines.

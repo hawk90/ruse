@@ -51,7 +51,8 @@ pub(super) fn prepare_selection_op(st: &mut EditorState, cmd: &Command) {
     match (st.view.mode.selection(), st.view.anchor) {
         (Some(kind), Some(anchor)) => {
             let (lo, hi) = (anchor.min(cur), anchor.max(cur));
-            let lines = crate::pos::raw::line_of(b, hi) - crate::pos::raw::line_of(b, lo) + 1;
+            let lines =
+                crate::text::pos::raw::line_of(b, hi) - crate::text::pos::raw::line_of(b, lo) + 1;
             let ts = st.view.cell_rules();
             let cols = match kind {
                 SelectKind::Charwise if lines == 1 => {
@@ -75,8 +76,10 @@ pub(super) fn prepare_selection_op(st: &mut EditorState, cmd: &Command) {
             let ts = st.view.cell_rules();
             let ls = line_start(b, cur);
             let start_col = vcols_at(b, cur, ts).0;
-            let end_ls =
-                crate::pos::raw::nth_line_start(b, crate::pos::raw::line_of(b, cur) + g.lines - 1);
+            let end_ls = crate::text::pos::raw::nth_line_start(
+                b,
+                crate::text::pos::raw::line_of(b, cur) + g.lines - 1,
+            );
             let end = match g.kind {
                 _ if g.to_eol => line_end(b, end_ls),
                 SelectKind::Charwise if g.lines == 1 => at_vcol(b, ls, start_col + g.cols - 1, ts),

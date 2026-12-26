@@ -2,7 +2,7 @@
     dead_code,
     reason = "shared test support; not every binary uses every helper"
 )]
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 mod support;
 

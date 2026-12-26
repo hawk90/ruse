@@ -466,7 +466,7 @@ impl Headless {
     pub fn cursor_row_col(&self) -> (usize, usize) {
         let bytes = self.s.ed.ws.focused().doc.bytes();
         let off = self.cursor().min(bytes.len());
-        let line_start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(off)).0;
+        let line_start = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(off)).0;
         let row = bytes[..off].iter().filter(|&&b| b == b'\n').count() + 1;
         (row, off - line_start)
     }

@@ -159,7 +159,7 @@ fn window_start(bytes: &[u8], ls: usize) -> (usize, usize) {
     let mut start = ls;
     let mut below = None; // the line after a column-0 closer: (start, rows back)
     for back in 0..=WINDOW_ROWS {
-        let le = ruse_core::pos::line_end(bytes, ruse_core::BytePos(start)).0;
+        let le = ruse_core::text::pos::line_end(bytes, ruse_core::BytePos(start)).0;
         // The first line's own column is what is being decided (a line just dedented by `fi` reads `fin`
         // in column 0), so the window starts above it unless it is the buffer's first.
         let line = if back == 0 {
@@ -197,7 +197,7 @@ fn window_start(bytes: &[u8], ls: usize) -> (usize, usize) {
             return (0, back);
         }
         below = Some((start, back));
-        start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(start - 1)).0;
+        start = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(start - 1)).0;
     }
     below.unwrap_or((ls, 0))
 }
@@ -284,7 +284,8 @@ fn unclosed_blocks(tree: &Tree) -> Vec<&'static str> {
 /// The row and byte column just past `bytes`.
 fn point_at_end(bytes: &[u8]) -> Point {
     let row = bytes.iter().filter(|&&c| c == b'\n').count();
-    let column = bytes.len() - ruse_core::pos::line_start(bytes, ruse_core::BytePos(bytes.len())).0;
+    let column =
+        bytes.len() - ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(bytes.len())).0;
     Point { row, column }
 }
 
@@ -295,7 +296,7 @@ fn point_at_end(bytes: &[u8]) -> Point {
 pub fn broken_at(tree: &Tree, bytes: &[u8], at: usize) -> bool {
     let root = tree.root_node();
     let at = at.min(bytes.len());
-    let ls = ruse_core::pos::line_start(bytes, ruse_core::BytePos(at)).0;
+    let ls = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(at)).0;
     let mut last = at;
     while last > ls && matches!(bytes[last - 1], b' ' | b'\t' | b'\r') {
         last -= 1;

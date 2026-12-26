@@ -61,7 +61,7 @@ const TERM_GRID: Store = Store {
     file: "src/vterm/grid/cells.rs",
     uses: &[
         "use crate::screen::CellStyle;",
-        "use ruse_core::cells::{char_cells, cluster_width};",
+        "use ruse_core::chars::cells::{char_cells, cluster_width};",
     ],
     api: &[
         "pub(super) const COMBINING_MAX: usize = 8",
@@ -574,10 +574,10 @@ const IMPORTED_NAMES: &[(&str, &[(&str, &str)])] = &[
         "cluster_width",
         &[
             ("apps/tui/src/screen.rs", "fn"),
-            ("crates/core/src/cells.rs", "fn"),
+            ("crates/core/src/chars/cells.rs", "fn"),
         ],
     ),
-    ("char_cells", &[("crates/core/src/cells.rs", "fn")]),
+    ("char_cells", &[("crates/core/src/chars/cells.rs", "fn")]),
 ];
 
 /// The items in `code` (blanked) that define, or import under an alias, one of the [`IMPORTED_NAMES`], as
@@ -825,8 +825,8 @@ fn the_allowlist_finds_planted_declarations() {
             // N1 reopened (round 4): every way out of the file, by any path form.
             "fn sneak(c: &mut GridCell) {\n    self::super::hook(&mut c.text);\n}",
             "fn sneak(c: &mut GridCell) {\n    self::super::Hook::hook(&mut c.text);\n}",
-            "fn sneak() {\n    let _ = ::ruse_core::cells::is_control('a');\n}",
-            "fn sneak() -> bool {\n    return ::ruse_core::cells::is_control('a');\n}",
+            "fn sneak() {\n    let _ = ::ruse_core::chars::cells::is_control('a');\n}",
+            "fn sneak() -> bool {\n    return ::ruse_core::chars::cells::is_control('a');\n}",
             "extern crate ruse_core as rc;",
             "fn sneak() {\n    let _ = ::ruse_tui::screen::cluster_width(\"a\");\n}",
             "pub(in crate::term_grid) fn sneak() {}",
@@ -850,7 +850,7 @@ fn the_painters_allowlist_finds_planted_declarations() {
             "use super::*;",
             "fn sneak(c: &mut Cell) {\n    self::super::hook(&mut c.content);\n}",
             "fn sneak(c: &mut Cell) {\n    self::super::Hook::hook(&mut c.content);\n}",
-            "fn sneak() {\n    let _ = ::ruse_core::cells::is_control('a');\n}",
+            "fn sneak() {\n    let _ = ::ruse_core::chars::cells::is_control('a');\n}",
             "extern crate ruse_tui as rt;",
             "fn sneak(c: &mut Cell) {\n    crate::screen::hook(&mut c.content);\n}",
             "struct Flag(std::cell::RefCell<Cell>);",

@@ -33,7 +33,7 @@ related:
 > (`apps/tui/src/persist/rj01.rs`) in `$XDG_STATE_HOME/ruse/journal/`, written by
 > `apps/tui/src/persist/journal/writer.rs` after 4 s idle, 200 changes or before a risky operation; a crash path appends
 > a Checkpoint of the exact text. A legacy `<file>.ruse-journal` (`RJS0` whole-buffer snapshots) is read once and
-> archived. Undo is in-memory (`crates/core/src/undo.rs`). Still the target: the three-way recovery of §4, the
+> archived. Undo is in-memory (`crates/core/src/text/undo.rs`). Still the target: the three-way recovery of §4, the
 > `InUse` owner check, archive retention and the status flags (RFC-0023 slices 3-4); the status of each save and
 > recovery surface is in [PRD.yaml](../../spec/PRD.yaml) F-008.
 >
@@ -686,7 +686,7 @@ group.
   Backs **`:undojoin`** (the next change joins the prior undo block; if the prior block was already undone,
   `:undojoin` is an error, matching Vim).
 - Line-level **`U`** (VIM-UNDO-1, #605) keeps, per Document, a copy of the last changed line as it was
-  before its run of changes (nvim's `u_saveline`; `crates/core/src/line_undo.rs`). `U` swaps that copy in as
+  before its run of changes (nvim's `u_saveline`; `crates/core/src/text/line_undo.rs`). `U` swaps that copy in as
   an ordinary transaction in its own group, so `u` undoes it and a second `U` redoes it. It is not a tree
   node type, and undo/redo leave the copy alone; its line number follows lines added or deleted above it.
 

@@ -9,7 +9,7 @@ use super::Motion;
 pub(super) fn match_bracket(b: &[u8], cursor: usize) -> Option<usize> {
     // nvim's `findmatchlimit` (#1163): quotes, character literals, escapes, comments, `#if` chains and
     // the 'lisp' rules.
-    crate::findmatch::percent(b, cursor)
+    crate::motion::findmatch::percent(b, cursor)
 }
 
 /// The `count`-th UNMATCHED bracket of one type from the cursor — Vim `[(`/`])` (parens) and `[{`/`]}`

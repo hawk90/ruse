@@ -145,7 +145,7 @@ impl Session {
         let pane = ws.focused();
         let b = pane.doc.bytes();
         let nlines = crate::app::dispatch::line_count(b);
-        let cur = ruse_core::pos::line_of(b, pane.view.cursor()) + 1;
+        let cur = ruse_core::text::pos::line_of(b, pane.view.cursor()) + 1;
         let (start, end, curs) =
             crate::app::ex::print::z_window(&spec, lnum, addressed, window, nlines);
         let dashes = "-".repeat(usize::from(cols).saturating_sub(1));
@@ -293,7 +293,7 @@ impl Session {
             let pane = ws.focused();
             crate::ui::window::folds::open_at(
                 fv,
-                ruse_core::pos::line_of(pane.doc.bytes(), pane.view.cursor()),
+                ruse_core::text::pos::line_of(pane.doc.bytes(), pane.view.cursor()),
             );
         }
     }
@@ -324,7 +324,7 @@ impl Session {
             Some(flags) => {
                 let pane = ws.focused();
                 let b = pane.doc.bytes();
-                let line = ruse_core::pos::line_of(b, pane.view.cursor()) + 1;
+                let line = ruse_core::text::pos::line_of(b, pane.view.cursor()) + 1;
                 let tab_width = pane.view.tabs();
                 let uhex = ui_opts.display.uhex();
                 status.echo(
@@ -513,9 +513,9 @@ fn same_column_on(ws: &ruse_core::Workspace, line: usize) -> usize {
     let pane = ws.focused();
     let b = pane.doc.bytes();
     let cur = pane.view.cursor().0;
-    let col = cur - ruse_core::pos::line_start(b, ruse_core::BytePos(cur)).0;
-    let start = ruse_core::pos::nth_line_start(b, line.saturating_sub(1)).0;
-    let end = ruse_core::pos::line_end(b, ruse_core::BytePos(start)).0;
+    let col = cur - ruse_core::text::pos::line_start(b, ruse_core::BytePos(cur)).0;
+    let start = ruse_core::text::pos::nth_line_start(b, line.saturating_sub(1)).0;
+    let end = ruse_core::text::pos::line_end(b, ruse_core::BytePos(start)).0;
     let mut at = (start + col).min(end);
     if at == end && end > start {
         at -= 1;
@@ -529,6 +529,6 @@ fn same_column_on(ws: &ruse_core::Workspace, line: usize) -> usize {
 fn put_target(ed: &Editing, addr: LineAddr) -> Option<usize> {
     let pane = ed.ws.focused();
     let b = pane.doc.bytes();
-    let cur = ruse_core::pos::line_of(b, pane.view.cursor());
+    let cur = ruse_core::text::pos::line_of(b, pane.view.cursor());
     addr.insert_index(cur, crate::app::dispatch::line_count(b))
 }

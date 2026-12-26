@@ -1,10 +1,10 @@
 //! Unit tests of the workspace, one file per topic under `tests/`; the shared fixtures live here.
 
 use super::*;
-use crate::clipboard::MemClipboard;
 use crate::command::Command;
 use crate::motion::Motion;
 use crate::motion::Motion as Mo;
+use crate::register::clipboard::MemClipboard;
 
 fn ws() -> Workspace {
     Workspace::new(b"hello\nworld\nfoo\nbar\n".to_vec())

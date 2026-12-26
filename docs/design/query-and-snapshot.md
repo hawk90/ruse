@@ -672,7 +672,7 @@ tracked there.
 ## Migration strategy
 
 `DocumentSnapshot`, `Revision`, the lazily frozen `AnchorIndex` and the carried line starts are in
-`crates/core/src/snapshot.rs` and `document.rs`. Sequencing for the rest:
+`crates/core/src/text/snapshot.rs` and `document.rs`. Sequencing for the rest:
 
 1. Done (RFC-0039 slice 1, #971): the snapshot carries the core's line starts, and the frontend's
    `LineIndex` (`apps/tui/src/ui/window/line_index.rs`) and the LSP position mapping read them; the substrate for

@@ -3,7 +3,7 @@
 //! fail by accident.
 //!
 //! A **hook** is what a release build reads as nothing: a `RUSE_DEBUG_*` environment variable (read under
-//! `#[cfg(debug_assertions)]`, so a release build ignores it) and `ruse_core::pos::scan_meter` (it counts
+//! `#[cfg(debug_assertions)]`, so a release build ignores it) and `ruse_core::text::pos::scan_meter` (it counts
 //! nothing in a release build). A test **uses** a hook when its body names one, or names a helper (a `fn`,
 //! `const` or `static` of the test code: an integration-test file, `tests/support/`, a `tests.rs` or
 //! `*_tests.rs` file, or a `cfg(test)` item) whose body does, transitively. Such a test needs a guard:
@@ -105,7 +105,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
          and the restart with no key typed holds either way",
     ),
     (
-        "crates/core/src/document.rs",
+        "crates/core/src/text/document.rs",
         "line_starts_carry_through_several_changes",
         "only the meter's count is under `if cfg!(debug_assertions)`; the line starts it checks hold in \
          release",

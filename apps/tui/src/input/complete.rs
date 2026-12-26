@@ -736,7 +736,7 @@ pub fn longest_common(items: &[Item], files: bool) -> String {
 #[must_use]
 pub fn list_columns(items: &[Item], width: usize) -> Vec<String> {
     // The buffer's width model, as the screen paints the entries (#2067).
-    let width_of = |s: &str| ruse_core::cells::str_cells(s, false);
+    let width_of = |s: &str| ruse_core::chars::cells::str_cells(s, false);
     let col_w = items.iter().map(|i| width_of(&i.list)).max().unwrap_or(0) + 2;
     let cols = ((width + 1) / col_w).max(1);
     let rows = items.len().div_ceil(cols);

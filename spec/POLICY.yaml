@@ -17,8 +17,8 @@ version: 1
 # The test that provides each evidence name already enforced in code (spec-validate checks the name is cited
 # and the file exists). Evidence names not listed here are still target state.
 evidence_tests:
-  no-usize-coords: crates/core/tests/no_usize_coords.rs   # RFC-0022 rule 5 source scan (INV-POS-TYPED)
-  revision-log-sites: crates/core/tests/revision_log_sites.rs   # RFC-0051 source scan: where a RevisionLog is made (INV-TXN, rung C)
+  no-usize-coords: crates/core/tests/guards/usize_coords.rs   # RFC-0022 rule 5 source scan (INV-POS-TYPED)
+  revision-log-sites: crates/core/tests/guards/revision_log_sites.rs   # RFC-0051 source scan: where a RevisionLog is made (INV-TXN, rung C)
 
 principles:
   ENG-TXN-001:

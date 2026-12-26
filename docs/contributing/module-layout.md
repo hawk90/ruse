@@ -4,7 +4,7 @@ project: ruse
 title: "ruse — Module Layout and Test-File Conventions"
 summary: >
   How Rust source is laid out in crates/core and apps/tui, as the codebase already does it (measured,
-  not a new rule). A module with children uses `x.rs` + `x/`; the 28 `x/mod.rs` directories are older
+  not a new rule). A module with children uses `x.rs` + `x/`; the 31 `x/mod.rs` directories are older
   and are not renamed. Unit tests sit in an inline `#[cfg(test)] mod tests`, or in an out-of-line file whose name is `tests.rs` or `<topic>_tests.rs`;
   integration tests are one file per target under `<crate>/tests/`. Covers RA-STRUCT-025 and RA-STRUCT-026.
 audience: [maintainers, contributors, llm-agents]
@@ -34,8 +34,8 @@ re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measur
 
 | # | Rule | Evidence |
 | --- | --- | --- |
-| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 67 of 95 non-test module directories; every directory added since v0.2.2 |
-| L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 28 directories, listed below |
+| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 67 of 98 non-test module directories; every directory added since v0.2.2 |
+| L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 31 directories, listed below |
 | T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 159 files |
 | T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 38 files (3 of them T3 hubs) |
 | T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 36 files beside the module, 42 under a test directory |
@@ -53,9 +53,9 @@ Measured module directories (a directory under `src/` holding `.rs` files):
 
 | Crate | `x.rs` + `x/` (non-test) | `x.rs` + `x/` (test-only) | `x/mod.rs` |
 | --- | --- | --- | --- |
-| `crates/core` | 14 | 2 (`editor/tests`, `workspace/tests`) | 8 |
+| `crates/core` | 14 | 2 (`editor/tests`, `workspace/tests`) | 11 |
 | `apps/tui` | 53 | 2 (`input/unit_tests`, `platform/terminal/decode/tests`) | 20 |
-| Total | 67 | 4 | 28 |
+| Total | 67 | 4 | 31 |
 
 - All 15 module directories added in v0.2.2 use `x.rs` + `x/` (v0.2.2 review, RA-STRUCT-026). v0.2.3 added
   none; v0.2.4 added 2 (`editor/substitute`, `persist/codec`), both `x.rs` + `x/`.
@@ -64,11 +64,12 @@ Measured module directories (a directory under `src/` holding `.rs` files):
 
 ### L2: the `x/mod.rs` exceptions
 
-These 28 directories use `x/mod.rs`. They come from the first `apps/tui` layout (August 2026) and from the
+These 31 directories use `x/mod.rs`. They come from the first `apps/tui` layout (August 2026) and from the
 v0.2.1 `crates/core` splits, before the practice settled.
 
-- `crates/core/src/`: `command/`, `editor/`, `editor/cindent/`, `editor/ex_cmd/`, `editor/planner/`,
-  `motion/`, `pattern/`, `workspace/`.
+- `crates/core/src/`: `chars/`, `command/`, `editor/`, `editor/cindent/`, `editor/ex_cmd/`, `editor/planner/`,
+  `motion/`, `pattern/`, `register/`, `text/`, `workspace/`. The domain folders of RFC-0054 R4.4 (`chars/`,
+  `register/`, `text/`) are `x/mod.rs` from the start.
 - `apps/tui/src/`: `app/`, `app/ex/`, `app/session/ex/`, `app/session/frame/`, `app/session/keys/`, `input/`,
   `input/feed/`, `input/options/`, `lsp/`, `observe/`, `persist/`, `platform/`, `platform/terminal/`,
   `platform/terminal/caps/`, `remote/`, `syntax/`, `ui/`, `ui/image/`, `ui/window/`, `vterm/`. The domain folders
@@ -148,9 +149,11 @@ No source file is named `test.rs`.
   `apps/tui/tests/support/parity_ratchet.rs`), included with `mod support;`. This is the one place `mod.rs` is
   the rule: Cargo builds every `tests/*.rs` as its own target, so a helper written as `tests/support.rs`
   would become a test target.
-- A submodule of a single target uses `x.rs` + `x/` (`crates/core/tests/pattern_oracle.rs` with
-  `pattern_oracle/cases.rs`).
-- A proptest regression file sits beside its target and is committed (`properties.proptest-regressions`).
+- `crates/core/tests` is one binary per area (RFC-0054 R3): `tests/<area>.rs` declares the area's files in
+  `tests/<area>/` (`tests/pattern.rs` declares `oracle` and `cases`), and `tests/support/` holds the shared
+  helpers.
+- A proptest regression file sits beside its source and is committed
+  (`properties/invariants.proptest-regressions`).
 - Fixtures go in `apps/tui/tests/fixtures/`.
 
 Benches are one file per target in `<crate>/benches/`, named for what they measure (`edit_apply.rs`,

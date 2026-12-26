@@ -321,11 +321,12 @@ fn input_edit(old: &[u8], new: &[u8]) -> Option<InputEdit> {
     })
 }
 
-/// The tree-sitter `Point` (row, byte-column) of `byte` in `src`, over the shared `ruse_core::pos`
+/// The tree-sitter `Point` (row, byte-column) of `byte` in `src`, over the shared `ruse_core::text::pos`
 /// line math (tree-sitter columns are byte offsets within the line).
 fn point_at(src: &[u8], byte: usize) -> Point {
     Point {
-        row: ruse_core::pos::line_of(src, ruse_core::BytePos(byte)),
-        column: byte.min(src.len()) - ruse_core::pos::line_start(src, ruse_core::BytePos(byte)).0,
+        row: ruse_core::text::pos::line_of(src, ruse_core::BytePos(byte)),
+        column: byte.min(src.len())
+            - ruse_core::text::pos::line_start(src, ruse_core::BytePos(byte)).0,
     }
 }

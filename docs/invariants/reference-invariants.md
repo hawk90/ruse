@@ -70,17 +70,17 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   new global. The process-level statics hold process state (signal flags in `apps/tui/src/platform/signals.rs`, the log
   sink in `log.rs`, the reaper in `child/reap.rs`, the exit status in `app/dispatch/quit.rs`), and the thread-locals
   that carry editor state do so for one command or as a queue: the `'lisp'` scope of `%`
-  (`crates/core/src/findmatch.rs:22`), the typeahead queue and the profile flag of the break check
+  (`crates/core/src/motion/findmatch.rs:22`), the typeahead queue and the profile flag of the break check
   (`apps/tui/src/platform/terminal/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
   mutable editor state; components own their state and communicate by messages/handles, never by shared
   `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — rung T for the ids, C for keeping them out of persisted and protocol
   code (planted case at `apps/tui/tests/guards/process_ids.rs:243`), N for windows. `DocumentId`
-  (`crates/core/src/document.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
+  (`crates/core/src/text/document.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
   reused, with private fields and declared scopes (D-081 slice 4, #973): a retired one resolves to `None` (the
   arenas hold live entries only, slice 5, #2186), and a typed buffer number becomes an id only through
-  `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its generations
+  `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/text/anchor.rs`), and its generations
   survive `Document::replacing` (slice 1, #2198) and `:e!`'s undoable re-read (`Document::reread_undoable`,
   #2187), so an id from before `:e!` or a terminal snapshot never resolves after it. The `no_process_ids` scan
   (`apps/tui/tests/guards/process_ids.rs`) keeps these ids out of the journal, trace, LSP and remote code
@@ -96,13 +96,13 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-POS-TYPED** — Positions that cross the core's public API are typed by unit (byte / char / grapheme /
   UTF-16 column / screen cell); inside a function a position may be unwrapped for arithmetic. Line and column
   indices are named indices, not untyped coordinates (D-063, RFC-0022). Gate (C):
-  `crates/core/tests/no_usize_coords.rs` scans the core's `pub` API with an empty allowlist; planted-violation
+  `crates/core/tests/guards/usize_coords.rs` scans the core's `pub` API with an empty allowlist; planted-violation
   case at `:282`. *Guards:* TEXT-1/2.
 - **INV-WIDTH** — *(PARTLY ENFORCED — rung C for the width table (RFC-0049 slice 8, #2503): `clippy.toml`,
   which every crate of the workspace reads, bans `UnicodeWidthChar::width`/`width_cjk` and
-  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/cells.rs`'s `char_cells` and `zero_width` carry the
+  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/chars/cells.rs`'s `char_cells` and `zero_width` carry the
   only `#[expect(clippy::disallowed_methods, reason = "INV-WIDTH: …")]`, and one canary per banned path
-  (`crates/core/src/cells/canary.rs`) is the planted violation. `apps/tui` also has no `unicode-width`
+  (`crates/core/src/chars/cells/canary.rs`) is the planted violation. `apps/tui` also has no `unicode-width`
   dependency, so a call there does not compile until the dependency is added back, and the ban then flags
   it; DEP-UNICODE-WIDTH's `allowed_layers: [core]` records the rule but no tool checks it. The core's
   virtual columns (`editor/range.rs` `cluster_cells`), the screen (`screen.rs` `cluster_width`,
@@ -158,7 +158,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
     after arbitrary output and resizes.
   *Guards:* TERMOUT-3/4/5, TERM-WIDTH-1 (#782, #1734, #1785, #2054, #2609).
 - **INV-ANCHOR** — *(PARTLY ENFORCED — rung T and X for the store: `AnchorStore`
-  (`crates/core/src/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
+  (`crates/core/src/text/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
   `Document` carries every anchor through each change (`apply_change`, `:575`);
   `AnchorStore::assert_invariants` (`:477`) runs only under tests (see INV-UNDO). Rung E for the rest: a
   View's cursor and marks are `Tracked` byte positions (`anchor.rs:734`) that `EditorState::with_tracked`
@@ -169,10 +169,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   update cost is not O(anchors × edits).
   *Guards:* TEXT-4/5/6, PERF-6.
 - **INV-TEXT-TERMINATED** — *(PARTLY ENFORCED — rung E and X. `Document::apply` keeps the final newline
-  (`Document::keep_final_newline`, `crates/core/src/document.rs`) only while its flag is on; the flag is off
+  (`Document::keep_final_newline`, `crates/core/src/text/document.rs`) only while its flag is on; the flag is off
   by default and `EditorState::with_tracked` (`crates/core/src/editor/mod.rs`) turns it on for one change from
   a caret-on-char view, so nothing proves every Vim change takes that path. The property test
-  `vim_commands_keep_the_text_line_terminated` (`crates/core/tests/properties.rs`) checks the outcome. No
+  `vim_commands_keep_the_text_line_terminated` (`crates/core/tests/properties/invariants.rs`) checks the outcome. No
   assertion: the missing rung is a debug assertion in `Document::apply` for transactions run with the flag on
   (RFC-0049, a later slice, not yet filed). Scope reworded to RFC-0024 §4 by D-091 Q2.)* A file's text as read
   (open, `:e`, a reload, a recovery) is empty or ends in `\n`: the file's final newline is the buffer's
@@ -194,7 +194,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`, with
   `Document::new`, `Transaction::new` and `DocumentMut::unguarded`. Rung T for replacing a live buffer's
   document whole (#2588): `Workspace::document_mut`, `Workspace::focused_doc_mut` and
-  `EditorState::doc_mut` lend it as a `DocumentMut` (`crates/core/src/document/guard.rs`), which derefs to
+  `EditorState::doc_mut` lend it as a `DocumentMut` (`crates/core/src/text/document/guard.rs`), which derefs to
   `&Document`, has no `DerefMut` and forwards only the mutators that change no text, and `EditorState`'s
   `doc` field is private (`EditorState::doc` reads it). An assignment, `mem::swap` or `mem::replace` through
   any of them, and `EditorState::new(..).doc`, do not compile (compile_fail doctests in `guard.rs`); the
@@ -207,15 +207,15 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `crates/core/src/workspace/buffers.rs` the new buffer (`add_buffer_of`) and the whole-text re-reads
   (sanctioned exceptions, INV-BUFFER-KIND, D-081). Unit tests are exempt
   at the crate roots, and the test and bench files that drive a bare `Document` carry a file-level `allow`.
-  One canary per banned path (`crates/core/src/document/canary.rs`) is the planted violation and fails the
+  One canary per banned path (`crates/core/src/text/document/canary.rs`) is the planted violation and fails the
   build if a path stops resolving. The `txn_only_mutation` scan (`spec/architecture.yaml`) keeps only the
   `Transaction { … }` literal, which clippy cannot see. Rung T and A for each
-  application: the text is private (`crates/core/src/document.rs:100`), and a stale base is refused
+  application: the text is private (`crates/core/src/text/document.rs:100`), and a stale base is refused
   (`StaleBaseRevision`, `:526`). Rung C for the revision (RFC-0051, D-094): `RevisionLog`
-  (`crates/core/src/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
+  (`crates/core/src/text/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
   it bumps by one (a `debug_assert!` that it grows) and keeps the edit list that bump applied; no constructor
   takes an arbitrary revision, and the type is neither `Clone` nor `Default`. The source-scan test
-  `crates/core/tests/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
+  `crates/core/tests/guards/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
   `Document::replacing`; it flags `&mut <expr>.log`, an assignment to a `.log` field, a moved `.log`, a
   `log` field in a second `Document` literal or pattern, a `Clone`/`Copy`/`Default` on the type, an
   alias or a second inherent impl of it, `#[path`, a `path =` inside `cfg_attr(` and `include!(` (source
@@ -232,14 +232,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   at `base` gives the current text; it answers `None`, never a wrong list, below its floor (the start, a
   `replacing`, a `reread_undoable`, or past the bound of 256 lists / 1 MiB of payload). The property tests
   `edits_since_composes_and_agrees_with_the_store` and `edits_since_composes_through_editor_commands`
-  (`crates/core/tests/properties.rs`) and `a_lowered_bound_still_composes` (`document.rs`, the bound
+  (`crates/core/tests/properties/invariants.rs`) and `a_lowered_bound_still_composes` (`document.rs`, the bound
   lowered) check it. *Guards:* TEXT-9/10; assert in [stability
   §1](../design/stability-and-observability.md).
 - **INV-UNDO** — *(PARTLY ENFORCED — rung X, and A only under tests. `UndoHistory::assert_invariants`
-  (`crates/core/src/undo.rs`) checks the history's shape, but it is reached only from unit tests, the
+  (`crates/core/src/text/undo.rs`) checks the history's shape, but it is reached only from unit tests, the
   `document_ops` and `key_session` fuzz targets and the headless test driver (`Headless::assert_invariants`,
   `apps/tui/src/headless.rs`, through `Workspace::assert_invariants`); no editor path runs it. Property tests
-  (`crates/core/tests/properties.rs`) check undo round trips. The missing rung is that history check after each
+  (`crates/core/tests/properties/invariants.rs`) check undo round trips. The missing rung is that history check after each
   closed group in debug builds, its cost measured first (RFC-0049, a later slice, not yet filed).)* Every
   Transaction on an editable Document is undoable while it is within the undo bound (`'undolevels'` + 1 groups
   and the undo payload budget, D-067); the newest change always is, unless `'undolevels'` is negative (no undo,
@@ -249,7 +249,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   *Guards:* TEXT-12/13.
 - **INV-BUFFER-KIND** — *(PARTLY ENFORCED — rung T for the kinds that exist, N for the rest. the kind is a
   field of the Document (`BufferKind`, nvim `'buftype'` names: `Normal`, `NoFile`, `Terminal`;
-  `crates/core/src/document.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
+  `crates/core/src/text/document.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
   (`Workspace::replace_snapshot`), and the journal, the LSP coordinator and `:wa` / save-some-buffers read the
   kind. Streaming, generated and read-only kinds, and the large-file mode as a kind, are not built.)*
   **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output, and large-file/degraded
@@ -262,13 +262,13 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-ORIGIN** — Every mutation has an explicit origin (UserInput | Macro | Plugin | Lsp | AiAgent |
   RemotePeer | Reload).
   *Choke point and gate (rung T, #2476):* `Transaction::new` takes a `TransactionOrigin`, and neither type
-  has a `Default` (`crates/core/src/transaction.rs`). Every record of a change carries one by type:
+  has a `Default` (`crates/core/src/text/transaction.rs`). Every record of a change carries one by type:
   `ChangeMeta.origin` is a `TransactionOrigin`, not an `Option`, built in one place (`Document::note_change`);
   `Document::replacing` takes the origin of the replace (`Reload` for `:e!` and a terminal snapshot); an undo
-  node's edits and origin are one `Option<NodeChange>` (`crates/core/src/undo.rs`), so every undo, redo,
+  node's edits and origin are one `Option<NodeChange>` (`crates/core/src/text/undo.rs`), so every undo, redo,
   `g-`/`g+` and retract step records the origin of the change it replays, in `ChangeMeta` and the journal's
   `ChangeEntry` alike. Planted violations: the `compile_fail` doctests on `ChangeMeta`
-  (`crates/core/src/cause.rs`).
+  (`crates/core/src/text/cause.rs`).
   *Guards:* observability, AI-review (SEC-15).
 
 ## Command & Input
@@ -277,13 +277,13 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`crates/core/src/command/mod.rs:250`) and `ExCmd` (`crates/core/src/editor/ex_cmd/mod.rs:58`); rung C for
   decoupling from keys: the `input` → `frontend` edge of `forbidden_module_edges` (`spec/architecture.yaml`),
   its planted-violation case in `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`, #2467). Rung E for stable ids: the registry
-  (`crates/core/src/registry.rs:129`) names only no-argument commands (`:10-12`), 28 ids against 146 `Command`
+  (`crates/core/src/command/registry.rs:129`) names only no-argument commands (`:10-12`), 28 ids against 146 `Command`
   variants and the Ex commands, with uniqueness tested (`:299`); nothing requires a command to have an id.)* A
   Command is semantic: it has a stable, namespaced ID, typed arguments, and is decoupled from any keybinding
   or command-line string. Keymaps resolve *onto* commands.
   *Guards:* CMD-1/6/7/8.
 - **INV-PROFILE-ISOLATION** — *(PARTLY ENFORCED — rung X. The static conflict check
-  `LayerStack::conflicts` (`crates/core/src/keymap.rs`) runs only as a unit test,
+  `LayerStack::conflicts` (`crates/core/src/command/keymap.rs`) runs only as a unit test,
   `apps/tui/src/input/keymap_check.rs`, over the Vim namespace tables, the Emacs layer stack and its `C-x`
   map, and the Native leader menu. The Vim Normal, Visual and operator-pending keys are a grammar in code, not
   a table, so the check does not cover them (`chord_tests.rs` pins them per key instead). No gate is planned
@@ -291,8 +291,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   conflict requires same profile + same sequence + overlapping context + same priority, and is detected
   statically. *Guards:* PROFILE-1/4/5.
 - **INV-PRIORITY** — *(PARTLY ENFORCED — rung T and X for the scope axis (`LayerStack::push` keeps the stack
-  sorted by rank and refuses a duplicate rank or id, `crates/core/src/keymap.rs:249-268`), N for provenance.
-  the scope axis is the layer stack in `crates/core/src/keymap.rs`; the provenance axis has nothing to order
+  sorted by rank and refuses a duplicate rank or id, `crates/core/src/command/keymap.rs:249-268`), N for provenance.
+  the scope axis is the layer stack in `crates/core/src/command/keymap.rs`; the provenance axis has nothing to order
   yet: only built-in bindings exist, and the `keymap.*` config tables other than `keymap.lang` are read but
   not installed (`spec/config-schema.yaml`).)* Key resolution follows two ordered axes, never one flat tier
   list (D-046). **Scope** (decided, D-045): the key is offered to the active keymap **layers** by descending
@@ -495,9 +495,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (RFC-0049 § Inventory).)* A render profile (compatibility | enhanced) is pinned per **client-view** and not
   switched mid-session on probe noise; with multiple clients, each client-view lowers the shared Render Tree
   at its own tier. *Guards:* RENDER-1/3.
-- **INV-QUERY-SNAPSHOT** — *(PARTLY ENFORCED — rung T for `DocumentSnapshot` (`crates/core/src/snapshot.rs`,
-  from `Document::snapshot`, `crates/core/src/document.rs:1155`): only `&self` readers and no owned inner
-  buffer, tested in `crates/core/tests/properties.rs:872` and `vertical_slice.rs:384`. Not a boundary:
+- **INV-QUERY-SNAPSHOT** — *(PARTLY ENFORCED — rung T for `DocumentSnapshot` (`crates/core/src/text/snapshot.rs`,
+  from `Document::snapshot`, `crates/core/src/text/document.rs:1155`): only `&self` readers and no owned inner
+  buffer, tested in `crates/core/tests/properties/invariants.rs:872` and `vertical_slice.rs:384`. Not a boundary:
   in-process code reads the live `Document` by shared borrow (`Workspace::document`), and no decoration
   provider exists to bound. No gate is planned (RFC-0049 § Inventory).)* Queries return immutable
   snapshots/DTOs, never live mutable core objects; any per-redraw decoration provider is bounded to a

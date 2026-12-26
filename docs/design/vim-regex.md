@@ -56,7 +56,7 @@ today is the first half, and the amendment records it.
   `RegexIr`, no `Requirements` summary and no router yet. The IR arrives with the owned engine.
 - **Engine.** The wrapped `regex` crate is the only engine; it runs every pattern the front-end accepts. Which
   shapes agree with nvim is certified by the differential oracle, `tools/parity/pattern_oracle.py`, which
-  captures nvim's first match for each row into `crates/core/tests/pattern_oracle/cases.rs`; `crates/core/tests/pattern_oracle.rs` replays every row.
+  captures nvim's first match for each row into `crates/core/tests/pattern/cases.rs`; `crates/core/tests/pattern/oracle.rs` replays every row.
   The per-class table (`cargo test -p ruse-core --test pattern_oracle -- --nocapture`, after #745):
 
   | class | rows | agree | unsupported | known |
@@ -92,7 +92,7 @@ today is the first half, and the amendment records it.
   `mb_get_class`): at the start, the character at the boundary is a word character (class 2 or more) and the
   previous character on the line has a different class; at the end, the character before the boundary is a word
   character and the one after (a line end counts as blank) has a different class. The classes come from
-  `crates/core/src/char_class_table.rs`, captured from the pinned nvim's `charclass()` for every code point by
+  `crates/core/src/chars/char_class_table.rs`, captured from the pinned nvim's `charclass()` for every code point by
   `tools/parity/char_classes.py` (default `'iskeyword'`, so Latin-1 `×`/`÷` are word characters); the same
   classes split the keyword `*`/`#`/`g*`/`gd` pick up (nvim's `find_ident_at_pos`), so `*` on `API` in
   `API를` searches `\<API\>`. A start that fails `\<` is skipped (no end can rescue it).
@@ -649,7 +649,7 @@ Differential corpus (TEST-2), asserted against real Vim output; plus fuzzing (TE
 Answered 2026-11-03 (D-028 amendment, #996). The answers:
 
 - **OQ-1 answer** — The allow-list is the oracle-certified class table in
-  [Current state](#current-state-mvp-d-028-amendment-2026-11-03), produced by `crates/core/tests/pattern_oracle.rs`
+  [Current state](#current-state-mvp-d-028-amendment-2026-11-03), produced by `crates/core/tests/pattern/oracle.rs`
   from `tools/parity/pattern_oracle.py`. A shape joins it when its oracle rows agree with nvim; it is not empty.
 - **OQ-2 answer** — Matching on the wrapped engine is linear, so its bound today is the CTRL-C interrupt
   checkpoint from #1122 (`crates/core/src/interrupt.rs` `breakcheck`, polled by the `:s` scan in

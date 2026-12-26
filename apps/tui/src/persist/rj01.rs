@@ -34,9 +34,9 @@
 
 use std::io;
 
-use ruse_core::change_log::{ChangeEntry, ChangeKind};
-use ruse_core::edit::{Edit, EditList};
-use ruse_core::transaction::{GroupHint, TransactionOrigin};
+use ruse_core::text::change_log::{ChangeEntry, ChangeKind};
+use ruse_core::text::edit::{Edit, EditList};
+use ruse_core::text::transaction::{GroupHint, TransactionOrigin};
 use ruse_core::BytePos;
 
 use super::codec::FileEncoding;
@@ -522,7 +522,7 @@ fn decode_edit(c: &mut Cursor) -> Option<EditRecord> {
     let origin = origin_from(c.u8()?)?;
     let group_hint = hint_from(c.u8()?)?;
     let timestamp_ms = c.u64()?;
-    use ruse_core::undo::MonotonicSeq;
+    use ruse_core::text::undo::MonotonicSeq;
     let kind = match c.u8()? {
         0 => ChangeKind::Fresh {
             node: MonotonicSeq(c.u64()?),
@@ -868,8 +868,8 @@ pub fn replay(raw: &[u8], disk: Option<&[u8]>) -> Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruse_core::pos::Revision;
-    use ruse_core::undo::MonotonicSeq;
+    use ruse_core::text::pos::Revision;
+    use ruse_core::text::undo::MonotonicSeq;
 
     pub(crate) fn header(base: Base) -> Header {
         Header {

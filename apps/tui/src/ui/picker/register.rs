@@ -20,7 +20,7 @@ fn type_char(kind: RegKind) -> char {
 /// `iZ^[` and a recorded `<Down>` (the macro codec's `0x80 'B'`) reads `<80>B`. Long values are truncated
 /// with an ellipsis.
 fn preview(bytes: &[u8]) -> String {
-    use ruse_core::cells::{glyphs, invalid_byte_text, transcribe, Glyph};
+    use ruse_core::chars::cells::{glyphs, invalid_byte_text, transcribe, Glyph};
     const MAX: usize = 60;
     let mut s = String::new();
     for (_, g) in glyphs(bytes) {

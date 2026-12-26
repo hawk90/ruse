@@ -10,10 +10,10 @@ use crate::ui::picker::{PickItem, Picker};
 /// viewers ([`crate::ui::picker::pos`]).
 pub(crate) fn line_col_text(bytes: &[u8], pos: usize) -> (usize, usize, String) {
     let pos = pos.min(bytes.len());
-    let line = ruse_core::pos::count_newlines(&bytes[..pos]) + 1;
-    let start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(pos)).0;
+    let line = ruse_core::text::pos::count_newlines(&bytes[..pos]) + 1;
+    let start = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(pos)).0;
     let col = pos - start; // 0-based byte column, like Vim's `:marks`/`:jumps` col
-    let end = ruse_core::pos::line_end(bytes, ruse_core::BytePos(start)).0;
+    let end = ruse_core::text::pos::line_end(bytes, ruse_core::BytePos(start)).0;
     let text = String::from_utf8_lossy(&bytes[start..end])
         .trim()
         .chars()

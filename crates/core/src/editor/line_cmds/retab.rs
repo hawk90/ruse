@@ -2,10 +2,10 @@
 //! nvim's `ex_retab` does them.
 
 use super::line_start_of;
-use crate::cells::CellRules;
-use crate::edit::{Edit, EditList};
+use crate::chars::cells::CellRules;
 use crate::editor::{line_spans, range, resolve_line_range, EditorState, IndentStyle, SubRange};
 use crate::editor::{Tabs, VarStops};
+use crate::text::edit::{Edit, EditList};
 
 impl EditorState {
     /// `:[range]retab[!] [new_tabstop]` (#609), as nvim's `ex_retab` does it (v0.12.6): every run of white
@@ -40,7 +40,7 @@ impl EditorState {
             set_new(self);
             return false;
         }
-        let cursor_line = crate::pos::raw::line_of(&bytes, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(&bytes, self.view.cursor);
         // The wanted column the cursor returns to, measured with the tabstop in force now (Vim computes
         // it when it is needed, so a `:set ts` since the last move counts).
         if self.view.curswant != range::MAXCOL {

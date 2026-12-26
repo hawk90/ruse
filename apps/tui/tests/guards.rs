@@ -2,6 +2,7 @@
     dead_code,
     reason = "shared test support; not every binary uses every helper"
 )]
+#[path = "../../../crates/core/tests/support/source_scan.rs"]
 mod source_scan;
 mod support;
 

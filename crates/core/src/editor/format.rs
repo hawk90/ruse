@@ -19,7 +19,7 @@
 use super::indent::indent_cols;
 use super::range::cluster_cells;
 use super::IndentConfig;
-use crate::cells::{CellRules, Tabs};
+use crate::chars::cells::{CellRules, Tabs};
 
 mod format_lines;
 mod internal_format;
@@ -398,7 +398,7 @@ fn col_at_cell(line: &[u8], want: usize, ts: Tabs) -> usize {
 
 /// The char at byte `col` of `line`, a byte that is not UTF-8 read as its Latin-1 char (#1243).
 fn char_at(line: &[u8], col: usize) -> Option<char> {
-    crate::charclass::cell_char(line, col)
+    crate::chars::charclass::cell_char(line, col)
 }
 
 /// Move a position on line `l` at or past `from` by `delta` bytes (a mark following an edit).
@@ -474,7 +474,7 @@ impl FmtBuf {
         let first = &self.lines[l];
         let mut spaces = 0usize;
         if !curr.is_empty() && curr[0] != b')' && !first.is_empty() {
-            let (end1, end2) = crate::charclass::last_two_chars(first);
+            let (end1, end2) = crate::chars::charclass::last_two_chars(first);
             let mut end1 = end1.unwrap_or('\0');
             let end2 = end2.unwrap_or('\0');
             let c0 = char_at(curr, 0).unwrap_or('\0');
@@ -633,7 +633,7 @@ impl FmtBuf {
         };
         // A byte that is not UTF-8 is one char to the pattern (#1243).
         let hay = crate::pattern::Hay::new(&line[lead..]);
-        let m = re.find_at(hay.as_str(), crate::pos::BytePos(0))?;
+        let m = re.find_at(hay.as_str(), crate::text::pos::BytePos(0))?;
         let end = lead + hay.to_buf(m.end.0);
         if end >= line.len() {
             return None;
