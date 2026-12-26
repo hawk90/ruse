@@ -145,7 +145,7 @@ No source file is named `test.rs`.
 - In `apps/tui/tests/`, a target that drives the real binary through a pseudo-terminal starts with `pty_`.
   Targets for one Vim behavior family start with `vim_`.
 - Shared helpers are `tests/<name>/mod.rs` (`apps/tui/tests/support/mod.rs`,
-  `apps/tui/tests/parity_ratchet/mod.rs`), included with `mod support;`. This is the one place `mod.rs` is
+  `apps/tui/tests/support/parity_ratchet.rs`), included with `mod support;`. This is the one place `mod.rs` is
   the rule: Cargo builds every `tests/*.rs` as its own target, so a helper written as `tests/support.rs`
   would become a test target.
 - A submodule of a single target uses `x.rs` + `x/` (`crates/core/tests/pattern_oracle.rs` with

@@ -130,14 +130,15 @@ The repository Wiki is disabled (D-035).
   "ci definitions").
 - `rust-macos` (`cargo test --workspace` on `macos-latest`) is **not** a required check (maintainer decision
   2026-12-01, #2037). A merge waits for it only when the diff touches a platform-sensitive path:
-  `apps/tui/src/platform/pty.rs`, `apps/tui/src/platform/pty/**`, `apps/tui/src/platform/signals.rs`, `apps/tui/src/platform/child.rs`,
-  `apps/tui/src/platform/child/**` (the spawn policy and the reaper, #2470), `apps/tui/src/sched.rs`,
-  `apps/tui/src/sched/**` (the Unix waker, a self-sent `SIGWINCH`; #2220 was macOS-only, #2264),
-  `apps/tui/src/terminal/**`, `apps/tui/src/vterm/buffer*`, `apps/tui/src/persist/**`, `apps/tui/src/platform/clipboard.rs`,
-  `apps/tui/src/platform/shell.rs`, `apps/tui/src/platform/shell/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`,
-  the PTY, suspend and agent-client integration tests under `apps/tui/tests/`, the shell-spawning integration tests
-  `apps/tui/tests/resource_bounds.rs` (it interrupts a running `:{range}!` filter) and
-  `apps/tui/tests/shell_options.rs` (`:!`, `:r !`, `:w !`, `:terminal`), or `.github/**`. Every other PR
+  `apps/tui/src/platform/**` (children and their reaper #2470, PTYs, signals, shells, the clipboard, the host
+  terminal), `apps/tui/src/sched.rs` and `apps/tui/src/sched/**` (the Unix waker, a self-sent `SIGWINCH`; #2220
+  was macOS-only, #2264), `apps/tui/src/vterm/buffer.rs` and `apps/tui/src/vterm/buffer/**`,
+  `apps/tui/src/persist/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`, the integration-test
+  areas `apps/tui/tests/lifecycle/`, `apps/tui/tests/terminal/`, `apps/tui/tests/vterm/` and
+  `apps/tui/tests/remote/` (the PTY, suspend and agent-client tests) and the other PTY tests (`*_pty.rs` and the
+  `pty` tests of each area), the shell-spawning integration tests
+  `apps/tui/tests/session/resource_bounds.rs` (it interrupts a running `:{range}!` filter) and
+  `apps/tui/tests/cmdline/shell_options.rs` (`:!`, `:r !`, `:w !`, `:terminal`), or `.github/**`. Every other PR
   relies on the local pre-push `verify --full` (the full suite on the maintainer's macOS machine; a step it reports
   as cached passed there on the same inputs, #2783) and on `main`'s
   own `rust-macos` runs as the backstop.

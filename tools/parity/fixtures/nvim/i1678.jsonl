@@ -2,7 +2,7 @@
 # E-number, not the screen: where a print command leaves the cursor once its rows are shown, that `[I` and
 # `g<` move nothing, that `g<` under an operator is no motion, and that `'more'` is a known option. The rows,
 # the prompts and the pager keys were captured from `nvim --clean` in an 80x24 tmux PTY and are asserted by
-# apps/tui/tests/pty_pager.rs.
+# apps/tui/tests/messages/pager.rs.
 {"name": "pager_1678_print_range_cursor", "lines": ["a", "b", "c", "d"], "keys": ":2,3p<CR>"}
 {"name": "pager_1678_global_print_cursor", "lines": ["ab", "b", "cb", "d"], "keys": ":g/b/p<CR>"}
 {"name": "pager_1678_keyword_list_stays", "lines": ["foo", "bar", "foo x"], "keys": "G[I"}

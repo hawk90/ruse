@@ -13,6 +13,7 @@
 
 pub mod fake_lsp;
 pub mod hygiene;
+pub mod parity_ratchet;
 pub use hygiene::proc_probe;
 pub use hygiene::TestDir;
 #[allow(unused_imports, reason = "each test binary uses a subset")]

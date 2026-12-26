@@ -4,7 +4,7 @@
 For each screen fixture (lines, terminal size, options, keys, optional resizes) this runs the pinned nvim
 headless, feeds the keys, and reads the default grid with `screenstring()` after `:redraw!`: the text of every
 window row (the rows above the global status line), and the caret cell. The corpus it writes is compared with
-ruse's frame (`Headless::screen()`) by apps/tui/tests/screen_parity.rs, under the known-divergence ratchet
+ruse's frame (`Headless::screen()`) by apps/tui/tests/screen/parity.rs, under the known-divergence ratchet
 (tests/parity/screen/known-divergences.txt).
 
 WHY `screenstring()` AND NOT `--embed` (D-095): it needs no msgpack-RPC client (Python's stdlib has none; D-034),

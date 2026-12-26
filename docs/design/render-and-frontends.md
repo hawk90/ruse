@@ -200,7 +200,7 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > session drops, its terminals handing their children to the reaper that `cli::run` awaits. So no wait runs on
 > a frozen editor screen. A panic restores the terminal in its hook before the unwind drops the session
 > (#866); a suspend restores it before it stops (above); `:!` never leaves the alternate screen. Tested by
-> order in one output stream, not by time (`apps/tui/tests/pty_lsp_faults.rs`: a server marks the terminal
+> order in one output stream, not by time (`apps/tui/tests/lsp/faults.rs`: a server marks the terminal
 > when it reads `shutdown`, after `ESC [?1049l`; CTRL-C and `CTRL-\` typed while the stop is held on the
 > server's reply, debug-only `RUSE_DEBUG_SHUTDOWN_GRACE_MS`, leave `:q!`'s status 0 and no journal). A
 > server stopped inside the session (`:lsp stop`/`restart`/`disable`, `:untrust`) does not wait on the loop at

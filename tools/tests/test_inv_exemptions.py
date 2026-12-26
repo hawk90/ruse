@@ -9,7 +9,7 @@ from rusekit.arch import exemptions  # noqa: E402
 IDS = {"INV-CHILD", "INV-TXN"}
 PROD = "apps/tui/src/platform/clipboard.rs"
 ROOT = "apps/tui/src/lib.rs"
-TEST = "apps/tui/tests/pty_suspend.rs"
+TEST = "apps/tui/tests/lifecycle/suspend_pty.rs"
 OK = 'reason = "INV-CHILD: self-signal"'
 
 

@@ -35,7 +35,7 @@ SUFFIX = ".proptest-regressions"
 PRUNE = {".git", "target", ".claude", ".ruse", "node_modules"}
 HELPER = "proptest_cases.rs"
 # Integration proptests that persist no seeds on purpose (`failure_persistence: None`).
-EXEMPT = {"apps/tui/tests/trace_replay_ex.rs"}
+EXEMPT = {"apps/tui/tests/trace/replay/ex.rs"}
 BLOCK = re.compile(r"\bproptest!\s*\{")
 BESIDE_CONFIG = re.compile(r"#!\[proptest_config\(\s*(?:proptest_cases::)?beside\(")
 BESIDE_FN = re.compile(r"pub fn beside\(.*?\n\}", re.S)

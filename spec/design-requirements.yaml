@@ -92,8 +92,8 @@ items:
     evidence:
       - tests/parity/vim/fixtures/corpus.yaml
       - tools/parity/oracle.py
-      - apps/tui/tests/parity_compare.rs
-      - apps/tui/tests/emacs_parity_compare.rs
+      - apps/tui/tests/vim/parity.rs
+      - apps/tui/tests/emacs/parity.rs
     legacy_ids:
       - DR-SPEC-5
     source:
@@ -191,7 +191,7 @@ items:
       - Fixtures compare mode, selection shape, undo grouping, error timing
     evidence:
       - tests/parity/vim/fixtures/corpus.yaml
-      - apps/tui/tests/parity_compare.rs
+      - apps/tui/tests/vim/parity.rs
     legacy_ids:
       - DR-PAR-3
     source:
@@ -308,9 +308,9 @@ items:
       - apps/tui/src/persist/rj01.rs::replay
       - apps/tui/src/persist/journal/writer.rs::Writer
       - apps/tui/src/persist/rj01.rs::a_torn_last_record_at_every_offset_replays_the_prefix
-      - apps/tui/tests/journal_roundtrip.rs::every_record_carries_a_checksum_and_the_schema_version
-      - apps/tui/tests/journal_torn_write.rs::a_journal_cut_at_every_byte_of_its_last_sync_offers_the_previous_text
-      - apps/tui/tests/journal_torn_write.rs::the_crash_path_truncates_a_torn_tail_before_it_appends
+      - apps/tui/tests/persist/journal_roundtrip.rs::every_record_carries_a_checksum_and_the_schema_version
+      - apps/tui/tests/persist/journal_torn_write.rs::a_journal_cut_at_every_byte_of_its_last_sync_offers_the_previous_text
+      - apps/tui/tests/persist/journal_torn_write.rs::the_crash_path_truncates_a_torn_tail_before_it_appends
     legacy_ids:
       - DR-PERSIST-3
     source:
@@ -328,7 +328,7 @@ items:
       - Recovered bytes go into the buffer only; writing the file is an explicit later save
     evidence:
       - apps/tui/src/persist/mod.rs::Recovery
-      - apps/tui/tests/persist_roundtrip.rs::crash_with_unsaved_work_is_recoverable_then_cleared_on_save
+      - apps/tui/tests/persist/crash_recovery.rs::crash_with_unsaved_work_is_recoverable_then_cleared_on_save
     legacy_ids:
       - DR-PERSIST-4
     source:
@@ -345,7 +345,7 @@ items:
       - apps/tui/src/persist/mod.rs::Recovery
       - apps/tui/src/ui/recovery.rs::resolve
       - apps/tui/src/persist/diff.rs::unified
-      - apps/tui/tests/pty_recovery.rs::diff_then_recover
+      - apps/tui/tests/persist/recovery_prompt.rs::diff_then_recover
     legacy_ids:
       - DR-PERSIST-5
     source:
@@ -365,9 +365,9 @@ items:
       - File permissions and metadata are preserved per platform
     evidence:
       - apps/tui/src/persist/atomic.rs::save
-      - apps/tui/tests/persist_roundtrip.rs::atomic_save_preserves_crlf_and_is_durable
-      - apps/tui/tests/fs_faults.rs::write_keeps_a_hard_link
-      - apps/tui/tests/fs_faults.rs::read_only_file_needs_a_bang
+      - apps/tui/tests/persist/crash_recovery.rs::atomic_save_preserves_crlf_and_is_durable
+      - apps/tui/tests/persist/fs_faults.rs::write_keeps_a_hard_link
+      - apps/tui/tests/persist/fs_faults.rs::read_only_file_needs_a_bang
     legacy_ids:
       - DR-PERSIST-6
     source:
@@ -386,7 +386,7 @@ items:
     evidence:
       - apps/tui/src/persist/rj01.rs::encode_edit
       - apps/tui/src/persist/journal/writer/tests.rs::a_large_document_journals_against_the_disk_text
-      - apps/tui/tests/journal_roundtrip.rs::the_journal_replays_forward_and_inverts_back
+      - apps/tui/tests/persist/journal_roundtrip.rs::the_journal_replays_forward_and_inverts_back
     legacy_ids:
       - DR-PERSIST-7
     source:
@@ -421,7 +421,7 @@ items:
       - docs/design/persistence-and-recovery.md
       - apps/tui/src/persist/retention.rs::sweep_if_due
       - apps/tui/src/persist/retention.rs::each_path_keeps_its_newest_twenty
-      - apps/tui/tests/pty_recovery.rs::startup_sweeps_old_archives_and_checkhealth_reports_them
+      - apps/tui/tests/persist/recovery_prompt.rs::startup_sweeps_old_archives_and_checkhealth_reports_them
     legacy_ids:
       - DR-PERSIST-9
     source:
@@ -473,7 +473,7 @@ items:
     evidence:
       - crates/core/src/trace.rs::replay
       - crates/core/tests/properties.rs::trace_replay_is_deterministic
-      - apps/tui/tests/system_replay.rs::replay_is_deterministic_across_runs
+      - apps/tui/tests/trace/replay/system.rs::replay_is_deterministic_across_runs
     legacy_ids:
       - DR-DET-3
     source:
@@ -513,7 +513,7 @@ items:
     acceptance:
       - A failing fuzz case is persisted and replayed on every later run
     evidence:
-      - apps/tui/tests/session_fuzz.rs
+      - apps/tui/tests/session/fuzz.rs
       - apps/tui/proptest-regressions
       - crates/core/tests/properties.proptest-regressions
     legacy_ids:
@@ -770,7 +770,7 @@ items:
     acceptance:
       - No process-local ID crosses a protocol or persisted format
     evidence:
-      - apps/tui/tests/no_process_ids.rs::no_protocol_or_persisted_format_code_names_a_process_local_id
+      - apps/tui/tests/guards/process_ids.rs::no_protocol_or_persisted_format_code_names_a_process_local_id
       - apps/tui/src/remote/protocol.rs
       - crates/core/src/trace.rs
     legacy_ids:
@@ -1419,7 +1419,7 @@ items:
     evidence:
       - apps/tui/src/platform/terminal/caps/ledger.rs::Source
       - apps/tui/src/platform/terminal/caps/mod.rs
-      - apps/tui/tests/caps_probe.rs
+      - apps/tui/tests/terminal/caps_probe.rs
       - docs/rfc/accepted/RFC-0005-terminal-capability.md
     legacy_ids:
       - DR-TUX-1
@@ -1440,7 +1440,7 @@ items:
       - apps/tui/src/platform/terminal/deadline.rs
       - apps/tui/src/platform/terminal/reader.rs
       - apps/tui/src/app/session/escape.rs
-      - apps/tui/tests/pty_tty_reader.rs
+      - apps/tui/tests/terminal/reader.rs
     legacy_ids:
       - DR-TUX-2
     source:
@@ -1700,7 +1700,7 @@ items:
       - Quarantined tests carry expiry + owner
     evidence:
       - apps/tui/src/persist/rj01.rs::a_torn_last_record_at_every_offset_replays_the_prefix
-      - apps/tui/tests/journal_torn_write.rs::the_crash_path_truncates_a_torn_tail_before_it_appends
+      - apps/tui/tests/persist/journal_torn_write.rs::the_crash_path_truncates_a_torn_tail_before_it_appends
       - docs/operations/ci-cd-and-release.md
     legacy_ids:
       - DR-OPS-3

@@ -4,7 +4,7 @@
 //!
 //! - **Every test scratch directory is a [`TestDir`].** Its path is fresh, short and removed on drop; a dir
 //!   a killed run left (drop never ran) is swept by the next run's first [`TestDir::new`] once its process
-//!   is gone ([`sweep_stale`]). The guard `apps/tui/tests/no_stray_scratch_dirs.rs` fails a test file that
+//!   is gone ([`sweep_stale`]). The guard `apps/tui/tests/guards/scratch_dirs.rs` fails a test file that
 //!   builds one by hand.
 //! - **Every test child ends when its test process ends**, however it ends (SIGKILL, a fail-fast abort, a
 //!   step timeout). A child on a PTY dies with the hangup the test's death gives it; a child on pipes gets

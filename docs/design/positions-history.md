@@ -445,7 +445,7 @@ Every commit snaps `at` into the buffer.
       every one but Markdown (and Org) does. `'lisp'` does not change it.
     - The run ends with its batch. Turning the typeahead off closes it, and only a char that is itself
       typeahead continues it. So a key typed after a `CTRL-A`, a `:normal` from `i_CTRL-O`, or a macro
-      that ends in Insert starts afresh (`apps/tui/tests/typeahead_marks.rs`). Any other command ends the
+      that ends in Insert starts afresh (`apps/tui/tests/vim/typeahead.rs`). Any other command ends the
       run too.
     - A count's repetitions (`3ixy<Esc>`, `3.`) are stuffed one at a time after an `<Esc>` of their own,
       so each is a batch. `run_repeat` splices the earlier ones as one paste and runs the last one key by

@@ -76,14 +76,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — rung T for the ids, C for keeping them out of persisted and protocol
-  code (planted case at `apps/tui/tests/no_process_ids.rs:243`), N for windows. `DocumentId`
+  code (planted case at `apps/tui/tests/guards/process_ids.rs:243`), N for windows. `DocumentId`
   (`crates/core/src/document.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
   reused, with private fields and declared scopes (D-081 slice 4, #973): a retired one resolves to `None` (the
   arenas hold live entries only, slice 5, #2186), and a typed buffer number becomes an id only through
   `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its generations
   survive `Document::replacing` (slice 1, #2198) and `:e!`'s undoable re-read (`Document::reread_undoable`,
   #2187), so an id from before `:e!` or a terminal snapshot never resolves after it. The `no_process_ids` scan
-  (`apps/tui/tests/no_process_ids.rs`) keeps these ids out of the journal, trace, LSP and remote code
+  (`apps/tui/tests/guards/process_ids.rs`) keeps these ids out of the journal, trace, LSP and remote code
   (ID-003). Not yet: windows are addressed by their index in the window list, which shifts on a close, and no
   state is keyed by window (RFC-0040 R1); `WindowId` comes with its first consumer (#2079).)* Long-lived
   references are stable IDs / typed handles, either never reused in their scope or generation-checked (D-081),
@@ -136,7 +136,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
     `set_bg`/`set_bold`, which change only a style.
   - What the compiler cannot see (what a store's own module hands out or calls, such as a `&mut String` into
     a cell's text, a wrapper or alias holding one, interior mutability, or a call out to a parent fn) is held
-    by an allowlist, `apps/tui/tests/term_grid_cell_store.rs`, on both store files. It refuses a store that
+    by an allowlist, `apps/tui/tests/guards/cell_store.rs`, on both store files. It refuses a store that
     hands out mutation or reaches outward; the pair properties are the behavioural backstop. Each store
     declares exactly its pinned non-private API (parameter names aside), and each `&mut self` operation
     returns an owned value and is called (`cells.name(`) by the `apply` of its pair property; its `use` items
@@ -462,7 +462,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 ## Protocol & Evolution
 
 - **INV-CONTRACT-FIRST** — *(PARTLY ENFORCED — rung X: of the three contracts in `spec/contracts/`, only
-  `CONTRACT-PERSISTENCE` is `active`, with conformance tests (`apps/tui/tests/journal_roundtrip.rs`,
+  `CONTRACT-PERSISTENCE` is `active`, with conformance tests (`apps/tui/tests/persist/journal_roundtrip.rs`,
   `journal_torn_write.rs`); `gov contracts` (`tools/rusekit/gov/contracts.py`) checks each contract file's
   integrity, not that a change to an internal type leaves a contract alone. That is review. No gate is planned
   (RFC-0049 § Inventory).)* Contracts are defined independently of implementation types; changing an internal
@@ -520,10 +520,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   no-op (`term_buffer.rs:412`, tested by `a_resize_to_the_same_size_is_a_no_op`, `:728`); a shorter window
   on it shows the grid rows that keep the cursor in view, as nvim's `adjust_topline_cursor` does
   (`grid_top`, `ui/render.rs:87`; `a_shorter_window_on_a_terminal_keeps_its_prompt_in_view`,
-  `apps/tui/tests/pty_terminal_keys.rs:464`, which also pins the largest size). Rung X:
-  `apps/tui/tests/pty_repaint.rs` (a server edit declined, the references picker, a hover, a sign column and
+  `apps/tui/tests/vterm/keys.rs:464`, which also pins the largest size). Rung X:
+  `apps/tui/tests/screen/repaint.rs` (a server edit declined, the references picker, a hover, a sign column and
   Terminal-Normal output, each painted with no further key within `wake_paint_bound`),
-  `an_idle_terminal_in_two_windows_makes_no_passes` (`apps/tui/tests/pty_sched.rs:149`: at most one pass a
+  `an_idle_terminal_in_two_windows_makes_no_passes` (`apps/tui/tests/lifecycle/sched_wakeup.rs:149`: at most one pass a
   second and no `SIGWINCH` while idle), and the unit tests
   `a_picker_opened_after_the_paint_asks_for_another_pass` (`app/session.rs:786`), the gate for the picker
   step, which its PTY case does not hold alone (another wake can paint the picker), and
@@ -538,7 +538,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(PARTLY ENFORCED — rung C for threads (`apps/tui/tests/no_unregistered_threads.rs`,
+- **INV-SCHED-1** — *(PARTLY ENFORCED — rung C for threads (`apps/tui/tests/guards/threads.rs`,
   planted case at `:163`), T and X for the lanes and the pool, N for parse coalescing. D-079's `sched` module
   (`apps/tui/src/sched.rs`, RFC-0038 slices 1-3) owns each `:terminal`'s PTY reader and writer and each
   language server's reader and writer as lanes with a bound, an overflow policy and a cancel token (a
@@ -553,7 +553,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped helpers joined or
   abandoned before their command returns (the shell filter's feeder and reader in `apps/tui/src/platform/shell/`, the
   non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread" is gated by
-  `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder` outside `sched/`
+  `apps/tui/tests/guards/threads.rs` (#2204): a `thread::spawn` or `thread::Builder` outside `sched/`
   fails unless its file is on the test's allowlist, which names each site and why; the journal hash left it
   with slice 3, and the LSP reader and writer with #2221, which starts them through `sched::Pump::spawn` on
   the lane's pump.)* All background work is owned by a central scheduler; user input and screen refresh always
@@ -579,7 +579,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `RUSE_INPUT=crossterm` (the rollback switch) the wake is a self-sent `SIGWINCH`, reported by crossterm's
   level-triggered Unix source (`use-dev-tty`, `apps/tui/Cargo.toml:65`); the edge-triggered mio source dropped
   the tty behind a signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read`
-  (`apps/tui/tests/pty_sched.rs:624`) forces a wake and a key into one wait through a debug-build hook
+  (`apps/tui/tests/lifecycle/sched_wakeup.rs:624`) forces a wake and a key into one wait through a debug-build hook
   (`RUSE_DEBUG_COLLIDE_DIR`, `app/session/event_loop.rs:862`) and fails on the mio source;
   `a_key_right_behind_a_sigwinch_is_read` (`:578`) does it with real signals under load. No static check sees
   the Cargo feature; the test is the gate RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is
@@ -587,11 +587,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   consumed. Before raw mode the guard puts a private `O_NONBLOCK` open of the terminal device on fd 0
   (`terminal::tty::open_private`, libuv's `uv_tty_init` rule, RFC-0030 slice 0, #2525), so a read returns
   `EAGAIN` and the reader goes back to its wait; `a_partial_escape_sequence_does_not_block_a_resize`
-  (`apps/tui/tests/pty_tty_reopen.rs`) fails without it. Rung X for a partial: a partial escape sequence holds
+  (`apps/tui/tests/terminal/reopen.rs`) fails without it. Rung X for a partial: a partial escape sequence holds
   neither the loop nor its key. The session's escape timer (RFC-0030 R3: `terminal/input/deadline.rs`, the
   reader's `escape_wake`, `Session::poll_ms`, the timers step's `events::expire_due`) resolves it after the
   profile's deadline from its last byte, and the key after it is read (#2627,
-  `the_key_typed_after_a_lone_partial_is_never_lost`, `apps/tui/tests/pty_tty_reader.rs`); only the Emacs
+  `the_key_typed_after_a_lone_partial_is_never_lost`, `apps/tui/tests/terminal/reader.rs`); only the Emacs
   editing keymap's nil (`emacs.escape_sequence_timeout`, the default) waits for the next byte, by design, as
   Emacs does. A hang-up (EOF, `EIO`, `ENXIO`) ends the session through the normal exit path, never a spin
   (`a_hang_up_without_sighup_ends_the_session`). Rung C for the reader against `std::io::stdin` only:

@@ -3,7 +3,7 @@ doc: emacs-cursor-and-mark-fidelity
 project: ruse
 title: "Emacs Profile: Cursor & Mark Fidelity — findings roadmap from the parity comparator"
 summary: >
-  Records how the divergences the Emacs parity comparator (apps/tui/tests/emacs_parity_compare.rs) surfaced
+  Records how the divergences the Emacs parity comparator (apps/tui/tests/emacs/parity.rs) surfaced
   against the pinned Emacs oracle were closed, so ruse's Emacs profile is made faithful by
   DECISION, not by piecemeal patching. Classifies the findings into three families — the between-character
   CARET MODEL (the root cause of ~half), WORD-MOTION semantics (forward-word ≠ Vim `w`), and REGISTER/MARK
@@ -32,7 +32,7 @@ related:
 
 The Emacs command-semantics oracle (`tools/parity/emacs_oracle.py`, #152), its seed corpus
 (`tests/parity/emacs/fixtures/corpus.yaml`, #153), and the ruse comparator
-(`apps/tui/tests/emacs_parity_compare.rs`, #154) together form the Emacs half of the parity evidence layer
+(`apps/tui/tests/emacs/parity.rs`, #154) together form the Emacs half of the parity evidence layer
 (D-043). The comparator replays each fixture's Emacs command NAMES through ruse's real M-x registry
 (`emacs_command_by_name`) + core and compares `{text, point, mark, kill}` to what the pinned Emacs
 ([upstreams.yaml](../../spec/parity/upstreams.yaml)) produced. It prints the current tally. When the rounds below were written, its contract was that **a

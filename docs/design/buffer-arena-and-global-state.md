@@ -265,7 +265,7 @@ completion *start*, not per keystroke; cache-able. Text store and parse/render h
 Internal only. `View` loses `registers`/global-mark/global-jump portions; `Workspace` gains the store;
 `from_parts`/`into_parts` gain the borrow (`pub(crate)` seam, used by the swap-trick + oracle). Public
 `apply_command`/`cursor()` unchanged. No persistent format. The parity oracle
-(`apps/tui/tests/parity_compare.rs`) gets a test constructor providing a global store (registers-global is
+(`apps/tui/tests/vim/parity.rs`) gets a test constructor providing a global store (registers-global is
 *more* Vim-faithful).
 
 ## Observability

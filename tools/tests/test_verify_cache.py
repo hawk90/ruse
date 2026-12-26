@@ -742,13 +742,13 @@ JOIN_PART = re.compile(r'\.join\(\s*"([^"\\\n]*)"\s*\)')
 # from another file (source_scan::rust_files, no_unregistered_threads' and lsp_raw_boundary's
 # rust_files) read only `.rs`, which no exclusion removes.
 WALKERS = {
-    "apps/tui/tests/no_stray_scratch_dirs.rs": [("", "rs")],
+    "apps/tui/tests/guards/scratch_dirs.rs": [("", "rs")],
     "crates/core/tests/no_usize_coords.rs": [("crates/core/src/", "rs")],
     "crates/core/src/trace.rs": [("crates/core/src/command/", "rs")],
-    "apps/tui/tests/no_process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
+    "apps/tui/tests/guards/process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
     "apps/tui/src/input/ex/cmd/resolver_tests.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),
                                                     ("tools/parity/fixtures/nvim/", None)],
-    "apps/tui/tests/file_roundtrip.rs": [("apps/tui/tests/fixtures/files/", None)],
+    "apps/tui/tests/persist/roundtrip.rs": [("apps/tui/tests/fixtures/files/", None)],
     "apps/tui/src/input/ex/blank.rs": [("apps/tui/src/", None)],
 }
 PATTERN_EXT = re.compile(r"\.([A-Za-z0-9]+)\Z")

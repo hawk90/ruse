@@ -21,7 +21,7 @@ budgets:
   recovery_scan_p95_ms: 500
   journal_record_overhead_bytes: 64
 verified_by:
-  - apps/tui/tests/journal_roundtrip.rs   # journal-roundtrip: written → replayed text; inverses walk back
-  - apps/tui/tests/journal_torn_write.rs  # journal-torn-write: cut at every byte → last intact record
+  - apps/tui/tests/persist/journal_roundtrip.rs   # journal-roundtrip: written → replayed text; inverses walk back
+  - apps/tui/tests/persist/journal_torn_write.rs  # journal-torn-write: cut at every byte → last intact record
   - apps/tui/benches/journal_replay.rs    # recovery_scan_p95_ms
 refs: [D-005, INV-TXN, INV-UNDO, INV-BUFFER-KIND]

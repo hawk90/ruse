@@ -224,7 +224,7 @@ Both are wired into `verify`.
 `verify` caches passes (#2783, `tools/rusekit/verify/cache.py`). A step's key hashes:
 
 - every tracked and untracked-not-ignored file of the worktree as it is on disk (bytes, kind, executable bit,
-  tracked or not), plus every ignored `.rs` file that `apps/tui/tests/no_stray_scratch_dirs.rs` reads (its walk
+  tracked or not), plus every ignored `.rs` file that `apps/tui/tests/guards/scratch_dirs.rs` reads (its walk
   skips `target` and dot directories), minus the step's `cache_exclude` globs in `spec/verification.yaml`; a
   `.rs` file is never excluded, and a path not listed means a rerun, never a skip;
 - the step's command;

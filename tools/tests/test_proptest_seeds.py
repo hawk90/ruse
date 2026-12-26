@@ -105,7 +105,7 @@ class TestUnread(unittest.TestCase):
                          [("crates/k/tests/props.rs", "S3: 2 of 2 proptest! block(s) not configured by beside(n)")])
 
     def test_exempt_file_may_persist_nothing(self):
-        _touch(self.root, "apps/tui/tests/trace_replay_ex.rs",
+        _touch(self.root, "apps/tui/tests/trace/replay/ex.rs",
                "proptest! {\n    #![proptest_config(ProptestConfig { failure_persistence: None, ..cases(64) })]\n}\n")
         self.assertEqual(ps.unread(self.root), [])
 

@@ -533,7 +533,7 @@ pub(crate) fn emacs_repeat(cmd: Command, count: u32) -> Feed {
 /// dynamic discovery are deferred). An unknown name returns `None` (Emacs "[No match]").
 ///
 /// `pub` because it is the shared vocabulary between the M-x path and the Emacs parity comparator
-/// (apps/tui/tests/emacs_parity_compare.rs): a fixture speaks Emacs command names, the oracle runs them in
+/// (apps/tui/tests/emacs/parity.rs): a fixture speaks Emacs command names, the oracle runs them in
 /// Emacs, and ruse runs the SAME names through this registry — so one fixture drives both editors.
 #[must_use]
 pub fn emacs_command_by_name(name: &str) -> Option<Command> {

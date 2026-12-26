@@ -110,9 +110,8 @@ apps/tui/tests/vim_special_keys.rs	apps/tui/tests/vim/special_keys.rs
 apps/tui/tests/parity_compare.rs	apps/tui/tests/vim/parity.rs
 apps/tui/tests/pty_filter_screen_op.rs	apps/tui/tests/vim/filter_screen_op.rs
 apps/tui/tests/term_grid_conformance.rs	apps/tui/tests/vterm/conformance.rs
-apps/tui/tests/term_grid_osc_bound.rs	apps/tui/tests/vterm/osc_bound.rs
 apps/tui/tests/term_grid_replies.rs	apps/tui/tests/vterm/replies.rs
-apps/tui/tests/term_grid_scrollback_heap.rs	apps/tui/tests/vterm/scrollback_heap.rs
 apps/tui/tests/term_grid_vttest.rs	apps/tui/tests/vterm/vttest.rs
 apps/tui/tests/pty_terminal_keys.rs	apps/tui/tests/vterm/keys.rs
 apps/tui/tests/parity_ratchet/mod.rs	apps/tui/tests/support/parity_ratchet.rs
+# Kept as their own binaries: each counts the heap with a #[global_allocator], so it must run alone (R3.5).
