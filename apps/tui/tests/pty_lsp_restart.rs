@@ -12,7 +12,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use support::fake_lsp::FakeServer;
-use support::{wait_until, Editor, Scratch, HANG_GUARD};
+use support::{assert_shutdown_then_exit, wait_until, Editor, Scratch, HANG_GUARD};
 
 #[test]
 fn a_server_that_crashes_once_is_restarted_and_answers_a_hover() {
@@ -225,17 +225,4 @@ exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
     ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
-}
-
-/// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read before
-/// the server was killed, came after it, last (as `pty_lsp_faults.rs` checks it).
-fn assert_shutdown_then_exit(got: &[String]) {
-    let shutdown = got.iter().position(|m| m == "shutdown");
-    assert!(shutdown.is_some(), "no shutdown: {got:?}");
-    if let Some(exit) = got.iter().position(|m| m == "exit") {
-        assert!(
-            exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
-            "{got:?}"
-        );
-    }
 }

@@ -22,10 +22,7 @@ use super::{finish_reaping, inject_fault, FaultPoint, Pty, UnixPty};
 
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_PTY_LEAK_PROBE";
-/// A liveness bound: how long a wait for something that must happen goes on before the test calls it hung.
-/// Generous enough that no load reaches it, so a failure means "never", not "slow"; a wait that succeeds
-/// returns at once (#2297). The LSP lifecycle probes share it through [`settles_to`].
-const HANG_GUARD: Duration = Duration::from_secs(60);
+use crate::{gone_now, gone_within, HANG_GUARD};
 
 /// Run `probe` (a test fn in this module) alone in a fresh copy of this test binary and require it passed.
 fn run_isolated(probe: &str) {
@@ -77,37 +74,8 @@ pub(crate) fn open_fds() -> Vec<i32> {
 }
 
 /// This process's thread count, where the platform exposes it cheaply.
-#[cfg(target_os = "linux")]
 pub(crate) fn thread_count() -> Option<usize> {
-    Some(std::fs::read_dir("/proc/self/task").ok()?.count())
-}
-
-/// This process's thread count, where the platform exposes it cheaply.
-#[cfg(target_os = "macos")]
-pub(crate) fn thread_count() -> Option<usize> {
-    // SAFETY: an all-zero proc_taskinfo is a valid value of this plain C struct.
-    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
-    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
-    // SAFETY: `info` is a writable buffer of exactly `size` bytes for the PROC_PIDTASKINFO flavor.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            libc::getpid(),
-            libc::PROC_PIDTASKINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
-    if n != size {
-        return None;
-    }
-    usize::try_from(info.pti_threadnum).ok()
-}
-
-/// This process's thread count, where the platform exposes it cheaply.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn thread_count() -> Option<usize> {
-    None
+    crate::threads(libc::pid_t::try_from(std::process::id()).ok()?)
 }
 
 /// Poll `read` until it returns `want` or [`HANG_GUARD`] passes; the last value read.
@@ -129,13 +97,6 @@ pub(crate) fn no_children_left() -> bool {
     // SAFETY: `status` is a valid out-pointer; WNOHANG never blocks.
     let r = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
     r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
-}
-
-/// `true` once `pid` no longer exists, not even as a zombie: `kill(pid, 0)` fails with ESRCH.
-pub(crate) fn gone(pid: libc::pid_t) -> bool {
-    // SAFETY: signal 0 only probes whether `pid` exists.
-    let r = unsafe { libc::kill(pid, 0) };
-    r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Read `rx` until the output contains `needle` or [`HANG_GUARD`] passes; whether it was seen.
@@ -228,7 +189,7 @@ fn spawn_and_drop(how: Ending) {
     );
     // The reaper thread reaps it shortly after `Drop` returns (#1775).
     assert!(
-        settles_to(true, || gone(pid)),
+        gone_within(pid, HANG_GUARD),
         "{how:?}: child {pid} left behind (running or zombie)"
     );
 }
@@ -389,7 +350,7 @@ fn spawn_under_fd_exhaustion_fails_cleanly_probe() {
                 "free={free}: reader still connected after Drop"
             );
             assert!(
-                settles_to(true, || gone(pid)),
+                gone_within(pid, HANG_GUARD),
                 "free={free}: child {pid} left behind"
             );
         }
@@ -751,7 +712,7 @@ fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
     drop(pty);
     finish_reaping();
     super::TEST_HANGUP.with(|t| t.set(None));
-    let gone_at_return = gone(pid);
+    let gone_at_return = gone_now(pid);
     let (term, before, running) = watcher.join().expect("the watcher");
     let (end, events) = crate::child::reap::trace::wait_end(pid, start, HANG_GUARD);
     assert!(
@@ -812,7 +773,7 @@ fn exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe() {
     finish_reaping();
     super::TEST_EXIT_HANGUP_GRACE.with(|t| t.set(None));
     super::TEST_HANGUP.with(|t| t.set(None));
-    let gone_at_return = gone(pid);
+    let gone_at_return = gone_now(pid);
     let (end, events) = crate::child::reap::trace::wait_end(pid, start, HANG_GUARD);
     let seen = std::fs::read_to_string(&marker).unwrap_or_default();
     assert!(

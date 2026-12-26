@@ -109,8 +109,11 @@ fn undo_all(raw: &[u8], text: &[u8]) -> Vec<u8> {
     t
 }
 
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+    #![proptest_config(proptest_cases::cases(48))]
 
     /// Any edit history, synced at any points: the journal replays to the text, and its inverses walk it
     /// back to the text the journal began from (the disk text).

@@ -590,10 +590,8 @@ impl Drop for LspCoordinator {
     }
 }
 
-/// How long a test waits for a server, its writer thread or a file it writes before it calls the wait a
-/// hang. Only a deadline: no assertion depends on how fast any of them is.
 #[cfg(test)]
-const HANG_GUARD: Duration = Duration::from_secs(60);
+use crate::HANG_GUARD;
 
 #[cfg(test)]
 mod tests {
@@ -2991,7 +2989,6 @@ mod tests {
     /// `apply_pending` left, the buffer's bytes, and what the fake server read.
     #[cfg(unix)]
     fn split_reply_and_edit(edited: bool) -> (Status, Vec<u8>, String) {
-        const HANG_GUARD: Duration = Duration::from_secs(60);
         let dir = crate::TestDir::new("lsp-2249-split");
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();

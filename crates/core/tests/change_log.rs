@@ -14,20 +14,9 @@ use ruse_core::{
     Transaction, TransactionOrigin,
 };
 
-/// `n` cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920).
-fn cases(n: u32) -> ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let base = ProptestConfig::default();
-    ProptestConfig {
-        cases: n.saturating_mul(scale),
-        max_global_rejects: base.max_global_rejects.saturating_mul(scale),
-        ..base
-    }
-}
+#[path = "common/proptest_cases.rs"]
+mod proptest_cases;
+use proptest_cases::cases;
 
 fn changes(d: ChangeDrain) -> Vec<ChangeEntry> {
     match d {

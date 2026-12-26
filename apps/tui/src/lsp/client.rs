@@ -1957,23 +1957,6 @@ mod tests {
         (c, helper, held)
     }
 
-    /// Whether `pid` no longer exists, waiting up to [`HANG_GUARD`] (an orphaned helper is reaped by init,
-    /// however late, #2297).
-    #[cfg(unix)]
-    fn gone(pid: libc::pid_t) -> bool {
-        let until = Instant::now() + HANG_GUARD;
-        loop {
-            // SAFETY: signal 0 only probes whether the pid exists.
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                return true;
-            }
-            if Instant::now() >= until {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
     /// `ps`'s state letters for `pid` (`T` while stopped).
     #[cfg(unix)]
     fn state(pid: libc::pid_t) -> String {
@@ -1984,8 +1967,7 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// A deadline for a wait that should end promptly, never a measure of its speed.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::HANG_GUARD;
 
     /// The scripted server (`tests/fixtures/lsp/scripted_server.py`) in `dir`, logging the methods it
     /// receives to `dir/methods` (#2368), with `extra` arguments; ready (it answered `initialize`).
@@ -2063,20 +2045,6 @@ mod tests {
         );
     }
 
-    /// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read
-    /// before the server was killed, came after it, last.
-    #[cfg(unix)]
-    fn assert_shutdown_then_exit(got: &[String]) {
-        let shutdown = got.iter().position(|m| m == "shutdown");
-        assert!(shutdown.is_some(), "no shutdown: {got:?}");
-        if let Some(exit) = got.iter().position(|m| m == "exit") {
-            assert!(
-                exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
-                "{got:?}"
-            );
-        }
-    }
-
     /// #1016, #2368: servers that answer `shutdown` are stopped together without waiting out the grace
     /// (here a hang guard): each is written `exit` after its `shutdown`, and receives them in that order.
     #[cfg(unix)]
@@ -2099,7 +2067,7 @@ mod tests {
         clients.iter().for_each(assert_exit_written);
         drop(clients);
         for d in &dirs {
-            assert_shutdown_then_exit(&methods(d));
+            crate::assert_shutdown_then_exit(&methods(d));
         }
     }
 
@@ -2126,7 +2094,7 @@ mod tests {
         clients.iter().for_each(assert_exit_written);
         drop(clients);
         for d in &dirs {
-            assert_shutdown_then_exit(&methods(d));
+            crate::assert_shutdown_then_exit(&methods(d));
         }
     }
 
@@ -2191,7 +2159,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(stop);
-        assert_shutdown_then_exit(&methods(&dir));
+        crate::assert_shutdown_then_exit(&methods(&dir));
     }
 
     /// RFC-0050: a `shutdown` reply the loop's lane slice takes (`take_one`, the ingest) before any step is
@@ -2226,7 +2194,7 @@ mod tests {
         );
         assert_exit_written(stop.stops[0].client);
         drop(stop);
-        assert_shutdown_then_exit(&methods(&dir));
+        crate::assert_shutdown_then_exit(&methods(&dir));
     }
 
     /// RFC-0050 T3: `next_deadline` is the open phase's deadline: the shutdown grace, the flush, then
@@ -2363,7 +2331,7 @@ mod tests {
         );
         let got = methods(&dir);
         assert!(got.iter().any(|m| m == "exit"), "no exit: {got:?}");
-        assert_shutdown_then_exit(&got);
+        crate::assert_shutdown_then_exit(&got);
     }
 
     /// RFC-0050 T17: the job wakes the loop through its own unregistered pump, which survives the close of
@@ -2440,7 +2408,10 @@ mod tests {
             "drop took {:?}",
             start.elapsed()
         );
-        assert!(gone(helper), "the helper outlived the client");
+        assert!(
+            crate::gone_within(helper, HANG_GUARD),
+            "the helper outlived the client"
+        );
     }
 
     /// #1923: suspending the editor stops each server's whole group (the server and its helper), and
@@ -2480,7 +2451,7 @@ mod tests {
         );
         drop(c);
         assert!(!is_live(server), "teardown unregisters the group");
-        assert!(gone(helper));
+        assert!(crate::gone_within(helper, HANG_GUARD));
     }
 
     /// #1930: before `initialize` is answered, repeated full-text changes leave one pending entry per

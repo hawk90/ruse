@@ -23,15 +23,13 @@ use crate::app::lsp_coordinator::LspCoordinator;
 use crate::app::messages::Status;
 use crate::lsp::LspClient;
 use crate::pty::lifecycle_tests::{
-    gone, no_children_left, open_fds, run_probe, settles_to, thread_count,
+    no_children_left, open_fds, run_probe, settles_to, thread_count,
 };
 
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_LSP_LEAK_PROBE";
 const RA: &str = "rust-analyzer";
-/// How long the probe waits for a pump thread to end before it calls the wait a hang. Only a deadline:
-/// nothing asserted depends on how fast a thread ends.
-const HANG_GUARD: Duration = Duration::from_secs(60);
+use crate::HANG_GUARD;
 
 /// How a round's server ends, one per teardown path.
 #[derive(Clone, Copy, Debug)]
@@ -119,7 +117,7 @@ fn round(n: usize, how: Ending) {
     // `kill(pid, 0)` failing with ESRCH proves the editor reaped the server itself.
     for pid in pids {
         assert!(
-            settles_to(true, || gone(pid)),
+            crate::gone_within(pid, HANG_GUARD),
             "round {n}, {how:?}: server {pid} left behind (running or zombie)"
         );
     }

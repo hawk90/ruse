@@ -8,17 +8,13 @@
 //! The tests write with [`Editor::send`] and synchronize on screen text, not on quiet output, as
 //! `pty_lsp_completion.rs` does.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: `kill(pid, 0)` checks whether the editor's language server is gone"
-)]
 #![cfg(unix)]
 
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use support::{wait_until, Editor, Scratch, HANG_GUARD};
+use support::{assert_shutdown_then_exit, gone_within, wait_until, Editor, Scratch, HANG_GUARD};
 
 const ESC: &str = "\u{1b}";
 
@@ -98,13 +94,6 @@ fn pid(dir: &Scratch, name: &str) -> libc::pid_t {
     read().expect("a pid")
 }
 
-/// Whether `pid` is gone within the guard: the editor ended it, or (a hung fixture server) it saw the
-/// editor gone and exited, so a test leaves no server behind.
-fn gone(pid: libc::pid_t) -> bool {
-    // SAFETY: signal 0 only probes whether the pid exists.
-    wait_until(HANG_GUARD, || unsafe { libc::kill(pid, 0) != 0 })
-}
-
 /// A server that answers, then stops reading and writing mid-session with a request in flight: a hover is
 /// never answered, and every edit sends the whole 256 KiB document (`--full-sync`) to a stdin nobody reads,
 /// so the first edit's `didChange` alone fills the pipe (the writer replaces a queued full text in place,
@@ -143,7 +132,10 @@ fn a_server_that_hangs_mid_session_leaves_editing_saving_and_quit_responsive() {
     // The editor kills and reaps its server before it exits. A hung server left to itself ends when it
     // sees its parent gone (`watch_test`) and says so in `orphaned`: its absence, once the server is gone,
     // is the editor's doing, whatever the timing.
-    assert!(gone(server), "the hung server is gone with the editor");
+    assert!(
+        gone_within(server, HANG_GUARD),
+        "the hung server is gone with the editor"
+    );
     assert!(
         !dir.path("orphaned").exists(),
         "the server ended on its own, not by the editor"
@@ -170,7 +162,7 @@ fn a_server_that_exits_mid_request_leaves_editing_and_saving_working() {
     type_until(&mut ed, "ggK", "HOVERMARK");
     assert_eq!(quit(&mut ed), Some(0));
     assert!(
-        gone(second),
+        gone_within(second, HANG_GUARD),
         "the restarted server was ended with the editor"
     );
 }
@@ -196,7 +188,10 @@ fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive()
     // The editor kills and reaps its server before it exits. A hung server left to itself ends when it
     // sees its parent gone (`watch_test`) and says so in `orphaned`: its absence, once the server is gone,
     // is the editor's doing, whatever the timing.
-    assert!(gone(server), "the server is gone with the editor");
+    assert!(
+        gone_within(server, HANG_GUARD),
+        "the server is gone with the editor"
+    );
     assert!(
         !dir.path("orphaned").exists(),
         "the server ended on its own, not by the editor"
@@ -210,19 +205,6 @@ fn methods(dir: &Scratch) -> Vec<String> {
         .lines()
         .map(str::to_string)
         .collect()
-}
-
-/// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read before
-/// the server was killed, came after it, last.
-fn assert_shutdown_then_exit(got: &[String]) {
-    let shutdown = got.iter().position(|m| m == "shutdown");
-    assert!(shutdown.is_some(), "no shutdown: {got:?}");
-    if let Some(exit) = got.iter().position(|m| m == "exit") {
-        assert!(
-            exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
-            "{got:?}"
-        );
-    }
 }
 
 /// Start the scripted server with `args` and the method log, wait for its `didOpen`, quit with `:q`, and

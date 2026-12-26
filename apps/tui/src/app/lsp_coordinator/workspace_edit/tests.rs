@@ -708,8 +708,8 @@ mod check_is_exact {
     }
 
     proptest! {
-        // 64 cases by default; the deterministic tests and the committed seeds pin the
-        // check/apply mutants. `PROPTEST_CASES=3000` widens the search.
+        // 64 cases, unscaled: the deep tier has no room for its 16x (#2807). The deterministic tests and
+        // the committed seeds pin the check/apply mutants; no env var reaches `cases`, so raise it to widen.
         #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
         #[test]
         fn a_checked_edit_applies_as_entries_applied_in_turn(

@@ -1103,23 +1103,7 @@ mod tests {
         }
     }
 
-    /// A liveness bound: how long a test waits for something that must happen before it calls the run
-    /// hung. Generous enough that no load reaches it, so a failure means "never", not "slow" (#2297).
-    const HANG_GUARD: Duration = Duration::from_secs(60);
-
-    /// Wait (bounded by `limit`) until `cond` holds; whether it did.
-    fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
-        let deadline = Instant::now() + limit;
-        loop {
-            if cond() {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
+    use crate::{wait_until, HANG_GUARD};
 
     /// Read `rx` until the output contains `needle` or `limit` passes; whether it was seen.
     fn wait_for(rx: &Receiver<Vec<u8>>, needle: &str, limit: Duration) -> bool {

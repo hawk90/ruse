@@ -17,7 +17,7 @@ mod support;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use support::fake_lsp::FakeServer;
-use support::{Editor, Scratch};
+use support::{threads, Editor, Scratch};
 
 /// How many passes the editor's main loop has made, as it last wrote them to `file` (0 before the first).
 /// The editor rewrites the file in place after each pass, so a read can land between its truncation and
@@ -369,31 +369,6 @@ fn an_idle_language_server_makes_no_passes() {
     );
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
-}
-
-/// How many threads process `pid` runs (Linux: `/proc/<pid>/task`; macOS: `proc_pidinfo`).
-#[cfg(target_os = "linux")]
-fn threads(pid: libc::pid_t) -> Option<usize> {
-    Some(std::fs::read_dir(format!("/proc/{pid}/task")).ok()?.count())
-}
-
-/// How many threads process `pid` runs (Linux: `/proc/<pid>/task`; macOS: `proc_pidinfo`).
-#[cfg(target_os = "macos")]
-fn threads(pid: libc::pid_t) -> Option<usize> {
-    // SAFETY: an all-zero proc_taskinfo is a valid value of this plain C struct.
-    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
-    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
-    // SAFETY: `info` is a writable buffer of exactly `size` bytes for the PROC_PIDTASKINFO flavor.
-    let n =
-        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
-    (n == size)
-        .then(|| usize::try_from(info.pti_threadnum).ok())
-        .flatten()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn threads(_: libc::pid_t) -> Option<usize> {
-    None
 }
 
 /// RFC-0038 slice 3 (B6): an idle session runs two threads (the main loop and the signal watchdog); the

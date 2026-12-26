@@ -84,22 +84,12 @@ mod undo_cursor;
 pub mod window_options;
 pub mod workspace;
 
-/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject
-/// budget scaled alike so a filtering test does not abort a long run.
+/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`tests/common/proptest_cases.rs`).
 #[cfg(test)]
-pub(crate) fn test_cases(n: u32) -> proptest::prelude::ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let base = proptest::prelude::ProptestConfig::default();
-    proptest::prelude::ProptestConfig {
-        cases: n.saturating_mul(scale),
-        max_global_rejects: base.max_global_rejects.saturating_mul(scale),
-        ..base
-    }
-}
+#[path = "../tests/common/proptest_cases.rs"]
+mod proptest_cases;
+#[cfg(test)]
+pub(crate) use proptest_cases::cases as test_cases;
 
 pub use anchor::{
     AnchorId, AnchorNs, AnchorPolicy, AnchorStore, Bias, LineGravity, LineMap, Resolved, Track,
@@ -145,3 +135,27 @@ pub use undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};
 pub use undo_cursor::{ChangeMarks, UndoCursor};
 pub use window_options::WindowOptions;
 pub use workspace::{Lifecycle, OptionLevel, Pane, Replace, SplitDir, ViewId, Window, Workspace};
+
+#[cfg(test)]
+mod proptest_cases_tests {
+    use super::proptest_cases::{cases, scaled};
+
+    /// #2807: the deep tier's `RUSE_PROPTEST_SCALE` multiplies the cases and the reject budget alike; an
+    /// unset, unparsable or zero scale leaves both as they are.
+    #[test]
+    fn the_proptest_scale_multiplies_cases_and_rejects() {
+        let base = proptest::prelude::ProptestConfig::default().max_global_rejects;
+        let deep = scaled(8, Some("16"));
+        assert_eq!((deep.cases, deep.max_global_rejects), (128, base * 16));
+        for scale in [None, Some("x"), Some("0"), Some("1")] {
+            let c = scaled(8, scale);
+            assert_eq!((c.cases, c.max_global_rejects), (8, base), "{scale:?}");
+        }
+        let here = std::env::var("RUSE_PROPTEST_SCALE").ok();
+        assert_eq!(
+            cases(8).cases,
+            scaled(8, here.as_deref()).cases,
+            "cases reads the scale"
+        );
+    }
+}

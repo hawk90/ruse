@@ -211,11 +211,11 @@ const SAME_BUFFER: &[&str] = &[
 /// Keys that leave it.
 const OTHER_BUFFER: &[&str] = &[":enew<CR>", ":b1<CR>", ":bn<CR>", "ixy<Esc>"];
 
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 64,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(proptest_cases::cases(64))]
 
     /// A session that stays in its buffer always saves, and the saved trace replays to its text.
     #[test]

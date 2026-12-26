@@ -11,10 +11,6 @@
 //!
 //! Every wait is a hang guard ([`HANG_GUARD`]) on a file a server writes or on screen text (#2297).
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "INV-CHILD: `kill(pid, 0)` checks whether the editor's language server is gone"
-)]
 #![cfg(unix)]
 
 mod support;
@@ -23,7 +19,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 use support::fake_lsp::FakeServer;
-use support::{wait_until, Editor, Scratch, HANG_GUARD};
+use support::{gone_now, gone_within, wait_until, Editor, Scratch, HANG_GUARD};
 
 const ESC: &str = "\u{1b}";
 
@@ -104,12 +100,6 @@ fn read(dir: &Scratch, n: usize, method: &str) {
         "start {n} never read {method}: {:?}",
         methods(dir, n)
     );
-}
-
-/// Whether `pid` is gone (signal 0 finds no process).
-fn gone_now(pid: libc::pid_t) -> bool {
-    // SAFETY: signal 0 only probes whether the pid exists.
-    unsafe { libc::kill(pid, 0) != 0 }
 }
 
 /// Type `text` and wait (a hang guard) until it shows on the screen: the loop took and painted the keys.
@@ -237,7 +227,7 @@ fn quit_during_a_held_stop_restores_then_finishes_it() {
     // stdin close when the editor exits).
     assert_eq!(methods(&dir, 1).last().map(String::as_str), Some("exit"));
     assert!(
-        wait_until(HANG_GUARD, || gone_now(server)),
+        gone_within(server, HANG_GUARD),
         "the server outlived the editor"
     );
 }

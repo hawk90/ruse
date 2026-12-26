@@ -19,21 +19,9 @@ use ruse_core::{
     Tracked, Transaction, TransactionOrigin,
 };
 
-/// `n` cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject budget
-/// scaled alike so a filtering test does not abort a long run.
-fn cases(n: u32) -> ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let base = ProptestConfig::default();
-    ProptestConfig {
-        cases: n.saturating_mul(scale),
-        max_global_rejects: base.max_global_rejects.saturating_mul(scale),
-        ..base
-    }
-}
+#[path = "common/proptest_cases.rs"]
+mod proptest_cases;
+use proptest_cases::cases;
 
 /// One cell of the model text: a byte, or the gap position of anchor `i` (an index into `Model::anchors`).
 #[derive(Clone, Copy, Debug)]

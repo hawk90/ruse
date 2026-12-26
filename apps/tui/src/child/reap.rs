@@ -905,9 +905,7 @@ mod tests {
         },
     ];
 
-    /// A liveness bound: generous enough that no load makes a healthy run reach it, so reaching it means
-    /// "never", not "slow" (#2290). It is never scaled by load.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    use crate::{gone_now, gone_within, HANG_GUARD};
 
     /// [`QUICK`] with a [`HANG_GUARD`]-long SIGTERM grace, for a test whose point is that a trap runs
     /// within the grace: a short grace is a race the trap loses under load, while a trap that never runs
@@ -978,13 +976,6 @@ mod tests {
         (child, pid)
     }
 
-    /// Whether `pid` no longer exists (reaped; a zombie would still answer signal 0).
-    fn gone(pid: libc::pid_t) -> bool {
-        // SAFETY: signal 0 only probes whether `pid` exists.
-        let r = unsafe { libc::kill(pid, 0) };
-        r == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-    }
-
     /// Wait (at most [`HANG_GUARD`]) until `ps` shows `pid` stopped (`stopped`) or no longer stopped. A
     /// stop takes effect only once the child is scheduled, so a fixed sleep could look too early and find
     /// it still running, which `peek` rightly calls running too (#2297).
@@ -1037,7 +1028,7 @@ mod tests {
             Some(7),
             "the trap did not end it: {status:?}"
         );
-        assert!(gone(pid));
+        assert!(gone_now(pid));
     }
 
     /// #1774: a child that ignores SIGTERM is SIGKILLed once the grace runs out, and reaped.
@@ -1052,7 +1043,7 @@ mod tests {
         // bound is only a hang guard (load stretches the kill and the reap); the child sleeps past it.
         assert!(took >= QUICK[0].grace, "killed before the grace: {took:?}");
         assert!(took < HANG_GUARD, "never killed: {took:?}");
-        assert!(gone(pid));
+        assert!(gone_now(pid));
     }
 
     /// #1774: a child that never exits is ended when the wait times out, within the timeout and the grace.
@@ -1067,7 +1058,7 @@ mod tests {
         // As above: the timeout is a strict lower bound, the upper bound a hang guard (#2290).
         assert!(took >= timeout, "ended before the timeout: {took:?}");
         assert!(took < HANG_GUARD, "never ended: {took:?}");
-        assert!(gone(pid));
+        assert!(gone_now(pid));
     }
 
     /// A child that exits in time hands back its own status.
@@ -1105,15 +1096,11 @@ mod tests {
         let since = Instant::now();
         let status = end_group(pid, PATIENT).expect("the leader exited");
         let at_return = trace::so_far(pid, since);
-        let ran = !gone(member);
+        let ran = !gone_now(member);
         release(pid);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
         // Killed, the member is a zombie until its new parent (init) reaps it.
-        let until = Instant::now() + HANG_GUARD;
-        while !gone(member) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let alive = !gone(member);
+        let alive = !gone_within(member, HANG_GUARD);
         if alive {
             // SAFETY: `member` is the test's own grandchild; do not leak it past a failure.
             unsafe { libc::kill(member, libc::SIGKILL) };
@@ -1139,7 +1126,7 @@ mod tests {
         let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
         let status = end_group(pid, QUICK).expect("reaped");
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
-        assert!(gone(pid));
+        assert!(gone_now(pid));
     }
 
     /// #1905: once a child is reaped, `signal` leaves its old pid and group id alone. Here the group id
@@ -1245,7 +1232,7 @@ mod tests {
             since + kill >= hurried + floor,
             "killed before the cut grace ran out: {events:?}"
         );
-        assert!(gone(pid), "the reaper never ended the child");
+        assert!(gone_now(pid), "the reaper never ended the child");
     }
 
     /// Outer half of [`a_server_hurry_never_counts_as_pending_probe`].
@@ -1320,11 +1307,7 @@ mod tests {
         let since = Instant::now();
         let job = end_server(pid, since + HANG_GUARD, None);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
-        let until = Instant::now() + HANG_GUARD;
-        while !gone(member) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let alive = !gone(member);
+        let alive = !gone_within(member, HANG_GUARD);
         if alive {
             // SAFETY: `member` is the test's own grandchild; do not leak it past a failure.
             unsafe { libc::kill(member, libc::SIGKILL) };
@@ -1381,7 +1364,7 @@ mod tests {
             kill - term >= crate::lsp::process::TERM_GRACE,
             "killed before the SIGTERM grace ran out: {events:?}"
         );
-        assert!(gone(pid));
+        assert!(gone_now(pid));
         drop(job);
     }
 
@@ -1399,7 +1382,7 @@ mod tests {
             "the hurry did not end the watch: {events:?}"
         );
         assert!(sent(&events, libc::SIGTERM), "{events:?}");
-        assert!(gone(pid));
+        assert!(gone_now(pid));
     }
 
     /// When the trace's first sent `sig` came, after its wait's `since`.

@@ -232,18 +232,9 @@ fn check(h: &Headless, m: &Model, after: &[String]) -> Result<(), TestCaseError>
     Ok(())
 }
 
-/// `n` cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920).
-fn cases(n: u32) -> ProptestConfig {
-    let scale = std::env::var("RUSE_PROPTEST_SCALE")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    ProptestConfig {
-        cases: n.saturating_mul(scale),
-        ..ProptestConfig::default()
-    }
-}
+#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+mod proptest_cases;
+use proptest_cases::cases;
 
 proptest! {
     #![proptest_config(cases(64))]

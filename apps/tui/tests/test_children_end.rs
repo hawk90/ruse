@@ -34,20 +34,13 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use support::fake_lsp::FakeServer;
 use support::hygiene::{self, TestDir, TEST_PID_ENV, UNTIL_ORPHANED};
-use support::{wait_until, Editor, Scratch, HANG_GUARD};
+use support::{gone_now, gone_within, wait_until, Editor, Scratch, HANG_GUARD};
 
 /// Names the file the probe copy writes its children's pids to; unset, the probe does nothing.
 const PROBE_ENV: &str = "RUSE_CHILDREN_PROBE";
 
 /// Names the file the tethered inner copy writes its pid to; unset, the inner probe does nothing.
 const INNER_ENV: &str = "RUSE_CHILDREN_INNER";
-
-/// Whether no process has `pid` (`kill(pid, 0)` fails with `ESRCH`; a zombie still counts as one).
-fn gone(pid: libc::pid_t) -> bool {
-    // SAFETY: signal 0 only probes whether `pid` exists.
-    let failed = unsafe { libc::kill(pid, 0) } == -1;
-    failed && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
 
 /// The pid in `path` once a process wrote it there.
 fn read_pid(path: &Path) -> libc::pid_t {
@@ -246,7 +239,7 @@ fn a_watcher_ends_with_its_copy() {
         .spawn()
         .expect("sh");
     let watcher = libc::pid_t::try_from(hygiene::tether(copy.id())).expect("a pid");
-    assert!(!gone(watcher), "the watcher runs while the copy does");
+    assert!(!gone_now(watcher), "the watcher runs while the copy does");
     drop(copy.stdin.take());
     let status = copy.wait().expect("reap the copy");
     assert!(
@@ -254,7 +247,7 @@ fn a_watcher_ends_with_its_copy() {
         "the copy ended by itself, not killed: {status}"
     );
     assert!(
-        wait_until(HANG_GUARD, || gone(watcher)),
+        gone_within(watcher, HANG_GUARD),
         "the watcher outlived its copy"
     );
 }
@@ -310,10 +303,10 @@ fn every_child_ends_when_its_test_is_killed() {
     ] {
         assert!(kinds.contains(&want), "no {want} child: {kinds:?}");
     }
-    wait_until(HANG_GUARD, || kids.iter().all(|(_, pid)| gone(*pid)));
+    wait_until(HANG_GUARD, || kids.iter().all(|(_, pid)| gone_now(*pid)));
     let left: Vec<_> = kids
         .iter()
-        .filter(|(_, pid)| !gone(*pid))
+        .filter(|(_, pid)| !gone_now(*pid))
         .cloned()
         .collect();
     for (_, pid) in &left {
