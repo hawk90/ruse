@@ -306,7 +306,7 @@ const UNDER_CTTY: &str = "RUSE_TEST_UNDER_CTTY";
 fn the_editor_on_a_slave_never_reaches_the_runners_terminal() {
     use std::os::unix::io::AsRawFd;
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     if std::env::var_os(UNDER_CTTY).is_some() {
         return;
     }
@@ -327,10 +327,8 @@ fn the_editor_on_a_slave_never_reaches_the_runners_terminal() {
         "the_inband_resize_report_is_the_source_under_mode_2048",
         "a_sigwinch_is_the_resize_without_mode_2048",
     ];
-    let mut copy = Command::new(std::env::current_exe().expect("the test binary"));
-    copy.args(tests)
-        .args(["--exact", "--test-threads=1"])
-        .env(UNDER_CTTY, "1")
+    let mut copy = support::proc_probe::test_copy(module_path!(), &tests);
+    copy.env(UNDER_CTTY, "1")
         .stdin(Stdio::from(slave))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -349,10 +347,5 @@ fn the_editor_on_a_slave_never_reaches_the_runners_terminal() {
         .wait_with_output()
         .expect("the copy ends");
     drop(master);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("3 passed"),
-        "under a controlling terminal:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    support::proc_probe::assert_copy_ran(&out, tests.len(), "under a controlling terminal");
 }

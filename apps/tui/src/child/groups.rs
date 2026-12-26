@@ -131,7 +131,7 @@ mod tests {
 
     fn outer(probe: &str) {
         if std::env::var_os(PROBE_ENV).is_none() {
-            crate::pty::lifecycle_tests::run_probe("child::groups::tests", PROBE_ENV, probe);
+            crate::pty::lifecycle_tests::run_probe(module_path!(), PROBE_ENV, probe);
         }
     }
 

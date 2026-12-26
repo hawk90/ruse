@@ -140,10 +140,12 @@ pub(crate) use hygiene::{detached, output_tethered, spawn_tethered};
 #[cfg(test)]
 pub(crate) use hygiene::{TestDir, ALIVE, UNTIL_ORPHANED};
 // The tests' liveness bound and process probes (`tests/support/proc_probe.rs`, #2807), which hygiene loads.
+#[cfg(all(test, unix))]
+pub(crate) use hygiene::proc_probe::{
+    assert_copy_ran, gone_now, gone_within, test_copy, thread_cpu, threads,
+};
 #[cfg(test)]
 pub(crate) use hygiene::proc_probe::{assert_shutdown_then_exit, wait_until, HANG_GUARD};
-#[cfg(all(test, unix))]
-pub(crate) use hygiene::proc_probe::{gone_now, gone_within, thread_cpu, threads};
 
 /// The one builder of `sh`-scripted fake language servers (#2547, #2529): read before reply, the same under
 /// dash and bash, no wait past the test (`tests/support/fake_lsp.rs`).
@@ -159,6 +161,10 @@ pub(crate) use fake_lsp::FakeServer;
 
 /// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`crates/core/tests/common/proptest_cases.rs`).
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "shared test support: unit tests use `cases`, integration tests `beside`"
+)]
 #[path = "../../../crates/core/tests/common/proptest_cases.rs"]
 mod proptest_cases;
 #[cfg(test)]
@@ -341,5 +347,31 @@ mod tests {
         assert!(!crate::gone_now(pid), "a zombie still has its pid");
         child.wait().expect("reap sh");
         assert!(crate::gone_now(pid), "a reaped child is gone");
+    }
+
+    /// #2820: a copy of this binary runs the test its `module_path!()`-derived name gives, and a name no
+    /// test has runs 0 tests and still exits 0, which only the count catches.
+    #[test]
+    fn a_test_copy_runs_its_named_test_and_counts_it() {
+        assert_eq!(
+            super::hygiene::proc_probe::test_name("ruse_tui::a::b", "t"),
+            "a::b::t"
+        );
+        assert_eq!(
+            super::hygiene::proc_probe::test_name("pty_tty_reader", "t"),
+            "t"
+        );
+        let probe = "a_pid_is_gone_only_when_no_process_has_it";
+        let out = crate::output_tethered(&mut crate::test_copy(module_path!(), &[probe]))
+            .expect("the copy");
+        crate::assert_copy_ran(&out, 1, "the derived name");
+        let stale =
+            crate::output_tethered(&mut crate::test_copy("ruse_tui::tests", &["no_such_test"]))
+                .expect("the copy");
+        assert!(stale.status.success(), "a copy that ran nothing exits 0");
+        assert_eq!(
+            super::hygiene::proc_probe::passed(&String::from_utf8_lossy(&stale.stdout)),
+            Some(0)
+        );
     }
 }

@@ -26,32 +26,17 @@ use crate::{gone_now, gone_within, HANG_GUARD};
 
 /// Run `probe` (a test fn in this module) alone in a fresh copy of this test binary and require it passed.
 fn run_isolated(probe: &str) {
-    run_probe("pty::lifecycle_tests", PROBE_ENV, probe);
+    run_probe(module_path!(), PROBE_ENV, probe);
 }
 
-/// Run `probe` (a test fn in `module`, a path from the crate root) alone in a fresh copy of this test
+/// Run `probe` (a test fn in `module`, the caller's `module_path!()`) alone in a fresh copy of this test
 /// binary with `env` set to the probe's name, and require it passed. The LSP lifecycle probes share it
 /// (#1753).
 pub(crate) fn run_probe(module: &str, env: &str, probe: &str) {
-    let name = format!("{module}::{probe}");
-    let exe = std::env::current_exe().expect("test binary path");
     // Tethered: a killed run does not leave the copy (and so its children) running (#2552).
-    let out = crate::output_tethered(
-        std::process::Command::new(exe)
-            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
-            .env(env, probe),
-    )
-    .expect("re-run the test binary");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "isolated probe {name} failed\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
-    );
-    assert!(
-        stdout.contains("1 passed"),
-        "isolated probe {name} did not run\n--- stdout\n{stdout}"
-    );
+    let out = crate::output_tethered(crate::test_copy(module, &[probe]).env(env, probe))
+        .expect("re-run the test binary");
+    crate::assert_copy_ran(&out, 1, &format!("isolated probe {probe}"));
 }
 
 /// Whether this process is the isolated copy that should run `probe`.
@@ -477,20 +462,15 @@ fn masters_held_by_a_later_child(masters: &[(&str, i32)]) -> String {
         .map(|&(label, fd)| format!("{label}={fd}={}", fd_identity(fd).expect("a live master")))
         .collect::<Vec<_>>()
         .join(";");
-    let probe = "pty::lifecycle_tests::a_later_child_inherits_no_master_probe";
+    let probe = "a_later_child_inherits_no_master_probe";
     let out = crate::output_tethered(
-        std::process::Command::new(std::env::current_exe().expect("test binary path"))
-            .args([probe, "--exact", "--test-threads=1", "--nocapture"])
-            .env(PROBE_ENV, "a_later_child_inherits_no_master_probe")
+        crate::test_copy(module_path!(), &[probe])
+            .env(PROBE_ENV, probe)
             .env(MASTERS_ENV, &masters),
     )
     .expect("re-run the test binary");
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    crate::assert_copy_ran(&out, 1, "the master probe");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success() && stdout.contains("1 passed"),
-        "the probe did not run\n{stdout}\n{stderr}"
-    );
     // On stderr, each on its own line: the harness's `test … ` prefix shares stdout's line.
     stderr
         .lines()

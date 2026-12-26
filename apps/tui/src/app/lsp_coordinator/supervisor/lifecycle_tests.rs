@@ -141,7 +141,7 @@ fn fds_threads_and_children_return_to_baseline() {
         return; // this copy runs only its probe
     }
     run_probe(
-        "app::lsp_coordinator::supervisor::lifecycle_tests",
+        module_path!(),
         PROBE_ENV,
         "fds_threads_and_children_return_to_baseline_probe",
     );

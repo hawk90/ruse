@@ -65,15 +65,8 @@ fn crossterm_events(bytes: &[u8]) -> Vec<String> {
     let (master, slave) = raw_pty();
     let mut writer = std::fs::File::from(master.try_clone().expect("dup master"));
     writer.write_all(bytes).expect("write to the pty");
-    let exe = std::env::current_exe().expect("test binary path");
     let child = crate::spawn_tethered(
-        crate::detached(&mut std::process::Command::new(exe))
-            .args([
-                "terminal::input::decode::tests::smoke_tests::smoke_child",
-                "--exact",
-                "--test-threads=1",
-                "--nocapture",
-            ])
+        crate::detached(&mut crate::test_copy(module_path!(), &["smoke_child"]))
             .env(CHILD_ENV, "1")
             .stdin(std::process::Stdio::from(slave))
             .stdout(std::process::Stdio::piped())
@@ -83,13 +76,8 @@ fn crossterm_events(bytes: &[u8]) -> Vec<String> {
     let out = child.wait_with_output().expect("wait for the child copy");
     // The master stays open until the child is done: a closed master is a hang-up, which crossterm spins on.
     drop(master);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("1 passed"),
-        "child failed for {bytes:?}\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    stdout
+    crate::assert_copy_ran(&out, 1, &format!("the child for {bytes:?}"));
+    String::from_utf8_lossy(&out.stdout)
         .lines()
         // libtest writes `test … ... ` on the line the first event lands on.
         .filter_map(|l| l.split_once("EV ").map(|(_, e)| e.to_owned()))

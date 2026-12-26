@@ -21,7 +21,7 @@ use ruse_core::{
 
 #[path = "common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 /// One cell of the model text: a byte, or the gap position of anchor `i` (an index into `Model::anchors`).
 #[derive(Clone, Copy, Debug)]
@@ -216,7 +216,7 @@ impl History {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// The document matches the cell model after every step: bytes, anchor offsets and flags, the
     /// modified flag, and the invariant walker.
@@ -524,7 +524,7 @@ fn replay(model: &mut LineModel, ch: &Lines, saved: &mut Option<Vec<Option<(usiz
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// Line anchors and marks match the line model after every step (anchor-store §3.1, #686, #906).
     #[test]

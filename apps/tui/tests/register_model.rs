@@ -234,10 +234,10 @@ fn check(h: &Headless, m: &Model, after: &[String]) -> Result<(), TestCaseError>
 
 #[path = "../../../crates/core/tests/common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 proptest! {
-    #![proptest_config(cases(64))]
+    #![proptest_config(beside(64))]
 
     #[test]
     fn registers_follow_the_vim_rules(

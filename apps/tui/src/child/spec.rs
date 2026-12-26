@@ -698,13 +698,14 @@ mod tests {
     /// test run itself was started (`</dev/null` included).
     #[test]
     fn unset_stdio_is_null_and_stderr_is_the_classs() {
-        let name = "child::spec::tests::unset_stdio_is_null_and_stderr_is_the_classs";
         if std::env::var_os(STDIO_PROBE).is_some() {
             return stdio_by_class();
         }
-        let mut run = Command::new(std::env::current_exe().expect("test binary path"));
-        run.args([name, "--exact", "--test-threads=1", "--nocapture"])
-            .env(STDIO_PROBE, "1")
+        let mut run = crate::test_copy(
+            module_path!(),
+            &["unset_stdio_is_null_and_stderr_is_the_classs"],
+        );
+        run.env(STDIO_PROBE, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -712,12 +713,7 @@ mod tests {
         let stdin = copy.stdin.take(); // held open, not written, until the copy is done
         let out = copy.wait_with_output().expect("the copy ends");
         drop(stdin);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            out.status.success() && stdout.contains("1 passed"),
-            "the stdio checks failed\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
-        );
+        crate::assert_copy_ran(&out, 1, "the stdio checks");
     }
 
     /// The checks of [`unset_stdio_is_null_and_stderr_is_the_classs`], in the copy with piped stdio.

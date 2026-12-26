@@ -16,7 +16,7 @@ use ruse_core::{
 
 #[path = "common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 fn changes(d: ChangeDrain) -> Vec<ChangeEntry> {
     match d {
@@ -208,7 +208,7 @@ fn command() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// Any run of edits, empty transactions, undos, redos, chronological moves, `U` and undo blocks, with
     /// drains anywhere in it: the drained entries replay forwards to the document and backwards to the

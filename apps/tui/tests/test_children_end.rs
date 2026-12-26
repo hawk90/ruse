@@ -30,7 +30,7 @@ mod support;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 
 use support::fake_lsp::FakeServer;
 use support::hygiene::{self, TestDir, TEST_PID_ENV, UNTIL_ORPHANED};
@@ -55,15 +55,36 @@ fn read_pid(path: &Path) -> libc::pid_t {
     pid.unwrap()
 }
 
-/// A copy of this binary running the one test `name`, with `env`; spawn it with `hygiene::spawn_tethered`.
-fn copy(name: &str, env: (&str, &Path)) -> Command {
-    let mut cmd = Command::new(std::env::current_exe().expect("the test binary"));
-    cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
-        .env(env.0, env.1)
+/// A copy of this binary running the one test `name`, with `env`, its output written to `log`; spawn it
+/// with `hygiene::spawn_tethered` and wait for it with [`until_up`].
+fn copy(name: &str, env: (&str, &Path), log: &Path) -> Command {
+    let log = std::fs::File::create(log).expect("the copy's log");
+    let mut cmd = support::proc_probe::test_copy(module_path!(), &[name]);
+    cmd.env(env.0, env.1)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(log.try_clone().expect("the copy's log"))
+        .stderr(log);
     cmd
+}
+
+/// Wait until `up` holds for a [`copy`] that never ends by itself. A copy that ends first ran no test
+/// (a name no test has) or failed: that fails here at once, with its `log`, not after the hang guard.
+fn until_up(copy: &mut Child, log: &Path, mut up: impl FnMut() -> bool) -> bool {
+    let mut ended = None;
+    let held = wait_until(HANG_GUARD, || {
+        ended = copy.try_wait().expect("poll the copy");
+        up() || ended.is_some()
+    });
+    if let (Some(status), false) = (ended, up()) {
+        let out = Output {
+            status,
+            stdout: std::fs::read(log).unwrap_or_default(),
+            stderr: Vec::new(),
+        };
+        support::proc_probe::assert_copy_ran(&out, 1, "the copy ended before it was up");
+        panic!("the copy ran its test and ended ({status}) before it was up");
+    }
+    held
 }
 
 /// Wait here until this process is killed: the probe's end. A child that is to outlive it must not
@@ -179,9 +200,15 @@ fn probe_children() {
 
     // A tethered copy of this binary that parks: only the tether ends it.
     let inner_copy = dir.path("copy.pid");
-    let copy = hygiene::spawn_tethered(&mut copy("probe_inner", (INNER_ENV, &inner_copy)))
-        .expect("the inner copy");
+    let inner_log = dir.path("copy.log");
+    let mut copy = hygiene::spawn_tethered(&mut copy(
+        "probe_inner",
+        (INNER_ENV, &inner_copy),
+        &inner_log,
+    ))
+    .expect("the inner copy");
     lines.push(format!("copy {}", copy.id()));
+    until_up(&mut copy, &inner_log, || inner_copy.exists());
     read_pid(&inner_copy);
 
     // An editor on a PTY whose fake `rust-analyzer` holds: the PTY's hangup ends the editor, and the
@@ -262,11 +289,12 @@ fn every_child_ends_when_its_test_is_killed() {
     // first `TestDir::new` sweeps the shared base) takes the dead probe's dir before this test looks.
     let base = dir.join("base");
     std::fs::create_dir(&base).expect("the probe's base");
+    let log = dir.join("probe.log");
     let mut probe = hygiene::spawn_tethered(
-        copy("probe_children", (PROBE_ENV, &out)).env(hygiene::BASE_ENV, &base),
+        copy("probe_children", (PROBE_ENV, &out), &log).env(hygiene::BASE_ENV, &base),
     )
     .expect("the probe copy");
-    let up = wait_until(HANG_GUARD, || out.exists());
+    let up = until_up(&mut probe, &log, || out.exists());
     probe.kill().expect("SIGKILL the probe");
     probe.wait().expect("reap the probe");
     assert!(up, "the probe never started its children");

@@ -106,3 +106,56 @@ pub fn assert_shutdown_then_exit(got: &[String]) {
         );
     }
 }
+
+/// The name libtest gives the test fn `test` of the module whose `module_path!()` is `module`: that path
+/// without its first segment, the crate (#2820). Derived, never spelled, so a moved file or module still
+/// names its own test.
+pub fn test_name(module: &str, test: &str) -> String {
+    match module.split_once("::") {
+        Some((_, path)) => format!("{path}::{test}"),
+        None => test.to_owned(),
+    }
+}
+
+/// A copy of this test binary that runs exactly the tests `tests` of `module` (the caller's
+/// `module_path!()`, [`test_name`]) on one thread, their output uncaptured. Start it tethered
+/// (`hygiene::spawn_tethered`) and check it with [`assert_copy_ran`].
+#[allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: a test's own copy of the test binary, which the caller tethers"
+)]
+pub fn test_copy(module: &str, tests: &[&str]) -> std::process::Command {
+    let mut cmd = std::process::Command::new(std::env::current_exe().expect("the test binary"));
+    cmd.args(tests.iter().map(|t| test_name(module, t))).args([
+        "--exact",
+        "--test-threads=1",
+        "--nocapture",
+    ]);
+    cmd
+}
+
+/// How many tests libtest's summary in `stdout` says passed, if it printed one.
+pub fn passed(stdout: &str) -> Option<usize> {
+    let (_, summary) = stdout.rsplit_once("test result: ")?;
+    let (_, rest) = summary.split_once(". ")?;
+    rest.split_once(" passed")?.0.parse().ok()
+}
+
+/// Require that a [`test_copy`] passed and ran exactly `n` tests. A copy whose name matches no test runs 0
+/// and exits 0, so its success alone proves nothing.
+#[track_caller]
+pub fn assert_copy_ran(out: &std::process::Output, n: usize, what: &str) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "{what}: the copy failed ({})\n--- stdout\n{stdout}\n--- stderr\n{stderr}",
+        out.status
+    );
+    let ran = passed(&stdout);
+    assert_eq!(
+        ran,
+        Some(n),
+        "{what}: the copy ran {ran:?} tests, not {n}: a name no test has?\n--- stdout\n{stdout}"
+    );
+}

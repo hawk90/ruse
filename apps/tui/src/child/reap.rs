@@ -1189,7 +1189,7 @@ mod tests {
             return; // this copy runs only its probe
         }
         crate::pty::lifecycle_tests::run_probe(
-            "child::reap::tests",
+            module_path!(),
             PROBE_ENV,
             "a_background_end_returns_at_once_and_the_reaper_kills_probe",
         );
@@ -1242,7 +1242,7 @@ mod tests {
             return;
         }
         crate::pty::lifecycle_tests::run_probe(
-            "child::reap::tests",
+            module_path!(),
             PROBE_ENV,
             "a_server_hurry_never_counts_as_pending_probe",
         );

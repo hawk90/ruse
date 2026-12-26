@@ -195,7 +195,7 @@ fn can_redo(ws: &Workspace) -> bool {
 
 #[path = "../../../crates/core/tests/common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 /// One line edit of the fold model property.
 #[derive(Clone, Copy, Debug)]
@@ -268,7 +268,7 @@ fn line_op() -> impl Strategy<Value = LineOp> {
 }
 
 proptest! {
-    #![proptest_config(cases(200))]
+    #![proptest_config(beside(200))]
 
     /// The fold model property (#819, #903): a manual fold follows line edits as nvim's `foldMarkAdjust`
     /// moves it. The model marks the lines in the fold (see [`LineOp::apply`]); the fold must run from
@@ -302,7 +302,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(cases(600))]
+    #![proptest_config(beside(600))]
 
     /// ANY session (including `u`/CTRL-R): per-key UTF-8 + cursor-boundary, and a full undo terminates
     /// and restores the initial buffer. `undo-all -> root` is valid however the session branched history.
@@ -474,7 +474,7 @@ const LIFETIME_KEYS: &[&str] = &[
 ];
 
 proptest! {
-    #![proptest_config(cases(64))]
+    #![proptest_config(beside(64))]
 
     /// RFC-0040 slice 2 (#945): after every key, no session map names a wiped buffer or a retired View
     /// (the lifecycle walker in `assert_invariants`), and the fold state stays well formed, whatever mix

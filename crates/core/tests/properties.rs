@@ -20,7 +20,7 @@ use ruse_core::{
 
 #[path = "common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 /// An arbitrary buffer: any sequence of Unicode scalars (incl. newlines / control chars) as UTF-8 bytes.
 fn text() -> impl Strategy<Value = Vec<u8>> {
@@ -151,7 +151,7 @@ fn policy() -> impl Strategy<Value = AnchorPolicy> {
 }
 
 proptest! {
-    #![proptest_config(cases(128))]
+    #![proptest_config(beside(128))]
 
     /// The headline safety property: no sequence of commands, from any buffer, ever produces invalid UTF-8
     /// or leaves the cursor off a character boundary or out of bounds. This is the invariant that a
@@ -256,7 +256,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// A constructed `EditList` is always sorted ascending and pairwise disjoint (touching-at-a-point is
     /// allowed); overlaps are rejected, never silently accepted.
@@ -290,7 +290,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(cases(128))]
+    #![proptest_config(beside(128))]
 
     /// Transaction atomicity (INV-TXN / F-001): a transaction applies fully or not at all. A rejected apply
     /// — stale base revision, or an edit out of range — leaves the document's bytes AND revision *exactly*
@@ -412,7 +412,7 @@ fn track() -> impl Strategy<Value = Track> {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// INV-ANCHOR (#686, #758, #941): the store — offset-ordered, with shifts applied lazily per region —
     /// puts every anchor, across several transactions, exactly where the one-anchor rules do (`map_byte`
@@ -672,7 +672,7 @@ fn rests_on_clusters(init: Vec<u8>, cmds: &[Command]) -> Result<(), TestCaseErro
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// The cursor never rests inside a user-perceived character (F-002, #909): after any motion, `x`,
     /// undo or `<Esc>` over wide, combining, ZWJ and flag text, it sits on an extended grapheme cluster
@@ -741,7 +741,7 @@ fn undo_op() -> impl Strategy<Value = UndoOp> {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// The undo bound (RFC-0026 §1): random changes and undo moves under random limits keep the tree
     /// valid, the text equal to the text its current state was made with (so every kept state still
@@ -860,7 +860,7 @@ fn scanned_starts(b: &[u8]) -> Vec<usize> {
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// INV-QUERY-SNAPSHOT with the line index (D-080, RFC-0039 slice 1): across random edits, undos and
     /// redos, every snapshot taken along the way still reads its own id, revision, text and lines, and each
@@ -1042,7 +1042,7 @@ fn check_planted(
 }
 
 proptest! {
-    #![proptest_config(cases(256))]
+    #![proptest_config(beside(256))]
 
     /// RFC-0051 (D-094), criteria 1-3 on a bare Document: through transactions, empty transactions, undo,
     /// redo, `g-`/`g+` (`:earlier`/`:later`), `U`, any undo bound, an `'autoread'` reload, `:e!` under

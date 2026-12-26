@@ -395,10 +395,10 @@ const COMMANDS: &[&str] = &[
 
 #[path = "../../../crates/core/tests/common/proptest_cases.rs"]
 mod proptest_cases;
-use proptest_cases::cases;
+use proptest_cases::beside;
 
 proptest! {
-    #![proptest_config(cases(96))]
+    #![proptest_config(beside(96))]
 
     #[test]
     fn any_digit_run_before_any_command_returns(

@@ -517,15 +517,10 @@ mod tests {
     /// `ignore_sigchld`, and require it passed: signal dispositions are process-wide, so a probe that changes
     /// them runs in a process of its own.
     fn run_probe(probe: &str, ignore_sigchld: bool) {
-        let name = format!("signals::tests::{probe}");
         // Tethered (#2552): spawned directly, so the ignored SIGCHLD of the hook below survives (a shell
         // that execs the copy may reset it: dash does).
-        let mut command =
-            std::process::Command::new(std::env::current_exe().expect("test binary path"));
-        command
-            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
-            .env(PROBE_ENV, probe)
-            .stdin(Stdio::null());
+        let mut command = crate::test_copy(module_path!(), &[probe]);
+        command.env(PROBE_ENV, probe).stdin(Stdio::null());
         if ignore_sigchld {
             // SAFETY: the hook runs in the forked child before exec and makes one async-signal-safe call.
             unsafe {
@@ -536,16 +531,7 @@ mod tests {
             }
         }
         let out = crate::output_tethered(&mut command).expect("re-run the test binary");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            out.status.success(),
-            "probe {name} failed\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
-        );
-        assert!(
-            stdout.contains("1 passed"),
-            "probe {name} did not run\n--- stdout\n{stdout}"
-        );
+        crate::assert_copy_ran(&out, 1, &format!("probe {probe}"));
     }
 
     /// Whether this process is the re-run copy that should run `probe`.

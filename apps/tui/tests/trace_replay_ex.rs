@@ -431,6 +431,10 @@ const EMACS_PIECES: &[&str] = &[
     "<C-Space><C-f><C-w>",
 ];
 
+#[allow(
+    dead_code,
+    reason = "shared test support: unit tests use `cases`, integration tests `beside`"
+)]
 #[path = "../../../crates/core/tests/common/proptest_cases.rs"]
 mod proptest_cases;
 
