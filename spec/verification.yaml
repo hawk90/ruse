@@ -14,20 +14,25 @@
 # Pass cache (#2783, tools/rusekit/verify/cache.py): a step that passed on the same inputs is not run again
 # locally; CI never uses it. The key hashes the whole worktree, so these fields only narrow it:
 #   cache_exclude: repo-relative globs the step cannot depend on (`*` stays in one segment, `**` spans).
-#     A path left out means a rerun, never a skip; tools/tests/test_verify_cache.py fails when a Rust
-#     source names an excluded path.
+#     A path left out means a rerun, never a skip. A `.rs` file is never excluded, whatever the glob says:
+#     apps/tui/tests/no_stray_scratch_dirs.rs reads every `.rs` file under the root. tools/tests/test_verify_cache.py
+#     fails when an exclusion names no file extension, when it matches a file a Rust directory walk reads
+#     (its table of walkers must list every Rust file that calls `read_dir` beside CARGO_MANIFEST_DIR), or
+#     when a Rust string literal, a `.join("…")` chain or a bare top-level file name resolves to an excluded
+#     path or to a directory holding one. A path built at run time any other way is not seen.
 #   cache_head: <reason> — the step also reads the git history, so HEAD's commit joins its key.
 #   no_cache: <reason> — the step's inputs reach past the tree (the network, remote refs); it always runs.
 # None of them changes `cmd`, so CI-equals-local is unaffected.
 
-# Paths no cargo step reads: prose, the Python tooling and CI config. Rust reads spec/config-schema.yaml,
-# spec/parity/** and tools/parity/fixtures/**, so those stay in the key.
+# Files no cargo step reads, each glob scoped to an extension: prose, the Python tooling and CI config.
+# Rust reads spec/config-schema.yaml, spec/parity/** and tools/parity/fixtures/**, so those stay in the key.
 not_rust_inputs: &not_rust_inputs
-  - "docs/**"
+  - "docs/**/*.md"
   - "*.md"
   - "spec/*.md"
-  - "spec/templates/**"
-  - "spec/contracts/**"
+  - "spec/templates/*.md"
+  - "spec/templates/*.yaml"
+  - "spec/contracts/*.yaml"
   - "spec/PRD.yaml"
   - "spec/capabilities.yaml"
   - "spec/phases.yaml"
@@ -44,9 +49,10 @@ not_rust_inputs: &not_rust_inputs
   - "spec/verification.yaml"
   - "spec/dependencies.yaml"
   - "spec/architecture.yaml"
-  - ".github/**"
-  - "tools/rusekit/**"
-  - "tools/tests/**"
+  - ".github/**/*.yml"
+  - ".github/**/*.md"
+  - "tools/rusekit/**/*.py"
+  - "tools/tests/**/*.py"
   - "tools/*.py"
   - "lefthook.yml"
   - "renovate.json"

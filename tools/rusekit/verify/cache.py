@@ -2,20 +2,24 @@
 
 A step's key hashes everything that can change its result:
 
-- the worktree: every tracked and untracked-not-ignored file (`git ls-files -co --exclude-standard`), by its
-  bytes on disk (uncommitted edits count, no git filters applied), its file kind and executable bit, and
-  whether git tracks it, minus the step's `cache_exclude` globs. The default is the whole tree, so a
-  missing exclusion means a rerun, never a skip;
-- the step's name, its command line and its exclusion list;
-- the versions of the tools it runs (`rustc -vV` and `cargo -vV` under the toolchain the command names,
-  `cargo deny --version`, `actionlint -version`, this interpreter and PyYAML), and cargo's config files
-  outside the tree (`$CARGO_HOME/config.toml`, and `.cargo/config.toml` in each directory above the root);
-- the environment variables that can change a result (`result_env`);
+- the worktree: every tracked and untracked-not-ignored file (`git ls-files -co --exclude-standard`), plus every
+  ignored `.rs` file that a Rust test walking the repo root sees (`ignored_rust_files`), by its bytes on disk
+  (uncommitted edits count, no git filters applied), its file kind and executable bit, and whether git tracks
+  it, minus the step's `cache_exclude` globs. A `.rs` file is never excluded. The default is the whole tree,
+  so a missing exclusion means a rerun, never a skip;
+- the step's command line;
+- the versions of the tools it runs: for a cargo step `rustc -vV`, `cargo -vV` (under the toolchain the
+  command names) and `python3 --version` (the PTY tests run Python fixtures); `cargo deny --version`;
+  `actionlint -version`; this interpreter and PyYAML for a step it runs; and, for a cargo step, cargo's
+  config files (`$CARGO_HOME/config{,.toml}` and `.cargo/config{,.toml}` in the root and every directory
+  above it);
+- the environment variables that can change a result (`result_env`), PATH included;
 - HEAD's commit id, for a step whose registry entry says `cache_head` (it also reads the git history).
 
 A step marked `no_cache` (its inputs reach past the tree, e.g. the network) always runs. Only a pass is
-stored, and only when the tree did not change while the step ran. Entries live in
-`$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by every worktree of the clone.
+stored, and only when the step's key is the same after the run as before it; an edit made and reverted
+while one step runs is not seen. Entries live in `$(git rev-parse --git-common-dir)/ruse/verify-cache/`,
+shared by every worktree of the clone.
 """
 from __future__ import annotations
 
@@ -30,14 +34,15 @@ import time
 
 from rusekit import repo
 
-KEY_VERSION = "ruse-verify-cache/1"
+KEY_VERSION = "ruse-verify-cache/2"
 MAX_AGE_S = 30 * 24 * 3600
 
 # Variables that change only how fast or how verbosely a step runs, never whether it passes.
 ENV_IGNORED = {"CARGO_BUILD_JOBS"}
 ENV_IGNORED_PREFIXES = ("CARGO_TERM_",)
-ENV_PREFIXES = ("RUST", "CARGO_", "PROPTEST_", "RUSE_", "PYTHON", "LC_")
-ENV_NAMES = ("HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR")
+ENV_PREFIXES = ("RUST", "CARGO_", "CLIPPY_", "PROPTEST_", "RUSE_", "PYTHON", "LC_", "GIT_", "XDG_")
+ENV_NAMES = ("PATH", "HOME", "SHELL", "TERM", "LANG", "TMPDIR", "NO_COLOR", "COLORTERM", "TERM_PROGRAM",
+             "DISPLAY", "WAYLAND_DISPLAY", "SSH_TTY", "SSH_CONNECTION")
 # Set per session (socket path and pid): only whether it is set reaches the code that reads it.
 ENV_PRESENCE = ("TMUX",)
 
@@ -94,9 +99,26 @@ def _ls(root: str, *args: str) -> list[str] | None:
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
 
 
+def ignored_rust_files(root: str, known: set[str]) -> list[str]:
+    """`.rs` files outside `known` that apps/tui/tests/no_stray_scratch_dirs.rs reads: its walk starts at
+    the root, skips every directory named `target` or starting with `.`, follows no link and reads every
+    regular `.rs` file, ignored ones (dist/, diagnostic-bundle/) included."""
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x != "target" and not x.startswith(".")
+                   and not os.path.islink(os.path.join(d, x))]
+        for f in files:
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            if f.endswith(".rs") and rel not in known and not os.path.islink(p):
+                out.append(rel)
+    return out
+
+
 def tree_entries(root: str) -> list[tuple[str, str]] | None:
-    """(path, state) for every tracked and untracked-not-ignored file, sorted; None outside a git checkout.
-    The state names whether git tracks it, its kind, its executable bit and a hash of its bytes."""
+    """(path, state) for every tracked and untracked-not-ignored file and every ignored `.rs` file a root
+    walker reads, sorted; None outside a git checkout. The state names whether git tracks or ignores it,
+    its kind, its executable bit and a hash of its bytes."""
     tracked = _ls(root, "-c")
     untracked = _ls(root, "-o", "--exclude-standard")
     if tracked is None or untracked is None:
@@ -105,6 +127,8 @@ def tree_entries(root: str) -> list[tuple[str, str]] | None:
     for flag, paths in (("t", tracked), ("u", untracked)):
         for rel in paths:
             entries[rel] = f"{flag} {_file_state(os.path.join(root, rel))}"
+    for rel in ignored_rust_files(root, set(entries)):
+        entries[rel] = f"i {_file_state(os.path.join(root, rel))}"
     return sorted(entries.items())
 
 
@@ -128,7 +152,7 @@ def tree_digest(entries: list[tuple[str, str]], exclude: list[str]) -> str:
     skip = matcher(exclude)
     h = hashlib.sha256()
     for rel, state in entries:
-        if not skip(rel):
+        if rel.endswith(".rs") or not skip(rel):
             h.update(f"{rel}\0{state}\n".encode("utf-8", "surrogateescape"))
     return h.hexdigest()
 
@@ -147,13 +171,13 @@ TOOL_PROBES = {"actionlint": [["actionlint", "-version"]], "cargo-deny": [["carg
 
 def _rust_probes(cmd: list[str]) -> list[list[str]]:
     tc = [cmd[1]] if cmd[0] == "cargo" and len(cmd) > 1 and cmd[1].startswith("+") else []
-    return [["rustc", *tc, "-vV"], ["cargo", *tc, "-vV"]]
+    return [["rustc", *tc, "-vV"], ["cargo", *tc, "-vV"], ["python3", "--version"]]
 
 
-def _cargo_configs(root: str) -> list[str]:
-    home = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+def _cargo_configs(root: str, environ: dict[str, str]) -> list[str]:
+    home = environ.get("CARGO_HOME") or os.path.join(environ.get("HOME") or os.path.expanduser("~"), ".cargo")
     dirs = [home]
-    cur = os.path.dirname(os.path.abspath(root))
+    cur = os.path.abspath(root)
     while True:
         dirs.append(os.path.join(cur, ".cargo"))
         parent = os.path.dirname(cur)
@@ -170,7 +194,15 @@ def _cargo_configs(root: str) -> list[str]:
     return out
 
 
-def tool_versions(step: dict, root: str, run_probe=probe) -> list[str] | None:
+def python_version() -> str:
+    try:
+        import yaml
+        return f"python {sys.version} pyyaml {yaml.__version__}"
+    except ImportError:
+        return f"python {sys.version} pyyaml absent"
+
+
+def tool_versions(step: dict, root: str, run_probe=probe, environ: dict[str, str] | None = None) -> list[str] | None:
     """The versions of every tool the step runs, None if one cannot be read or the tool is unknown here."""
     cmd, needs = step["cmd"], step.get("needs", "python3")
     probes: list[list[str]] = []
@@ -188,13 +220,9 @@ def tool_versions(step: dict, root: str, run_probe=probe) -> list[str] | None:
             return None
         out.append(f"{' '.join(argv)}: {v}")
     if cmd[0] == sys.executable:
-        try:
-            import yaml
-            out.append(f"python {sys.version} pyyaml {yaml.__version__}")
-        except ImportError:
-            out.append(f"python {sys.version} pyyaml absent")
+        out.append(python_version())
     if rust:
-        out += _cargo_configs(root)
+        out += _cargo_configs(root, os.environ if environ is None else environ)
     return out
 
 
@@ -205,7 +233,8 @@ class Keyer:
         self.root = root
         self._probe_cache: dict[tuple[str, ...], str | None] = {}
         self._run_probe = run_probe
-        self.env = result_env(environ)
+        self.environ = dict(os.environ if environ is None else environ)
+        self.env = result_env(self.environ)
         self._head = head
         self.entries = tree_entries(root)
 
@@ -228,12 +257,11 @@ class Keyer:
         """The step's key, or None when it must run uncached."""
         if step.get("no_cache") or self.entries is None:
             return None
-        tools = tool_versions(step, self.root, self._cached_probe)
+        tools = tool_versions(step, self.root, self._cached_probe, self.environ)
         if tools is None:
             return None
-        exclude = list(step.get("cache_exclude") or [])
-        parts = [KEY_VERSION, f"step {step['name']}", "cmd " + json.dumps(step["cmd"]),
-                 "exclude " + json.dumps(exclude), "tree " + tree_digest(self.entries, exclude),
+        parts = [KEY_VERSION, "cmd " + json.dumps(step["cmd"]),
+                 "tree " + tree_digest(self.entries, list(step.get("cache_exclude") or [])),
                  *(f"tool {t}" for t in tools), *(f"env {e}" for e in self.env)]
         if step.get("cache_head"):
             head = self.head()

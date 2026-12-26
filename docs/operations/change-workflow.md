@@ -221,14 +221,28 @@ crate dependency-cycle detection; enforces an explicit `crate_layers:` direction
 spec/dependencies.yaml; the source rules of spec/architecture.yaml; and RFC-0049 R3's INV exemption rule).
 Both are wired into `verify`.
 
-`verify` caches passes (#2783, `tools/rusekit/verify/cache.py`). A step's key hashes every tracked and
-untracked-not-ignored file of the worktree as it is on disk, minus the step's `cache_exclude` globs in
-`spec/verification.yaml` (a path not listed means a rerun, never a skip), plus its command, the versions of the tools
-it runs and the environment variables that can change its result; a `cache_head` step adds HEAD, and a `no_cache`
-step always runs. Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by
-every worktree, and only when the tree did not change while the step ran. A skipped step prints
-`cached (passed at <commit>)` and its evidence record says `"cached": true` with the original duration. `--no-cache`
-runs every step (and still stores the passes). CI never uses the cache.
+`verify` caches passes (#2783, `tools/rusekit/verify/cache.py`). A step's key hashes:
+
+- every tracked and untracked-not-ignored file of the worktree as it is on disk (bytes, kind, executable bit,
+  tracked or not), plus every ignored `.rs` file that `apps/tui/tests/no_stray_scratch_dirs.rs` reads (its walk
+  skips `target` and dot directories), minus the step's `cache_exclude` globs in `spec/verification.yaml`; a
+  `.rs` file is never excluded, and a path not listed means a rerun, never a skip;
+- the step's command;
+- the versions of the tools it runs: `rustc -vV`, `cargo -vV` (under a `+toolchain` the command names) and
+  `python3 --version` for a cargo step, `cargo deny --version`, `actionlint -version`, and the interpreter and
+  PyYAML for a Python step; for a cargo step also `$CARGO_HOME/config{,.toml}` and `.cargo/config{,.toml}` in
+  the root and every directory above it;
+- the environment: `PATH`, `HOME`, `SHELL`, `TERM`, `LANG`, `TMPDIR`, `NO_COLOR`, `COLORTERM`, `TERM_PROGRAM`,
+  `DISPLAY`, `WAYLAND_DISPLAY`, `SSH_TTY`, `SSH_CONNECTION`, every `RUST*`, `CARGO_*`, `CLIPPY_*`, `PROPTEST_*`,
+  `RUSE_*`, `PYTHON*`, `LC_*`, `GIT_*` and `XDG_*` variable except `CARGO_BUILD_JOBS` and `CARGO_TERM_*`, and
+  whether `TMUX` is set;
+- HEAD, for a `cache_head` step. A `no_cache` step always runs.
+
+Only a pass is stored, under `$(git rev-parse --git-common-dir)/ruse/verify-cache/`, shared by every worktree, and
+only when the step's key is the same after the run as before it (an edit made and reverted while one step runs is
+not seen). A skipped step prints `cached (passed at <commit>)` (`<commit>+dirty` when the tree differed from it)
+and its evidence record says `"cached": true` with the original duration. `--no-cache` runs every step (and still
+stores the passes). CI never uses the cache.
 
 `verify` fails safe (#888): a missing or malformed `spec/verification.yaml` fails it, a step the diff needs
 whose tool (`cargo`) is missing fails it instead of being skipped, and a changed file no scope rule

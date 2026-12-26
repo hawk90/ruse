@@ -93,10 +93,13 @@ Before pushing, run every CI step that has a local counterpart at once (the Left
 python3 tools/ruse.py verify --full
 ```
 
-A step that already passed on the same inputs is not run again: it prints `cached (passed at <commit>)`.
-The inputs are the worktree (uncommitted edits included, minus each step's `cache_exclude` paths in
-[`spec/verification.yaml`](spec/verification.yaml)), the toolchain and the result-changing environment
-(#2783). `--no-cache` runs every step; `--list` shows which would be cached. CI never uses the cache.
+A step that already passed on the same inputs is not run again: it prints `cached (passed at <commit>)`, or
+`<commit>+dirty` when the tree differed from that commit. The inputs are the worktree's tracked and untracked
+files as on disk (and ignored `.rs` files a Rust test reads), minus each step's `cache_exclude` globs in
+[`spec/verification.yaml`](spec/verification.yaml) (never a `.rs` file); the step's command; the versions of
+the tools it runs, cargo's config files and, for cargo steps, `python3`; and the environment variables that can
+change a result, `PATH` and `GIT_*` included (#2783, `tools/rusekit/verify/cache.py`). `--no-cache` runs every
+step; `--list` shows which would be cached. CI never uses the cache.
 
 CI enforces these; run them locally before pushing. Development uses the toolchain pinned in
 `rust-toolchain.toml`; the workspace must also build on its declared minimum, `rust-version` in `Cargo.toml`

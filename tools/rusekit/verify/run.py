@@ -300,6 +300,7 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
     results = []
     passed = True
     commit = _short_head()
+    passed_at = f"{commit}+dirty" if commit and _dirty() else commit
     for st in selected:
         key, rec = hit(st)
         if rec:
@@ -318,7 +319,7 @@ def main(argv: list[str], run_step=None, keyer_factory=None) -> int:
             keyer.refresh()
             if good and key and keyer.key(st) == key:
                 cache.store(cdir, key, {"step": st["name"], "command": r["command"], "exit_code": 0,
-                                        "duration_ms": r["duration_ms"], "commit": commit})
+                                        "duration_ms": r["duration_ms"], "commit": passed_at})
         line = f"{st['name']:<16} exit={r['exit_code']} {r['duration_ms']}ms"
         if "timeout_s" in r:
             line += f" (limit {r['timeout_s']}s: {r['timeout_reason']})"
@@ -353,6 +354,11 @@ def _short_head() -> str | None:
         return None
     code, out = repo._git("rev-parse", "--short", "HEAD")
     return out.strip() if code == 0 and out.strip() else None
+
+
+def _dirty() -> bool:
+    code, out = repo._git("status", "--porcelain")
+    return code != 0 or bool(out.strip())
 
 
 if __name__ == "__main__":
