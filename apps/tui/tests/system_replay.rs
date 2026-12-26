@@ -14,24 +14,14 @@
     reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
 )]
 
-#[allow(
-    dead_code,
-    reason = "the shared test hygiene module: this file uses only its TestFile"
-)]
-#[path = "support/hygiene.rs"]
-mod hygiene;
-use hygiene::TestFile;
+mod support;
 use ruse_core::{Command, Trace};
-use std::process::Command as Proc;
+use support::hygiene::TestFile;
+use support::ruse;
 
 /// `name`, not yet created, alone in a fresh scratch directory that goes with it.
 fn scratch(name: &str) -> TestFile {
     TestFile::unwritten("systest", name)
-}
-
-/// The compiled binary under test (Cargo exports its path to integration tests).
-fn ruse() -> Proc {
-    Proc::new(env!("CARGO_BIN_EXE_ruse"))
 }
 
 /// `name` holding `bytes`, alone in a fresh scratch directory that goes with it.

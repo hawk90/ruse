@@ -1,4 +1,4 @@
-//! The gate of two test-hygiene rules (#2023, #2202, #1589, #2000, #2311), whose one owner is
+//! The gate of the test-hygiene rules (#2023, #2202, #1589, #2000, #2311, #2794), whose one owner is
 //! `tests/support/hygiene.rs`:
 //!
 //! 1. **Every test scratch directory is a `TestDir`** (fresh, short, removed on drop). No Rust source in
@@ -28,6 +28,11 @@
 //!    forked child before its `execve`); a `use` that names `chdir` or `fchdir` (an alias) counts too. A
 //!    headless session refuses `:cd` (`Session::cwd_pinned`, the error `CD_PINNED`) and moves nothing; a
 //!    test's refused `:cd` panics after the key. `:cd` is tested on the PTY `Editor`, a process of its own.
+//! 5. **No test child reaches the runner's terminal** (#2794): a string literal that names the binary under
+//!    test (`CARGO_BIN_EXE_…`) is in `tests/support/mod.rs` only, whose `support::ruse` starts it
+//!    `hygiene::detached` (its own session, no controlling terminal) and whose `Editor` forks it on a pty
+//!    of its own, unless [`BIN_NAMERS`] names the file with how many and why. A `Command` built from the
+//!    path elsewhere would keep the runner's session, and its `/dev/tty` would be the developer's terminal.
 //!
 //! Every `.rs` file under the repository root is scanned, except `target/` and hidden directories (a
 //! worktree under `.claude/`), so a new crate is covered without a list; the trees this gate was written
@@ -231,6 +236,29 @@ const CWD_CHANGERS: &[(&str, usize, &str)] = &[
         "apps/tui/benches/sched_latency.rs",
         1,
         "in the forked child before its `execve`",
+    ),
+];
+
+/// The file that starts the binary under test (rule 5): `support::ruse` and `Editor::spawn`.
+const BIN_SPAWNER: &str = "apps/tui/tests/support/mod.rs";
+
+/// The files besides [`BIN_SPAWNER`] that may name the binary under test (rule 5): (path, how many such
+/// strings, why).
+const BIN_NAMERS: &[(&str, usize, &str)] = &[
+    (
+        "apps/tui/benches/sched_latency.rs",
+        1,
+        "forkpty: the editor in a session of its own, the pty its controlling terminal",
+    ),
+    (
+        "apps/tui/tests/agent_client.rs",
+        2,
+        "`ruse agent` through the product's `Spec` (`ChildClass::Transport`), the spawn policy under test",
+    ),
+    (
+        "apps/tui/tests/agent_mock_ssh.rs",
+        1,
+        "the `ruse` the mock ssh runs, started by `support::ruse` (`ruse ssh`) or the product's `Spec`",
     ),
 ];
 
@@ -819,6 +847,68 @@ fn the_cwd_scan_finds_planted_changes() {
         ("let s = my_set_current_dir_name();", vec![]),
     ] {
         assert_eq!(cwd_changers(src), want, "{src}");
+    }
+}
+
+/// The lines of the string literals in `src` that name a binary Cargo built (`CARGO_BIN_EXE_…`).
+fn bin_names(src: &str) -> Vec<usize> {
+    let (_, strings) = lex(src);
+    strings
+        .into_iter()
+        .filter(|(_, s)| s.contains("CARGO_BIN_EXE_"))
+        .map(|(line, _)| line)
+        .collect()
+}
+
+#[test]
+fn every_test_spawn_of_the_binary_leaves_the_runners_terminal() {
+    let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (rel, text) in sources() {
+        let sites = bin_names(&text);
+        if sites.is_empty() || rel == BIN_SPAWNER {
+            continue;
+        }
+        seen.insert(rel.clone());
+        match BIN_NAMERS.iter().find(|(p, ..)| *p == rel) {
+            Some((_, n, _)) if *n == sites.len() => {}
+            Some((_, n, _)) => problems.push(format!(
+                "{rel}:{sites:?}: has {}, BIN_NAMERS says {n}",
+                sites.len()
+            )),
+            None => problems.push(format!(
+                "{rel}:{sites:?}: names the binary under test outside `tests/support/mod.rs`; a child \
+                 spawned from it keeps the runner's controlling terminal: start it with `support::ruse()` \
+                 (#2794), or name the file in BIN_NAMERS with why"
+            )),
+        }
+    }
+    for (p, n, _) in BIN_NAMERS {
+        if !seen.contains(*p) {
+            problems.push(format!(
+                "{p}: BIN_NAMERS says {n}, it has none: drop the entry"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Rule 5 finds a planted name of the binary, and not one in a comment.
+#[test]
+fn the_binary_scan_finds_planted_names() {
+    for (src, want) in [
+        (
+            "let c = Command::new(env!(\"CARGO_BIN_EXE_ruse\"));",
+            vec![1],
+        ),
+        (
+            "let p =\n    option_env!(\"CARGO_BIN_EXE_other\");",
+            vec![2],
+        ),
+        ("// Command::new(env!(\"CARGO_BIN_EXE_ruse\"))", vec![]),
+        ("let c = support::ruse();", vec![]),
+    ] {
+        assert_eq!(bin_names(src), want, "{src}");
     }
 }
 

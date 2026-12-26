@@ -13,7 +13,6 @@
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
 
 use ruse_tui::child::Spec;
 
@@ -109,7 +108,7 @@ fn ruse_ssh_connects_through_the_transport_and_reports_failure() {
     let dir = Scratch::new();
     let path = mock_path(&dir);
     let run = |host: &str| {
-        Command::new(env!("CARGO_BIN_EXE_ruse"))
+        support::ruse()
             .args(["ssh", host])
             .env("PATH", &path)
             .output()

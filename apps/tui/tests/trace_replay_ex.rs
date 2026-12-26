@@ -10,16 +10,11 @@
     reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
 )]
 
-#[allow(
-    dead_code,
-    reason = "the shared test hygiene module: this file uses only its TestFile"
-)]
-#[path = "support/hygiene.rs"]
-mod hygiene;
-use hygiene::TestFile;
+mod support;
 use proptest::prelude::*;
 use ruse_core::{Command, ExCmd, Trace};
 use ruse_tui::headless::{Headless, Profile};
+use support::hygiene::TestFile;
 
 /// `name`, not yet created, alone in a fresh scratch directory that goes with it.
 fn scratch(name: &str) -> TestFile {
@@ -237,7 +232,7 @@ fn ruse_replay_matches(text: &str, keys: &str) {
     let (tp, fp) = (scratch("bin.trace"), scratch("bin.txt"));
     std::fs::write(&tp, &saved).unwrap();
     std::fs::write(&fp, text).unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ruse"))
+    let out = support::ruse()
         .arg("--replay")
         .arg(&tp)
         .arg(&fp)

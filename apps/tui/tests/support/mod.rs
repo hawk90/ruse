@@ -1304,6 +1304,15 @@ impl Editor {
     }
 }
 
+/// `ruse`, the binary under test, as a command started [`hygiene::detached`]: every test that spawns it
+/// with `Command` starts it here, so it never reaches the runner's terminal (#2794). [`Editor`] forks it on
+/// a pty of its own instead (`forkpty`: a new session, the pty its controlling terminal).
+pub fn ruse() -> std::process::Command {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ruse"));
+    hygiene::detached(&mut cmd);
+    cmd
+}
+
 /// The outcome of a run of the binary with no terminal: exit status and stderr.
 pub struct Detached {
     pub status: i32,
@@ -1328,9 +1337,9 @@ pub fn run_detached_env(
     stdin: std::process::Stdio,
     stdout: std::process::Stdio,
 ) -> Detached {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let scratch = Scratch::new();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ruse"))
+    let mut child = ruse()
         .args(args)
         .current_dir(&scratch.0)
         .env_clear()
@@ -1371,7 +1380,9 @@ pub fn run_detached_env(
 }
 
 /// A fresh pseudo-terminal, as (master, slave). The slave can stand in as a child's stdin or stdout, so a
-/// test can give the binary a terminal on one side only.
+/// test can give the binary a terminal on one side only. Both are close-on-exec: a child holds only the
+/// copies its stdio names, so no other child (the test's own, or a sibling test's forked meanwhile) holds the
+/// master, and dropping the harness's is the hang-up (#2794).
 pub fn open_pty() -> (File, File) {
     let (mut master, mut slave) = (-1, -1);
     let started = Instant::now();
@@ -1398,8 +1409,12 @@ pub fn open_pty() -> (File, File) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    // SAFETY: openpty returned two fresh fds that nothing else owns.
-    unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) }
+    // SAFETY: openpty returned two fresh fds that nothing else owns; `fcntl` only sets their fd flags.
+    unsafe {
+        assert_eq!(libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        assert_eq!(libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        (File::from_raw_fd(master), File::from_raw_fd(slave))
+    }
 }
 
 impl Editor {
@@ -1422,7 +1437,9 @@ impl Editor {
 }
 
 /// The editor on a pty slave that is not its controlling terminal, so dropping the master hangs up with no
-/// SIGHUP: EOF (macOS) or EIO (Linux). DA1 is answered after confirming the given DEC private modes.
+/// SIGHUP: EOF (macOS) or EIO (Linux). Started [`ruse`], it has no controlling terminal at all, so the slave
+/// is its only terminal, never the runner's (#2794). DA1 is answered after confirming the given DEC private
+/// modes.
 pub struct OnSlave {
     master: Option<File>,
     child: std::process::Child,
@@ -1438,7 +1455,7 @@ impl OnSlave {
         confirm: &[u16],
     ) -> OnSlave {
         use std::os::unix::io::AsRawFd;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let (master, slave) = open_pty();
         let size = libc::winsize {
             ws_row: 24,
@@ -1447,13 +1464,12 @@ impl OnSlave {
             ws_ypixel: 0,
         };
         // SAFETY: a valid master fd; `size` is an initialised winsize the call only reads. The master is
-        // close-on-exec, so the editor holds no copy of it: dropping the harness's is the hang-up.
+        // close-on-exec (`open_pty`), so the editor holds no copy of it: dropping ours is the hang-up.
         unsafe {
             assert_eq!(libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size), 0);
-            libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
         }
         let home = scratch.0.join("home");
-        let child = Command::new(env!("CARGO_BIN_EXE_ruse"))
+        let child = ruse()
             .args(args)
             .current_dir(&scratch.0)
             .env_clear()
