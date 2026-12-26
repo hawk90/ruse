@@ -35,8 +35,12 @@ row says which decision did it. Each RFC is in exactly one row below.
 
 A PR that ships a slice of an accepted RFC moves that slice from "Not yet shipped" to "Shipped" on the decision's
 line in [`spec/CONTEXT.md`](../../spec/CONTEXT.md), and marks it done in the `D-*` Rollout and the index row below.
-Name each unshipped slice by its issue: `gov context_digest` (R3) fails when a commit on `HEAD` closes an issue the
-digest still lists as not yet shipped.
+Name each unshipped slice by its issue. `gov context_digest` (R3) fails when a commit message on `HEAD`
+closes an issue the digest still lists as not yet shipped, or when the current branch's open PR closes it
+(`closingIssuesReferences`). It warns, naming the line, when GitHub records the issue as closed by another change:
+fix the line then. The GitHub lookups run locally only (CI has no token, #2776), and their result depends on
+GitHub's state at run time; `pr check` reading the PR body's `Closes #<n>` before the first push would make it
+deterministic (#2777).
 
 ## Proposed
 

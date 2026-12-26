@@ -31,6 +31,8 @@ const DECRQM_MODES: &[(u16, Capability)] = &[
 /// The outbound probe: a DECRQM query per mode, the kitty keyboard query (`CSI ? u`), then the DA1
 /// fence (`CSI c`). Exactly the `\x1b[?u\x1b[c` pairing neovim's `tui_query_kitty_keyboard` emits,
 /// generalised over every mode. The trailing DA1 is what makes the read bounded without a timeout.
+/// A query added here whose reply starts with a byte other than a digit (or `G` after `ESC _`) widens
+/// `terminal::input::decode::opens_reply` in the same change, or the reply decodes as keys (#2680).
 pub fn query_batch() -> Vec<u8> {
     let mut out = Vec::new();
     for (mode, _) in DECRQM_MODES {

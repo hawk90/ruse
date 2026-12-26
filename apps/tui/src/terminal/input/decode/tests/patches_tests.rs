@@ -487,6 +487,55 @@ fn p6_replies_are_routed_while_a_query_is_out() {
     assert_eq!(pristine_events(b"\x1b[?2004;2$yxyz"), vec![]);
 }
 
+/// P6, #2680: a string opens on its first byte alone (`opens_reply`), whatever query is out. XTVERSION and
+/// DA3 replies come out as keys (ruse sends neither query); a user's `Alt-] 1 a b C-g` while a query is out is
+/// an OSC reply, its keys lost (the declared window, `Queries`).
+#[test]
+fn p6_a_string_reply_opens_only_on_its_first_byte() {
+    let alt_p = || key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT);
+    let st = || alt(KeyCode::Char('\\'));
+    let osc = |body: &[u8]| Reply::String {
+        kind: StringKind::Osc,
+        body: body.to_vec(),
+    };
+    type Case = (&'static [u8], Queries, Vec<Event>, Vec<Reply>);
+    let cases: Vec<Case> = vec![
+        (
+            b"\x1bP>|x\x1b\\",
+            A_QUERY,
+            vec![alt_p(), ch('>'), ch('|'), ch('x'), st()],
+            vec![],
+        ),
+        (
+            b"\x1bP!|00\x1b\\",
+            A_QUERY,
+            vec![alt_p(), ch('!'), ch('|'), ch('0'), ch('0'), st()],
+            vec![],
+        ),
+        (b"\x1b]1ab\x07", A_QUERY, vec![], vec![osc(b"1ab")]),
+        (
+            b"\x1b]1ab\x07",
+            NO_QUERY,
+            vec![
+                alt(KeyCode::Char(']')),
+                ch('1'),
+                ch('a'),
+                ch('b'),
+                key(KeyCode::Char('g'), KeyModifiers::CONTROL),
+            ],
+            vec![],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (input, q, events, replies) in &cases {
+        let got = with_queries(input, *q);
+        if got != (events.clone(), replies.clone()) {
+            wrong.push(format!("{input:?} {q:?}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The events of `bytes` fed whole to a decoder for `reader`, then `expire()`.
 fn as_reader(bytes: &[u8], reader: Reader) -> Vec<Event> {
     let mut d = Decoder::new();
