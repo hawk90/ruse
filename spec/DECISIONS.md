@@ -2747,7 +2747,9 @@ related:
   152-154 s at 6 threads, 252 s against 84.5 s at 12; CI run 51812376367: 307 s (Linux) and 484 s (macOS, in
   a 15-min job) of test run. Measured in CI run 51910014558, on the same runners as cargo test: at 2× the
   cores nextest took 162 s against 361 s (Linux debug), 83 s against 213 s (Linux release) and 257 s against
-  503 s (macOS); at the core count 254 s, 158 s and 410 s. No job got slower.
+  503 s (macOS); at the core count 254 s, 158 s and 410 s. No job got slower. These are single samples,
+  taken on nextest's defaults (no `.config/nextest.toml`), so the leak and kill policy below did not run in
+  CI; no leak showed even at the default 100 ms window.
 - **Prerequisite (blocks the switch):** #2786 fixed at its root. Under nextest on Linux debug, at both `-j`,
   `resource_bounds::a_self_invoking_macro_whose_length_divides_the_cap_stops` took 10.28-10.30 s of thread
   CPU against its 10 s bound (SMT overlap). It passed under cargo test in the same job, and under nextest on
@@ -2763,9 +2765,12 @@ related:
     { period = "1s", result = "fail" }` as a run-time net for "no test child outlives its test" (#2562,
     #2610, #2792), not its choke point; no test groups until a measured overlap failure names one;
     `nextest-version` required at the CI pin.
-  - CI runs 2× the runner's cores: a one-line step writes `NEXTEST_TEST_THREADS` from
-    `getconf _NPROCESSORS_ONLN` into `$GITHUB_ENV`, so the test command stays the registry's. Locally the
-    default is the core count, and the agents keep their ncpu/2 cap.
+  - `rust`, `rust-macos` and `rust-release` run 2× the runner's cores: a one-line step writes
+    `NEXTEST_TEST_THREADS` from `getconf _NPROCESSORS_ONLN` into `$GITHUB_ENV`, so the test command stays the
+    registry's (RA-RUSE-006 matches commands, not thread counts); `deep-properties` keeps the core count.
+    Locally the default is the core count, and the agents keep their ncpu/2 cap. A test beside the pin check
+    fails a workflow that sets any other `NEXTEST_*` variable or passes `--retries`, or `--profile` outside
+    `deep-properties`.
   - CI pins `cargo-nextest@0.9.152` through the SHA-pinned `taiki-e/install-action` (hash-checked assets);
     `test_ci_registry.py` checks that every CI pin equals `nextest-version`. A missing local nextest fails
     verify loudly; there is no fallback to `cargo test`. The agent load cap moves from `RUST_TEST_THREADS`

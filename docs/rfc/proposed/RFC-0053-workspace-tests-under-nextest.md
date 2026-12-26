@@ -315,15 +315,24 @@ in the suite is a known flake kept on purpose, and a quarantined one is `#[ignor
 
 - **Default concurrency.** nextest's default `test-threads` is the core count: 4 on the Linux runner,
   3 on `macos-latest`, 12 here. That matches cargo test's default.
-- **CI runs 2× the cores (option a′, measured).** Each CI test job sets `NEXTEST_TEST_THREADS` to twice the
+- **CI runs 2× the cores (option a′, measured).** Each PR and push test job (`rust`, `rust-macos`,
+  `rust-release`) sets `NEXTEST_TEST_THREADS` to twice the
   runner's core count with a one-line step, `echo "NEXTEST_TEST_THREADS=$(( $(getconf
   _NPROCESSORS_ONLN) * 2 ))" >> "$GITHUB_ENV"`. That follows a runner-size change, and the test command
   stays the registry's.
   - A nextest profile could not do this: its `test-threads` takes a number or `num-cpus`, not a multiple.
     It would also need `--profile`, which breaks the CI-equals-local command match.
   - `test_ci_registry.py` skips non-`cargo` one-liners, so the env step needs no `ci_only` entry.
-  - Locally, the default stays the core count, and agents keep their ncpu/2 cap. On this 12-core machine
-    that is already above CI's 2× of 3-4 cores.
+  - `fuzz.yml`'s `deep-properties` gets no such step and keeps the core count. Its proptests at 16×
+    cases are CPU-bound, so extra slots would add SMT overlap without a wait to fill. That was not
+    measured.
+  - Locally, the default stays the core count, and agents keep their ncpu/2 cap: 6 on this 12-core
+    machine, against 8 slots on Linux CI and 6 on macOS CI.
+  - **Thread counts differ by design.** RA-RUSE-006 matches commands, not thread counts or hardware, as it
+    does today with `RUST_TEST_THREADS`.
+  - **Some failures can only show on CI.** A CPU bound that is sensitive to SMT overlap (the #2786 kind)
+    can only show on the CI runners, so it is a late failure that no local verify catches. That is why
+    #2786 is fixed at its root before the switch, rather than left to a CI rerun.
 - **The cap variable changes.** nextest does not read `RUST_TEST_THREADS` (probed: with
   `RUST_TEST_THREADS=1` the four 500 ms probe tests still finished in 0.51 s; `NEXTEST_TEST_THREADS=1`
   took 2.13 s). The agent load cap (AGENTS.md, `ai-assisted-development.md`: `RUST_TEST_THREADS` ≤ ncpu/2)
@@ -365,6 +374,15 @@ in the suite is a known flake kept on purpose, and a quarantined one is `#[ignor
   missing (`run.py`: "a step the change needs is never skipped silently"). A fallback to `cargo test` would
   run under a different model, without the leak and timeout policy, and would let local verify pass where
   CI fails. That is the late failure verify exists to prevent.
+- **The policy cannot be overridden from a workflow.** R6's "never set `NEXTEST_RETRIES` in CI" and the
+  single profile are enforced by a test beside the pin check in `tools/tests/test_ci_registry.py`. It reads
+  `ci.yml`, `spec-check.yml` and `fuzz.yml`, and fails when any of them:
+  - sets a `NEXTEST_*` variable other than `NEXTEST_TEST_THREADS`, in an `env:` map or written into
+    `$GITHUB_ENV`;
+  - passes `--retries` or `--profile` to `cargo nextest`. `fuzz.yml`'s `--profile deep` is the one listed
+    exception, checked by its exact line.
+
+  The registry match alone would not catch this: it skips the `echo … >> "$GITHUB_ENV"` one-liner.
 - **The pin is kept in step by a test.** `tools/tests/test_ci_registry.py` gains a check that every
   `tool: cargo-nextest@X` in `ci.yml` and `fuzz.yml` equals `nextest-version.required`. Its `WORKFLOWS`
   (l. 21) holds only the PR workflows (`ci.yml`, `spec-check.yml`), so the pin check reads its own list,
@@ -420,7 +438,7 @@ Every site that changes in the implementation PR. Paths are from the repo root.
 | `.github/workflows/ci.yml` header comment (l. 9) | names the new commands |
 | `.github/workflows/fuzz.yml:31` (`deep-properties`) | install step + `cargo nextest run --workspace --profile deep` |
 | `.github/workflows/README.md` (l. 11, 16) | the job descriptions |
-| `tools/tests/test_ci_registry.py` | the pin-equality check over `ci.yml` and `fuzz.yml` (R8). The command match itself needs no change: nextest's lines are one-line `cargo` runs |
+| `tools/tests/test_ci_registry.py` | the pin-equality check over `ci.yml` and `fuzz.yml`, and the no-override check (no `NEXTEST_*` but `NEXTEST_TEST_THREADS`, no `--retries`, no `--profile` but `deep-properties`' line) (R8). The command match itself needs no change: nextest's lines are one-line `cargo` runs |
 | `tools/rusekit/verify/run.py` | `failure_excerpt`, `_failed_targets` (R9); the `RUST_TEST_THREADS` without `NEXTEST_TEST_THREADS` refusal (R7) |
 | `tools/rusekit/verify/cache.py` | `TOOL_PROBES`, the cargo-step rule (R8) |
 | `tools/tests/` (verify tests) | cases for R7, R8 and R9 |
@@ -444,7 +462,8 @@ Every site that changes in the implementation PR. Paths are from the repo root.
 
 **Merge gate.** The diff touches `.github/workflows/**`, so under AGENTS.md the implementation PR goes to
 the maintainer and is never merged by an agent or with `--admin`. Before the PR, a `workflow_dispatch` run
-of the branch measures the CI numbers this RFC only bounds (§ Performance impact).
+of the implementation branch re-checks on both platforms what the spike measured, now with the real
+`.config/nextest.toml` and the real env step (§ CI measurement, what it did not exercise).
 
 ## Reference Invariants
 
@@ -530,6 +549,20 @@ Run 51910014558 (branch `spike/2791-nextest-ci` at `fd74f815`, since deleted; wr
 comment). Each job ran cargo test, then nextest at the core count, then nextest at 2× the core count, on
 the same runner. The cargo test run time is the step time minus that step's own build time.
 
+What it did and did not exercise:
+- **No `.config/nextest.toml`.** The spike ran on nextest's defaults: a 100 ms leak window with
+  `result = "pass"`, and no `terminate-after`. The 1 s `"fail"` leak policy (R5) and the 360 s kill (R4)
+  never ran in CI.
+- **No `LEAK` line appeared, at the stricter 100 ms window.** That is good evidence for R5: at 1 s, a
+  healthy test has ten times the margin it had there.
+- **Single samples.** Each figure is one run, and cargo test ran first on each runner. Cargo test's own run
+  time varied from 307 s (run 51812376367) to 361 s (this run), +18 %, between runs. So the speed-ups
+  below are single-sample ratios, not precise ones.
+- **Not the exact mechanism.** The spike set the slots with `nproc` / `sysctl` into `--test-threads`, and
+  the release profile with `--cargo-profile release`. The switch uses `getconf` into `$GITHUB_ENV`, and
+  `--release`. Both are documented equivalents, so the risk is low, but this exact form is unmeasured; the
+  pre-PR re-check runs it.
+
 | Job (cores) | `cargo test` run | nextest at core count | nextest at 2× cores (a′) | Results |
 | --- | --- | --- | --- | --- |
 | `rust`, Linux debug (4) | 361 s (407 s step − 46 s build) | 254 s (1.42×) | **162 s (2.2×)** | nextest: 4533 passed, **1 failed** at both `-j` (#2786, below); cargo test passed |
@@ -547,10 +580,12 @@ What the measurement shows:
 ### What the decision rests on
 
 - the measured local gain: 55 % at the agent cap of 6, and 66 % at 12;
-- the measured CI gain at 2× the cores: 2.2× on Linux debug, 2.6× on Linux release, 1.96× on macOS;
+- the measured CI gain at 2× the cores, one sample each: 2.2× on Linux debug, 2.6× on Linux release,
+  1.96× on macOS;
 - per-test hang kills and leak reports, which cargo test cannot give.
 
-CI runs at 2× the cores in every job (R7). The switch waits for #2786 (Slice plan).
+CI runs at 2× the cores in `rust`, `rust-macos` and `rust-release`; `deep-properties` keeps the core count
+(R7). The switch waits for #2786 (Slice plan).
 
 ## Compatibility & Migration
 
@@ -606,8 +641,9 @@ option (f), a parallel libtest driver, is the fallback.
 
 - **Remote and agent-client tests** (`agent_client.rs`, `agent_mock_ssh.rs`; `agent_ssh.rs` is ignored):
   no effect. They start `ruse agent` through `CARGO_BIN_EXE_ruse`, which is set at compile time, and passed
-  under both runners. The agent's children lead their own group (`remote/client.rs:483`'s fixture leaves it
-  with `setsid`), whatever group the test leads.
+  under both runners. Under nextest the test leads its own process group, so a signal to the test's group
+  also reaches an agent child left in it. That is the R4 kill's intent. One fixture
+  (`remote/client.rs:483`) leaves the group with `setsid` on purpose, to stand for a process outside it.
 - **Platform-sensitive paths** (`github-workflow.md` §6):
   - The implementation PR touches `.github/**`, so it waits for `rust-macos`.
   - Tests under those paths (pty, signals, child, sched, terminal, persist, shell, the PTY, suspend and
@@ -629,8 +665,13 @@ option (f), a parallel libtest driver, is the fallback.
   - **CONTRIB-001** ("builds and tests within 30 minutes"): one more install step. A prebuilt binary takes
     seconds; `cargo install --locked` compiles nextest, which was not timed. `quickstart.md` and
     `bootstrap.sh` name it (R11).
-  - **OPS-003** (test quarantine): no effect. Quarantined tests are `#[ignore]`d. nextest skips ignored
-    tests as libtest does: its 6 skipped are `gov quarantine`'s 6.
+  - **OPS-003** (test quarantine): no effect. Quarantined tests are `#[ignore]`d, and nextest skips
+    ignored tests as libtest does.
+    - **Debug:** its 6 skipped are exactly `gov quarantine`'s 6.
+    - **Release:** 47 skipped. The other 41 (by subtraction) are tests that ignore themselves outside debug builds with
+      `#[cfg_attr(not(debug_assertions), ignore = …)]`, because they need debug-only hooks such as the
+      editor's input log (`pty_tty_reader.rs:44`). These are not quarantined, and `cargo test --release`
+      skips them the same way.
   - **OPS-001** (change-impact selection, `ruse impact`): no effect. `tools/rusekit/change/impact.py` emits
     no `cargo test` command. A selection run by hand works under either runner (`-E` filters in nextest).
   - **DET-006** (fuzz failures saved as replay seeds): proptest still writes `*.proptest-regressions`
@@ -689,7 +730,8 @@ Each option is scored on these criteria:
     at both `-j` values.
   - No new failure, `SLOW` or `LEAK` line appeared at 2× the cores.
 - **Fidelity and maintenance:** the same as (a), plus one env step per job (R7).
-- **Verdict: adopted** for every CI test job (Q5). Locally the cap stays the agent rule (ncpu/2).
+- **Verdict: adopted** for `rust`, `rust-macos` and `rust-release` (Q5); `deep-properties` keeps the core
+  count (R7). Locally the cap stays the agent rule (ncpu/2).
 
 ### (b) `cargo test` with more threads
 
@@ -835,7 +877,7 @@ It is worth revisiting if the test build, not the test run, comes to dominate th
    but hides the rename.
 4. **Version.** Pin 0.9.152 now with the current install-action SHA, or bump the action first to reach
    0.9.154?
-5. **Slots above the core count in CI** (option a′): adopt 2× the cores in every CI test job, as measured
+5. **Slots above the core count in CI** (option a′): adopt 2× the cores in `rust`, `rust-macos` and `rust-release`, as measured
    and recommended (R7)? Or keep the core count, at 1.2-1.4× instead of 2-2.6×?
 6. **Keeping the in-process model exercised** (§ Rollback): a weekly `cargo test --workspace` job
    (recommended, about 6 min a week), one on each push to `main`, or none?
