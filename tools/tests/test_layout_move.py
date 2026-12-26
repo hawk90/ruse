@@ -392,6 +392,15 @@ class RewriteRulesTest(Case):
         self.assertIn("use crate::input::ex::cmd as ex_cmd;", ex)
 
 
+class AreaTest(Case):
+    def test_a_test_root_joins_a_generated_area_binary(self):
+        files = dict(BASE, **{"apps/tui/tests/session_fuzz.rs": "#![cfg(unix)]\nfn h() {}\n#[test]\nfn f() { crate::h(); }\n"})
+        r, _ = self.moved(files, "apps/tui/tests/session_fuzz.rs\tapps/tui/tests/session/fuzz.rs\n")
+        self.assertEqual(r.read("apps/tui/tests/session/main.rs"), "#![cfg(unix)]\nmod fuzz;\n")
+        self.assertIn("crate::fuzz::h()", r.read("apps/tui/tests/session/fuzz.rs"))
+        self.assertTrue(r.exists("apps/tui/tests/session/fuzz.proptest-regressions"))
+
+
 class LexTest(unittest.TestCase):
     def test_strings_comments_and_lifetimes(self):
         toks = lm.lex("fn f<'a>(x: &'a str) -> char { let s = r#\"crate::a\"#; 'x' } // crate::b\n")

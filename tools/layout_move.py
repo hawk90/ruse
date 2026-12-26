@@ -857,14 +857,23 @@ class Rewriter:
 
     # -- module map
     def _build_modmap(self) -> None:
+        self.generated: dict[str, Mod] = {}
+        # A test root moved under `<pkg>/tests/<area>/` joins the area binary, whose `main.rs` is generated.
+        for s, d in self.plan.rows:
+            mo = self.old.module(s)
+            pkg = self.old.pkg_of(d)
+            if not mo or not mo[1] == () or pkg is None or not mo[0][1].startswith(TARGET_DIRS):
+                continue
+            rest = d[len(pkg) + 1:].split("/") if pkg else d.split("/")
+            if len(rest) >= 3 and rest[0] in TARGET_DIRS:
+                main = posixpath.join(pkg, rest[0], rest[1], "main.rs")
+                if main not in self.old.files:
+                    self.new.files.add(main)
+                    self.generated[main] = ((pkg, f"{rest[0]}:{rest[1]}"), ())
         for s, d in self.plan.rows:
             mo, mn = self.old.module(s), self.new.module(d)
             if mo and mn and mo != mn and mo[0][0] != "file":
                 self.modmap[mo] = mn
-        self.generated: dict[str, Mod] = {}
-        # Area roots that the move creates are generated before the module layout reads them.
-        for mo, mn in sorted(self.modmap.items()):
-            pass
 
     def map_mod(self, m: Mod) -> Mod:
         crate, segs = m
