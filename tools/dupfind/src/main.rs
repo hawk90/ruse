@@ -1,16 +1,26 @@
-//! Lists duplicate logic in library code, for the milestone hygiene audit (RFC-0047, D-089, #2400).
+//! Lists duplicate logic in library code, or with `--tests` in test helpers, for the milestone hygiene audit
+//! (RFC-0047, D-089, #2400, #2803).
 //!
 //! Vendored from revue (<https://github.com/hawk90/revue>, MIT), `tools/dupfind` at commit
 //! d5f13f7af8aade2a7d519e9c6dffa9dac4073a48 (revue #1833, #1883), "Copyright (c) 2024 hawk", MIT License (the
 //! full text in `LICENSE` beside `Cargo.toml`). Changes from that copy: the crate name, this header, files
-//! marked `@generated` in their leading comments are skipped, and `--paths FILE` keeps only the candidates
-//! that touch a listed file and reports listed paths that match no scanned file.
+//! marked `@generated` in their leading comments are skipped, `--paths FILE` keeps only the candidates
+//! that touch a listed file and reports listed paths that match no scanned file, and `--tests` scans test
+//! helpers instead of library code.
 //!
 //! Every function body is parsed with `syn` and turned into a token list in
 //! which identifiers and literals are each one token, and keywords and
 //! punctuation are kept. Renamed copies therefore match. Test code
 //! (`#[test]`, `#[cfg(test)]`, `tests.rs`, `*_tests.rs`, `tests/`) is left
 //! out: test functions look alike by design.
+//!
+//! `--tests` turns this around: only test code is scanned (files under a
+//! `tests/` directory, `tests.rs`, `*_tests.rs`, and `#[cfg(test)]` items in
+//! other files), and of it only the helpers. Test cases (`#[test]`,
+//! `#[tokio::test]`, `#[proptest]`, `#[rstest]`, `#[test_case]`, `#[bench]`)
+//! and the bodies of `proptest!` and other macros are left out: their
+//! look-alike shape is intended. A copied helper is the duplication that
+//! counts there (#2803). The default `--block` is 80 instead of 60.
 //!
 //! Three kinds of candidates are printed:
 //! - whole functions with the same token list;
@@ -32,9 +42,10 @@
 //!
 //! ```text
 //! cargo run --release --manifest-path tools/dupfind/Cargo.toml -- crates/core/src apps/tui/src
-//!     [--whole 40] [--near-tokens 60] [--near 0.7] [--block 60] [--paths FILE]
+//!     [--whole 40] [--near-tokens 60] [--near 0.7] [--block 60] [--paths FILE] [--tests]
 //! ```
-//! The milestone audit uses `--block 80` (RFC-0047 §1).
+//! The milestone audit uses `--block 80` (RFC-0047 §1), and runs again with
+//! `--tests` on `apps/tui/tests crates apps/tui/src`.
 //! These are candidates for a reader, not findings.
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
@@ -89,6 +100,29 @@ fn is_test(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// `#[cfg(test)]` or a `cfg` that names `test` (`cfg(all(test, unix))`).
+fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("cfg")
+            && a.meta
+                .to_token_stream()
+                .into_iter()
+                .any(|t| mentions_test(&t))
+    })
+}
+
+/// A test case (`#[test]`, `#[tokio::test]`, `#[proptest]`, `#[rstest]`, ...), not a helper.
+fn is_test_case(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().segments.last().is_some_and(|s| {
+            matches!(
+                s.ident.to_string().as_str(),
+                "test" | "proptest" | "property_test" | "rstest" | "test_case" | "bench"
+            )
+        })
+    })
+}
+
 fn mentions_test(t: &TokenTree) -> bool {
     match t {
         TokenTree::Ident(i) => i == "test",
@@ -133,9 +167,29 @@ struct Collect<'a> {
     file: &'a str,
     funcs: &'a mut Vec<Func>,
     self_ty: String,
+    /// `--tests`: collect test helpers instead of library code.
+    tests: bool,
+    /// Under `--tests`, whether the item being visited is test code (a test file or a `#[cfg(test)]` item).
+    in_test: bool,
 }
 
 impl Collect<'_> {
+    /// Whether a function with these attributes is collected.
+    fn wants(&self, attrs: &[syn::Attribute]) -> bool {
+        match self.tests {
+            false => !is_test(attrs),
+            true => (self.in_test || is_cfg_test(attrs)) && !is_test_case(attrs),
+        }
+    }
+
+    /// Runs `visit` with `in_test` set when the item is `#[cfg(test)]`.
+    fn scoped(&mut self, attrs: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
+        let outer = self.in_test;
+        self.in_test |= is_cfg_test(attrs);
+        visit(self);
+        self.in_test = outer;
+    }
+
     fn push(&mut self, name: String, sig: &syn::Signature, block: &syn::Block) {
         let (mut tokens, mut lines) = (Vec::new(), Vec::new());
         normalize(block.to_token_stream(), &mut tokens, &mut lines);
@@ -152,38 +206,44 @@ impl Collect<'_> {
 
 impl<'ast> Visit<'ast> for Collect<'_> {
     fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
-        if !is_test(&m.attrs) {
+        if self.tests {
+            self.scoped(&m.attrs, |c| syn::visit::visit_item_mod(c, m));
+        } else if !is_test(&m.attrs) {
             syn::visit::visit_item_mod(self, m);
         }
     }
 
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-        if !is_test(&f.attrs) {
+        if self.wants(&f.attrs) {
             self.push(f.sig.ident.to_string(), &f.sig, &f.block);
         }
     }
 
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
-        if is_test(&i.attrs) {
+        if !self.tests && is_test(&i.attrs) {
             return;
         }
         let ty = i.self_ty.to_token_stream().to_string().replace(' ', "");
         let outer = std::mem::replace(&mut self.self_ty, ty);
-        syn::visit::visit_item_impl(self, i);
+        self.scoped(&i.attrs, |c| syn::visit::visit_item_impl(c, i));
         self.self_ty = outer;
     }
 
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
-        if !is_test(&f.attrs) {
+        if self.wants(&f.attrs) {
             let name = format!("{}::{}", self.self_ty, f.sig.ident);
             self.push(name, &f.sig, &f.block);
         }
     }
 
     fn visit_trait_item_fn(&mut self, f: &'ast syn::TraitItemFn) {
-        if let (Some(block), false) = (&f.default, is_test(&f.attrs)) {
+        if let (Some(block), true) = (&f.default, self.wants(&f.attrs)) {
             self.push(f.sig.ident.to_string(), &f.sig, block);
         }
+    }
+
+    fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+        self.scoped(&t.attrs, |c| syn::visit::visit_item_trait(c, t));
     }
 }
 
@@ -264,16 +324,19 @@ struct Options {
     near: f64,
     block: usize,
     scope: Scope,
+    tests: bool,
 }
 
 fn options() -> Options {
+    let tests = std::env::args().any(|a| a == "--tests");
     let mut o = Options {
         roots: Vec::new(),
         whole: 40,
         near_tokens: 60,
         near: 0.7,
-        block: 60,
+        block: if tests { 80 } else { 60 },
         scope: Scope(None),
+        tests,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -283,6 +346,7 @@ fn options() -> Options {
             "--near-tokens" => o.near_tokens = value().parse().expect("--near-tokens N"),
             "--near" => o.near = value().parse().expect("--near 0.0..1.0"),
             "--block" => o.block = value().parse().expect("--block N"),
+            "--tests" => {}
             "--paths" => {
                 let file = value();
                 let text = std::fs::read_to_string(&file)
@@ -298,35 +362,43 @@ fn options() -> Options {
     o
 }
 
-/// The functions of every scanned file, and the scanned files.
-fn collect(roots: &[String]) -> (Vec<Func>, HashSet<String>) {
+fn is_test_file(path: &str) -> bool {
+    path.ends_with("/tests.rs") || path.ends_with("_tests.rs") || path.contains("/tests/")
+}
+
+/// The functions of every scanned file, and the scanned files. With `tests`, a file
+/// outside the test paths is still scanned for its `#[cfg(test)]` helpers.
+fn collect(roots: &[String], tests: bool) -> (Vec<Func>, HashSet<String>) {
     let (mut funcs, mut files) = (Vec::new(), HashSet::new());
     for root in roots {
         for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
             let entry = entry.expect("a readable directory");
             let path = entry.path().to_string_lossy().replace('\\', "/");
             let path = relative(&path).to_string();
-            let test_file = path.ends_with("/tests.rs")
-                || path.ends_with("_tests.rs")
-                || path.contains("/tests/");
-            if !path.ends_with(".rs") || test_file {
+            if !path.ends_with(".rs") || (!tests && is_test_file(&path)) {
                 continue;
             }
             let source = std::fs::read_to_string(entry.path()).expect("a readable file");
             if is_generated(&source) {
                 continue;
             }
-            let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{path}: {e}"));
-            files.insert(path.clone());
-            Collect {
-                file: &path,
-                funcs: &mut funcs,
-                self_ty: String::new(),
-            }
-            .visit_file(&file);
+            collect_source(&path, &source, tests, &mut funcs);
+            files.insert(path);
         }
     }
     (funcs, files)
+}
+
+fn collect_source(path: &str, source: &str, tests: bool, funcs: &mut Vec<Func>) {
+    let file = syn::parse_file(source).unwrap_or_else(|e| panic!("{path}: {e}"));
+    Collect {
+        file: path,
+        funcs,
+        self_ty: String::new(),
+        tests,
+        in_test: tests && is_test_file(path),
+    }
+    .visit_file(&file);
 }
 
 /// Groups of functions with the same token list. Returns the pairs they cover.
@@ -492,7 +564,7 @@ fn blocks(funcs: &[Func], min: usize, skip: &HashSet<(usize, usize)>, scope: &Sc
 
 fn main() {
     let o = options();
-    let (funcs, files) = collect(&o.roots);
+    let (funcs, files) = collect(&o.roots, o.tests);
     eprintln!("{} functions", funcs.len());
     if let Some(set) = &o.scope.0 {
         // A path that matches no scanned file filters out everything it was meant to keep
@@ -544,6 +616,74 @@ mod tests {
         assert!(scope.touches(["crates/core/src/b.rs"].into_iter()));
         assert!(!scope.touches(["x.rs", "y.rs"].into_iter()));
         assert!(Scope(None).touches(["x.rs"].into_iter()));
+    }
+
+    fn names(path: &str, source: &str, tests: bool) -> Vec<String> {
+        let mut funcs = Vec::new();
+        collect_source(path, source, tests, &mut funcs);
+        funcs.into_iter().map(|f| f.name).collect()
+    }
+
+    const TEST_FILE: &str = "
+        fn helper() {}
+        #[test]
+        fn case() {}
+        #[tokio::test]
+        async fn async_case() {}
+        #[proptest]
+        fn prop_case(x: u8) {}
+        proptest! {
+            #[test]
+            fn in_macro(x: u8) {}
+        }
+        struct Rig;
+        impl Rig {
+            fn step(&self) {}
+        }
+    ";
+
+    #[test]
+    fn tests_mode_keeps_the_helpers_of_a_tests_dir_file_and_drops_the_cases() {
+        assert_eq!(
+            names("apps/tui/tests/a.rs", TEST_FILE, true),
+            ["helper", "Rig::step"]
+        );
+        assert_eq!(
+            names("src/a_tests.rs", TEST_FILE, true),
+            ["helper", "Rig::step"]
+        );
+    }
+
+    const LIB_FILE: &str = "
+        fn library() {}
+        #[cfg(test)]
+        fn top_helper() {}
+        #[cfg(test)]
+        mod tests {
+            fn helper() {}
+            #[test]
+            fn case() {}
+            mod nested {
+                fn deep() {}
+            }
+        }
+        #[cfg(all(test, unix))]
+        impl Lib {
+            fn unix_helper() {}
+        }
+    ";
+
+    #[test]
+    fn tests_mode_keeps_cfg_test_helpers_of_a_library_file() {
+        assert_eq!(
+            names("apps/tui/src/a.rs", LIB_FILE, true),
+            ["top_helper", "helper", "deep", "Lib::unix_helper"]
+        );
+    }
+
+    #[test]
+    fn default_mode_keeps_only_library_code() {
+        assert_eq!(names("apps/tui/src/a.rs", LIB_FILE, false), ["library"]);
     }
 
     #[test]
