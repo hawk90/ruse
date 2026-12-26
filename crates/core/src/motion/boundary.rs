@@ -1,8 +1,8 @@
 //! UTF-8 and grapheme-cluster boundary stepping, Vim's line-model slot tests and column math: the
 //! shared helpers the whole crate reaches as `crate::motion::*`.
 
-use crate::cells::CellRules;
-use crate::pos::raw::{line_end, line_start};
+use crate::chars::cells::CellRules;
+use crate::text::pos::raw::{line_end, line_start};
 use std::cell::Cell;
 
 use unicode_segmentation::GraphemeCursor;

@@ -2,7 +2,7 @@
 
 use ruse_core::{DocumentId, Magic, Regex, RegexOptions, Revision};
 
-use crate::cache::{vec_bytes, CacheStats, Counters};
+use crate::observe::cache::{vec_bytes, CacheStats, Counters};
 
 /// The compile options as a comparable key (`RegexOptions` has no `PartialEq`).
 type OptsKey = (Magic, bool, bool);

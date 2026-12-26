@@ -301,8 +301,10 @@ fn inline_decorations(
             // `![alt](url)`: hide the raw markup on the source line and reserve a placeholder BLOCK below
             // it (F-031 slice 3a). Real pixels replace the block on a graphics-capable terminal (3b).
             "image" => {
-                let after_line =
-                    ruse_core::pos::line_of(src, ruse_core::BytePos(base + node.start_byte()));
+                let after_line = ruse_core::text::pos::line_of(
+                    src,
+                    ruse_core::BytePos(base + node.start_byte()),
+                );
                 // The alt text (`image_description`) labels the placeholder; the destination
                 // (`link_destination`) is the file the render loop reads for real pixels.
                 let child_range = |kind: &str| -> Option<(usize, usize)> {

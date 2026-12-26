@@ -117,8 +117,8 @@ class TestSourceScan(unittest.TestCase):
     def test_the_scan_finds_a_mutation_outside_the_allowed_files(self):
         # `transaction.rs` builds the literal; without it on the allow list the rule must see it.
         t = yaml.safe_load(open(repo.path("spec/architecture.yaml")))["txn_only_mutation"]
-        self.assertTrue(source_scan.scan(["crates/core/src/transaction.rs"], t["forbid"]))
-        self.assertFalse(source_scan.scan(["crates/core/src/transaction.rs"], t["forbid"], t["allow"]))
+        self.assertTrue(source_scan.scan(["crates/core/src/text/transaction.rs"], t["forbid"]))
+        self.assertFalse(source_scan.scan(["crates/core/src/text/transaction.rs"], t["forbid"], t["allow"]))
 
     def test_the_scan_finds_a_planted_transaction_literal(self):
         # RFC-0049 slice 0c: the scan's one pattern catches a struct literal outside the allowed files.
@@ -130,7 +130,7 @@ class TestSourceScan(unittest.TestCase):
 
     def test_comments_and_strings_do_not_count(self):
         # document.rs mentions "View" only in its docs.
-        self.assertFalse(source_scan.scan(["crates/core/src/document.rs"], [r"\bView\b"]))
+        self.assertFalse(source_scan.scan(["crates/core/src/text/document/mod.rs"], [r"\bView\b"]))
 
 
 # One planted use per `forbid` pattern of each forbidden edge (ARCH-FORBID-001, RFC-0049 slice 0b): the

@@ -24,11 +24,11 @@ impl Exit {
     /// Decide now. The watchdog stands down first, then the pending signal is read: a signal it already
     /// acted on ended the process before this returns.
     pub(crate) fn decide() -> Exit {
-        let exiting = crate::signals::begin_exit();
-        crate::signals::ignore_late_quit();
+        let exiting = crate::platform::signals::begin_exit();
+        crate::platform::signals::ignore_late_quit();
         Exit {
             _exiting: exiting,
-            signal: crate::signals::pending(),
+            signal: crate::platform::signals::pending(),
             rescued: false,
         }
     }
@@ -47,7 +47,7 @@ impl Exit {
             return;
         }
         if let Some(reason) = rescue_reason(self.signal, error.map(std::io::Error::kind)) {
-            crate::recover::rescue_on_exit(reason);
+            crate::persist::recover::rescue_on_exit(reason);
         }
     }
 }

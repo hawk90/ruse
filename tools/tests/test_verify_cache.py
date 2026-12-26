@@ -742,13 +742,13 @@ JOIN_PART = re.compile(r'\.join\(\s*"([^"\\\n]*)"\s*\)')
 # from another file (source_scan::rust_files, no_unregistered_threads' and lsp_raw_boundary's
 # rust_files) read only `.rs`, which no exclusion removes.
 WALKERS = {
-    "apps/tui/tests/no_stray_scratch_dirs.rs": [("", "rs")],
-    "crates/core/tests/no_usize_coords.rs": [("crates/core/src/", "rs")],
+    "apps/tui/tests/guards/scratch_dirs.rs": [("", "rs")],
+    "crates/core/tests/guards/usize_coords.rs": [("crates/core/src/", "rs")],
     "crates/core/src/trace.rs": [("crates/core/src/command/", "rs")],
-    "apps/tui/tests/no_process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
-    "apps/tui/src/input/ex_cmd/resolver_tests.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),
+    "apps/tui/tests/guards/process_ids.rs": [("apps/tui/src/", "rs"), ("crates/core/src/", "rs")],
+    "apps/tui/src/input/ex/cmd/tests/resolver.rs": [("apps/tui/src/", "rs"), ("apps/tui/tests/", "rs"),
                                                     ("tools/parity/fixtures/nvim/", None)],
-    "apps/tui/tests/file_roundtrip.rs": [("apps/tui/tests/fixtures/files/", None)],
+    "apps/tui/tests/persist/roundtrip.rs": [("apps/tui/tests/fixtures/files/", None)],
     "apps/tui/src/input/ex/blank.rs": [("apps/tui/src/", None)],
 }
 PATTERN_EXT = re.compile(r"\.([A-Za-z0-9]+)\Z")
@@ -788,8 +788,8 @@ def path_candidates(rel: str, text: str, crate_dir: str, top_level: set[str]) ->
 
 
 # Literals that name a file in the user's project, not in this repo (LSP root markers).
-NOT_REPO_PATHS = {("apps/tui/src/lsp/roots.rs", "pyproject.toml"),
-                  ("apps/tui/src/app/lsp_coordinator/folder_tests.rs", "pyproject.toml")}
+NOT_REPO_PATHS = {("apps/tui/src/lsp/roots/mod.rs", "pyproject.toml"),
+                  ("apps/tui/src/app/lsp_coordinator/tests/folder.rs", "pyproject.toml")}
 
 
 def excluded_names(rel: str, candidates: set[str], steps: list[dict], excluded_files: dict) -> list[str]:

@@ -16,7 +16,7 @@ impl Workspace {
         let cur = pane.view.cursor().0;
         let memo = std::cell::OnceCell::new();
         if crate::motion::fails_with(b, cur, motion, count, true, false, &memo)
-            || crate::textobj::object_fails(b, cur, motion, count)
+            || crate::motion::textobj::object_fails(b, cur, motion, count)
         {
             return None;
         }
@@ -25,8 +25,8 @@ impl Workspace {
             return None;
         }
         Some((
-            crate::pos::raw::line_of(b, s),
-            crate::pos::raw::line_of(b, e - 1),
+            crate::text::pos::raw::line_of(b, s),
+            crate::text::pos::raw::line_of(b, e - 1),
         ))
     }
 
@@ -129,11 +129,11 @@ impl Workspace {
         let vcol = crate::editor::vcols_at(b, cur, tabw).0;
         // The adjacent row. `checked_sub` guards "no line above" on the first line; a row past the last
         // line resolves to an empty slice below, which yields no char (so "no line below" also → None).
-        let row = crate::pos::raw::line_of(b, cur);
+        let row = crate::text::pos::raw::line_of(b, cur);
         let target = if above { row.checked_sub(1)? } else { row + 1 };
-        let ts = crate::pos::raw::nth_line_start(b, target);
+        let ts = crate::text::pos::raw::nth_line_start(b, target);
         let at = crate::editor::want_col(b, ts, vcol, tabw);
-        if at >= crate::pos::raw::line_end(b, ts) {
+        if at >= crate::text::pos::raw::line_end(b, ts) {
             return None;
         }
         match crate::motion::char_len_at(b, at) {

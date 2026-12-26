@@ -289,17 +289,17 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// The source of the trace line form: `command/line_form.rs`, then every `.rs` file under
+    /// The source of the trace line form: `command/line_form/mod.rs`, then every other `.rs` file under
     /// `command/line_form/` in name order (#1530), so a decoder moved into a child is still scraped.
     fn line_form_source() -> String {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/command");
-        let mut children: Vec<_> = std::fs::read_dir(dir.join("line_form"))
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/command/line_form");
+        let mut children: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+            .filter(|p| p.extension().is_some_and(|x| x == "rs") && !p.ends_with("mod.rs"))
             .collect();
         children.sort();
-        std::iter::once(dir.join("line_form.rs"))
+        std::iter::once(dir.join("mod.rs"))
             .chain(children)
             .map(|p| std::fs::read_to_string(p).unwrap())
             .collect()
@@ -310,7 +310,7 @@ mod tests {
     fn verbs() -> Vec<String> {
         line_form_source()
             .lines()
-            .chain(include_str!("editor/ex_cmd/codec.rs").lines())
+            .chain(include_str!("editor/ex_cmd/codec/mod.rs").lines())
             .filter_map(|l| {
                 let rest = l.trim_start().strip_prefix('"')?;
                 let (verb, tail) = rest.split_once('"')?;
@@ -649,7 +649,7 @@ mod tests {
                 cmds.push(Command::Ex(ExCmd::Begin(crate::editor::GroupKind::Normal)));
             }
             for at in [0, 2] {
-                cmds.push(Command::Ex(ExCmd::Place(crate::pos::BytePos(at))));
+                cmds.push(Command::Ex(ExCmd::Place(crate::text::pos::BytePos(at))));
                 cmds.push(Command::AppendLineEnd);
                 cmds.push(Command::InsertChar('x'));
                 cmds.push(Command::EnterNormal);
@@ -674,10 +674,13 @@ mod tests {
         let t = Trace::from_text(text).unwrap();
         assert_eq!(
             t.commands,
-            vec![Command::Ex(ExCmd::Place(crate::pos::BytePos(4)))]
+            vec![Command::Ex(ExCmd::Place(crate::text::pos::BytePos(4)))]
         );
         assert_eq!(t.to_text(), text);
-        assert_eq!(t.replay(initial).unwrap().cursor(), crate::pos::BytePos(4));
+        assert_eq!(
+            t.replay(initial).unwrap().cursor(),
+            crate::text::pos::BytePos(4)
+        );
     }
 
     /// A saved trace starts from the session's options, whatever the replaying defaults are.

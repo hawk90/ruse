@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ruse_core::Revision;
 use tree_sitter::{InputEdit, Parser, Point, Tree};
 
-use crate::cache::{vec_bytes, CacheStats, Counters};
+use crate::observe::cache::{vec_bytes, CacheStats, Counters};
 
 use super::markdown::markdown_decorations;
 use super::{Highlight, Span, VirtLine, IMAGE_PLACEHOLDER_ROWS};
@@ -24,7 +24,7 @@ pub struct CachedHighlight {
     /// Markdown uses a tree WALK ([`markdown_decorations`]) instead of the generic highlights query — the
     /// parser is still `hl.parser` (the block grammar), but span production branches on this (F-031).
     markdown: bool,
-    /// Org uses a hand-rolled LINE scanner ([`crate::org`]) and never touches the tree-sitter tree (F-031
+    /// Org uses a hand-rolled LINE scanner ([`crate::highlight::org`]) and never touches the tree-sitter tree (F-031
     /// slice 4). Mutually exclusive with `markdown`.
     org: bool,
     /// The tree-sitter-md INLINE grammar parser (F-031 slice 1b). The block grammar leaves heading /
@@ -214,7 +214,8 @@ impl CachedHighlight {
         // Org is a pure line scanner — no tree-sitter parse (F-031 slice 4). Short-circuit before the tree.
         if self.org {
             for visible in ranges {
-                let (spans, virt) = crate::org::decorations(src, visible, self.image_rows);
+                let (spans, virt) =
+                    crate::highlight::org::decorations(src, visible, self.image_rows);
                 push_clipped(&mut self.spans, spans, visible);
                 self.virt_lines.extend(virt);
             }
@@ -234,7 +235,7 @@ impl CachedHighlight {
             self.tree = self.hl.parser.parse(src, self.tree.as_ref());
             // No tree means no highlighting until a parse succeeds again: logged when it starts.
             if self.tree.is_none() && had_tree {
-                crate::log::degrade("syntax", "parse_failed", "");
+                crate::observe::log::degrade("syntax", "parse_failed", "");
             }
             self.src = Arc::clone(text);
             self.rev = Some(rev);
@@ -320,11 +321,12 @@ fn input_edit(old: &[u8], new: &[u8]) -> Option<InputEdit> {
     })
 }
 
-/// The tree-sitter `Point` (row, byte-column) of `byte` in `src`, over the shared `ruse_core::pos`
+/// The tree-sitter `Point` (row, byte-column) of `byte` in `src`, over the shared `ruse_core::text::pos`
 /// line math (tree-sitter columns are byte offsets within the line).
 fn point_at(src: &[u8], byte: usize) -> Point {
     Point {
-        row: ruse_core::pos::line_of(src, ruse_core::BytePos(byte)),
-        column: byte.min(src.len()) - ruse_core::pos::line_start(src, ruse_core::BytePos(byte)).0,
+        row: ruse_core::text::pos::line_of(src, ruse_core::BytePos(byte)),
+        column: byte.min(src.len())
+            - ruse_core::text::pos::line_start(src, ruse_core::BytePos(byte)).0,
     }
 }

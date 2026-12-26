@@ -24,7 +24,7 @@ quarantine:
     issue: 910
     owner: maintainer
     expires: 2027-03-01
-  - test: apps/tui/src/indent.rs::indent_tree_cost
+  - test: apps/tui/src/syntax/indent/tests.rs::indent_tree_cost
     reason: Manual timing probe (indent tree on big files, run in release); prints timings, asserts nothing.
     issue: 910
     owner: maintainer
@@ -34,12 +34,12 @@ quarantine:
     issue: 911
     owner: maintainer
     expires: 2027-03-01
-  - test: apps/tui/tests/agent_ssh.rs::ssh_handshakes_and_reads_a_remote_file
+  - test: apps/tui/tests/remote/live_ssh.rs::ssh_handshakes_and_reads_a_remote_file
     reason: Needs a reachable SSH host with `ruse` on PATH (RUSE_SSH_TEST_HOST); no CI job sets one.
     issue: 916
     owner: maintainer
     expires: 2027-03-01
-  - test: apps/tui/tests/parity_compare.rs::parity_generated_corpus_report
+  - test: apps/tui/tests/vim/parity.rs::parity_generated_corpus_report
     reason: Measurement over a generated corpus named by RUSE_PARITY_CORPUS (spike #2505); run by hand, needs a corpus captured from the pinned nvim.
     issue: 904
     owner: maintainer

@@ -19,7 +19,7 @@ fn keyword_runs(b: &[u8]) -> Vec<(usize, &[u8])> {
             runs.push((s, &b[s..i]));
             *open = None;
         }
-        if k >= crate::charclass::WORD {
+        if k >= crate::chars::charclass::WORD {
             *open = Some((i, k));
         }
     };
@@ -45,7 +45,7 @@ fn keyword_runs(b: &[u8]) -> Vec<(usize, &[u8])> {
 fn keyword_class(g: &str) -> u32 {
     match g.chars().next() {
         None | Some('\n') => 0,
-        Some(c) => crate::charclass::vim_class(c),
+        Some(c) => crate::chars::charclass::vim_class(c),
     }
 }
 
@@ -109,7 +109,7 @@ fn indent_end(b: &[u8], start: usize, end: usize) -> usize {
 /// built. Verified against nvim v0.12.4.
 pub(crate) fn line_completions(b: &[u8], cur: usize) -> (String, Vec<String>) {
     // `base`: the caret line's post-indent text up to the caret (empty when the caret sits within indent).
-    let ls = crate::pos::raw::line_start(b, cur);
+    let ls = crate::text::pos::raw::line_start(b, cur);
     let bi = indent_end(b, ls, cur);
     // Text travels spelled ([`crate::pattern::spell`]): a byte that is not UTF-8 is its escape char, which
     // `CompleteWord` turns back into the byte (#1252). Matching is on the bytes.
@@ -118,8 +118,8 @@ pub(crate) fn line_completions(b: &[u8], cur: usize) -> (String, Vec<String>) {
     // Line geometry: `n` rows total, the caret on row `cr`. Scan backward from `cr` with wraparound.
     // The slot after a final newline is a row only while the caret is on it (a line being typed); else it
     // is no line and offers no empty candidate (#677).
-    let cr = crate::pos::raw::line_of(b, cur);
-    let last = crate::pos::raw::line_of(b, b.len());
+    let cr = crate::text::pos::raw::line_of(b, cur);
+    let last = crate::text::pos::raw::line_of(b, b.len());
     let n = if b.last() == Some(&b'\n') && cr < last {
         last
     } else {
@@ -129,8 +129,8 @@ pub(crate) fn line_completions(b: &[u8], cur: usize) -> (String, Vec<String>) {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for i in 1..n {
         let row = (cr + n - i) % n; // cr-1, cr-2, …, 0, n-1, …, cr+1 — every row but the caret's
-        let rs = crate::pos::raw::nth_line_start(b, row);
-        let re = crate::pos::raw::line_end(b, rs);
+        let rs = crate::text::pos::raw::nth_line_start(b, row);
+        let re = crate::text::pos::raw::line_end(b, rs);
         let ri = indent_end(b, rs, re);
         let content = &b[ri..re];
         if !content.starts_with(base_bytes) {

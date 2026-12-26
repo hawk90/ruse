@@ -64,7 +64,7 @@ mod unix {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use ruse_tui::term_grid::{ChunkParser, Grid};
+    use ruse_tui::vterm::grid::{ChunkParser, Grid};
 
     /// Keys timed per case: two per cycle (`x`, Backspace). 400 samples put four in the top percent.
     const SAMPLES: usize = 400;

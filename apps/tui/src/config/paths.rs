@@ -31,7 +31,7 @@ impl ConfigPaths {
             machine: Some(PathBuf::from("/etc/ruse/config.toml")),
             user: config_home.map(|c| c.join("ruse").join("config.toml")),
             workspace_root: Some(cwd.to_path_buf()),
-            trust_dir: crate::trust::trust_dir(),
+            trust_dir: crate::config::trust::trust_dir(),
         }
     }
 

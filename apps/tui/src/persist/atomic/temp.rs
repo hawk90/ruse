@@ -103,7 +103,7 @@ pub(super) fn sweep_stale_temps(target: &Path) {
         };
         let is_file = fs::symlink_metadata(e.path()).is_ok_and(|m| m.file_type().is_file());
         if pid != me && is_file && !crate::persist::journal::alive(pid) {
-            crate::log::stale_temp_removed(&e.path());
+            crate::observe::log::stale_temp_removed(&e.path());
             let _ = fs::remove_file(e.path());
         }
     }

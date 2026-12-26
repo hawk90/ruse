@@ -1,5 +1,5 @@
 //! Keystroke sessions through the real key path (`Headless`, #895), coverage-guided (#920): the same
-//! contract as `apps/tui/tests/session_fuzz.rs` — after every key the buffer is valid UTF-8, the cursor on
+//! contract as `apps/tui/tests/session/fuzz.rs` — after every key the buffer is valid UTF-8, the cursor on
 //! a char boundary and the whole state passes the invariant walker (#906); a full undo then restores the
 //! starting buffer.
 //!

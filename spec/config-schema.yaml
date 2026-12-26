@@ -38,7 +38,7 @@ version: 1
 # `rename` is the auto-conversion (lossless; the old key's value loads as the new one, the file is left as it
 # is); `manual` is the manual-warning (the old value stays inert with a config.migrated diagnostic). A layer
 # file names its version with a top-level `version = N`; one without is current. Empty: no key has been
-# renamed or removed since version 1. Mirrored by MIGRATIONS in apps/tui/src/config.rs (a test keeps them equal).
+# renamed or removed since version 1. Mirrored by MIGRATIONS in apps/tui/src/config/mod.rs (a test keeps them equal).
 migrations: []
 
 scopes:

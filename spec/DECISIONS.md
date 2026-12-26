@@ -2834,7 +2834,7 @@ related:
   - **Unit tests:** inline in a leaf, whatever its size (over 300 lines is a split trigger, not a gate);
     `foo/tests.rs`, or a hub `foo/tests/mod.rs` + `<topic>.rs`, in a directory module. `*_tests.rs` and
     `unit_tests` are retired; test-only files live under `tests/` or are `tests.rs`.
-  - **Integration tests:** `<crate>/tests/<area>/main.rs` with `mod <file>;`, areas named after the source
+  - **Integration tests:** `<crate>/tests/<area>.rs` over `<crate>/tests/<area>/` (amended below), areas named after the source
     folder where one exists: 14 in `apps/tui` (`cmdline`, `emacs`, `guards`, `lifecycle`, `lsp`,
     `messages`, `persist`, `remote`, `screen`, `session`, `terminal`, `trace`, `vim`, `vterm`), 5 in
     `crates/core`. `tests/support/` is each crate's one helper folder; helpers shared across crates
@@ -2848,7 +2848,7 @@ related:
     four files. `syntax` holds the parse tree and the features that read it, each taking `&Tree` from its
     caller (grammars, indent, and the tree after its extraction); `highlight` keeps its name and produces
     styled spans (captures, Markdown, Org, search). Second-level
-    groups by N7 (`ui/picker`, `input/feed`, `input/ex`, `app/ex`, `app/session/ex`). `crates/core/src` in
+    groups by N7 (`ui/picker`, `input/feed`, `input/ex`, `app/session/ex_line`; amended below). `crates/core/src` in
     `text` (the INV-DOC-VIEW scan becomes a glob), `chars`, `register`, `command`, `motion`, `editor`,
     `pattern`, `workspace` plus crate-wide files. The folders are domains, not a layering: the non-test
     folder graph has one 11-folder cycle, reported by a warn-only tally in `ruse arch deps`.
@@ -2866,5 +2866,16 @@ related:
 - **Re-evaluate if:** the folder cycle tally falls, or a folder's blocking edges reach zero (then a layering
   gate or a crate split); permanent exception rows keep accumulating; a test needs its own process under
   `cargo test`; nextest is rolled back; a second crate consumes the test helpers.
+- **Amended 2026-12-26:** test area roots are `tests/<area>.rs`, not `tests/<area>/main.rs`; the root is
+  named for its area, with no repeated `main.rs`. It holds one inline `mod <area> { mod <file>; … }` whose
+  children resolve under `tests/<area>/` (a crate root resolves `mod` relative to `tests/`, so without the
+  wrapper each member would need a `#[path]`). Test names gain `<area>::<file>::`. Cargo discovers
+  `<area>.rs` as the target `<area>` and nothing in `tests/<area>/` as a target. RFC-0054 R3, P3, P7 updated.
+  Also: the app-side Ex code is one `app/session/ex_line/` (not `app/ex/` + `app/session/ex/`), because three
+  folders named `ex` beside `input/ex/` broke two-segment findability; `ex_more` split by concern into
+  `alt_file`, `dirs`, `filter`, `put` (N2). `term_grid_osc_bound` and `term_grid_scrollback_heap` stay their
+  own binaries, `tests/vterm_osc_bound.rs` and `tests/vterm_scrollback_heap.rs`, because each installs a
+  counting `#[global_allocator]` and must run alone (R3.5). `ref_picker` became `picker/refs` (`ref` is a
+  keyword). RFC-0054 R0 (N4 row), R3.2 (`vterm`) and R4.2 updated.
 - Refs: [RFC-0054](../docs/rfc/accepted/RFC-0054-findable-source-and-test-layout.md), D-076, D-096,
   [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), #1689, #2807, #2813, #2815, #2817, #2819.

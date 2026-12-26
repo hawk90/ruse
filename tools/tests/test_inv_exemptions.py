@@ -7,9 +7,9 @@ from . import _support  # noqa: F401
 from rusekit.arch import exemptions  # noqa: E402
 
 IDS = {"INV-CHILD", "INV-TXN"}
-PROD = "apps/tui/src/clipboard.rs"
+PROD = "apps/tui/src/platform/clipboard.rs"
 ROOT = "apps/tui/src/lib.rs"
-TEST = "apps/tui/tests/pty_suspend.rs"
+TEST = "apps/tui/tests/lifecycle/suspend_pty.rs"
 OK = 'reason = "INV-CHILD: self-signal"'
 
 
@@ -68,7 +68,7 @@ class TestAllow(unittest.TestCase):
 
     def test_an_allow_in_a_test_file_passes(self):
         src = f"#[allow(clippy::disallowed_methods, {OK})]\nfn f() {{}}\n"
-        self.assertEqual(rules("apps/tui/src/pty/lifecycle_tests.rs", src), [])
+        self.assertEqual(rules("apps/tui/src/platform/pty/lifecycle_tests.rs", src), [])
 
     def test_a_cfg_attr_test_allow_passes(self):
         src = f"#[cfg_attr(test, allow(clippy::disallowed_methods, {OK}))]\nfn f() {{}}\n"
@@ -292,6 +292,14 @@ class TestTestNames(unittest.TestCase):
         src = {"apps/tui/src/input.rs": "#[cfg(test)]\nmod unit_tests;\n",
                "apps/tui/src/input/unit_tests.rs": "mod cmdline_tests;\n",
                "apps/tui/src/input/unit_tests/cmdline_tests.rs": ""}
+        self.assertEqual(self.names(src), [])
+
+    def test_a_production_file_under_a_src_tests_dir_fails(self):
+        # RFC-0054 U4: a `src/**/tests/` hub is trusted as test code, so a file there needs a test-only parent.
+        src = {"apps/tui/src/x/mod.rs": "mod tests;\n", "apps/tui/src/x/tests/mod.rs": "mod leak;\n",
+               "apps/tui/src/x/tests/leak.rs": "pub fn f() {}\n"}
+        self.assertEqual(self.names(src), ["apps/tui/src/x/tests/leak.rs", "apps/tui/src/x/tests/mod.rs"])
+        src["apps/tui/src/x/mod.rs"] = "#[cfg(test)]\nmod tests;\n"
         self.assertEqual(self.names(src), [])
 
     def test_a_test_named_file_nothing_declares_fails(self):

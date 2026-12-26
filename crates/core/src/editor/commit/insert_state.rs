@@ -281,7 +281,7 @@ pub(super) fn select_replace_start(
     // (A `<CR>` replacing the area ends the line at the char: nothing of it follows.)
     line.extend_from_slice(b.get(st.view.cursor..line_end(b, at)).unwrap_or_default());
     st.view.insstart_line = Some((
-        crate::pos::raw::line_of(b, at),
+        crate::text::pos::raw::line_of(b, at),
         range::text_cells(&line, st.view.cell_rules()),
     ));
     if !st.view.keep_jumps {

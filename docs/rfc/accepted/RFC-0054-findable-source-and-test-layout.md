@@ -47,7 +47,7 @@ related:
      conflicts with it. Undoing it costs the same again. -->
 
 <!-- Paths: a path written in full (`apps/…`, `crates/…`) exists today. A proposed path is written
-     crate-relative (`src/platform/pty/`, `tests/lsp/main.rs`) and does not exist yet. -->
+     crate-relative (`src/platform/pty/`, `tests/lsp.rs`) and does not exist yet. -->
 
 ## Summary
 
@@ -73,7 +73,7 @@ derives every rule from it.
      in a directory module.
    - The 78 `*_tests.rs` files and the `input/unit_tests` hub are renamed.
 3. **Integration tests (R3).**
-   - There is one binary per area: `tests/<area>/main.rs` declares `mod <file>;`. 115 targets become 14
+   - There is one binary per area: `tests/<area>.rs` wraps the files of `tests/<area>/` in `mod <area> {}`. 115 targets become 14
      binaries, and 11 become 5.
    - An area takes its source folder's name where one exists.
    - The shared proptest config (`proptest_cases`, kept in core) keeps seed files beside each test.
@@ -212,7 +212,7 @@ Measured over `crates/core` and `apps/tui` (`src/`, `tests/`, `benches/`):
 | N3 (in `src/`) | 2: `crates/core/src/editor/format/internal_format.rs` → `format/internal.rs`, `crates/core/src/editor/format/format_lines.rs` → `format/lines.rs` | the `crates/core` PR |
 | N3 that a move creates | in `apps/tui/tests`: 49 `pty_*`, 7 `vim_*`, 6 `term_grid_*`, 4 `file_*`, 3 `screen_*`, 3 `no_*`, 3 `agent_*`, and 2 each of `trace_*`, `set_*`, `session_*`, `journal_*`, `emacs_*` (table R3.2) | each test-area PR |
 | N3 in `*_tests.rs` under a hub (`tests/registers_tests.rs`) | 42 | the module's area PR |
-| N4 | 2: `apps/tui/src/input/feed_normal/base.rs` (holds `base_grammar`, the per-family router) → `feed/normal/grammar.rs`; `apps/tui/src/app/session/ex_helpers.rs` → `session/ex/`, named for what it holds (the shared line-count report and `:r` text) | the `input` and `app` PRs |
+| N4 | 2: `apps/tui/src/input/feed_normal/base.rs` (holds `base_grammar`, the per-family router) → `feed/normal/grammar.rs`; `apps/tui/src/app/session/ex_helpers.rs` → `session/ex_line/report.rs`, named for what it holds (the shared line-count report and `:r` text; amended 2026-12-26, R4.2) | the `input` and `app` PRs |
 | N5 | 78 `*_tests.rs`; the hub `apps/tui/src/input/unit_tests` → `input/tests/` | the module's area PR |
 | N6 | 2 pairs, both test files (`lsp/writer/tests.rs` and `persist/journal/writer/tests.rs`; `editor/tests/registers_tests.rs` and `workspace/tests/registers_tests.rs`); F1's module-plus-topic rule covers them | none |
 | N7 | 8 groups (R4.2) | the folder's area PR |
@@ -349,21 +349,31 @@ rule: a `tests` path segment, or a file named `tests.rs`.
 
 ### R3.1 The form
 
-- **Layout.** `<crate>/tests/<area>/main.rs` declares `mod <file>;` for each file of the area. Cargo
-  auto-discovers it as the target `<area>`, so no `[[test]]` table is needed.
+- **Layout.** The area root `<crate>/tests/<area>.rs` holds one inline module named for the area,
+  `mod <area> { mod <file>; … }`, whose children resolve to the files of `<crate>/tests/<area>/`. Cargo
+  auto-discovers the root as the target `<area>` and treats no file under `tests/<area>/` as a target, so no
+  `[[test]]` table is needed.
+  - **Why `<area>.rs`, not `<area>/main.rs` (amended 2026-12-26, D-097):** the root is named for its area;
+    no repeated `main.rs`. Fourteen files all named `main.rs` would repeat the findability problem R1 removes.
+  - **Why the inline wrapper:** a crate root resolves `mod <file>;` relative to `tests/`, not `tests/<area>/`,
+    so without it every member would need its own `#[path]`. The children of an inline `mod <area> {}`
+    resolve under `tests/<area>/`, with no `#[path]`. A group inside an area (`cmdline/set/`) is a plain
+    `mod set;` there.
+  - `support` and `source_scan` sit beside the roots, so the roots declare them, outside the wrapper, with
+    a plain `mod`; members reach them as `crate::support`.
 - **Attributes.** Inner attributes stay valid as module attributes: 61 `#![cfg(unix)]` and 27 `#![allow(…)]`.
   No crate-only attribute is used.
-- **Test names.** A test gains its file as a prefix. In `pty_lsp_cancel.rs`, the test
+- **Test names.** A test gains its area and file as a prefix. In `pty_lsp_cancel.rs`, the test
   `a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose` becomes
-  `cancel::a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose`. It runs in the binary nextest
+  `lsp::cancel::a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose`. It runs in the binary nextest
   names `ruse-tui::lsp`.
 - **What `<crate>/tests/` holds (P3):**
-  - the area folders of the area table, each with a `main.rs`;
+  - for each area of the area table, its root `<area>.rs` and its folder `<area>/`;
   - `support/`;
   - `fixtures/`;
   - seed files, each beside its source.
 
-  A new `tests/foo/main.rs` needs a row in the table, with its charter.
+  A new `tests/foo.rs` needs a row in the table, with its charter.
 
 ### R3.2 The areas
 
@@ -390,7 +400,7 @@ rule: a `tests` path segment, or a file named `tests.rs`.
 | `terminal` | the host terminal: byte decoding, chords, the tty reader, the capability probe | `pty_input` → `input`; `pty_chords` → `chords`; `pty_tty_reader` → `reader`; `pty_tty_reopen` → `reopen`; `caps_probe` | 5 |
 | `trace` | saved traces and their replay | `trace_save_check` → `save_check`; `replay/` (N7: `trace_replay_ex` → `replay/ex`, `pty_trace_replay` → `replay/binary`, `system_replay` → `replay/system`) | 4 |
 | `vim` | the Vim profile's editing grammar and its nvim parity | `dot_repeat`; `filter_undo`; `lang_arg_e2e` → `lang_arg`; `register_model` → `registers`; `search_history`; `typeahead_marks` → `typeahead`; `undo_bound`; `vim_failed_curswant` → `failed_curswant`; `vim_failed_dot` → `failed_dot`; `vim_last_line_delete` → `last_line_delete`; `vim_line_undo` → `line_undo`; `vim_marks_registers_curswant` → `marks_registers`; `vim_pending_grammar` → `pending_grammar`; `vim_special_keys` → `special_keys`; `parity_compare` → `parity`; `pty_filter_screen_op` → `filter_screen_op` | 16 |
-| `vterm` | the `:terminal` emulator: VT grid conformance, replies, bounds, keys | `term_grid_conformance` → `conformance`; `term_grid_osc_bound` → `osc_bound`; `term_grid_replies` → `replies`; `term_grid_scrollback_heap` → `scrollback_heap`; `term_grid_vttest` → `vttest`; `pty_terminal_keys` → `keys` | 6 |
+| `vterm` | the `:terminal` emulator: VT grid conformance, replies, bounds, keys | `term_grid_conformance` → `conformance`; `term_grid_replies` → `replies`; `term_grid_vttest` → `vttest`; `pty_terminal_keys` → `keys`. `term_grid_osc_bound` and `term_grid_scrollback_heap` stay their own binaries, `tests/vterm_osc_bound.rs` and `tests/vterm_scrollback_heap.rs`: each installs a counting `#[global_allocator]` and must run alone (R3.5; amended 2026-12-26) | 4 (+2 standalone) |
 
 Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
 
@@ -414,11 +424,11 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
 
 ### R3.3 Shared helpers
 
-- **`tests/support/` is each crate's one helper folder.** A directory without a `main.rs` is not a target.
+- **`tests/support/` is each crate's one helper folder.** Cargo takes only `tests/*.rs` and `tests/*/main.rs` as targets, so no folder here is one.
   - In `apps/tui`, `tests/support/` stays where it is. `src/lib.rs` (for `hygiene.rs` and `fake_lsp.rs`) and
     four benches (for `hygiene.rs`) include it by `#[path]`, and keep those paths.
   - In `crates/core`, `tests/common/` (a generic name, N4) becomes `tests/support/`.
-  - Each area's `main.rs` declares `#[path = "../support/mod.rs"] mod support;` once. P7 lists every
+  - Each area root declares `mod support;` once. P7 lists every
     permitted `#[path]` site (R5).
   - The 60 files with `mod support;` and the 14 with `#[path = "support/hygiene.rs"] mod hygiene;` change
     that line to `use crate::support;` or `use crate::support::hygiene;`.
@@ -462,7 +472,7 @@ Total: 9 + 4 + 7 + 10 + 12 + 6 + 19 + 3 + 8 + 6 + 5 + 4 + 16 + 6 = 115.
   `apps/tui/tests/session_fuzz.proptest-regressions`.
 
 **What breaks after R3.**
-- `tests/session/main.rs` would exist, so `tests/session/fuzz.rs` would write to
+- Were the root `tests/session/main.rs` (the first draft), `tests/session/fuzz.rs` would write to
   `tests/proptest-regressions/fuzz.txt`. The area segment is lost.
 - Same-stem files in different areas would share one file: `completion` (`cmdline`, `lsp`) and `parity`
   (`emacs`, `screen`, `vim`).
@@ -738,16 +748,15 @@ with 26 and `app` with 21.
 | --- | --- | --- | --- |
 | `src/input/` | 36 stems (+ `keys`) | 20 | **`ex/`** (N7): `ex`, `ex_cmd` → `ex/cmd/`, `ex_extra` → `ex/extra`, `ex_resolve` → `ex/resolve`, `ex_table` → `ex/table`. **`feed/`** (N7): `feed_cmdline`, `feed_emacs`, `feed_insert`, `feed_normal` → `feed/{cmdline, emacs, insert, normal}`. **`options/`** (by N1; no shared token): `display_opts` → `display`, `nvim_options` → `nvim_names`, `key_option` → `key`, `cpoptions`, `set_cmd` → `set/`. **`tests/`**: from `unit_tests`, `chord_tests`, `keymap_check` |
 | `src/input/ex/` | 17 entries, plus 4 | 20 | its `*_tests.rs` go to `ex/tests/`, where the four `*_parse` topics form `ex/tests/parse/` (N7). `dt2_lines.txt` stays |
-| `src/app/` | 21 stems (+ `health`) | 20 | **`ex/`** (N7): `ex_more`, `ex_print`, `ex_range` → `ex/{more, print, range}` |
-| `src/app/session/` | 26 stems | 21 (20 stems, plus the `mod.rs` M1 adds) | **`ex/`** (N7): `ex_exec` → `ex/exec/`, `ex_line` → `ex/line`, and `ex_helpers` named by its content (N4). **`keys/`** (by N1): `keys` → `keys/mod.rs`, `snippet_keys` → `keys/snippet`, `route` → `keys/route`. `intercepts/` stays a sibling, so `intercepts/normal_keys/*.rs` keeps its depth. **`frame/`**: `frame` → `frame/mod.rs`, `frame_gather` → `frame/gather`. **`tests/`**: from `cache_tests`, `config_defaults_tests`. The key-intercepts scan lists `apps/tui/src/app/session/snippet_keys.rs` explicitly; it becomes `app/session/keys/snippet.rs` (rewritten, R6), and `intercepts/**` is unchanged |
-| `src/ui/` | 23 stems | 15 (with `image/`, `codes`, `window/`) | **`picker/`** (N7): the ten `*_picker` files → `picker/{action, buffer, diag, digraph, file, line, marks, pos, ref, register}`, with `picker.rs`'s behaviour in a child named for it. **`image/`**: `graphics`, `files`, `format` |
+| `src/app/` | 21 stems (+ `health`) | 19 | `ex_more`, `ex_print`, `ex_range` join `session/ex_line/` (below; amended 2026-12-26) |
+| `src/app/session/` | 26 stems | 21 (20 stems, plus the `mod.rs` M1 adds) | **`ex_line/`** (N7, amended 2026-12-26): `ex_exec` → `ex_line/exec/`, `ex_line` → `ex_line/pipeline`, `ex_helpers` → `ex_line/report` (N4), and `app/`'s `ex_print` → `ex_line/print`, `ex_range` → `ex_line/range`, with `ex_more` split by concern (N2) into `ex_line/{alt_file, dirs, filter, put}` (`show_rows` joins `print`). One folder, not `app/ex/` and `app/session/ex/` beside `input/ex/`: three folders named `ex` broke two-segment findability (F1). **`keys/`** (by N1): `keys` → `keys/mod.rs`, `snippet_keys` → `keys/snippet`, `route` → `keys/route`. `intercepts/` stays a sibling, so `intercepts/normal_keys/*.rs` keeps its depth. **`frame/`**: `frame` → `frame/mod.rs`, `frame_gather` → `frame/gather`. **`tests/`**: from `cache_tests`, `config_defaults_tests`. The key-intercepts scan lists `apps/tui/src/app/session/snippet_keys.rs` explicitly; it becomes `app/session/keys/snippet.rs` (rewritten, R6), and `intercepts/**` is unchanged |
+| `src/ui/` | 23 stems | 15 (with `image/`, `codes`, `window/`) | **`picker/`** (N7): the ten `*_picker` files → `picker/{action, buffer, diag, digraph, file, line, marks, pos, refs, register}` (`ref` is a Rust keyword, so `ref_picker` → `refs`; amended 2026-12-26), with `picker.rs`'s behaviour in a child named for it. **`image/`**: `graphics`, `files`, `format` |
 
 **N7 over the whole proposed tree finds 8 groups**, all listed above:
 - `ui`: `*_picker` (10);
 - `input`: `ex_*` (5) and `feed_*` (4);
 - `input/ex/tests`: `*_parse` (4);
-- `app`: `ex_*` (3);
-- `app/session`: `ex_*` (3);
+- `app` and `app/session`: `ex_*` (3 each), folded into one `app/session/ex_line/` (amended 2026-12-26);
 - `apps/tui/tests`: `cmdline`'s `set_*` (3), which becomes `cmdline/set/`, and `trace`'s `*_replay` (3), which
   becomes `trace/replay/` (R3.2).
 
@@ -798,7 +807,7 @@ below `src/`.
      `src/highlight/colors.rs`.
 5. **A GUI frontend (a new crate).**
    - The new crate gets its D-034 policy and `dependencies.yaml` entry first.
-   - Then it gets `src/` with its own charter rows, `tests/<area>/main.rs`, and the clippy lint on.
+   - Then it gets `src/` with its own charter rows, `tests/<area>.rs` + `tests/<area>/`, and the clippy lint on.
    - When it needs `hygiene`, it is the second consumer, and `ruse-test-support` becomes due (R3.3).
    - It depends on the library named `ruse-tui` for the editor core it shares (`headless`, `app`), since
      that is where those live.
@@ -844,14 +853,13 @@ at three pieces:
      statement.
    - **P2 (R2):** there is no `*_tests.rs`, `test.rs` or `unit_tests` under `src/`. A file declared under
      `#[cfg(test)]` sits under `tests/` or is named `tests.rs`.
-   - **P3 (R3):** `<crate>/tests/` holds only the area folders of the area table, `support/`, `fixtures/`
-     and seed files.
+   - **P3 (R3):** `<crate>/tests/` holds only the area roots `<area>.rs` and folders `<area>/` of the area
+     table, `support/`, `fixtures/` and seed files. No `main.rs` under `tests/`.
    - **P4 (R4):** each crate's `src/` top level, and each charted folder, holds only what its table lists.
    - **P5 (N3, N4, N6, N7):** no stutter, no generic name, no two-segment collision, and no ungrouped token
      triple.
    - **P7:** `#[path]` appears only at these sites.
      - Inside one crate:
-       - each area `main.rs`, pointing at `../support/mod.rs`;
        - `crates/core/src/lib.rs`, pointing at `../tests/support/proptest_cases.rs`;
        - `apps/tui/src/lib.rs`, pointing at `hygiene` and `fake_lsp`;
        - the four benches, pointing at `hygiene`;
@@ -1597,7 +1605,7 @@ that PR merges, the current file holds.
 > - A leaf test module over 300 lines is a split trigger.
 >
 > **Integration tests.**
-> - `<crate>/tests/<area>/main.rs` + `<file>.rs`, with an area table that gives each area a charter.
+> - `<crate>/tests/<area>.rs` + `<area>/<file>.rs`, with an area table that gives each area a charter.
 > - `tests/support/` is the one helper folder.
 > - Integration proptest configs come from `proptest_cases::beside`. Cross-crate helpers live in core's
 >   `tests/support/`.

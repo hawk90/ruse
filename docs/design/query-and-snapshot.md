@@ -536,7 +536,7 @@ then one `replies: <kind>` row per language-server reply kind with its freshness
 ([stability-and-observability.md](stability-and-observability.md) §4); never the replay trace (D-040, D-041).
 A cache counts from when it was made, so a dropped buffer's highlighter takes its counts with it.
 
-**Differential test** (CACHE-004). `app/session/cache_tests.rs` drives a real session through random edits,
+**Differential test** (CACHE-004). `app/session/tests/cache.rs` drives a real session through random edits,
 undos and redos, scrolls, window splits and switches, search patterns, case options and the indent options,
 and after each step checks that every cache answers what a fresh computation from the current document
 answers: the focused and pane line indexes against a scan, the highlighter against a fresh one at its key,
@@ -672,10 +672,10 @@ tracked there.
 ## Migration strategy
 
 `DocumentSnapshot`, `Revision`, the lazily frozen `AnchorIndex` and the carried line starts are in
-`crates/core/src/snapshot.rs` and `document.rs`. Sequencing for the rest:
+`crates/core/src/text/snapshot.rs` and `document.rs`. Sequencing for the rest:
 
 1. Done (RFC-0039 slice 1, #971): the snapshot carries the core's line starts, and the frontend's
-   `LineIndex` (`apps/tui/src/line_index.rs`) and the LSP position mapping read them; the substrate for
+   `LineIndex` (`apps/tui/src/ui/window/line_index.rs`) and the LSP position mapping read them; the substrate for
    `Q-U16`.
 2. Land the `Query` trait + `QueryEngine` and the six catalog entries; wire `C-RENDER` to
    `get_render_snapshot` (C-RENDER `depends_on: [C-QUERY]` in [PRD.yaml](../../spec/PRD.yaml)).
@@ -700,7 +700,7 @@ render, palette, and diagnostics.
   interleavings; assert applied state always reflects the highest `base_revision`, raw-offset stales are
   dropped, and anchor-bound results are rebased to correct positions.
 - **Property (CACHE-004):** random edits, undos, scrolls, pattern and option changes through a session;
-  after each step every cache equals a fresh computation (§8, `app/session/cache_tests.rs`).
+  after each step every cache equals a fresh computation (§8, `app/session/tests/cache.rs`).
 - **Property (INV-ANCHOR × snapshot):** diagnostics/decorations placed at rev N and edited to rev N+k land
   at the anchor-correct positions in `get_render_snapshot(N+k)`.
 - **Perf (D-019):** `snapshot()` is O(1) — timing flat across 1 KB … 200 MB documents; `get_render_snapshot`

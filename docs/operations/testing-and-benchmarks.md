@@ -53,8 +53,8 @@ changed #2, #3 and #4 follow below.
 | --- | --- | --- | --- |
 | 1 | `EditList::apply_to` builds a fresh `Vec`, then the anchor index is rebuilt | `crates/core/src/{edit,document}.rs` | O(n) per edit |
 | 2 | Tree-sitter parse: incremental against the kept `Tree`, query bounded to the viewport; the `InputEdit` comes from an O(n) byte diff | `apps/tui/src/highlight/cache.rs` | O(n) diff + reparse of the edit + O(viewport) query |
-| 3 | Per-byte color vec, bounded to the viewport | `apps/tui/src/ui/render.rs` | O(viewport) for the colour vec; paint still walks every grapheme above `top` (#840) |
-| 4 | Line-start index, cached per revision | `apps/tui/src/line_index.rs` | O(n) per edit, O(log n) lookup per frame |
+| 3 | Per-byte color vec, bounded to the viewport | `apps/tui/src/ui/render/mod.rs` | O(viewport) for the colour vec; paint still walks every grapheme above `top` (#840) |
+| 4 | Line-start index, cached per revision | `apps/tui/src/ui/window/line_index.rs` | O(n) per edit, O(log n) lookup per frame |
 
 **Hypothesis (to confirm with numbers, not assert):** at daily-driver sizes (hundreds–thousands of lines) a
 full buffer copy is tens of µs — negligible — so the *felt* latency is dominated by **#2 (re-parse) and #3
@@ -112,7 +112,7 @@ exactly where the next slices go.
 
 #### Win (C) landed — incremental parse + viewport-bounded query (F-015 #3)
 
-`apps/tui/src/highlight.rs` was rewritten off `tree_sitter_highlight` (which re-parses internally each
+`apps/tui/src/highlight/mod.rs` was rewritten off `tree_sitter_highlight` (which re-parses internally each
 call and hides the `Tree`) onto raw `tree_sitter`: it keeps the previous `Tree`, computes the `InputEdit`
 from a prefix/suffix diff of old vs new bytes, and reparses with `parser.parse(src, Some(&old_tree))`. It
 also bounds the highlights query to the **visible byte range** (`QueryCursor::set_byte_range`) — the real
@@ -177,7 +177,7 @@ Auditing my own claims with benches rather than analogy:
 
 #### Win (D) landed — revision-cached line index (`line_index` bench)
 
-`apps/tui/src/line_index.rs` (`LineIndex`) caches the line-start byte offsets, rebuilt only on a revision
+`apps/tui/src/ui/window/line_index.rs` (`LineIndex`) caches the line-start byte offsets, rebuilt only on a revision
 change (sound per INV-TXN); `render` refreshes it once per frame and does `line_of` / `nth_line_start`
 as binary search / array index. Measured vs the O(n) `pos` scan it replaces on the hot path:
 
@@ -213,15 +213,15 @@ the **on-disk format** each kind takes, so a fixture author has one shape to fol
 | Kind | ci-cd layer | Lives in | Format |
 | --- | --- | --- | --- |
 | Unit | L1 | in-crate `#[test]`, `crates/core/tests/`, `apps/tui/tests/` | Rust test functions; table-driven where inputs enumerate |
-| Property | L2 | `crates/core/tests/properties.rs`, `reference_model.rs`; `apps/tui/tests/session_fuzz.rs` and others; shrunk failures in the `*.proptest-regressions` beside them | `proptest` generators + shrink; invariants below |
+| Property | L2 | `crates/core/tests/properties/invariants.rs`, `reference_model.rs`; `apps/tui/tests/session/fuzz.rs` and others; shrunk failures in the `*.proptest-regressions` beside them | `proptest` generators + shrink; invariants below |
 | Differential parity | L3 | `tests/parity/<profile>/fixtures/corpus.yaml` | Declarative YAML fixture (§1.3), optional stock-editor oracle |
 | Plugin-compat | L3 | `tests/plugin-compat/<api>-<fixture>/` *(planned; no plugin API yet, F-016)* | WASM built with a **previous** SDK + expectation manifest |
 | Protocol fixtures | L3 | `tests/protocol-fixtures/<version>/`, `.../malformed/` *(planned)*; today the LSP frame decoder is fuzzed (`fuzz/fuzz_targets/lsp_frames.rs`) | Versioned golden payloads + malformed/unknown-variant cases |
 | Platform matrix | L4 | `tests/terminal-matrix/` (goldens only); `tests/remote-scenarios/` *(planned)*; today the `apps/tui/tests/pty_*.rs` PTY tests and `agent_client.rs` / `agent_ssh.rs` / `agent_mock_ssh.rs` (a mock `ssh` on `PATH`) | Scenario scripts run under each PTY/host driver |
-| TUI golden / visual-regression | L4 (subset L3) | `tests/terminal-matrix/golden/`, checked by `apps/tui/tests/render_goldens.rs` | Cell-grid snapshot (§1.7) |
-| Fault-injection | nightly | `tests/fault-injection/` *(planned)*; today `apps/tui/tests/fs_faults.rs`, `journal_torn_write.rs`, `resource_bounds.rs` | Scenario + injected fault + expected graceful outcome |
-| End-to-end / dogfood | L5 | `tests/e2e/` *(planned)*; today `apps/tui/tests/pty_e2e.rs`, `scenarios.rs` and the other `pty_*.rs` | Launch→edit→save→restart→recover scripts |
-| Deterministic replay | cross-cutting | `tests/replay/` *(planned)*; today `apps/tui/tests/system_replay.rs`, `trace_replay_ex.rs`, `pty_trace_replay.rs`; saved failures in `*.proptest-regressions` and `fuzz/corpus/` | Semantic-event log → expected final document state |
+| TUI golden / visual-regression | L4 (subset L3) | `tests/terminal-matrix/golden/`, checked by `apps/tui/tests/screen/goldens.rs` | Cell-grid snapshot (§1.7) |
+| Fault-injection | nightly | `tests/fault-injection/` *(planned)*; today `apps/tui/tests/persist/fs_faults.rs`, `journal_torn_write.rs`, `resource_bounds.rs` | Scenario + injected fault + expected graceful outcome |
+| End-to-end / dogfood | L5 | `tests/e2e/` *(planned)*; today `apps/tui/tests/lifecycle/e2e.rs`, `scenarios.rs` and the other `pty_*.rs` | Launch→edit→save→restart→recover scripts |
+| Deterministic replay | cross-cutting | `tests/replay/` *(planned)*; today `apps/tui/tests/trace/replay/system.rs`, `trace_replay_ex.rs`, `pty_trace_replay.rs`; saved failures in `*.proptest-regressions` and `fuzz/corpus/` | Semantic-event log → expected final document state |
 
 ### 1.1 Unit (L1)
 
@@ -238,10 +238,10 @@ counterexample. The four load-bearing invariants (from [ci-cd-and-release.md §2
 guarding [anti-patterns](../anti-patterns/anti-patterns.md) TEST-5/6/7):
 
 - **Undo round-trip** — for any edit sequence, `apply` then `undo` restores the exact prior document
-  (bytes + revision relationship). Anchors valid before are valid after. (`crates/core/tests/properties.rs`.)
+  (bytes + revision relationship). Anchors valid before are valid after. (`crates/core/tests/properties/invariants.rs`.)
 - **Anchor-transform invariants** — for any edit and any anchor set, transformed anchors respect affinity
-  and never point outside the document; cost is not O(anchors × edits). (`crates/core/tests/properties.rs`,
-  `crates/core/src/anchor.rs`.)
+  and never point outside the document; cost is not O(anchors × edits). (`crates/core/tests/properties/invariants.rs`,
+  `crates/core/src/text/anchor.rs`.)
 - **Transaction atomicity** — a transaction applies fully or not at all; a failed transaction leaves no
   partial mutation and does not advance the revision (guards CMD-16, upholds INV-TXN).
 - **Serialization round-trip** — `decode(encode(x)) == x` for every serializable contract (document,
@@ -249,7 +249,7 @@ guarding [anti-patterns](../anti-patterns/anti-patterns.md) TEST-5/6/7):
 
 Each failing case **must be reduced to a saved deterministic fixture** (§1.10), never left as a seed.
 
-#### v0 status — SHIPPED (`crates/core/tests/properties.rs`)
+#### v0 status — SHIPPED (`crates/core/tests/properties/invariants.rs`)
 
 The property layer is **live** for the v0 semantic core (the first mechanized test-quality layer beyond
 example tests). Seven invariants run under `proptest` (a dev-dependency, not linked into the core crate):
@@ -286,7 +286,7 @@ test had missed:
   view position inside the text on a char boundary, window, view and buffer-list consistency, and no
   positions left pinned. The command-sequence property, `session_fuzz` (after every key) and the fuzz
   targets call it, so every random test checks the whole state, not only the buffer.
-- **Reference model** (`crates/core/tests/reference_model.rs`). A naive cell model (bytes and anchors in one
+- **Reference model** (`crates/core/tests/properties/reference_model.rs`). A naive cell model (bytes and anchors in one
   list) runs next to `Document` through random transactions, undo, redo, saves, anchor creation and removal
   and snapshots, and must agree on the bytes, each anchor's offset and `invalidated` flag (bias and
   span-delete policy, touching edits applied left to right, #758), and the modified flag at the save point.
@@ -294,10 +294,10 @@ test had missed:
   and deletes (both `dd` forms), `o` and in-line edits, undo and redo by what they mean to lines (#906): the
   document's line anchors, plain `Tracked` positions and the restorable ones (`uh_namedm` swap) must agree
   with it for `Drop`, `Keep` and `Cursor`.
-- **Registers** (`apps/tui/tests/register_model.rs`). Random yanks, deletes, puts, motions and undos through
+- **Registers** (`apps/tui/tests/vim/registers.rs`). Random yanks, deletes, puts, motions and undos through
   the headless key path against a shadow model of `:help registers` (`"0`, the `"1`-`"9` ring, `"-`, named
   and appended registers, `"_`). The model was checked against nvim v0.12.6 on 300 random sessions.
-- **Keymaps** (`apps/tui/src/input/keymap_check.rs`). The static conflict check of ENG-PROFILE-001
+- **Keymaps** (`apps/tui/src/input/tests/keymap_check.rs`). The static conflict check of ENG-PROFILE-001
   (#1130): no key is bound twice in one table and no prefix is hidden behind a plain binding, over the
   Vim namespace layers, the Emacs tiers and `C-x` map, and the Native leader menu.
 - **Shadow consumers.** The line index refreshed by `(buffer, revision)` equals the `pos` scan after any
@@ -312,15 +312,15 @@ test had missed:
   (`tests/unicode/`) runs through the position conversions, `l`/`h`/`$`, `x`, the word motions and `f`/`t`
   (`grapheme_conformance.rs`) and through the painter and caret column (`render.rs`); it found `f` landing
   on a combining mark inside a cluster (#909).
-- **File round trip.** `apps/tui/tests/file_roundtrip.rs` opens and writes back, through the real binary,
+- **File round trip.** `apps/tui/tests/persist/roundtrip.rs` opens and writes back, through the real binary,
   every file in `apps/tui/tests/fixtures/files/` (line-ending mixes, BOMs, no final newline, lone CR, NUL,
   invalid UTF-8, UTF-16, Latin-1, a long line); `persist/encoding.rs` holds the pure property.
 - **Deep tier.** Every scaled proptest takes its case count from the one `cases(n)`
-  (`crates/core/tests/common/proptest_cases.rs`, std and proptest only; `crate::test_cases` in both libs,
+  (`crates/core/tests/support/proptest_cases.rs`, std and proptest only; `crate::test_cases` in both libs,
   `#[path]` elsewhere), which scales the cases and the reject budget by `RUSE_PROPTEST_SCALE`. PRs run the
   base counts; the weekly `fuzz.yml` runs the suite at 16x and uploads any new regression line. A
   `proptest!` block with no config reads `PROPTEST_CASES` (4096 there) instead. Left unscaled on purpose,
-  for their cost, are `app/session/cache_tests.rs` and `app/lsp_coordinator/workspace_edit/tests.rs` (#2807).
+  for their cost, are `app/session/tests/cache.rs` and `app/lsp_coordinator/workspace_edit/tests.rs` (#2807).
 - **Coverage-guided fuzzing.** `fuzz/` is a separate cargo-fuzz workspace (excluded from the root build,
   `DEP-LIBFUZZER`) with targets for keystroke sessions, document operations, key decoding, trace parsing,
   journal replay, the terminal grid and the LSP framing; `fuzz.yml` runs each for 15 minutes weekly on
@@ -481,7 +481,7 @@ generalize to any oracle:
   classes its keys touch (motion, operator x motion, text object, Visual, Insert, Ex, register, macro, undo,
   marks, search, counts, error, multibyte, edge buffers, dot-repeat, config) and names the thin ones;
   `--list CLASS` prints a class's fixtures. The tagging reads the keys heuristically; it does not run them.
-- **A divergence is allowed only when it is listed (#883).** `apps/tui/tests/parity_compare.rs` types each
+- **A divergence is allowed only when it is listed (#883).** `apps/tui/tests/vim/parity.rs` types each
   fixture's keys into the headless session (the real key path, #895), `emacs_parity_compare.rs` resolves
   each command by name and also types its default binding (ratcheted separately in
   `tests/parity/emacs/known-key-divergences.txt`); each reports verified-vs-divergent, then
@@ -575,7 +575,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   writes cells (a grapheme cluster, a continuation cell for a wide glyph's right half, a style) and does no IO.
   `Headless::screen` gathers and paints a frame exactly as the event loop does, at the session's size, on a
   terminal without graphics, and repeats the pass while the post-render asks for one (INV-REPAINT). The flush to
-  escape sequences is tested apart: the redraw-equals-repaint property (`ui/render/flush_tests.rs`) replays the
+  escape sequences is tested apart: the redraw-equals-repaint property (`ui/render/tests/flush.rs`) replays the
   diff bytes through the VT emulator (`term_grid.rs`) and compares grids.
 - **The snapshot format** (`headless.rs` `golden`), one file per golden, `tests/terminal-matrix/golden/<name>.txt`:
   1. one line per screen row, `NN|` then the row's clusters; a wide glyph's right half is left out (its width
@@ -586,9 +586,9 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
      each row with a styled cell `NN|` and one letter per cluster of that row's text (`.` the default style).
   Not recorded: a per-cell width column, raw escape sequences (TERMOUT-2, RENDER-2), images (the goldens paint
   with graphics off).
-- **Running.** `apps/tui/tests/render_goldens.rs` drives each case through the real key path (`Headless::keys`,
+- **Running.** `apps/tui/tests/screen/goldens.rs` drives each case through the real key path (`Headless::keys`,
   `Headless::resize` for a terminal resize) and compares the frame with its file. After a deliberate change,
-  regenerate with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test render_goldens` and review the diff.
+  regenerate with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test screen goldens` and review the diff.
 - **Grounding.** Each golden is checked against pinned nvim (`spec/parity/upstreams.yaml`) for the same keys and
   size: `nvim --clean --headless`, `screenstring()` per cell after `:redraw!`, the caret from `win_screenpos()` +
   `winline()`/`wincol()` (`screenpos()` gives a tab's first cell, not the caret). nvim runs with its defaults but
@@ -614,7 +614,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   `tools/parity/screen_oracle.py` runs pinned nvim headless per fixture of `tools/parity/fixtures/screen/i<issue>.jsonl`
   (`lines`, `size` `[cols, rows]`, `keys`, and optionally `set`, `feed: typed`, `resize` steps), reads every
   cell with `screenstring()` and the caret as above, and writes `tests/parity/screen/fixtures/corpus.yaml`;
-  `apps/tui/tests/screen_parity.rs` replays each fixture through `Headless::with_size` + `set_options` + `keys`
+  `apps/tui/tests/screen/parity.rs` replays each fixture through `Headless::with_size` + `set_options` + `keys`
   (+ `resize`) and compares the window rows (all but the bar and message rows, trailing blanks trimmed) and the
   caret, under the ratchet of `tests/parity/screen/known-divergences.txt` (`parity_ratchet/mod.rs`: an
   unlisted divergence and a listed fixture that now matches both fail; `divergence_issues.py` checks each cited
@@ -638,7 +638,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
 
 ### 1.8 Fault-injection — `tests/fault-injection/` (planned)
 
-The directory does not exist yet. Today the fault cases are crate tests: `apps/tui/tests/fs_faults.rs`
+The directory does not exist yet. Today the fault cases are crate tests: `apps/tui/tests/persist/fs_faults.rs`
 (filesystem failures and hostile paths; a full disk is not simulated), `journal_torn_write.rs` (a journal cut
 mid-write) and `resource_bounds.rs`.
 
@@ -660,12 +660,12 @@ E2E complements, never replaces, the lower layers (guards TEST-1: not "only UI t
 
 Two layers now drive the whole vertical, not just in-library units:
 
-- **`apps/tui/tests/system_replay.rs`** spawns the **real compiled `ruse` binary** (`CARGO_BIN_EXE_ruse`)
+- **`apps/tui/tests/trace/replay/system.rs`** spawns the **real compiled `ruse` binary** (`CARGO_BIN_EXE_ruse`)
   through its headless `--replay` entry (F-022) and asserts on **stdout + exit code** — argument parsing,
   trace/file IO, the core replay pipeline, and every FAILURE path (missing args, unreadable inputs,
   malformed trace, and a base-hash mismatch that must be *rejected*, not misapplied). This is the only
   test that exercises the finished binary as a process.
-- **`apps/tui/tests/lang_arg_e2e.rs`** drives the **real input engine + core together** exactly as
+- **`apps/tui/tests/vim/lang_arg.rs`** drives the **real input engine + core together** exactly as
   `app/session/event_loop.rs::run` composes them (keystroke → Lang-Arg translate → `Feed` → `Command` → edit), covering the
   F-027 vertical the inline `feed` unit tests cannot reach (translated edits on a real document,
   dot-repeat replaying the translated char, and the adversarial "and to nothing else" boundary at the
@@ -675,16 +675,16 @@ Two layers now drive the whole vertical, not just in-library units:
   session prefixes and chords, pickers, `H`/`M`/`L`, the input engine, the Ex dispatch), running the per-frame
   work (`pre_frame`, `post_render`) before every key, macro-replayed keys included. Keys are Vim notation,
   decoded as crossterm decodes a legacy terminal (`<C-\>` is `CTRL-4`, uppercase carries `SHIFT`). Tests read
-  the buffer, cursor, mode, mark, registers and status message. `apps/tui/tests/session_intercepts.rs`
+  the buffer, cursor, mode, mark, registers and status message. `apps/tui/tests/session/intercepts.rs`
   repeats the `pty_intercepts.rs` cases through it in microseconds; the PTY file stays as the check that the
   binary wires the same path.
-- **`apps/tui/tests/session_fuzz.rs`** is the **full-stack keystroke fuzzer**: random Vim keystroke
+- **`apps/tui/tests/session/fuzz.rs`** is the **full-stack keystroke fuzzer**: random Vim keystroke
   sessions (up to 140 keys) driven through the headless session, so every key takes the real key path. It asserts the load-bearing kernel invariants after EVERY key (valid UTF-8, cursor
   on a char boundary) and that a full undo of any session restores the initial buffer; a separate
   monotonic-alphabet variant (no in-session `u`/CTRL-R) asserts the full undo↔redo round trip. This is the
   first test to fuzz the COMPOSED stack over long sessions — where mode × operator × register × dot ×
   undo-grouping interactions live. (It already surfaced one finding — see below.)
-- **`apps/tui/tests/scenarios.rs`** is a curated set of realistic multi-step sessions, typed through the
+- **`apps/tui/tests/session/scenarios.rs`** is a curated set of realistic multi-step sessions, typed through the
   headless session (no hand mirror of the `Session` key path), with exact end-states — dot-repeat × count, named-register yank/paste, visual + operator, search → change → `n` →
   `.`, substitute + undo grouping, blockwise-insert replication + undo, and multi-window buffer sharing —
   each a readable regression guard for a known-tricky cross-feature interaction. All pass, i.e. the
@@ -702,13 +702,13 @@ This is the loop working as intended — the fuzzer found a real parity edge and
 (`apps/tui/tests/support/mod.rs`: scratch `HOME`, explicit environment, bounded waits). It asserts on disk
 contents, exit status and terminal teardown, not on screen scraping:
 
-- **`apps/tui/tests/pty_e2e.rs`** — edit/save/quit, failed writes, recovery prompts, signals.
-- **`apps/tui/tests/pty_intercepts.rs`** — the session's key intercepts end to end (the same cases run
+- **`apps/tui/tests/lifecycle/e2e.rs`** — edit/save/quit, failed writes, recovery prompts, signals.
+- **`apps/tui/tests/session/intercepts_pty.rs`** — the session's key intercepts end to end (the same cases run
   headless in `session_intercepts.rs`).
-- **`apps/tui/tests/pty_input.rs`** — raw input decoding: escape sequences and UTF-8 split across reads,
+- **`apps/tui/tests/terminal/input.rs`** — raw input decoding: escape sequences and UTF-8 split across reads,
   ESC-as-Alt (Vim: `<M-x>` = `<Esc>x`; Emacs: ESC is the meta prefix), kitty keyboard keys and release events,
   and bracketed paste chunked at the start/stop codes, a 64-byte boundary, CRLF and a 24 KiB burst.
-- **`apps/tui/tests/cli_startup.rs`** — `--help`, `--version`, usage errors (exit 2), `--`, and the
+- **`apps/tui/tests/lifecycle/cli.rs`** — `--help`, `--version`, usage errors (exit 2), `--`, and the
   one-line refusal without a terminal on stdin or stdout (exit 1).
 
 The TERM/COLORTERM capability matrix is a pure unit test of the detection order
@@ -717,7 +717,7 @@ The TERM/COLORTERM capability matrix is a pure unit test of the detection order
 
 ### 1.10 Deterministic replay — `tests/replay/` (planned)
 
-The directory does not exist yet. Today the replay tests are `apps/tui/tests/system_replay.rs`,
+The directory does not exist yet. Today the replay tests are `apps/tui/tests/trace/replay/system.rs`,
 `trace_replay_ex.rs` and `pty_trace_replay.rs`; shrunk property failures are committed as
 `*.proptest-regressions` beside their tests, and the fuzz seeds live in `fuzz/corpus/`.
 
@@ -735,7 +735,7 @@ DET-3; timestamps are injected, not sampled).
 
 #### v0 status — SHIPPED (determinism at the process boundary)
 
-`apps/tui/tests/system_replay.rs` asserts the DET-1 contract on the real binary: the **same trace against
+`apps/tui/tests/trace/replay/system.rs` asserts the DET-1 contract on the real binary: the **same trace against
 the same base reproduces identical final bytes** across runs, and a trace whose recorded `doc_hash` does
 not match the file is **rejected** (`TraceError::HashMismatch`) rather than run against the wrong base —
 the failure mode this contract exists to forbid. Fuzz-counterexample-as-fixture (DET-4) remains future.
@@ -923,7 +923,7 @@ transformation pipeline stays dumpable (§3.2).
   helper, carries `#[cfg_attr(not(debug_assertions), ignore = "<the hook> exists only in debug builds")]`
   (`rust-release` lists it as ignored, with why) or a `cfg(debug_assertions)` on it or its module; a body
   that returns early in release (`if !cfg!(debug_assertions) { return; }`) passes silently and is refused.
-  Gate: `apps/tui/tests/debug_hook_guards.rs` scans the test code of `apps/tui` and `crates/core`; its
+  Gate: `apps/tui/tests/guards/debug_hooks.rs` scans the test code of `apps/tui` and `crates/core`; its
   allow-list names the tests that use a hook only to make a debug run stricter and hold without it, with
   why.
 - **Golden/protocol payloads are frozen once published** — a changed byte is a signal, reviewed as a
@@ -958,9 +958,9 @@ transformation pipeline stays dumpable (§3.2).
     `crate::FakeServer` in unit tests): it answers a request only after it read it (`after`, then
     `reply`, which refuses to come first), runs the same under dash (a background reader dups stdin first;
     the script never ends in its reader), and waits only with a lifeline.
-  - Check: `apps/tui/tests/test_children_end.rs` SIGKILLs a test copy running one child of each kind and
+  - Check: `apps/tui/tests/guards/children_end.rs` SIGKILLs a test copy running one child of each kind and
     asserts that every one is gone and its dir is swept.
-  - Gate: `apps/tui/tests/no_stray_scratch_dirs.rs` scans every `.rs` file in the repository. It fails a
+  - Gate: `apps/tui/tests/guards/scratch_dirs.rs` scans every `.rs` file in the repository. It fails a
     hand-built temp base (`temp_dir`, `CARGO_TARGET_TMPDIR`, `"TMPDIR"`, `"TMP"`, `"TEMP"`, `"/tmp…"`,
     `"/private/tmp…"`, `"/var/tmp…"`) outside its allow-list. It also fails a script that ignores SIGHUP
     (`trap '' … HUP`, by name or number, or `nohup`), loops forever (`while :`, `while true`,

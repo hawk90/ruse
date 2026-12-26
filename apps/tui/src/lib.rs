@@ -27,50 +27,20 @@
     )
 )]
 
-// Public surface: the binary entry (`run`) plus the modules the integration tests and benches import
-// directly. Everything else is crate-internal.
-// RFC-0039 R3: what each cache reports (`highlight`, `line_index` and the session's caches use it).
-pub mod cache;
-pub mod caps;
-pub mod clipboard;
-pub mod folds;
 // #920: the crate-internal parsers' entry points for the `fuzz/` targets, built only by `cargo fuzz`.
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzz_entry;
-pub mod graphics;
 // #895: a terminal-free session over the real key path, for tests (`Headless`).
 pub mod headless;
 pub mod highlight;
 pub mod input;
-pub mod keys;
-pub mod line_index;
-pub mod org;
 pub mod persist;
+pub mod platform;
 pub mod screen;
-// nvim's scroll commands over screen rows (#615).
-pub(crate) mod scroll;
-pub mod shell;
 
 pub(crate) mod app;
-// The anchor namespaces this frontend allocates (RFC-0040 R5, #942).
-pub(crate) mod anchor_ns;
-// CTRL-C during a long command: the terminal side of `ruse_core::interrupt` (#682, #898).
-pub(crate) mod breakcheck;
-// INV-CHILD's sanctioned child path (RFC-0049): the spawn policy (environment, signals), the teardown
-// (`reap`) and the clippy gate's canaries (#2468, #2470).
-pub mod child;
-// Stable error codes: the TUI table (D-082).
-pub(crate) mod codes;
 pub(crate) mod config;
-// The debug build's `RUSE_DEBUG_*_MS` duration overrides (#2405).
-pub(crate) mod debug_env;
-pub(crate) mod health;
-// The image files a document names, read only when regular and once per change (F-031, #1920).
-pub(crate) mod image_files;
-pub(crate) mod image_format;
-pub(crate) mod indent;
-pub(crate) mod log;
 // One `publishDiagnostics`: its dispatch on the loop and its conversion on the worker pool, for the
 // `lsp_dispatch` bench only (RFC-0038 slice 2, #2246).
 #[doc(hidden)]
@@ -86,31 +56,20 @@ pub use lsp::client::dispatch_reply as lsp_dispatch_reply;
 pub use lsp::protocol::parse_completion as lsp_parse_completion;
 // F-014 built-in LSP client + normalized diagnostics model (slice 1) — cross-platform (stdio pipes).
 pub(crate) mod lsp;
-// F-011 PTY-backed terminal buffer (slice 1) — unix-only (a PTY via `libc`); other targets stub `:terminal`.
-#[cfg(unix)]
-pub(crate) mod pty;
-pub(crate) mod recover;
+pub mod observe;
 // F-017 remote runtime (slice 1): client↔agent transport foundation — a versioned, capability-negotiated
 // framed protocol over a `ruse agent` subprocess (local pipe today; SSH later). Structurally mirrors `lsp/`.
 pub mod remote;
 // C-SCHEDULER (D-079, RFC-0038): lanes, the wake-up and the shared per-pass ingest budget.
 pub(crate) mod sched;
-// SIGTERM / SIGHUP: journal unsaved work, restore the terminal, exit with the signal's status (#857).
-pub(crate) mod signals;
-#[cfg(unix)]
-pub(crate) mod term_buffer;
+pub mod syntax;
 // The Terminal-Normal snapshot's text, for the `term_snapshot` bench only (#1898).
 #[cfg(unix)]
 #[doc(hidden)]
-pub use term_buffer::snapshot_text as term_snapshot_text;
-// Public for the PTY harness, which reads the editor's own screen through it (#1222).
+pub use crate::vterm::buffer::snapshot_text as term_snapshot_text;
+pub mod ui;
 #[cfg(unix)]
-pub mod term_grid;
-pub(crate) mod terminal;
-// Workspace trust (INV-TRUST-1, D-058): gates language-server spawning until the user trusts the workspace.
-pub(crate) mod trust;
-pub(crate) mod ui;
-pub(crate) mod viewport;
+pub mod vterm;
 
 pub use app::cli::run;
 
@@ -140,10 +99,12 @@ pub(crate) use hygiene::{detached, output_tethered, spawn_tethered};
 #[cfg(test)]
 pub(crate) use hygiene::{TestDir, ALIVE, UNTIL_ORPHANED};
 // The tests' liveness bound and process probes (`tests/support/proc_probe.rs`, #2807), which hygiene loads.
+#[cfg(all(test, unix))]
+pub(crate) use hygiene::proc_probe::{
+    assert_copy_ran, gone_now, gone_within, test_copy, thread_cpu, threads,
+};
 #[cfg(test)]
 pub(crate) use hygiene::proc_probe::{assert_shutdown_then_exit, wait_until, HANG_GUARD};
-#[cfg(all(test, unix))]
-pub(crate) use hygiene::proc_probe::{gone_now, gone_within, thread_cpu, threads};
 
 /// The one builder of `sh`-scripted fake language servers (#2547, #2529): read before reply, the same under
 /// dash and bash, no wait past the test (`tests/support/fake_lsp.rs`).
@@ -157,9 +118,13 @@ mod fake_lsp;
 #[cfg(all(test, unix))]
 pub(crate) use fake_lsp::FakeServer;
 
-/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`crates/core/tests/common/proptest_cases.rs`).
+/// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` (`crates/core/tests/support/proptest_cases.rs`).
 #[cfg(test)]
-#[path = "../../../crates/core/tests/common/proptest_cases.rs"]
+#[allow(
+    dead_code,
+    reason = "shared test support: unit tests use `cases`, integration tests `beside`"
+)]
+#[path = "../../../crates/core/tests/support/proptest_cases.rs"]
 mod proptest_cases;
 #[cfg(test)]
 pub(crate) use proptest_cases::cases as test_cases;
@@ -341,5 +306,31 @@ mod tests {
         assert!(!crate::gone_now(pid), "a zombie still has its pid");
         child.wait().expect("reap sh");
         assert!(crate::gone_now(pid), "a reaped child is gone");
+    }
+
+    /// #2820: a copy of this binary runs the test its `module_path!()`-derived name gives, and a name no
+    /// test has runs 0 tests and still exits 0, which only the count catches.
+    #[test]
+    fn a_test_copy_runs_its_named_test_and_counts_it() {
+        assert_eq!(
+            super::hygiene::proc_probe::test_name("ruse_tui::a::b", "t"),
+            "a::b::t"
+        );
+        assert_eq!(
+            super::hygiene::proc_probe::test_name("pty_tty_reader", "t"),
+            "t"
+        );
+        let probe = "a_pid_is_gone_only_when_no_process_has_it";
+        let out = crate::output_tethered(&mut crate::test_copy(module_path!(), &[probe]))
+            .expect("the copy");
+        crate::assert_copy_ran(&out, 1, "the derived name");
+        let stale =
+            crate::output_tethered(&mut crate::test_copy("ruse_tui::tests", &["no_such_test"]))
+                .expect("the copy");
+        assert!(stale.status.success(), "a copy that ran nothing exits 0");
+        assert_eq!(
+            super::hygiene::proc_probe::passed(&String::from_utf8_lossy(&stale.stdout)),
+            Some(0)
+        );
     }
 }

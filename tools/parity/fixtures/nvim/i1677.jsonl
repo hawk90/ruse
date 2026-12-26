@@ -1,7 +1,7 @@
 # #1677: 'shortmess' (RFC-0027 slice 2). The state oracle sees the E-number and the state, not the message
 # text: E539 for a character that is no flag, every nvim flag taken (the removed f i n x too), and `+=`, `-=`
 # as a flag list. The messages each flag shortens (`:w`, `:e`, CTRL-G, `:r`, `/` wrapping) were captured
-# from `nvim --clean` in an 80x24 tmux PTY and are asserted by apps/tui/tests/pty_shortmess.rs.
+# from `nvim --clean` in an 80x24 tmux PTY and are asserted by apps/tui/tests/messages/shortmess.rs.
 {"name": "shortmess_1677_e539", "lines": ["abc"], "keys": ":set shm=z<CR>"}
 {"name": "shortmess_1677_e539_add", "lines": ["abc"], "keys": ":set shm+=lz<CR>"}
 {"name": "shortmess_1677_e539_comma", "lines": ["abc"], "keys": ":set shm=,<CR>"}

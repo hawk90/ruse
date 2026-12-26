@@ -79,7 +79,7 @@ pub(crate) fn open_file_with(
             (Vec::new(), true)
         }
         Err(e) => {
-            crate::log::open_failed("edit", &p, &e);
+            crate::observe::log::open_failed("edit", &p, &e);
             return Opened {
                 status: Msg::error(format!("E484: can't open {file}: {e}")),
                 id: None,

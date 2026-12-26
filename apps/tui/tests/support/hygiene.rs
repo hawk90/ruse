@@ -4,14 +4,15 @@
 //!
 //! - **Every test scratch directory is a [`TestDir`].** Its path is fresh, short and removed on drop; a dir
 //!   a killed run left (drop never ran) is swept by the next run's first [`TestDir::new`] once its process
-//!   is gone ([`sweep_stale`]). The guard `apps/tui/tests/no_stray_scratch_dirs.rs` fails a test file that
+//!   is gone ([`sweep_stale`]). The guard `apps/tui/tests/guards/scratch_dirs.rs` fails a test file that
 //!   builds one by hand.
 //! - **Every test child ends when its test process ends**, however it ends (SIGKILL, a fail-fast abort, a
 //!   step timeout). A child on a PTY dies with the hangup the test's death gives it; a child on pipes gets
 //!   no hangup, and one that waits on anything but its stdin's EOF (a long `sleep`, a poll for a file that
 //!   may never come, a script that ignores SIGHUP) waits with [`UNTIL_ORPHANED`] or checks [`ALIVE`] in its
-//!   poll. A copy of the test binary a test re-runs is started [`spawn_tethered`]. The same guard fails a script
-//!   that waits without one.
+//!   poll. A copy of the test binary a test re-runs is started [`spawn_tethered`]; it is built by
+//!   [`proc_probe::test_copy`], which derives the test names from `module_path!()`, and checked by
+//!   [`proc_probe::assert_copy_ran`]. The same guard fails a script that waits without one.
 //! - **A grandchild watches the test too**: the PTY harness gives the editor [`TEST_PID_ENV`], which the
 //!   editor's children (language servers, `:!` shells) inherit, so [`ALIVE`] ends them with the test even
 //!   if the editor between them lingered.

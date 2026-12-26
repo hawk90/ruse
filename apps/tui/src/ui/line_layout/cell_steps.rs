@@ -3,7 +3,7 @@
 //! final `eol` cell and row count. Each step borrows the [`LineLayout`] being built mutably and the
 //! [`Walk`] facts shared.
 
-use ruse_core::cells::Glyph;
+use ruse_core::chars::cells::Glyph;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{plain_size, shown_as, Cell, CellKind, CellText, CharSpan, LineLayout, Walk};

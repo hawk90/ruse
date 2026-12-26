@@ -55,8 +55,8 @@ use ruse_core::{
     AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, DocumentMut, Mode, Workspace,
 };
 
-use crate::anchor_ns::SNIPPET;
 use crate::lsp::snippet::Tabstop;
+use crate::ui::window::anchor_ns::SNIPPET;
 
 /// The most mirrors a tabstop is kept in sync with (#2359). Each key that changes the tabstop's text
 /// sets every mirror in one batch, which costs the key time and undo space in proportion to the mirrors

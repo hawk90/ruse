@@ -81,7 +81,7 @@ kill ring, the clipboard bridge). Per RFC-0012 that superset is **deferred**; bu
 is used daily is exactly the over-investment the pivot rejects. What **ships in v0** is the smallest slice
 that gets the *hard-to-retrofit* semantics right:
 
-- **A typed register store** (`crates/core/src/register.rs`), owned by the `Workspace` and lent into the
+- **A typed register store** (`crates/core/src/register/mod.rs`), owned by the `Workspace` and lent into the
   focused View for one command (D-057 slice 2, #944), so every buffer and split shares it: the unnamed `""`, named `"a`–`"z` / append `"A`–`"Z`, yank `"0`, numbered `"1`–`"9`, small-delete `"-`,
   blackhole `"_`, the clipboard `"+`/`"*` through an injected provider, the expression `"=`, and read-only specials.
 - **A charwise/linewise type** governing **paste geometry**. This is the load-bearing decision: charwise
@@ -94,7 +94,7 @@ that gets the *hard-to-retrofit* semantics right:
 **Deferred, and purely additive over the v0 `Register` type** (no rework of the above): the Emacs kill ring +
 `yank-pop` (consecutive kills already coalesce through `RegWrite::KillAppend`/`KillPrepend`), and the OSC-52
 bridge. The store grows from typed slots to typed slots + policy views; the type and its paste geometry stay.
-Implementation: `crates/core/src/register.rs`, wired through `editor::plan`/`commit`.
+Implementation: `crates/core/src/register/mod.rs`, wired through `editor::plan`/`commit`.
 
 ## Terminology
 
@@ -405,7 +405,7 @@ Behavior:
 - **Write** (`"+y`, `"*y`, or `clipboard=unnamed`/`unnamedplus`; Emacs `select-enable-clipboard`): push the
   produced slot's text to the sink. OSC-52 **write is always attempted** (works over SSH/tmux where OS APIs
   don't) with tmux passthrough wrapping (TERM-PROBE-3); on OS-native availability, prefer it and use OSC-52 as
-  fallback. Landed (#625 slice 1, `apps/tui/src/clipboard.rs`): a write goes out as `OSC 52 ; c ; <base64>
+  fallback. Landed (#625 slice 1, `apps/tui/src/platform/clipboard.rs`): a write goes out as `OSC 52 ; c ; <base64>
   ST` (nvim's `vim.ui.clipboard.osc52` form) when no tool can write the clipboard or ruse runs over SSH
   (`SSH_TTY`/`SSH_CONNECTION`); inside tmux it is sent plain and again in tmux's passthrough DCS, so either
   `set-clipboard on` or `allow-passthrough on` forwards it. The OSC body is bounded at 1 MiB (tmux's OSC

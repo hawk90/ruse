@@ -1,7 +1,7 @@
 # Goldens that pin ruse's frame where it differs from pinned nvim (v0.13.0, `screenstring()` over the same
 # keys and size) without a recorded deviation (#2103): a golden never pins a divergence silently.
 # One golden name per line, then `# #<issue>: what differs`. The `#<issue>` is the OPEN issue that will fix
-# the entry: apps/tui/tests/render_goldens.rs fails on an entry without one or naming no golden, and
+# the entry: apps/tui/tests/screen/goldens.rs fails on an entry without one or naming no golden, and
 # `python3 tools/parity/divergence_issues.py` checks with `gh` that each cited issue is open. Fixing the
 # issue changes the golden; delete its line then.
 

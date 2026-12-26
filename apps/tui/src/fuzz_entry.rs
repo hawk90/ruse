@@ -11,8 +11,8 @@ pub fn term_grid(data: &[u8]) {
     let (size, rest) = data.split_at(data.len().min(2));
     let rows = u16::from(size.first().copied().unwrap_or(24) % 40) + 1;
     let cols = u16::from(size.get(1).copied().unwrap_or(80) % 120) + 1;
-    let mut g = crate::term_grid::Grid::new(rows, cols);
-    let mut parser = crate::term_grid::ChunkParser::new();
+    let mut g = crate::vterm::grid::Grid::new(rows, cols);
+    let mut parser = crate::vterm::grid::ChunkParser::new();
     for chunk in rest.split(|&b| b == 0xFF) {
         parser.advance(&mut g, chunk);
         let (r, c) = g.size();
@@ -48,7 +48,9 @@ pub fn lsp_frames(data: &[u8]) {
 /// (`terminal::input::decode` proptests state the same).
 #[cfg(unix)]
 pub fn tty_decode(data: &[u8]) {
-    use crate::terminal::input::decode::{Decoder, Pending, Queries, Reader, MAX_HELD, MAX_PASTE};
+    use crate::platform::terminal::decode::{
+        Decoder, Pending, Queries, Reader, MAX_HELD, MAX_PASTE,
+    };
     let (head, rest) = data.split_at(data.len().min(2));
     let flags = head.first().copied().unwrap_or(0);
     let read = usize::from(head.get(1).copied().unwrap_or(0)) + 1;

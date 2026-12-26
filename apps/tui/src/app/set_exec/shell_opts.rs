@@ -3,7 +3,7 @@
 //! `:terminal` reads them from there.
 
 use super::{OptSource, OptionHost};
-use crate::input::set_cmd::{Opt, OptVal};
+use crate::input::options::set::{Opt, OptVal};
 
 impl OptionHost<'_> {
     /// The value of a shell option.

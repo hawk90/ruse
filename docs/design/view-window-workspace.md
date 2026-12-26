@@ -460,7 +460,7 @@ pub struct WriteBackDescriptor {
 }
 ```
 
-<!-- design-code-ack: BufferKind — the code (crates/core/src/document.rs) has D-081's nvim 'buftype'
+<!-- design-code-ack: BufferKind — the code (crates/core/src/text/document/mod.rs) has D-081's nvim 'buftype'
      names { Normal, NoFile, Terminal } (RFC-0040 R4, slice 3); the mutation-contract kinds above
      (ReadOnly, Generated, Streaming, Interactive) are the later design, added as variants when a
      consumer arrives. The design is ahead of the code by intent. -->
@@ -990,7 +990,7 @@ are ruse workspace ARCHITECTURE (census-N/A → backlog), like F-002/005/008. De
 ### Deferred to post-MVP (explicit)
 
 Full layout tree · tab pages · resize/sizing constraints + `winfix*` · the full `C-w` command set ·
-folds in the core View (folds are frontend state, `apps/tui/src/folds.rs`) · session/undo persistence across restart ·
+folds in the core View (folds are frontend state, `apps/tui/src/ui/window/folds/mod.rs`) · session/undo persistence across restart ·
 multi-client render pinning. None require re-opening the model above.
 
 ## Reference Invariants

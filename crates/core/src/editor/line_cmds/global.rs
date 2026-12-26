@@ -1,15 +1,15 @@
 //! `:g` / `:g!` / `:v` (F-009 #4): the marking pass ([`EditorState::global_marks`]) and the pass that runs
 //! the payload on the marked lines ([`EditorState::global_run`]), split by payload (`d`, `s///`).
 
-use crate::edit::{Edit, EditList};
 use crate::editor::{
     find_substitutions, line_spans, resolve_line_range, EditorState, GlobalCmd, SubFlags, SubRange,
     Substitution,
 };
 use crate::motion;
 use crate::pattern::RegexError;
-use crate::pos::BytePos;
 use crate::register::Register;
+use crate::text::edit::{Edit, EditList};
+use crate::text::pos::BytePos;
 
 impl EditorState {
     /// PASS 1 of `:g` in isolation: the 0-based indices of the lines in `range` whose text the `pattern`
@@ -188,9 +188,9 @@ impl EditorState {
         let at = self.line_pos(last);
         self.set_ex_marks((at, at), at, Some(group));
         let nb = self.doc.bytes();
-        let line_start = crate::pos::raw::nth_line_start(nb, last).min(nb.len());
+        let line_start = crate::text::pos::raw::nth_line_start(nb, last).min(nb.len());
         let line_start = if line_start == nb.len() && nb.ends_with(b"\n") {
-            crate::pos::raw::line_start(nb, nb.len() - 1)
+            crate::text::pos::raw::line_start(nb, nb.len() - 1)
         } else {
             line_start
         };

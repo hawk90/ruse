@@ -3,179 +3,87 @@ doc: module-layout
 project: ruse
 title: "ruse — Module Layout and Test-File Conventions"
 summary: >
-  How Rust source is laid out in crates/core and apps/tui, as the codebase already does it (measured,
-  not a new rule). A module with children uses `x.rs` + `x/`; the 16 `x/mod.rs` directories are older
-  and are not renamed. Unit tests sit in an inline `#[cfg(test)] mod tests`, or in an out-of-line file whose name is `tests.rs` or `<topic>_tests.rs`;
-  integration tests are one file per target under `<crate>/tests/`. Covers RA-STRUCT-025 and RA-STRUCT-026.
+  The prescribed source and test layout of crates/core and apps/tui (RFC-0054, D-097): findability is the one
+  criterion. A module with children is `foo/mod.rs`; unit tests are inline in a leaf, `foo/tests.rs`, or a
+  hub `foo/tests/mod.rs` + `<topic>.rs`; integration tests are one binary per area, `<crate>/tests/<area>.rs`
+  over `<crate>/tests/<area>/`. Covers RA-STRUCT-025 and RA-STRUCT-026.
 audience: [maintainers, contributors, llm-agents]
-status: draft
+status: active
 related:
   - README.md
   - size-guidance.md
   - ../operations/testing-and-benchmarks.md
+  - ../rfc/accepted/RFC-0054-findable-source-and-test-layout.md
   - ../../spec/review-axes.yaml
-  - ../reviews/2026-11-16-v0.2.1.md
-  - ../reviews/2026-11-23-v0.2.2.md
 ---
 
 # ruse — Module Layout and Test-File Conventions
 
-> **Accepted replacement:** [RFC-0054](../rfc/accepted/RFC-0054-findable-source-and-test-layout.md) (D-097,
-> decided 2026-12-26) replaces these rules with a prescriptive layout (thin `x/mod.rs`, two unit-test forms,
-> one test binary per area, domain folders). Until its checker PR (slice 2, #2826) rewrites this file and
-> `tools/rusekit/docs/module_layout.py` together (RFC-0054 Appendix A), the rules below hold, except where a
-> slice PR applies RFC-0054 (#2819).
+The one criterion is findability. A folder is found by its name, code by its file name, and any file by at
+most two path segments (F1). Paths are code. The rules and their reasons are in
+[RFC-0054](../rfc/accepted/RFC-0054-findable-source-and-test-layout.md) (D-097); this file is the short form,
+and `python3 tools/ruse.py docs check` enforces the path-shaped rules marked **checked**.
 
-This file writes down what the code already does. Each rule gives the measured count it rests on and the
-known exceptions. It does not ask for existing files to be renamed or moved. The counts are
-re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measuring)).
+## Naming
 
-## Rules (summary)
+- N1: a folder is a domain noun with a charter.
+- N2: a file is named for one concept and reads as `parent::file`.
+- N3: no stutter: a file does not repeat its folder's name.
+- N4: no generic names (`util`, `helpers`, `common`, `base`, …); `tests/support/` is the exception.
+- N5: test files are named for the behaviour; `_pty` only tells two of one topic apart.
+- N6: no two code files share a `parent/file`.
+- N7: three siblings that share a `_` token in the same position form a folder; N7 wins over depth.
+- A file's name and its main type agree (checked in review).
 
-| # | Rule | Evidence |
-| --- | --- | --- |
-| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 67 of 83 non-test module directories; every directory added since v0.2.2 |
-| L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 16 directories, listed below |
-| T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 159 files |
-| T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 38 files (3 of them T3 hubs) |
-| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 36 files beside the module, 42 under a test directory |
-| T4 | Every out-of-line unit-test file name is `tests.rs` or ends in `_tests.rs`. | all but 3 helper files |
-| T5 | An integration test is one file per target in `<crate>/tests/`, named for the behavior it covers; shared helpers are `tests/<name>/mod.rs`. | one target per file in each crate |
+## Modules
 
-## Module layout
-
-### L1: `x.rs` + `x/`
-
-A module that has child modules lives in `x.rs`, and its children in `x/`. Example: `editor/commit.rs` with
-`editor/commit/`; `app/session.rs` with `app/session/`.
-
-Measured module directories (a directory under `src/` holding `.rs` files):
-
-| Crate | `x.rs` + `x/` (non-test) | `x.rs` + `x/` (test-only) | `x/mod.rs` |
-| --- | --- | --- | --- |
-| `crates/core` | 14 | 2 (`editor/tests`, `workspace/tests`) | 8 |
-| `apps/tui` | 53 | 2 (`input/unit_tests`, `terminal/input/decode/tests`) | 8 |
-| Total | 67 | 4 | 16 |
-
-- All 15 module directories added in v0.2.2 use `x.rs` + `x/` (v0.2.2 review, RA-STRUCT-026). v0.2.3 added
-  none; v0.2.4 added 2 (`editor/substitute`, `persist/codec`), both `x.rs` + `x/`.
-- A module tree may mix the two forms: `editor/mod.rs` has children `editor/commit.rs` + `editor/commit/`.
-  That is expected while L2 holds.
-
-### L2: the `x/mod.rs` exceptions
-
-These 16 directories use `x/mod.rs`. They come from the first `apps/tui` layout (August 2026) and from the
-v0.2.1 `crates/core` splits, before the practice settled.
-
-- `crates/core/src/`: `command/`, `editor/`, `editor/cindent/`, `editor/ex_cmd/`, `editor/planner/`,
-  `motion/`, `pattern/`, `workspace/`.
-- `apps/tui/src/`: `app/`, `caps/`, `input/`, `lsp/`, `persist/`, `remote/`, `terminal/`, `ui/`.
-
-Renaming one is a pure move with no behavior change. Do it only inside a PR that already splits that module,
-so the history of the file is not churned for layout alone.
-
-Integration-test helpers under `<crate>/tests/` are not exceptions: see T5.
+- M1: a module with children is `foo/mod.rs`. **Checked (P1):** no `foo.rs` beside a `foo/` under `src/`.
+- M2′: `mod.rs` and `lib.rs` hold declarations and data, and no behaviour (RFC-0054 slice 4; not checked yet).
+- M3: a leaf is `foo.rs`.
 
 ## Unit tests
 
-Unit tests live inside `src/`, next to the code they test. Pick the form by how much test code there is and
-how many topics it covers. Moving tests out of line is not required by the size guidance: lines of a
-`#[cfg(test)]` module do not count toward a file ([size-guidance.md](size-guidance.md)).
+- U1: inline in a leaf: `#[cfg(test)] mod tests { use super::*; … }` at the end of the file.
+- U2: `foo/tests.rs` in a directory module, declared `#[cfg(test)] mod tests;`.
+- U3: a hub, `foo/tests/mod.rs` + `<topic>.rs`; a hub's shared helpers go in a file named for what they are.
+- U4: test-only files are under a `tests/` directory or are named `tests.rs`. **Checked (P2):** no
+  `*_tests.rs`, `test.rs` or `unit_tests` under `src/`.
+- A leaf test module over 300 lines is a split trigger, not a gate.
 
-### T1: inline `mod tests`
+## Integration tests
 
-`#[cfg(test)] mod tests { use super::*; ... }` at the end of the file. This is the default and the most
-common form.
+- `<crate>/tests/<area>.rs` holds one inline `mod <area> { mod <file>; … }` over the files of
+  `<crate>/tests/<area>/`, with the area table of RFC-0054 R3.2 giving each area a charter. The root is
+  named for its area, so no `main.rs` repeats; a crate root resolves `mod` relative to `tests/`, so the
+  wrapper is what keeps `#[path]` off every member.
+- `tests/support/` is the one helper folder; `tests/fixtures/` holds data.
+- Integration proptest configs come from `proptest_cases::beside`, so seeds sit beside their file.
+  Cross-crate helpers live in core's `tests/support/`.
+- **Checked (P3):** `<crate>/tests/` holds only area roots `<area>.rs` with their folder `<area>/`,
+  `support/`, `fixtures/`, seed files and the rows below; no `main.rs` anywhere under it.
 
-### T2: `tests.rs`
+## Source
 
-When the test module outgrows the file, move it to `tests.rs` in the module's directory and declare it
-with `#[cfg(test)] mod tests;`. So for `folds.rs` the file is `folds/tests.rs`, e.g.
-`persist/journal/writer/tests.rs`. Three of them (`editor/tests.rs`, `workspace/tests.rs`, `terminal/input/decode/tests.rs`) are T3 hubs.
+The folder tables, with charters, are RFC-0054 R4.1 and R4.2 (`apps/tui/src`) and R4.4 (`crates/core/src`).
+A new module, area or crate is placed by them (R4.3).
 
-### T3: `<topic>_tests.rs`
+## Moving files
 
-When one module's tests split by topic, each topic is a child module `<topic>_tests`, declared by the
-module under test. Two shapes are in use:
+Use `tools/layout_move.py` with a mapping under `tools/layout_moves/`, never by hand (RFC-0054 R6).
 
-- **Beside the module's other children**: `ui/render.rs` declares `caret_tests`, `window_tests`, ... in
-  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/lsp_coordinator/`, `app/lsp_coordinator/completion/`, `app/lsp_coordinator/supervisor/`, `app/session/`, `highlight/`,
-  `input/`, `input/ex/`, `input/ex_cmd/`, `input/set_cmd/`, `persist/rj01/`, `pty/`, `ui/render/`). A module may also keep a `tests.rs` next to them
-  (`app/dispatch/`).
-- **Under a test hub**: a hub module file declares one `<topic>_tests` per topic in its own directory.
-  Used when a module has many topic suites.
+## Exceptions
 
-  | Hub | Topic files |
-  | --- | --- |
-  | `crates/core/src/editor/tests.rs` + `editor/tests/` | 14 |
-  | `crates/core/src/workspace/tests.rs` + `workspace/tests/` | 9 |
-  | `apps/tui/src/input/unit_tests.rs` + `input/unit_tests/` | 14 |
-  | `apps/tui/src/terminal/input/decode/tests.rs` + `decode/tests/` | 5 |
+Permanent rows: path, rule, reason.
 
-  A hub may also hold a test helper that is no topic suite: `decode/tests/pristine.rs`, the unpatched parser the
-  differential test compares against.
+| Path | Rule | Reason |
+| --- | --- | --- |
+| `apps/tui/tests/vterm_osc_bound.rs` | P3 | installs a counting `#[global_allocator]`, so it is its own binary and runs alone (R3.5) |
+| `apps/tui/tests/vterm_scrollback_heap.rs` | P3 | installs a counting `#[global_allocator]`, so it is its own binary and runs alone (R3.5) |
 
-  The hub for a new module is `tests.rs` + `tests/`. `input/unit_tests` is the one hub with another name.
+## Adding a rule
 
-### T4: name test files `tests.rs` or `*_tests.rs`
-
-The size scanner (`tools/rusekit/arch/size_scan.py`) treats a file as test code only by its path: under a
-`tests/` or `benches/` directory, or named `tests.rs`, `test.rs` or `*_tests.rs`. A test-only file with any
-other name is measured as production code.
-
-Known exceptions, test-only modules with other names (each declared under `#[cfg(test)]`):
-
-| File | Role |
-| --- | --- |
-| `crates/core/src/editor/ex_cmd/samples.rs` | sample `ExCmd` values shared with `command/tests.rs` |
-| `apps/tui/src/input/keymap_check.rs` | keymap consistency checks |
-| `apps/tui/src/persist/atomic/fault.rs` | fault injection for atomic-write tests |
-
-No source file is named `test.rs`.
-
-## Integration tests and benches
-
-### T5: `<crate>/tests/`
-
-- One file per Cargo test target, named for the behavior it covers (`file_roundtrip.rs`,
-  `reference_model.rs`).
-- In `apps/tui/tests/`, a target that drives the real binary through a pseudo-terminal starts with `pty_`.
-  Targets for one Vim behavior family start with `vim_`.
-- Shared helpers are `tests/<name>/mod.rs` (`apps/tui/tests/support/mod.rs`,
-  `apps/tui/tests/parity_ratchet/mod.rs`), included with `mod support;`. This is the one place `mod.rs` is
-  the rule: Cargo builds every `tests/*.rs` as its own target, so a helper written as `tests/support.rs`
-  would become a test target.
-- A submodule of a single target uses `x.rs` + `x/` (`crates/core/tests/pattern_oracle.rs` with
-  `pattern_oracle/cases.rs`).
-- A proptest regression file sits beside its target and is committed (`properties.proptest-regressions`).
-- Fixtures go in `apps/tui/tests/fixtures/`.
-
-Benches are one file per target in `<crate>/benches/`, named for what they measure (`edit_apply.rs`,
-`journal_replay.rs`).
+An amendment to D-097, implemented in `tools/rusekit/docs/module_layout.py`. No new guard file.
 
 ## Re-measuring
 
-```sh
-# module directories: mod.rs vs x.rs + x/
-for d in $(find crates/*/src apps/*/src -mindepth 1 -type d); do
-  if [ -f "$d/mod.rs" ]; then echo "mod.rs $d"; elif [ -f "$d.rs" ]; then echo "x.rs $d"; fi
-done | sort
-grep -rlE '^\s*mod tests\s*\{' crates/*/src apps/*/src | wc -l      # T1
-find crates/*/src apps/*/src -name tests.rs | wc -l                 # T2 and hubs
-find crates/*/src apps/*/src -name '*_tests.rs' | wc -l             # T3
-```
-
-`python3 tools/ruse.py docs check` re-measures this file with the same definitions
-(`tools/rusekit/docs/module_layout.py`):
-
-- **Errors** (fail CI): the structure the rules name. The L2 lists must name exactly the `x/mod.rs`
-  directories (and the `x/mod.rs` counts must match them), the T3 directory list must name exactly the
-  directories with a `<topic>_tests.rs` beside a module, the hub table must list exactly the test hubs, and
-  "all but N helper files" must match the T4 table. These change only when a PR breaks or extends a rule,
-  and that PR updates this file.
-- **Warnings** (advisory): the volatile tallies (the evidence column, the module-directory table, topic
-  files per hub). Adding a file makes them drift; `python3 tools/ruse.py docs check --write` rewrites them
-  in place when someone wants them current.
-
-When you reword a sentence that carries a count, update its pattern in `CLAIMS` too: a claim whose text no
-longer matches is an error.
+`python3 tools/ruse.py docs check`.

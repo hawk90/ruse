@@ -67,8 +67,7 @@ mod tests {
     const EX_DIRS: &[&str] = &["src/input", "src/app", "src/app/session"];
     const EXTRA: &[&str] = &[
         "src/app/messages.rs",
-        "src/input/set_cmd.rs",
-        "src/input/set_cmd",
+        "src/input/options/set",
         "src/input/complete.rs",
         "src/input/cmdline.rs",
     ];
@@ -101,16 +100,28 @@ mod tests {
             "splits ruse's own space-separated option-name tables",
         ),
         (
-            "src/input/set_cmd.rs",
+            "src/input/options/set/mod.rs",
             ".split(' ')",
             "splits ruse's own space-separated option-name tables",
         ),
-        ("src/app/ex_print.rs", "repeat_n(' '", "output padding"),
-        ("src/input/set_cmd/show.rs", "push(' ')", "output padding"),
+        (
+            "src/app/session/ex_line/print.rs",
+            "repeat_n(' '",
+            "output padding",
+        ),
+        (
+            "src/input/options/set/show.rs",
+            "push(' ')",
+            "output padding",
+        ),
     ];
 
     fn sources(dir: &std::path::Path, rel: &str, out: &mut Vec<(String, String)>) {
         let path = dir.join(rel);
+        assert!(
+            path.exists(),
+            "{rel} is gone: the Ex parse path list names a moved file"
+        );
         if path.is_dir() {
             let mut names: Vec<_> = std::fs::read_dir(&path)
                 .unwrap()
@@ -123,6 +134,7 @@ mod tests {
         } else if rel.ends_with(".rs")
             && !rel.ends_with("_tests.rs")
             && !rel.ends_with("/tests.rs")
+            && !rel.contains("/tests/")
             && !rel.ends_with("/blank.rs")
         {
             let text = std::fs::read_to_string(&path).unwrap();
@@ -162,9 +174,9 @@ mod tests {
     fn the_ex_parse_path_trims_only_blanks() {
         let files = parse_path();
         for must in [
-            "src/app/session/ex_exec.rs",
-            "src/input/ex_table.rs",
-            "src/app/ex_more.rs",
+            "src/app/session/ex_line/exec/mod.rs",
+            "src/input/ex/table.rs",
+            "src/app/session/ex_line/dirs.rs",
         ] {
             assert!(
                 files.iter().any(|(f, _)| f == must),

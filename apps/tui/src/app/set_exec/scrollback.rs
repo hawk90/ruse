@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use ruse_core::{DocumentId, OptionLevel};
 
 use super::OptionHost;
-use crate::input::set_cmd::{OptVal, SCROLLBACK_MAX};
+use crate::input::options::set::{OptVal, SCROLLBACK_MAX};
 
 /// The rows a terminal keeps when `'scrollback'` is negative (nvim's documented default).
 pub(crate) const SCROLLBACK_TERMINAL_DEFAULT: i64 = 10_000;

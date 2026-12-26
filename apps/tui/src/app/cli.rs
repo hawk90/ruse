@@ -135,12 +135,12 @@ fn parse(args: &[OsString]) -> Invocation {
 #[allow(clippy::print_stderr)]
 pub fn run() -> ExitCode {
     // Before any child or thread exists: children must stay ours to wait for and reap (#1905).
-    crate::signals::reset_child_reaping();
+    crate::platform::signals::reset_child_reaping();
     // Said here, before the UI starts, so the one line stays on the screen the editor returns to (#1324).
-    if let Err(e) = crate::log::init() {
-        eprintln!("{}", crate::log::open_error_message(&e));
+    if let Err(e) = crate::observe::log::init() {
+        eprintln!("{}", crate::observe::log::open_error_message(&e));
     }
-    crate::recover::install_hook();
+    crate::persist::recover::install_hook();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let (path, flags) = match parse(&args) {
         // Written, not `print!`ed: a closed stdout (`ruse --help | true`) must not panic.
@@ -172,7 +172,7 @@ pub fn run() -> ExitCode {
     {
         use std::io::IsTerminal;
         for (name, is_tty) in [
-            ("input", crate::terminal::tty::stdin_is_terminal()),
+            ("input", crate::platform::terminal::tty::stdin_is_terminal()),
             ("output", io::stdout().is_terminal()),
         ] {
             if !is_tty {
@@ -189,7 +189,11 @@ pub fn run() -> ExitCode {
         Some(Ok(bytes)) => bytes,
         Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Some(Err(e)) => {
-            crate::log::open_failed("startup", path.as_deref().unwrap_or(Path::new("")), &e);
+            crate::observe::log::open_failed(
+                "startup",
+                path.as_deref().unwrap_or(Path::new("")),
+                &e,
+            );
             let shown = path.as_deref().unwrap_or(Path::new("")).display();
             eprintln!("ruse: {shown}: {e}");
             return ExitCode::FAILURE;
@@ -218,9 +222,9 @@ pub fn run() -> ExitCode {
     // this wait of up to a few seconds cannot make it end the process under us) and after the journals are
     // written, so this wait can neither race the watchdog nor delay the rescue.
     #[cfg(unix)]
-    crate::pty::finish_reaping();
+    crate::platform::pty::finish_reaping();
     if let Some(sig) = exit.signal() {
-        crate::signals::reraise(sig);
+        crate::platform::signals::reraise(sig);
     }
     match result {
         // `:cq [N]` ends the session normally but asks for a failing exit status (default 1).

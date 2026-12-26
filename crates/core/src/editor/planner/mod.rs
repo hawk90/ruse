@@ -4,7 +4,7 @@ use super::{
     Unchanged,
 };
 use crate::motion::{self, line_end, line_start, next_grapheme, prev_grapheme};
-use crate::undo_cursor::UndoEntry;
+use crate::text::undo_cursor::UndoEntry;
 use crate::{
     BytePos, CaretGravity, Command, Edit, EditList, EditorState, Effect, GroupHint, MarkOp, Mode,
     Motion, Plan, Register, SelectKind,
@@ -85,7 +85,7 @@ fn plan_linewise_change(
         // Nothing after the indent to delete (empty/blank line): keep the buffer, but still capture the
         // register linewise and drop into Insert at the indent end. nvim's `op_change` saved the line and
         // called `changed_lines` on it all the same (#2515).
-        let line = crate::pos::raw::line_of(b, ls);
+        let line = crate::text::pos::raw::line_of(b, ls);
         Plan {
             set_register: Some(RegWrite::Edit(reg)),
             ..unchanged(
@@ -447,14 +447,14 @@ fn delete_lone_line(mode: Mode) -> Plan {
 
 /// Vi's `d` quirk (nvim `op_delete`) on a plain charwise delete: over several lines, starting in the indent
 /// and leaving only blanks after its end, it deletes whole lines (`2d$`, `daw` on an empty line). Objects
-/// take [`crate::textobj::delete_reshape`], every other motion
+/// take [`crate::motion::textobj::delete_reshape`], every other motion
 /// [`crate::editor::range::delete_promotes_linewise`]. Forced motions and Visual deletes never take it.
 fn delete_quirk(b: &[u8], sp: OpSpan, object: bool) -> OpSpan {
     if sp.linewise {
         return sp;
     }
     let (s, e, linewise) = if object {
-        crate::textobj::delete_reshape(b, sp.s, sp.e)
+        crate::motion::textobj::delete_reshape(b, sp.s, sp.e)
     } else {
         match crate::editor::range::delete_promotes_linewise(b, sp.s, sp.e) {
             Some((ls, le)) => (ls, le, true),
@@ -500,17 +500,17 @@ fn plan_op_over_span(
     ) {
         let (first, last) = if linewise {
             (
-                crate::pos::raw::line_of(b, lo),
-                crate::pos::raw::line_of(b, hi),
+                crate::text::pos::raw::line_of(b, lo),
+                crate::text::pos::raw::line_of(b, hi),
             )
         } else if lo >= hi {
             // An empty span still runs the line operator on the cursor's line (#2515).
-            let line = crate::pos::raw::line_of(b, cur);
+            let line = crate::text::pos::raw::line_of(b, cur);
             (line, line)
         } else {
             (
-                crate::pos::raw::line_of(b, lo),
-                crate::pos::raw::line_of(b, hi - 1),
+                crate::text::pos::raw::line_of(b, lo),
+                crate::text::pos::raw::line_of(b, hi - 1),
             )
         };
         return match op {
@@ -528,8 +528,8 @@ fn plan_op_over_span(
                 st.view.curswant.get(),
             ),
             MarkOp::Format { keep } => {
-                let start = crate::pos::raw::nth_line_start(b, first);
-                let end = line_end(b, crate::pos::raw::nth_line_start(b, last));
+                let start = crate::text::pos::raw::nth_line_start(b, first);
+                let end = line_end(b, crate::text::pos::raw::nth_line_start(b, last));
                 let p = plan_format_lines(st, cur, start, end, keep, end_adjusted, hint);
                 op_marks::start_col_at(p, b, cur.min(landing))
             }
@@ -596,7 +596,7 @@ fn failed_motion(
     // Visual the anchor stays, so the selection reaches there (`vaw` on a blank line, #1111).
     if op || visual {
         let anchor = visual.then(|| st.view.anchor.unwrap_or(cur));
-        if let Some(at) = crate::textobj::word_object_fails(b, cur, anchor, m, count) {
+        if let Some(at) = crate::motion::textobj::word_object_fails(b, cur, anchor, m, count) {
             let at = motion::off_phantom_at(b, at);
             let (ls, le) = (line_start(b, at), line_end(b, at));
             let at = if at >= le && le > ls {
@@ -609,7 +609,7 @@ fn failed_motion(
     }
     // A block, quote or sentence object with nothing to select fails under an operator (nvim's `nv_object`
     // → `clearopbeep`), so `di(` without a `(` is no change for `.` and stops a macro (#1179).
-    if op && crate::textobj::object_fails(b, cur, m, count) {
+    if op && crate::motion::textobj::object_fails(b, cur, m, count) {
         return Some(beep(cur, st.view.mode));
     }
     // A bare `{count}e` that runs out still moves as far as it can (handled in the `Move` arm).
@@ -632,7 +632,7 @@ fn beep(cursor: usize, mode: Mode) -> Plan {
 /// the paste/insert then does nothing), and the effects that report the failure, nvim's message
 /// (`E15: Invalid expression: "1+"`) on the status line. An empty expression fails silently, as in nvim.
 fn eval_expr_reporting(expr: &str) -> (Vec<u8>, Vec<Effect>) {
-    match crate::expr::eval(expr) {
+    match crate::register::expr::eval(expr) {
         Ok(bytes) => (bytes, Vec::new()),
         Err(e) => (
             Vec::new(),

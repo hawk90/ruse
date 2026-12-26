@@ -186,8 +186,8 @@ fn unit(rest: &[u8]) -> (usize, u32) {
 /// position on hover / goto requests.
 pub fn byte_to_lsp_pos(bytes: &[u8], byte: usize) -> (u32, u32) {
     let byte = byte.min(bytes.len());
-    let line = ruse_core::pos::count_newlines(&bytes[..byte]) as u32;
-    let line_start = ruse_core::pos::line_start(bytes, ruse_core::BytePos(byte)).0;
+    let line = ruse_core::text::pos::count_newlines(&bytes[..byte]) as u32;
+    let line_start = ruse_core::text::pos::line_start(bytes, ruse_core::BytePos(byte)).0;
     let character = bytes[line_start..byte]
         .utf8_chunks()
         .map(|chunk| {

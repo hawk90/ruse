@@ -276,7 +276,7 @@ impl Session {
         } = self;
         // INFO commands (`ga`/`:ascii`, `CTRL-G`, `g CTRL-G`): print to the status line, no buffer
         // mutation. Like `*`/`gd`, the engine has no buffer, so the frontend reads the focused
-        // buffer's bytes + cursor here and formats the message via the pure `ruse_core::info` helpers.
+        // buffer's bytes + cursor here and formats the message via the pure `ruse_core::editor::info` helpers.
         let read_only = readonly.get(files, ws.focused_buffer());
         let final_newline = writes_final_newline(files, ws);
         if let Some(msg) = info_status(cmd, ws, final_newline, &files.shortmess, read_only) {
@@ -321,7 +321,7 @@ impl Session {
                         let listing = std::iter::once(name.to_string())
                             .chain(crate::ui::keyword_lines::rows(&rows))
                             .collect();
-                        crate::app::ex_more::show_rows(listing, status);
+                        crate::app::session::ex_line::print::show_rows(listing, status);
                     }
                 } else {
                     status.give(
@@ -472,7 +472,7 @@ impl Session {
         let snapshot = doc.bytes();
         // 1. Over closed folds.
         let cmd = if steps.folds {
-            let fv = crate::folds::for_view(folds, ed.ws.focused_view());
+            let fv = crate::ui::window::folds::for_view(folds, ed.ws.focused_view());
             let Some(cmd) = crate::app::fold_cmds::prepare(
                 cmd,
                 &mut ed.ws,
@@ -601,7 +601,7 @@ impl Session {
         if let Some(fv) = self.folds.get_mut(&self.ed.ws.focused_view()) {
             let pane = self.ed.ws.focused();
             // The core's line index: this runs after every such key (RFC-0042 R1).
-            crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
+            crate::ui::window::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
         }
     }
 
@@ -617,7 +617,7 @@ impl Session {
             return;
         };
         let (cursor, leftcol) = (pane.view.cursor().0, pane.view.leftcol());
-        let fv = crate::folds::for_view(&self.folds, self.ed.ws.focused_view());
+        let fv = crate::ui::window::folds::for_view(&self.folds, self.ed.ws.focused_view());
         let Some((a, c)) = crate::app::fold_cmds::visual_over_folds(fv, pane.doc, anchor.0, cursor)
         else {
             return;
@@ -672,8 +672,8 @@ impl Session {
     /// (#685); CTRL-C stops it too. Then 'foldopen' `undo` opens the fold the cursor ended in, once and for
     /// a typed line only, as nvim's `u_undo_end` does (`KeyTyped`, #2502): for `:later` only when it
     /// redid something, for `:earlier` also at the oldest state, as for `g-`. Only the Ex dispatch builds a
-    /// [`TimeTravel`](super::ex_line::TimeTravel), so no key owner can walk the undo tree past the path (INV-KEY-ROUTE).
-    pub(super) fn time_travel(&mut self, walk: super::ex_line::TimeTravel) {
+    /// [`TimeTravel`](crate::app::session::ex_line::pipeline::TimeTravel), so no key owner can walk the undo tree past the path (INV-KEY-ROUTE).
+    pub(super) fn time_travel(&mut self, walk: crate::app::session::ex_line::pipeline::TimeTravel) {
         let (older, n) = (walk.older(), walk.n());
         let cmd = if older {
             Command::UndoOlder
@@ -1030,7 +1030,9 @@ fn search_hits_edge(cmd: &Command, ws: &mut Workspace, status: &mut Status) -> b
         status.error(INTERRUPTED); // CTRL-C stopped the search
         return true;
     }
-    status.error(crate::app::ex_range::search_hit_edge(&pattern, backward));
+    status.error(crate::app::session::ex_line::range::search_hit_edge(
+        &pattern, backward,
+    ));
     true
 }
 

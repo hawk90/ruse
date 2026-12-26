@@ -5,19 +5,21 @@
 //! the same commands on the same initial document is deterministic (see [`crate::trace`]). This is the split
 //! that captures most of a Haskell rewrite's benefit in Rust — enforced by an empty dependency set.
 
-use crate::anchor::Tracked;
-use crate::cells::{Tabs, VarStops};
+use crate::chars::cells::{Tabs, VarStops};
 use crate::command::SelectKind;
-use crate::document::{Document, DocumentId, DocumentMut, TxnError};
-use crate::edit::{Edit, EditList};
-use crate::pos::BytePos;
 use crate::register::RegisterStore;
-use crate::transaction::{GroupHint, Transaction, TransactionOrigin};
+use crate::text::anchor::Tracked;
+use crate::text::document::{Document, DocumentId, DocumentMut, TxnError};
+use crate::text::edit::{Edit, EditList};
+use crate::text::pos::BytePos;
+use crate::text::transaction::{GroupHint, Transaction, TransactionOrigin};
 // The test suites under `tests/` read these through `use crate::editor::*`.
 #[cfg(test)]
 use crate::{
-    command::{BlockInsertKind, Command, ForcedWise, OpKind, OpenKind, SearchOffset, WordCase},
-    effect::Effect,
+    command::{
+        effect::Effect, BlockInsertKind, Command, ForcedWise, OpKind, OpenKind, SearchOffset,
+        WordCase,
+    },
     motion::{self, Motion},
 };
 
@@ -413,7 +415,10 @@ impl EditorState {
         clippy::disallowed_methods,
         reason = "INV-TXN: the transaction path: every editor edit applies here, carrying the view's positions"
     )]
-    pub(crate) fn apply_txn(&mut self, txn: Transaction) -> Result<crate::pos::Revision, TxnError> {
+    pub(crate) fn apply_txn(
+        &mut self,
+        txn: Transaction,
+    ) -> Result<crate::text::pos::Revision, TxnError> {
         self.with_tracked(|doc, t| doc.apply_tracked(txn, t))
     }
 
@@ -447,7 +452,7 @@ impl EditorState {
         list: EditList,
         origin: TransactionOrigin,
         cursor: Option<usize>,
-    ) -> Result<crate::pos::Revision, TxnError> {
+    ) -> Result<crate::text::pos::Revision, TxnError> {
         let mut txn = Transaction::new(self.doc.revision(), list, origin);
         if let Some(c) = cursor {
             txn = txn.with_cursor(BytePos(c));
@@ -611,6 +616,8 @@ pub use ex_cmd::{
 mod format;
 pub use format::OptionValueError;
 mod indent;
+pub mod info;
+pub mod keyword;
 mod lisp;
 pub use lisp::DEFAULT_LISPWORDS;
 mod cindent;
@@ -645,7 +652,7 @@ impl UndoStep {
         d: &mut Document,
         cursor: usize,
         t: &mut [Tracked],
-    ) -> Option<crate::undo_cursor::UndoCursor> {
+    ) -> Option<crate::text::undo_cursor::UndoCursor> {
         match self {
             UndoStep::Undo => d.undo_tracked(BytePos(cursor), t),
             UndoStep::Redo => d.redo_tracked(BytePos(cursor), t),
@@ -666,7 +673,7 @@ impl EditorState {
         edits: EditList,
         hint: GroupHint,
         start: usize,
-        undo_entry: crate::undo_cursor::UndoEntry,
+        undo_entry: crate::text::undo_cursor::UndoEntry,
     ) {
         let txn = Transaction::new(self.doc.revision(), edits, self.origin)
             .with_hint(hint)

@@ -27,8 +27,9 @@ impl Session {
     /// whether input is ready, the CTRL-C check's read-ahead first, then `tty` (RFC-0038's #2237
     /// amendment, rule 1).
     pub(crate) fn arm_scheduler(&mut self, tty: fn() -> bool) {
-        self.sched
-            .arm(Box::new(move || crate::breakcheck::input_ready(tty)));
+        self.sched.arm(Box::new(move || {
+            crate::platform::terminal::breakcheck::input_ready(tty)
+        }));
     }
 
     /// The [`crate::sched::Cut`] for this pass's ingest, taking the typed-key mark (rule 2). Neither rule
@@ -127,8 +128,8 @@ impl Session {
 /// by the run's earlier lines runs on the last line, as in Vim). A final `\n` ends the last line; it does
 /// not start another.
 fn line_run_start(b: &[u8], line: usize) -> usize {
-    let lines = ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-    ruse_core::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0
+    let lines = ruse_core::text::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
+    ruse_core::text::pos::nth_line_start(b, line.min(lines.saturating_sub(1))).0
 }
 
 #[cfg(test)]

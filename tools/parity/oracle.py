@@ -760,7 +760,7 @@ def feeds_typed(spec: dict) -> bool:
 
 
 def listed_divergences(path: Path = KNOWN_DIVERGENCES) -> set[str]:
-    """The fixture names known-divergences.txt lists (its ratchet: apps/tui/tests/parity_ratchet/mod.rs)."""
+    """The fixture names known-divergences.txt lists (its ratchet: apps/tui/tests/support/parity_ratchet.rs)."""
     names = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         name = line.split("#", 1)[0].strip()

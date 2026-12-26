@@ -130,14 +130,12 @@ The repository Wiki is disabled (D-035).
   "ci definitions").
 - `rust-macos` (`cargo test --workspace` on `macos-latest`) is **not** a required check (maintainer decision
   2026-12-01, #2037). A merge waits for it only when the diff touches a platform-sensitive path:
-  `apps/tui/src/pty.rs`, `apps/tui/src/pty/**`, `apps/tui/src/signals.rs`, `apps/tui/src/child.rs`,
-  `apps/tui/src/child/**` (the spawn policy and the reaper, #2470), `apps/tui/src/sched.rs`,
-  `apps/tui/src/sched/**` (the Unix waker, a self-sent `SIGWINCH`; #2220 was macOS-only, #2264),
-  `apps/tui/src/terminal/**`, `apps/tui/src/term_buffer*`, `apps/tui/src/persist/**`, `apps/tui/src/clipboard.rs`,
-  `apps/tui/src/shell.rs`, `apps/tui/src/shell/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`,
-  the PTY, suspend and agent-client integration tests under `apps/tui/tests/`, the shell-spawning integration tests
-  `apps/tui/tests/resource_bounds.rs` (it interrupts a running `:{range}!` filter) and
-  `apps/tui/tests/shell_options.rs` (`:!`, `:r !`, `:w !`, `:terminal`), or `.github/**`. Every other PR
+  `apps/tui/src/platform/**` (children and their reaper #2470, PTYs, signals, shells, the clipboard, the host
+  terminal), `apps/tui/src/sched/mod.rs` and `apps/tui/src/sched/**` (the Unix waker, a self-sent `SIGWINCH`; #2220
+  was macOS-only, #2264), `apps/tui/src/vterm/buffer/mod.rs` and `apps/tui/src/vterm/buffer/**`,
+  `apps/tui/src/persist/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`, every
+  integration test under `apps/tui/tests/**` except `apps/tui/tests/fixtures/` (the area layout no longer marks
+  a PTY, suspend, agent-client or shell-spawning test by its path, so all of them count), or `.github/**`. Every other PR
   relies on the local pre-push `verify --full` (the full suite on the maintainer's macOS machine; a step it reports
   as cached passed there on the same inputs, #2783) and on `main`'s
   own `rust-macos` runs as the backstop.

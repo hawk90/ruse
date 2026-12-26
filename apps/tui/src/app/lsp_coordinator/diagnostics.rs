@@ -185,7 +185,7 @@ impl DiagJobs {
         };
         if target.edits.is_none() {
             self.without_edits += 1;
-            crate::log::lsp_carry_without_edits();
+            crate::observe::log::lsp_carry_without_edits();
         }
         target
     }
@@ -410,7 +410,7 @@ impl LspCoordinator {
         self.retry_deferred(ws, sched, &mut budget);
         for c in done {
             let Some(job) = self.diag_jobs.jobs.remove(&c.task) else {
-                crate::log::sched_completion_stale("superseded");
+                crate::observe::log::sched_completion_stale("superseded");
                 if let Some(output) = c.output {
                     self.diag_jobs.bin(output);
                 }
@@ -499,7 +499,7 @@ impl LspCoordinator {
                         self.diag_jobs.bin(conv);
                     }
                     self.diag_jobs.latest.remove(&job.doc);
-                    crate::log::query_stale_dropped(CONSUMER, why.reason());
+                    crate::observe::log::query_stale_dropped(CONSUMER, why.reason());
                 }
             }
         }
@@ -620,7 +620,7 @@ impl LspCoordinator {
             .or_default()
             .counts
             .record(freshness, Verdict::Drop);
-        crate::log::query_stale_dropped(CONSUMER, reason);
+        crate::observe::log::query_stale_dropped(CONSUMER, reason);
     }
 }
 
@@ -650,7 +650,10 @@ mod tests {
 
     fn setup() -> (Workspace, LspCoordinator, Scheduler) {
         let ws = Workspace::new(&b"aa\nbb\ncc\n"[..]);
-        let c = LspCoordinator::new(PathBuf::from("/"), crate::trust::Trusted::test(true));
+        let c = LspCoordinator::new(
+            PathBuf::from("/"),
+            crate::config::trust::Trusted::test(true),
+        );
         (ws, c, Scheduler::new(Mode::Wake))
     }
 
@@ -1367,7 +1370,10 @@ mod tests {
     fn anchors(ws: &Workspace) -> usize {
         let doc = &ws.focused().doc;
         let n = doc.anchor_count();
-        assert_eq!(n, doc.anchor_count_in(crate::anchor_ns::DIAGNOSTICS));
+        assert_eq!(
+            n,
+            doc.anchor_count_in(crate::ui::window::anchor_ns::DIAGNOSTICS)
+        );
         n
     }
 
