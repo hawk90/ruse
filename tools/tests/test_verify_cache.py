@@ -390,6 +390,25 @@ class TestWhatIsStored(CacheRepo):
         stored = [_load(os.path.join(cache.cache_dir(), f)) for f in os.listdir(cache.cache_dir())]
         self.assertNotIn("build", [r["step"] for r in stored])
 
+    def test_prune_keeps_an_entry_past_the_ttl_and_drops_one_past_30_days(self):
+        d = tempfile.mkdtemp(prefix="verify-prune-")
+        self.addCleanup(shutil.rmtree, d)
+        t0, h = 1_000_000_000, 3600
+        rec = {"step": "s", "command": "c", "exit_code": 0, "duration_ms": 1, "commit": "abc"}
+        with mock.patch.object(cache, "now", return_value=t0):
+            cache.store(d, "late", rec)
+            cache.store(d, "old", rec)
+        os.utime(os.path.join(d, "late.json"), (t0, t0))
+        os.utime(os.path.join(d, "old.json"), (t0 - 6 * 24 * h, t0 - 6 * 24 * h))
+        with mock.patch.object(cache, "now", return_value=t0 + 25 * h):
+            cache.store(d, "new", rec)
+            self.assertTrue(os.path.exists(os.path.join(d, "late.json")))
+            self.assertIsNone(cache.lookup(d, "late", 24 * h))
+            self.assertIsNotNone(cache.lookup(d, "late", 26 * h))
+        with mock.patch.object(cache, "now", return_value=t0 + 25 * 24 * h):
+            cache.store(d, "newer", rec)
+        self.assertEqual(sorted(os.listdir(d)), ["late.json", "new.json", "newer.json"])
+
     def test_a_failed_or_corrupt_entry_is_not_a_hit(self):
         self.verify()
         cdir = cache.cache_dir()

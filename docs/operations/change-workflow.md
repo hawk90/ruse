@@ -249,8 +249,10 @@ Both are wired into `verify`.
 
 The machine's own state is not keyed: tool versions behind `PATH` beyond the probed toolchain (`git`, `sh`,
 `cc`, `perl`, …), git's, the shell's and the SDK's config, and anything else a test reads at run time, which is
-an open set no probe list closes. What the build reads outside the tree is closed (cargo's dep-info names only
-registry sources, which `Cargo.lock` pins, and the probed toolchain). Machine state is bounded by
+an open set no probe list closes. What the build reads outside the tree is closed only as far as cargo tracks
+it: cargo's dep-info names only registry sources, which `Cargo.lock` pins, and the probed toolchain, but the C
+compiler and the SDK the cc-built crates (the tree-sitter grammars) compile against are machine state, and
+dep-info does not track them either. Machine state is bounded by
 `cache_ttl_hours` in `spec/verification.yaml` (24): a pass that old is a miss, never a hit. After changing the
 machine (a git, Xcode or shell config update), run `verify --no-cache`. Local `verify` is a pre-flight check; CI,
 which never uses the cache, is the authority.

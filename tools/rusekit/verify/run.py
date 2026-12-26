@@ -7,7 +7,8 @@ which `pr check` and `pr render` consume.
 
 A step that passed on the same inputs is not run again (#2783, `cache.py` defines the key): it prints
 `cached (passed at <commit>, <age> ago)` and its evidence record says `"cached": true` with the duration of the
-run that passed and its age (`cached_age_s`). A pass older than the registry's `cache_ttl_hours` is not reused. `--no-cache` runs every step; `--list` shows which would be cached. CI does not use the cache.
+run that passed and its age (`cached_age_s`). A pass older than the registry's `cache_ttl_hours` is not reused.
+`--no-cache` runs every step; `--list` shows which would be cached. CI does not use the cache.
 """
 from __future__ import annotations
 

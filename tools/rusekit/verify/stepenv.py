@@ -1,7 +1,9 @@
 """The environment `verify` builds for each step (#2789).
 
-A step sees only this environment, and the pass cache keys exactly it, so nothing outside the key can reach a
-step. It is `os.environ` filtered by the registry's `step_env.pass` allowlist plus the step's `env_extra`:
+A step sees only this environment, and the pass cache keys exactly it, so no environment variable outside the
+key reaches a step (the machine's own state, which the key does not cover, is bounded by the registry's
+`cache_ttl_hours`; see cache.py). It is `os.environ` filtered by the registry's `step_env.pass` allowlist
+plus the step's `env_extra`:
 
 - an entry is a name (`PATH`) or a prefix ending in `*` (`RUST*`);
 - `GIT_*` never passes, whatever the lists say: git finds the repository from the working directory, and a

@@ -48,6 +48,7 @@ DEFAULT_TTL_HOURS = 24
 def now() -> float:
     return time.time()
 
+
 def _glob_re(pattern: str) -> str:
     out, i = [], 0
     while i < len(pattern):
