@@ -47,7 +47,7 @@ deterministic (#2777).
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0054](proposed/RFC-0054-findable-source-and-test-layout.md) | A findable source and test layout: paths are code, thin `mod.rs`, two unit-test forms, one test binary per area, domain folders | D-097 | the maintainer's answers to Q1-Q10; slice 1 waits for RFC-0053 slice 2 | [module-layout](../contributing/module-layout.md) |
+| [RFC-0054](proposed/RFC-0054-findable-source-and-test-layout.md) | A findable source and test layout: paths are code, `mod.rs` without behaviour, two unit-test forms, one test binary per area, domain folders, scripted moves | D-097 | questions resolved under delegation; the next independent review round; slice 1 waits for RFC-0053 slice 2 | [module-layout](../contributing/module-layout.md) |
 
 RFC-0031 and D-072 are reserved by an unmerged draft (colour depth and dumb terminals, #1011), on the local branch
 `rfc/1011-colour-depth-and-dumb-terminals` (not pushed); it is not listed until it merges.
