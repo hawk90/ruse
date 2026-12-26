@@ -73,6 +73,8 @@ pub struct Headless {
     emsg: String,
     /// A refused `:cd` panics after its key (a test's mistake); off for a driver of arbitrary keys.
     loud_cd: bool,
+    /// The macro-replay keys fed so far ([`Headless::replayed_keys`]).
+    replayed: u64,
 }
 
 impl Headless {
@@ -205,6 +207,7 @@ impl Headless {
             rows,
             emsg: String::new(),
             loud_cd: true,
+            replayed: 0,
         }
     }
 
@@ -384,6 +387,7 @@ impl Headless {
             let Some((k, from_replay)) = self.s.next_queued() else {
                 break;
             };
+            self.replayed += u64::from(from_replay);
             flow = self.s.on_key(k, from_replay, &self.frame);
             self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
             self.note_emsg();
@@ -413,6 +417,14 @@ impl Headless {
             self.key(k);
         }
         self
+    }
+
+    /// How many keys a macro replay (`@{reg}`, `@:`, `Q`) has fed through the session's queue, as the
+    /// binary's loop reads them: the work a replay did, in keys. A `:normal`'s keys run inside its command
+    /// and are not counted.
+    #[must_use]
+    pub fn replayed_keys(&self) -> u64 {
+        self.replayed
     }
 
     /// The focused buffer's text (lossy UTF-8).

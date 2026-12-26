@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use proptest::prelude::*;
 use ruse_core::Mode;
 use ruse_tui::headless::Headless;
+use ruse_tui::keys::MACRO_KEY_CAP;
 
 /// The work bound, in CPU time on the test thread: generous for a debug build on a slow runner; every case
 /// here is milliseconds when it is bounded (the largest, `1000000ix`, ~0.4 s), and the regressions it
@@ -214,12 +215,42 @@ fn a_huge_count_of_an_empty_register_does_nothing() {
 
 // --- #787: the recursion cap ---------------------------------------------------------------------------
 
+/// How much more CPU time a key of a capped replay may take than a key of a short one (#2786).
+const PER_KEY_SLACK: u128 = 3;
+
+/// The keys of the short replay a capped one is compared with.
+const REFERENCE_KEYS: u64 = 10_000;
+
+/// Record `body` into register `a`, type `keys`, and return the keys the replay ran and their CPU time.
+fn replay(body: &str, keys: &str) -> (Headless, u64, Duration) {
+    let mut h = Headless::vim("abc\n");
+    h.keys(&format!("qaqqa{body}q"));
+    let before = h.replayed_keys();
+    let cpu = measure(&mut h, keys);
+    let ran = h.replayed_keys() - before;
+    (h, ran, cpu)
+}
+
 #[test]
 fn a_self_invoking_macro_whose_length_divides_the_cap_stops() {
     // `0@a` is 3 keys, `00@a` 4: 4 divides the 100,000-key cap, which used to reseed the budget forever.
+    // The cap counts keys, so the replay is checked in keys. Its CPU is not held to `BOUNDED`: 100,000
+    // keys of a debug build take seconds, near the bound on a slow runner (#2786). Each key is held instead
+    // to what a key of the same body costs in a short replay that ends by its count (`@z` is empty), which
+    // scales with the build and the machine: a key whose cost grows with the keys run before it fails.
     for body in ["0@a", "00@a", "000@a"] {
-        let h = timed("abc\n", &format!("qaqqa{body}q@a"));
+        let short = body.replace("@a", "@z");
+        let n = REFERENCE_KEYS / short.len() as u64;
+        let (_, ref_ran, ref_cpu) = replay(&short, &format!("{n}@a"));
+        assert_eq!(ref_ran, n * short.len() as u64, "{short}");
+        let (h, ran, cpu) = replay(body, "@a");
         assert!(h.status().contains("key limit"), "{body}: {}", h.status());
+        assert_eq!(ran, u64::from(MACRO_KEY_CAP), "{body}");
+        assert!(
+            cpu.as_nanos() * u128::from(ref_ran)
+                <= PER_KEY_SLACK * ref_cpu.as_nanos() * u128::from(ran),
+            "{body}: {ran} keys took {cpu:?}, {ref_ran} keys of {short} {ref_cpu:?}"
+        );
     }
 }
 
