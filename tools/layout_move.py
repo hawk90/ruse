@@ -293,6 +293,12 @@ class Layout:
                 return cand
         return None
 
+    def has_module(self, crate, seg: str) -> bool:
+        """Whether `crate` has a top-level module `seg`: a module file, or a test area's inline wrapper."""
+        if crate[1] == f"tests:{seg}":
+            return posixpath.join(crate[0], "tests", seg + ".rs") in self.files
+        return self.module_file((crate, (seg,))) is not None
+
     def grouping_file(self, mod: Mod) -> str:
         """Where a generated module file for `mod` goes: `<dir>/mod.rs`, or `main.rs` for an area root."""
         (pkg, kind), segs = mod
@@ -1362,7 +1368,7 @@ class Rewriter:
             # A test binary's comment may name the library's module as `crate::x` (prose about `src/`):
             # rewrite it only when `x` is a module of the test crate itself.
             if (segs[0] == "crate" and len(segs) > 1 and crate_old and crate_old[1] not in ("lib", "bin:main")
-                    and self.old.module_file((crate_old, (segs[1],))) is None):
+                    and not self.old.has_module(crate_old, segs[1])):
                 return p
             nab = self.map_mod(ab)
             scope_new = (mod_new[1] if mod_new else ()) + sc.segs[len(mod_old[1]) if mod_old else 0:]

@@ -67,7 +67,6 @@ mod tests {
     const EX_DIRS: &[&str] = &["src/input", "src/app", "src/app/session"];
     const EXTRA: &[&str] = &[
         "src/app/messages.rs",
-        "src/input/options/set/mod.rs",
         "src/input/options/set",
         "src/input/complete.rs",
         "src/input/cmdline.rs",
@@ -119,6 +118,10 @@ mod tests {
 
     fn sources(dir: &std::path::Path, rel: &str, out: &mut Vec<(String, String)>) {
         let path = dir.join(rel);
+        assert!(
+            path.exists(),
+            "{rel} is gone: the Ex parse path list names a moved file"
+        );
         if path.is_dir() {
             let mut names: Vec<_> = std::fs::read_dir(&path)
                 .unwrap()

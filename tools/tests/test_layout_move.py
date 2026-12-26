@@ -409,6 +409,15 @@ class AreaTest(Case):
         self.assertIn("`pub(in crate::lsp)`", text)
 
 
+    def test_a_comment_naming_the_test_crates_own_module_is_rewritten(self):
+        files = dict(BASE, **{
+            "apps/tui/tests/guards.rs": "mod guards {\n    mod a;\n    mod b;\n}\n",
+            "apps/tui/tests/guards/a.rs": "//! Uses `crate::guards::b::f`.\n#[test]\nfn t() {\n    crate::guards::b::f();\n}\n",
+            "apps/tui/tests/guards/b.rs": "pub fn f() {}\n"})
+        r, _ = self.moved(files, "apps/tui/tests/guards/b.rs\tapps/tui/tests/guards/sub/b.rs\n")
+        self.assertIn("//! Uses `crate::guards::sub::b::f`.", r.read("apps/tui/tests/guards/a.rs"))
+
+
 class LexTest(unittest.TestCase):
     def test_strings_comments_and_lifetimes(self):
         toks = lm.lex("fn f<'a>(x: &'a str) -> char { let s = r#\"crate::a\"#; 'x' } // crate::b\n")
