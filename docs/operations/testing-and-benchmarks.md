@@ -315,7 +315,7 @@ test had missed:
 - **File round trip.** `apps/tui/tests/file_roundtrip.rs` opens and writes back, through the real binary,
   every file in `apps/tui/tests/fixtures/files/` (line-ending mixes, BOMs, no final newline, lone CR, NUL,
   invalid UTF-8, UTF-16, Latin-1, a long line); `persist/encoding.rs` holds the pure property.
-- **Deep tier.** Every proptest takes its case count from the one `cases(n)`
+- **Deep tier.** Every scaled proptest takes its case count from the one `cases(n)`
   (`crates/core/tests/common/proptest_cases.rs`, std and proptest only; `crate::test_cases` in both libs,
   `#[path]` elsewhere), which scales the cases and the reject budget by `RUSE_PROPTEST_SCALE`. PRs run the
   base counts; the weekly `fuzz.yml` runs the suite at 16x and uploads any new regression line. A

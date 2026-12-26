@@ -25,11 +25,11 @@ use crate::lsp::LspClient;
 use crate::pty::lifecycle_tests::{
     no_children_left, open_fds, run_probe, settles_to, thread_count,
 };
+use crate::HANG_GUARD;
 
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_LSP_LEAK_PROBE";
 const RA: &str = "rust-analyzer";
-use crate::HANG_GUARD;
 
 /// How a round's server ends, one per teardown path.
 #[derive(Clone, Copy, Debug)]
