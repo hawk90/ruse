@@ -13,6 +13,7 @@ Usage:
   python3 tools/layout_move.py move    <map.tsv>   # commit 1: `git mv` per row on a clean tree, R100-checked
   python3 tools/layout_move.py rewrite <map.tsv>   # commit 2's mechanical part, staged (HEAD must be commit 1)
   python3 tools/layout_move.py run     <map.tsv>   # move, then rewrite
+  --no-commit (move, run): stage the R100 move without committing; rewrite then works on the staged move
   python3 tools/layout_move.py squash-check <map.tsv> --base origin/main   # R6.4: every row pairs at -M50%
 
 `rewrite` stages its edits and never commits. Fix the compiler's residue in the work tree, save it with
@@ -499,7 +500,7 @@ def cmd_check(repo: str, mapping: str, quiet: bool = False) -> Plan:
     return plan
 
 
-def cmd_move(repo: str, mapping: str, message: str | None) -> Plan:
+def cmd_move(repo: str, mapping: str, message: str | None, commit: bool = True) -> Plan:
     if git(repo, "status", "--porcelain"):
         raise Fail("the work tree is not clean")
     plan = cmd_check(repo, mapping, quiet=True)
@@ -522,6 +523,9 @@ def cmd_move(repo: str, mapping: str, message: str | None) -> Plan:
         if any(f.startswith(r + "/") for f in after):
             raise Fail(f"files are left under the mapped directory `{r}`")
     _check_r100(repo, plan, "--cached")
+    if not commit:
+        print(f"staged: {len(plan.rows)} renames, all R100 (not committed)")
+        return plan
     msg = message or f"refactor(layout): move {posixpath.basename(mapping)[:-4]} (pure rename)"
     git(repo, "commit", "-q", "-m", msg)
     _check_r100(repo, plan, "HEAD~1", "HEAD")
@@ -1385,11 +1389,14 @@ def apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
 
 
 def cmd_rewrite(repo: str, mapping: str) -> Report:
-    if git(repo, "status", "--porcelain"):
+    if git(repo, "diff", "--name-only") or git(repo, "ls-files", "--others", "--exclude-standard"):
         raise Fail("the work tree is not clean")
-    old_files = ls_files(repo, "HEAD~1")
+    # The move is either commit 1 (HEAD) or staged on HEAD (`move --no-commit`, when hooks refuse commit 1).
+    staged = bool(git(repo, "diff", "--cached", "--name-only"))
+    base = "HEAD" if staged else "HEAD~1"
+    old_files = ls_files(repo, base)
     plan = resolve(parse_mapping(mapping), old_files)
-    _check_r100(repo, plan, "HEAD~1", "HEAD")
+    _check_r100(repo, plan, *(("--cached",) if staged else ("HEAD~1", "HEAD")))
     new_files = ls_files(repo)
     rw = Rewriter(repo, plan, old_files, new_files)
     removals, inserts, gen = rw.plan_decls()
@@ -1483,6 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", default=None, help="the repository root (default: the current one)")
     ap.add_argument("-m", "--message", default=None, help="commit 1's message")
     ap.add_argument("--base", default="origin/main", help="squash-check's base")
+    ap.add_argument("--no-commit", action="store_true", help="stage the R100 move without committing it")
     a = ap.parse_args(argv)
     repo = a.repo or git(os.getcwd(), "rev-parse", "--show-toplevel").strip()
     mapping = a.mapping if os.path.isabs(a.mapping) or os.path.exists(a.mapping) else os.path.join(repo, a.mapping)
@@ -1490,11 +1498,11 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "check":
             cmd_check(repo, mapping)
         elif a.cmd == "move":
-            cmd_move(repo, mapping, a.message)
+            cmd_move(repo, mapping, a.message, not a.no_commit)
         elif a.cmd == "rewrite":
             cmd_rewrite(repo, mapping)
         elif a.cmd == "run":
-            cmd_move(repo, mapping, a.message)
+            cmd_move(repo, mapping, a.message, not a.no_commit)
             cmd_rewrite(repo, mapping)
         else:
             return cmd_squash_check(repo, mapping, a.base)

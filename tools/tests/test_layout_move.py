@@ -317,6 +317,14 @@ class RewriteTest(Case):
         self.assertEqual(_git(r.d, "diff", "--name-only"), "")
         self.assertIn("apps/tui/src/platform/mod.rs", _git(r.d, "diff", "--cached", "--name-only"))
 
+    def test_staged_move_rewrites_like_a_committed_one(self):
+        r1, _ = self.moved()
+        r2 = self.repo()
+        rc, out = r2.run("run", "--no-commit")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(_git(r2.d, "log", "--oneline").count("\n"), 1)
+        self.assertEqual(_git(r1.d, "write-tree"), _git(r2.d, "write-tree"))
+
     def test_rewrite_refuses_a_head_that_is_not_the_move(self):
         r = self.repo()
         rc, out = r.run("rewrite")
