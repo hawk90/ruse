@@ -10,17 +10,24 @@
 //!
 //! Every function body is parsed with `syn` and turned into a token list in
 //! which identifiers and literals are each one token, and keywords and
-//! punctuation are kept. Renamed copies therefore match. Test code
-//! (`#[test]`, `#[cfg(test)]`, `tests.rs`, `*_tests.rs`, `tests/`) is left
-//! out: test functions look alike by design.
+//! punctuation are kept. Renamed copies therefore match. Test code is left
+//! out: test functions look alike by design. Test code is:
+//! - a file under a `tests` directory, `tests.rs` or `*_tests.rs` (`benches/`
+//!   is not test code);
+//! - a file only test code loads: every `mod x;` that loads it (`x.rs`,
+//!   `x/mod.rs` or its `#[path]`) is `#[cfg(test)]` or in test code;
+//! - an item under a `cfg` that holds only in a test build: `test`,
+//!   `all(.., test, ..)`, or `any` whose every branch is such. `not(test)`,
+//!   `any(unix, test)` and `any(test, feature = "x")` are library code;
+//! - a `#[test]` function.
 //!
-//! `--tests` turns this around: only test code is scanned (files under a
-//! `tests/` directory, `tests.rs`, `*_tests.rs`, and `#[cfg(test)]` items in
-//! other files), and of it only the helpers. Test cases (`#[test]`,
-//! `#[tokio::test]`, `#[proptest]`, `#[rstest]`, `#[test_case]`, `#[bench]`)
-//! and the bodies of `proptest!` and other macros are left out: their
-//! look-alike shape is intended. A copied helper is the duplication that
-//! counts there (#2803). The default `--block` is 80 instead of 60.
+//! `--tests` turns this around: only test code is scanned, and of it only the
+//! helpers. Test cases are left out: functions whose attribute's last path
+//! segment is `test`, `proptest`, `property_test`, `rstest`, `test_case` or
+//! `bench` (so `#[tokio::test]`, but also any custom `#[x::test]`). So is
+//! everything inside a macro (`proptest!` bodies, helpers in `macro_rules!`):
+//! syn does not parse it. A copied helper is the duplication that counts in
+//! test code (#2803). The default `--block` is 80 instead of 60.
 //!
 //! Three kinds of candidates are printed:
 //! - whole functions with the same token list;
@@ -88,27 +95,36 @@ const PUNCT: &[&str] = &[
 ];
 
 fn is_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("test")) || is_cfg_test(attrs)
+}
+
+/// A `cfg` that holds only in a test build: `test`, `all(.., test, ..)`, or `any` of
+/// such. `not(test)` and `any(unix, test)` are library code too.
+fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
-        if a.path().is_ident("test") {
-            return true;
-        }
-        a.path().is_ident("cfg")
-            && a.meta
-                .to_token_stream()
-                .into_iter()
-                .any(|t| mentions_test(&t))
+        a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().is_ok_and(|m| implies_test(&m))
     })
 }
 
-/// `#[cfg(test)]` or a `cfg` that names `test` (`cfg(all(test, unix))`).
-fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("cfg")
-            && a.meta
-                .to_token_stream()
-                .into_iter()
-                .any(|t| mentions_test(&t))
-    })
+fn implies_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(p) => p.is_ident("test"),
+        syn::Meta::List(l) => {
+            let Ok(args) = l.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            ) else {
+                return false;
+            };
+            if l.path.is_ident("all") {
+                args.iter().any(implies_test)
+            } else if l.path.is_ident("any") {
+                !args.is_empty() && args.iter().all(implies_test)
+            } else {
+                false
+            }
+        }
+        syn::Meta::NameValue(_) => false,
+    }
 }
 
 /// A test case (`#[test]`, `#[tokio::test]`, `#[proptest]`, `#[rstest]`, ...), not a helper.
@@ -121,14 +137,6 @@ fn is_test_case(attrs: &[syn::Attribute]) -> bool {
             )
         })
     })
-}
-
-fn mentions_test(t: &TokenTree) -> bool {
-    match t {
-        TokenTree::Ident(i) => i == "test",
-        TokenTree::Group(g) => g.stream().into_iter().any(|t| mentions_test(&t)),
-        _ => false,
-    }
 }
 
 fn normalize(ts: TokenStream, tokens: &mut Vec<&'static str>, lines: &mut Vec<usize>) {
@@ -243,6 +251,9 @@ impl<'ast> Visit<'ast> for Collect<'_> {
     }
 
     fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+        if !self.tests && is_test(&t.attrs) {
+            return;
+        }
         self.scoped(&t.attrs, |c| syn::visit::visit_item_trait(c, t));
     }
 }
@@ -327,8 +338,8 @@ struct Options {
     tests: bool,
 }
 
-fn options() -> Options {
-    let tests = std::env::args().any(|a| a == "--tests");
+fn options(args: Vec<String>) -> Options {
+    let tests = args.iter().any(|a| a == "--tests");
     let mut o = Options {
         roots: Vec::new(),
         whole: 40,
@@ -338,7 +349,7 @@ fn options() -> Options {
         scope: Scope(None),
         tests,
     };
-    let mut args = std::env::args().skip(1);
+    let mut args = args.into_iter();
     while let Some(a) = args.next() {
         let mut value = || args.next().expect("a value after the option");
         match a.as_str() {
@@ -362,43 +373,182 @@ fn options() -> Options {
     o
 }
 
+/// A file under a `tests` directory, `tests.rs` or `*_tests.rs`. `benches/` is not test code.
 fn is_test_file(path: &str) -> bool {
-    path.ends_with("/tests.rs") || path.ends_with("_tests.rs") || path.contains("/tests/")
+    let mut segments = path.rsplit('/');
+    let name = segments.next().unwrap_or("");
+    name == "tests.rs" || name.ends_with("_tests.rs") || segments.any(|s| s == "tests")
 }
 
-/// The functions of every scanned file, and the scanned files. With `tests`, a file
-/// outside the test paths is still scanned for its `#[cfg(test)]` helpers.
-fn collect(roots: &[String], tests: bool) -> (Vec<Func>, HashSet<String>) {
-    let (mut funcs, mut files) = (Vec::new(), HashSet::new());
+/// Every `.rs` file under the roots, but generated ones, as (path, source).
+fn read_roots(roots: &[String]) -> Vec<(String, String)> {
+    let mut sources = Vec::new();
     for root in roots {
         for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
             let entry = entry.expect("a readable directory");
             let path = entry.path().to_string_lossy().replace('\\', "/");
             let path = relative(&path).to_string();
-            if !path.ends_with(".rs") || (!tests && is_test_file(&path)) {
+            if !path.ends_with(".rs") {
                 continue;
             }
             let source = std::fs::read_to_string(entry.path()).expect("a readable file");
-            if is_generated(&source) {
-                continue;
+            if !is_generated(&source) {
+                sources.push((path, source));
             }
-            collect_source(&path, &source, tests, &mut funcs);
-            files.insert(path);
         }
+    }
+    sources
+}
+
+/// The functions of the sources, and the scanned files. Without `tests` the test
+/// files are skipped; with it, a library file is still scanned for its `#[cfg(test)]` helpers.
+fn collect(sources: &[(String, String)], tests: bool) -> (Vec<Func>, HashSet<String>) {
+    let parsed: Vec<(&str, syn::File)> = sources
+        .iter()
+        .map(|(path, source)| {
+            let file = syn::parse_file(source).unwrap_or_else(|e| panic!("{path}: {e}"));
+            (path.as_str(), file)
+        })
+        .collect();
+    let test_files = test_files(&parsed);
+    let (mut funcs, mut files) = (Vec::new(), HashSet::new());
+    for (path, file) in &parsed {
+        let test_file = test_files.contains(*path);
+        if !tests && test_file {
+            continue;
+        }
+        Collect {
+            file: path,
+            funcs: &mut funcs,
+            self_ty: String::new(),
+            tests,
+            in_test: tests && test_file,
+        }
+        .visit_file(file);
+        files.insert(path.to_string());
     }
     (funcs, files)
 }
 
-fn collect_source(path: &str, source: &str, tests: bool, funcs: &mut Vec<Func>) {
-    let file = syn::parse_file(source).unwrap_or_else(|e| panic!("{path}: {e}"));
-    Collect {
-        file: path,
-        funcs,
-        self_ty: String::new(),
-        tests,
-        in_test: tests && is_test_file(path),
+/// The test files among the parsed ones: by name (`is_test_file`), and every file only
+/// test code loads: each of its `mod x;` declarations is `#[cfg(test)]` or in a test file.
+/// `#[cfg(not(test))] mod x;` beside `#[cfg(test)] pub mod x;` leaves `x` library code.
+fn test_files<'a>(parsed: &[(&'a str, syn::File)]) -> HashSet<&'a str> {
+    let known: HashSet<&'a str> = parsed.iter().map(|(p, _)| *p).collect();
+    // Each loaded file, with every (declaring file, declared under test cfg)
+    let mut declared: HashMap<&'a str, Vec<(&'a str, bool)>> = HashMap::new();
+    for (path, file) in parsed {
+        let mut v = ModDecls {
+            file_dir: path.rsplit_once('/').map_or("", |(d, _)| d).to_string(),
+            dir: module_dir(path),
+            inline: 0,
+            in_test: false,
+            out: Vec::new(),
+        };
+        v.visit_file(file);
+        for (cands, scoped) in v.out {
+            if let Some(c) = cands.split('|').find_map(|c| known.get(c).copied()) {
+                declared.entry(c).or_default().push((path, scoped));
+            }
+        }
     }
-    .visit_file(&file);
+    let mut set: HashSet<&'a str> = known.iter().copied().filter(|p| is_test_file(p)).collect();
+    loop {
+        let more: Vec<&'a str> = declared
+            .iter()
+            .filter(|(f, by)| {
+                !set.contains(**f) && by.iter().all(|(d, scoped)| *scoped || set.contains(d))
+            })
+            .map(|(f, _)| *f)
+            .collect();
+        if more.is_empty() {
+            return set;
+        }
+        set.extend(more);
+    }
+}
+
+/// The directory a file's `mod x;` declarations load from: its own for `mod.rs`,
+/// `lib.rs` and `main.rs`, else one named after it (`a/b.rs` -> `a/b/`).
+fn module_dir(path: &str) -> String {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = name.strip_suffix(".rs").unwrap_or(name);
+    let base = match stem {
+        "mod" | "lib" | "main" => dir.to_string(),
+        _ if dir.is_empty() => stem.to_string(),
+        _ => format!("{dir}/{stem}"),
+    };
+    base.trim_end_matches('/').to_string()
+}
+
+fn join(dir: &str, rel: &str) -> String {
+    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    let joined = parts.join("/");
+    match dir.starts_with('/') {
+        true => format!("/{joined}"),
+        false => joined,
+    }
+}
+
+/// The out-of-line `mod x;` declarations of a file: the candidate paths (`|`-separated)
+/// and whether the declaration is test code.
+struct ModDecls {
+    /// The directory of the file itself, which a top-level `#[path]` is relative to
+    file_dir: String,
+    /// The directory a `mod x;` here loads from, inline modules included
+    dir: String,
+    inline: usize,
+    in_test: bool,
+    out: Vec<(String, bool)>,
+}
+
+impl<'ast> Visit<'ast> for ModDecls {
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        let in_test = self.in_test || is_cfg_test(&m.attrs);
+        let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
+            syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => Some(s.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let name = m.ident.to_string();
+        if m.content.is_none() {
+            let cands = match path_attr {
+                Some(p) if self.inline == 0 => join(&self.file_dir, &p),
+                Some(p) => join(&self.dir, &p),
+                None => {
+                    let base = join(&self.dir, &name);
+                    format!("{base}.rs|{base}/mod.rs")
+                }
+            };
+            self.out.push((cands, in_test));
+            return;
+        }
+        let dir = match &path_attr {
+            Some(p) => join(&self.dir, p),
+            None => join(&self.dir, &name),
+        };
+        let (outer_dir, outer_test) = (std::mem::replace(&mut self.dir, dir), self.in_test);
+        self.in_test = in_test;
+        self.inline += 1;
+        syn::visit::visit_item_mod(self, m);
+        self.inline -= 1;
+        self.dir = outer_dir;
+        self.in_test = outer_test;
+    }
 }
 
 /// Groups of functions with the same token list. Returns the pairs they cover.
@@ -563,8 +713,8 @@ fn blocks(funcs: &[Func], min: usize, skip: &HashSet<(usize, usize)>, scope: &Sc
 }
 
 fn main() {
-    let o = options();
-    let (funcs, files) = collect(&o.roots, o.tests);
+    let o = options(std::env::args().skip(1).collect());
+    let (funcs, files) = collect(&read_roots(&o.roots), o.tests);
     eprintln!("{} functions", funcs.len());
     if let Some(set) = &o.scope.0 {
         // A path that matches no scanned file filters out everything it was meant to keep
@@ -618,10 +768,24 @@ mod tests {
         assert!(Scope(None).touches(["x.rs"].into_iter()));
     }
 
+    /// The `file name` of each function collected from these (path, source) files.
+    fn found(files: &[(&str, &str)], tests: bool) -> Vec<String> {
+        let sources: Vec<(String, String)> = files
+            .iter()
+            .map(|(p, s)| (p.to_string(), s.to_string()))
+            .collect();
+        let (funcs, _) = collect(&sources, tests);
+        funcs
+            .into_iter()
+            .map(|f| format!("{} {}", f.file, f.name))
+            .collect()
+    }
+
     fn names(path: &str, source: &str, tests: bool) -> Vec<String> {
-        let mut funcs = Vec::new();
-        collect_source(path, source, tests, &mut funcs);
-        funcs.into_iter().map(|f| f.name).collect()
+        found(&[(path, source)], tests)
+            .into_iter()
+            .map(|n| n[path.len() + 1..].to_string())
+            .collect()
     }
 
     const TEST_FILE: &str = "
@@ -632,6 +796,12 @@ mod tests {
         async fn async_case() {}
         #[proptest]
         fn prop_case(x: u8) {}
+        #[rstest]
+        fn rs_case() {}
+        #[test_case(1)]
+        fn table_case(x: u8) {}
+        #[bench]
+        fn bench_case(b: &mut Bencher) {}
         proptest! {
             #[test]
             fn in_macro(x: u8) {}
@@ -643,15 +813,32 @@ mod tests {
     ";
 
     #[test]
-    fn tests_mode_keeps_the_helpers_of_a_tests_dir_file_and_drops_the_cases() {
-        assert_eq!(
-            names("apps/tui/tests/a.rs", TEST_FILE, true),
-            ["helper", "Rig::step"]
-        );
-        assert_eq!(
-            names("src/a_tests.rs", TEST_FILE, true),
-            ["helper", "Rig::step"]
-        );
+    fn tests_mode_keeps_the_helpers_of_a_test_file_and_drops_the_cases() {
+        for path in [
+            "apps/tui/tests/a.rs",
+            "src/a_tests.rs",
+            "src/x/tests.rs",
+            "tests/a.rs",
+        ] {
+            assert_eq!(
+                names(path, TEST_FILE, true),
+                ["helper", "Rig::step"],
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_mode_skips_test_files() {
+        for path in [
+            "apps/tui/tests/a.rs",
+            "src/a_tests.rs",
+            "src/x/tests.rs",
+            "tests/a.rs",
+        ] {
+            assert!(names(path, TEST_FILE, false).is_empty(), "{path}");
+        }
+        assert_eq!(names("benches/a.rs", "fn f() {}", false), ["f"]);
     }
 
     const LIB_FILE: &str = "
@@ -667,23 +854,102 @@ mod tests {
                 fn deep() {}
             }
         }
+        fn after_tests() {}
         #[cfg(all(test, unix))]
         impl Lib {
             fn unix_helper() {}
         }
+        #[cfg(test)]
+        trait Probe {
+            fn probe(&self) {}
+        }
+        #[cfg(not(test))]
+        fn not_test() {}
+        #[cfg(any(unix, test))]
+        fn unix_or_test() {}
+        #[cfg(any(test, feature = \"x\"))]
+        fn test_or_feature() {}
+        #[cfg(any(test, all(test, unix)))]
+        fn any_of_tests() {}
+        #[cfg(all(unix, not(test)))]
+        fn unix_not_test() {}
     ";
 
     #[test]
-    fn tests_mode_keeps_cfg_test_helpers_of_a_library_file() {
+    fn tests_mode_keeps_only_the_helpers_a_test_build_alone_has() {
         assert_eq!(
             names("apps/tui/src/a.rs", LIB_FILE, true),
-            ["top_helper", "helper", "deep", "Lib::unix_helper"]
+            [
+                "top_helper",
+                "helper",
+                "deep",
+                "Lib::unix_helper",
+                "probe",
+                "any_of_tests"
+            ]
         );
     }
 
     #[test]
-    fn default_mode_keeps_only_library_code() {
-        assert_eq!(names("apps/tui/src/a.rs", LIB_FILE, false), ["library"]);
+    fn default_mode_keeps_what_a_non_test_build_can_have() {
+        assert_eq!(
+            names("apps/tui/src/a.rs", LIB_FILE, false),
+            [
+                "library",
+                "after_tests",
+                "not_test",
+                "unix_or_test",
+                "test_or_feature",
+                "unix_not_test"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_only_test_code_loads_is_test_code() {
+        let files = [
+            (
+                "src/a.rs",
+                "#[cfg(test)] mod fault; mod lib_child; #[cfg(test)] #[path = \"p/q.rs\"] mod q;
+                 #[cfg(not(test))] mod both; #[cfg(test)] pub mod both;",
+            ),
+            ("src/a/fault.rs", "fn fault_helper() {} mod deeper;"),
+            ("src/a/fault/deeper.rs", "fn deeper_helper() {}"),
+            ("src/a/lib_child/mod.rs", "fn lib_fn() {}"),
+            ("src/p/q.rs", "fn q_helper() {}"),
+            ("src/a/both.rs", "fn both_fn() {}"),
+        ];
+        assert_eq!(
+            found(&files, false),
+            ["src/a/lib_child/mod.rs lib_fn", "src/a/both.rs both_fn"]
+        );
+        assert_eq!(
+            found(&files, true),
+            [
+                "src/a/fault.rs fault_helper",
+                "src/a/fault/deeper.rs deeper_helper",
+                "src/p/q.rs q_helper"
+            ]
+        );
+    }
+
+    #[test]
+    fn module_files_resolve_like_rustc() {
+        assert_eq!(module_dir("src/lib.rs"), "src");
+        assert_eq!(module_dir("src/x/mod.rs"), "src/x");
+        assert_eq!(module_dir("src/x.rs"), "src/x");
+        assert_eq!(join("src/x", "../y/z.rs"), "src/y/z.rs");
+        assert_eq!(join("/abs/x", "./y.rs"), "/abs/x/y.rs");
+    }
+
+    #[test]
+    fn tests_raises_the_default_block_only() {
+        let args = |a: &[&str]| options(a.iter().map(|s| s.to_string()).collect());
+        let (lib, tests) = (args(&["src"]), args(&["--tests", "src"]));
+        assert_eq!((lib.block, lib.tests, lib.whole), (60, false, 40));
+        assert_eq!((tests.block, tests.tests, tests.whole), (80, true, 40));
+        assert_eq!(tests.roots, ["src"]);
+        assert_eq!(args(&["--tests", "--block", "50"]).block, 50);
     }
 
     #[test]
