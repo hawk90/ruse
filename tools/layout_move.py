@@ -1418,7 +1418,10 @@ class Rewriter:
 
 
 def apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
-    edits = sorted(set(edits), key=lambda e: (e[0], -(e[1] - e[0])))
+    seen: set = set()
+    uniq = [e for e in edits if not (e in seen or seen.add(e))]
+    # Stable: edits at one offset keep the order they were made in (sorted declarations stay sorted).
+    edits = sorted(uniq, key=lambda e: (e[0], -(e[1] - e[0])))
     kept: list[tuple[int, int, str]] = []
     for e in edits:
         if kept and e[0] < kept[-1][1] and e[1] > e[0]:
