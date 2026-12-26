@@ -15,7 +15,7 @@ name: scheduled-failure
 on:
   workflow_run:
     # The `name:` of each workflow with a `schedule:` trigger.
-    workflows: [ci, fuzz, oracle, perf, security]
+    workflows: [ci, fuzz, issue-titles, oracle, perf, security]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -67,7 +67,7 @@ jobs:
                   "Later failures comment here; the next successful scheduled run closes this issue." \
                   "Filed by \`.github/workflows/scheduled-failure.yml\` (#1358).")"
                 gh issue create --title "$title" --body "$body" \
-                  --label type/bug --label area/infra --label impact/reliability
+                  --label bug
               fi
               ;;
             success)

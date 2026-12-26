@@ -85,7 +85,7 @@ class TestClassify(unittest.TestCase):
 
     def test_docs_editorial_below_build_fails(self):
         # a CI change under-declared as docs-editorial (risk 0) must be raised to build (risk 1).
-        cl = classify_changeset([".github/labeler.yml"], "docs-editorial")
+        cl = classify_changeset([".github/labels.yml"], "docs-editorial")
         self.assertEqual(cl.observed_kind, "build")
         self.assertFalse(cl.ok)
 
