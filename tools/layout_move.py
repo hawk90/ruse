@@ -39,6 +39,7 @@ TEXT_SKIP = ("docs/reviews/", "docs/rfc/accepted/", "docs/rfc/rejected/", "spec/
              "tools/layout_moves/", "tools/layout_move.py", "tools/tests/test_layout_move.py")
 TEXT_EXT = {".md", ".yaml", ".yml", ".toml", ".py", ".txt", ".jsonl", ".json", ".sh", ".lua", ".el"}
 LIB_DIRS = ("src",)
+SHARED_TEST_DIRS = ("support", "common", "source_scan", "parity_ratchet", "fixtures")  # not area binaries
 TARGET_DIRS = ("tests", "benches", "examples")
 GUARD_HINTS = ("guards/", "source_scan", "debug_hook_guards", "lsp_raw_boundary", "no_process_ids",
                "no_stray_scratch_dirs", "no_unregistered_threads", "term_grid_cell_store", "test_children_end",
@@ -252,7 +253,9 @@ class Layout:
             if len(rest) == 1:
                 return ((pkg, f"{top}:{rest[0]}"), ())
             area = rest[0]
-            if posixpath.join(pkg, top, area, "main.rs") in self.files:
+            if posixpath.join(pkg, top, area, "main.rs") in self.files or (
+                    top == "tests" and area not in SHARED_TEST_DIRS
+                    and posixpath.join(pkg, top, area + ".rs") not in self.files):
                 inner = rest[1:]
                 if inner in (["main"],):
                     inner = []
