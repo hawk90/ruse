@@ -2745,13 +2745,17 @@ related:
 - **Context:** #2791 (v0.2.18). `cargo test --workspace` runs its 129 test binaries in series, so the run is
   the sum of each binary's slowest wait. Measured on one warm tree (macOS, 12 cores): 343 s against nextest's
   152-154 s at 6 threads, 252 s against 84.5 s at 12; CI run 51812376367: 307 s (Linux) and 484 s (macOS, in
-  a 15-min job) of test run. Options, measurements and every site:
+  a 15-min job) of test run. The CI gain under nextest is bounded from the per-test data (Σ 930.7 s; at the
+  core count ≥ 233 s Linux, ≥ 310 s macOS), not measured; a `workflow_dispatch` run fills it in before READY.
+  The decision rests on the measured local gain and the per-test hang and leak reports, on the condition that
+  no CI test run gets slower; a slower job tunes its `-j`, and `rust-release` stays on `cargo test` if it
+  is slower at every `-j`. Options, measurements and every site:
   [RFC-0053](../docs/rfc/proposed/RFC-0053-workspace-tests-under-nextest.md).
 - **Proposed (awaiting the maintainer):**
   - `cargo nextest run --workspace` in the `cargo-test` step of `spec/verification.yaml` (`needs:
     cargo-nextest`) and in CI `rust`, `rust-macos`, `rust-release` (`--release`) and fuzz.yml
     `deep-properties` (`--profile deep`); a new `cargo-doctest` step, `cargo test --doc --workspace` (12
-    doctests, 10 `compile_fail` type guards, 1.96 s).
+    doctests, 9 `compile_fail` type guards, 1.96 s).
   - `.config/nextest.toml`: `retries = 0` everywhere, no exception; `fail-fast = false`; `slow-timeout` 60 s
     with `terminate-after = 6` (360 s, past the longest in-test hang guard, 300 s); `leak-timeout =
     { period = "1s", result = "fail" }` as a run-time net for "no test child outlives its test" (#2562,
@@ -2760,11 +2764,18 @@ related:
   - CI pins `cargo-nextest@0.9.152` through the SHA-pinned `taiki-e/install-action` (hash-checked assets);
     `test_ci_registry.py` checks that every CI pin equals `nextest-version`. A missing local nextest fails
     verify loudly; there is no fallback to `cargo test`. The agent load cap moves from `RUST_TEST_THREADS`
-    to `NEXTEST_TEST_THREADS` (`NEXTEST_*` joins `step_env.pass`).
+    to `NEXTEST_TEST_THREADS`, which alone joins `step_env.pass` (no `NEXTEST_*` prefix: it would let
+    `NEXTEST_RETRIES` or `NEXTEST_PROFILE` override the policy); the out-of-repo push script is updated
+    first.
+  - Rollback is the registry step, the CI test lines and the docs. It stays cheap only while no test relies
+    on a process per test. The RFC recommends one weekly non-required `cargo test --workspace` job to keep
+    the in-process model exercised (open for the maintainer).
   - JUnit output (RFC-0029 3C) is out of scope; this decision is D-070's reopen trigger.
 - **Rejected:** `cargo test` with more threads (27 % at double the threads; the series stays); merging the
-  integration-test binaries (shared process state for every PTY test, 234 path references, ~7 s link saving
-  estimated); leaving the tests to CI only (breaks RA-RUSE-006); retries; a fallback runner.
+  `apps/tui/tests` binaries (shared process state for every PTY test, 234 path references, ~6 s link saving
+  estimated, and the two lib binaries stay in series); a parallel libtest driver (an in-repo scheduler with
+  no per-test kill or leak report; kept as a rollback fallback); leaving the tests to CI only (breaks
+  RA-RUSE-006); retries; a fallback runner.
 - **Re-evaluate if:** the test build, not the run, dominates the `rust` job; libtest gains stable JSON and a
   cross-binary scheduler; a nextest release breaks the required check twice in a milestone.
 - Refs: [RFC-0053](../docs/rfc/proposed/RFC-0053-workspace-tests-under-nextest.md), D-034, D-070, RA-RUSE-006,
