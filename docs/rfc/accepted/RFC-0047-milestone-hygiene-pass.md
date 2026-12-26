@@ -143,6 +143,9 @@ EOF
 dupfind crates/core/src apps/tui/src --block 80 > dup.txt
 #    filter: a WHOLE group, NEAR pair or BLOCK pair is kept when any of its paths is in scope.txt and its
 #    line starts with "[logic]" (the vendored tool gets this as --paths, R6).
+#    Then test helpers (#2803): `#[test]`/`#[proptest]` cases and macro bodies left out, default --block 80.
+#    A whole-tree report, unscoped: #2803's baseline and its trend per milestone, not a scope finding.
+dupfind --tests apps/tui/tests crates apps/tui/src > dup-tests.txt
 # 4. Measurement lints (library code only; #[cfg(test)] is not compiled with --lib).
 nice cargo clippy -p ruse-tui -p ruse-core --lib --message-format=short -- -A clippy::all \
   -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::struct_excessive_bools \
