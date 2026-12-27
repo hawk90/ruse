@@ -1137,6 +1137,7 @@ normal xwx
 normal xx
 normal xxPdd
 normal x|x
+normal zBix
 normal zZjx
 normal!
 normal! Ax
