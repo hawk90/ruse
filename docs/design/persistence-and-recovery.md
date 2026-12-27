@@ -460,9 +460,9 @@ as it is (`++bad=keep`, or `drop` / `{c}`), so an unmodified buffer always write
 forced read whose kept bytes would not survive the write is not converted (`[NOT converted]`). The read
 message carries nvim's `[converted]`, `[ILLEGAL BYTE in line N]` and `[converted][CONVERSION ERROR in line N]`;
 the write report starts with `[converted]` and counts the text before the conversion, in the file's line
-endings without its BOM or CTRL-Z, as nvim does (#2843); the status line flags the encoding (`[latin1]`). `'fenc'` is
-per buffer (`:set fenc=` modifies, E474 for a name outside the table, E21 in a `'nomodifiable'` buffer;
-`:setglobal fenc=` / `files.fileencoding` for new buffers). `:w ++enc=` writes one file in that encoding.
+endings without its BOM or CTRL-Z, as nvim does (#2843); the status line flags the encoding (`[latin1]`).
+`'fenc'` is per buffer (`:set fenc=` modifies, E474 for a name outside the table, E21 in a `'nomodifiable'`
+buffer; `:setglobal fenc=` / `files.fileencoding` for new buffers). `:w ++enc=` writes one file in that encoding.
 A character the encoding cannot hold fails every write with E513 before any file is opened.
 
 ### 4. Three-way crash recovery
