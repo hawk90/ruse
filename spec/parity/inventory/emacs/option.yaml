@@ -1741,7 +1741,7 @@ items:
   name: exec-path
   defined_in: files.elc
   type: sexp
-  default: ("$PATH" ...)
+  default: ("$PATH" "$EMACS_EXEC_DIRECTORY")
   desc: List of directories to search programs to run in subprocesses.
   attestation:
   - R
@@ -2072,7 +2072,7 @@ items:
   name: insert-directory-program
   defined_in: files.elc
   type: string
-  default: '"gls"'
+  default: '"ls"'
   desc: Absolute or relative name of the ‘ls’-like program.
   attestation:
   - R

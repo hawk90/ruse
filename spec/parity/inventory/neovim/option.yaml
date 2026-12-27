@@ -1446,7 +1446,7 @@ items:
   type: string
   scope: global
   abbreviation: hf
-  default: $RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime/doc/help.txt
+  default: $NVIM_PREFIX/share/nvim/runtime/doc/help.txt
   attestation:
   - R
   - S
@@ -2371,7 +2371,7 @@ items:
   type: string
   scope: global
   abbreviation: pp
-  default: $HOME/.config/nvim,/etc/xdg/nvim,$HOME/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,$XDG_DATA_DIRS/nvim/site,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,$XDG_DATA_DIRS/nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,$HOME/.local/share/nvim/site/after,/etc/xdg/nvim/after,$HOME/.config/nvim/after
+  default: $HOME/.config/nvim,/etc/xdg/nvim,$HOME/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,$NVIM_PREFIX/share/nvim/runtime,$NVIM_PREFIX/lib/nvim,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,$HOME/.local/share/nvim/site/after,/etc/xdg/nvim/after,$HOME/.config/nvim/after
   attestation:
   - R
   - S
@@ -2723,7 +2723,7 @@ items:
   type: string
   scope: global
   abbreviation: rtp
-  default: $HOME/.config/nvim,/etc/xdg/nvim,$HOME/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,$XDG_DATA_DIRS/nvim/site,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,$XDG_DATA_DIRS/nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,$HOME/.local/share/nvim/site/after,/etc/xdg/nvim/after,$HOME/.config/nvim/after
+  default: $HOME/.config/nvim,/etc/xdg/nvim,$HOME/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,$NVIM_PREFIX/share/nvim/runtime,$NVIM_PREFIX/lib/nvim,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,$HOME/.local/share/nvim/site/after,/etc/xdg/nvim/after,$HOME/.config/nvim/after
   attestation:
   - R
   - S

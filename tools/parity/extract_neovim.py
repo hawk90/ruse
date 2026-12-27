@@ -45,7 +45,7 @@ from rusekit import render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch import cache_dir, load_upstreams  # noqa: E402
-from machine_paths import neutralize  # noqa: E402
+from machine_paths import Neutralizer, fixed_probe  # noqa: E402
 from oracle import nvim_binary  # noqa: E402
 
 EDITOR = "neovim"
@@ -455,9 +455,10 @@ def extract_key_encodings(root: str) -> list[dict]:
 # ---- runtime introspection (source of record for options; cross-check elsewhere) ----
 
 
-def nvim_probe() -> dict | None:
-    """Headless `nvim -u NONE` self-report. Returns None if no usable nvim is on PATH — the
-    extractor still produces a static inventory, and coverage.yaml records that R was unavailable."""
+def nvim_probe() -> tuple[dict | None, Neutralizer]:
+    """Headless `nvim -u NONE` self-report, run under the fixed probe environment (#2838), and the
+    Neutralizer for its values. The probe is None if no usable nvim is on PATH — the extractor still
+    produces a static inventory, and coverage.yaml records that R was unavailable."""
     lua = (
         "local o = vim.api.nvim_get_all_options_info() "
         "local opts = {} for k, v in pairs(o) do "
@@ -470,20 +471,21 @@ def nvim_probe() -> dict | None:
         "ex_commands=cmds, ex_min_abbrevs=ab, "
         "events=vim.fn.getcompletion('', 'event')}))"
     )
-    try:
-        p = subprocess.run([nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE",
-                            "--cmd", f"lua {lua}", "--cmd", "qa!"],
-                           capture_output=True, text=True, timeout=60)
-    except (FileNotFoundError, subprocess.SubprocessError):
-        return None
+    with fixed_probe(nvim_binary(), "$NVIM_PREFIX") as (argv0, env, neutral):
+        try:
+            p = subprocess.run([argv0, "--headless", "-u", "NONE", "-i", "NONE",
+                                "--cmd", f"lua {lua}", "--cmd", "qa!"],
+                               capture_output=True, text=True, timeout=60, env=env)
+        except (FileNotFoundError, subprocess.SubprocessError):
+            return None, neutral
     raw = (p.stdout or "").strip()
     start = raw.find("{")
     if start < 0:
-        return None
+        return None, neutral
     try:
-        return json.loads(raw[start:])
+        return json.loads(raw[start:]), neutral
     except json.JSONDecodeError:
-        return None
+        return None, neutral
 
 
 def _pinned_fullcommand(probe: dict | None, label: str) -> dict[str, int] | None:
@@ -555,12 +557,12 @@ def merge(fresh: list[dict], prior: dict[str, dict]) -> tuple[list[dict], int, i
 
 
 def write_surface(surface_file: str, title: str, source: str, items: list[dict],
-                  revision: str, label: str, dry: bool) -> dict:
+                  revision: str, label: str, dry: bool, neutral: Neutralizer | None = None) -> dict:
     dup = sorted({i["id"] for i in items if sum(1 for j in items if j["id"] == i["id"]) > 1})
     if dup:
         raise SystemExit(f"{surface_file}: duplicate item ids {dup} — ids must be unique (#1964)")
     prior = load_existing(surface_file)
-    merged, added, gone = merge(neutralize(items), prior)
+    merged, added, gone = merge((neutral or Neutralizer())(items), prior)
     unclassified = sum(1 for i in merged if i.get("status") == "unclassified")
     stats = {"total": len(merged), "added": added, "upstream_gone": gone,
              "unclassified": unclassified}
@@ -605,7 +607,7 @@ def main(argv=None) -> int:
 
     render.heading(f"parity extract — {EDITOR} @ {label} ({revision[:12]})")
 
-    probe = nvim_probe()
+    probe, neutral = nvim_probe()
     if probe:
         v = probe.get("version") or {}
         binver = f"v{v.get('major')}.{v.get('minor')}.{v.get('patch')}"
@@ -629,7 +631,7 @@ def main(argv=None) -> int:
 
     total = 0
     for fname, title, source, items in surfaces:
-        st = write_surface(fname, title, source, items, revision, label, args.dry_run)
+        st = write_surface(fname, title, source, items, revision, label, args.dry_run, neutral)
         total += st["total"]
         extra = f", +{st['added']} new" if st["added"] and load_existing(fname) else ""
         gone = f", {st['upstream_gone']} upstream-gone" if st["upstream_gone"] else ""

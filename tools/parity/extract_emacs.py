@@ -81,7 +81,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from rusekit import render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from machine_paths import neutralize  # noqa: E402
+from machine_paths import Neutralizer, fixed_probe  # noqa: E402
 
 EDITOR = "emacs"
 OUT_DIR = "spec/parity/inventory/emacs"
@@ -204,6 +204,7 @@ ELISP = r"""
 (princ (json-encode
   (list
    (cons "binary_version" emacs-version)
+   (cons "exec_directory" exec-directory)
    (cons "load_failures" (vconcat (nreverse ruse-load-failures)))
    (cons "tiers"
          (vconcat (mapcar (lambda (n) (list (cons "name" n)
@@ -277,11 +278,16 @@ def probe(libs: list[str], scope_files: list[str]) -> dict:
            .replace("%LIBS%", " ".join(libs))
            .replace("%SCOPE%", " ".join(f'"{n}"' for n in scope_files))
            .replace("%TIERS%", " ".join(f'"{n}"' for n, _ in KEYMAP_TIERS)))
-    out = subprocess.run(["emacs", "-Q", "--batch", "--eval", f"(progn {src})"],
-                         capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    with fixed_probe("emacs", "$EMACS_PREFIX") as (argv0, env, neutral):
+        out = subprocess.run([argv0, "-Q", "--batch", "--eval", f"(progn {src})"], env=env,
+                             capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
     if out.returncode != 0 or not out.stdout.strip():
         raise SystemExit(f"emacs probe failed (rc={out.returncode}):\n{out.stderr[-2000:]}")
-    return json.loads(out.stdout)
+    p = json.loads(out.stdout)
+    # exec-directory carries the build's platform triple below the prefix; one placeholder covers it.
+    neutral.extend([(p.get("exec_directory"), "$EMACS_EXEC_DIRECTORY")])
+    p["neutral"] = neutral
+    return p
 
 
 def _slug(s: str) -> str:
@@ -460,9 +466,9 @@ def merge(fresh: list[dict], prior: dict[str, dict]) -> tuple[list[dict], int, i
 
 
 def write_surface(fname: str, title: str, source: str, items: list[dict],
-                  meta: dict, dry: bool) -> dict:
+                  meta: dict, dry: bool, neutral: Neutralizer | None = None) -> dict:
     prior = load_existing(fname)
-    merged, added, gone = merge(neutralize(items), prior)
+    merged, added, gone = merge((neutral or Neutralizer())(items), prior)
     stats = {"total": len(merged), "added": added, "upstream_gone": gone,
              "unclassified": sum(1 for i in merged if i.get("status") == "unclassified")}
     if dry:
@@ -541,7 +547,7 @@ def main(argv=None) -> int:
 
     total = 0
     for fname, title, source, items in build(p):
-        st = write_surface(fname, title, source, items, meta, args.dry_run)
+        st = write_surface(fname, title, source, items, meta, args.dry_run, p["neutral"])
         total += st["total"]
         extra = f", +{st['added']} new" if st["added"] and load_existing(fname) else ""
         gone = f", {st['upstream_gone']} upstream-gone" if st["upstream_gone"] else ""

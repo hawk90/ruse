@@ -1,32 +1,43 @@
 """Machine-neutral values for the generated parity inventories (#2838).
 
-An extractor never writes a machine-specific value. Defaults that an upstream builds from the
-environment (home, temp, XDG directories, PATH, the pinned-install cache) are rewritten to
-placeholders before they reach `spec/parity/inventory/`, so an inventory publishes no one's paths
-and regenerates to the same bytes on every machine.
+An extractor never writes a machine-specific value. Two layers keep it so:
+
+1. `probe_env()` — the upstream binary runs under a fixed environment (a scratch HOME and TMPDIR, no
+   `XDG_*`, `SHELL=/bin/sh`, a minimal PATH), so a default the upstream builds from the environment
+   does not depend on who ran the extractor or from which terminal.
+2. `Neutralizer` — the safety net: every literal machine path left in a value (the scratch dirs, the
+   binary's install prefix, the pin cache, PATH entries, any set XDG dir) becomes a placeholder.
 
 Placeholders:
-  $RUSE_PARITY_CACHE  the pinned-install / upstream-source cache (`${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity`)
-  $XDG_<NAME>         a set $XDG_* directory (list entries of *_DIRS that are not the XDG defaults)
-  $TMPDIR             the temp directory, as given and resolved (`/var/folders/...`, `/private/var/folders/...`)
-  $HOME               the home directory
-  $PATH               a run of PATH entries in a list value, collapsed to one token
-  $SHELL              a value that is exactly the login shell
+  $NVIM_PREFIX / $EMACS_PREFIX  the probed binary's install prefix (`dirname(dirname(realpath(binary)))`)
+  $RUSE_PARITY_CACHE            the pin / upstream-source cache (`${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity`)
+  $XDG_<NAME>                   a set $XDG_* directory (list entries of *_DIRS that are not the XDG defaults)
+  $TMPDIR                       the temp directory, as given and resolved (`/var/folders/...`, `/private/var/...`)
+  $HOME                         the home directory
+  $PATH                         a run of PATH entries in a list value, collapsed to one token
+  $SHELL                        a value that is exactly the shell
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 # System temp directories are the same on every machine; they stay literal.
 SYSTEM_TMP = frozenset({"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"})
 # XDG Base Directory defaults for the *_DIRS lists: not machine-specific.
 XDG_DIR_DEFAULTS = frozenset({"/usr/local/share", "/usr/share", "/etc/xdg"})
+PROBE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+PROBE_SHELL = "/bin/sh"
+# Variables the probe keeps from the caller: locale only, so text decoding does not change.
+PROBE_KEEP = ("LANG", "LC_ALL", "LC_CTYPE")
 
-# A path matches only up to a path boundary, so `/home/al` never rewrites `/home/alice`.
-_END = r"(?![^/\"'\s,:;*)\\])"
+# A path matches only between path boundaries: `/home/al` never rewrites `/home/alice` or `/mnt/home/al`.
+LEFT = r"(?<![^\s\"',:;=(\[{<|])"
+RIGHT = r"(?![^/\s\"',:;*)\]}|>\\])"
 
 
 def _norm(p: str) -> str:
@@ -45,73 +56,129 @@ def _forms(p: str) -> list[str]:
     return out
 
 
-def substitutions(env: Mapping[str, str] | None = None, cache: str | None = None) -> list[tuple[str, str]]:
-    """(literal path, placeholder) pairs, longest first so a nested path wins over its parent."""
+def _is_system_tmp(p: str) -> bool:
+    return _norm(p) in SYSTEM_TMP or _norm(os.path.realpath(p)) in SYSTEM_TMP
+
+
+def install_prefix(binary: str) -> str | None:
+    """`dirname(dirname(realpath(binary)))`, the binary looked up on PATH when it is a bare name."""
+    found = binary if os.path.isabs(binary) else shutil.which(binary)
+    if not found:
+        return None
+    prefix = os.path.dirname(os.path.dirname(os.path.realpath(found)))
+    # A system prefix (`/usr`, `/`) is shared by every machine and would rewrite unrelated paths.
+    return prefix if prefix not in ("/", "/usr", "/usr/local") else None
+
+
+def default_cache(env: Mapping[str, str] | None = None) -> str | None:
     env = os.environ if env is None else env
-    pairs: list[tuple[str, str]] = []
-
-    def add(path: str | None, placeholder: str) -> None:
-        if not path or not os.path.isabs(path) or _norm(path) == "/":
-            return
-        for f in _forms(path):
-            if f != "/" and all(f != p for p, _ in pairs):
-                pairs.append((f, placeholder))
-
+    xdg = env.get("XDG_CACHE_HOME")
     home = env.get("HOME")
-    if cache is None:
-        xdg_cache = env.get("XDG_CACHE_HOME")
-        base = xdg_cache if xdg_cache and os.path.isabs(xdg_cache) else (
-            os.path.join(home, ".cache") if home else None)
-        cache = os.path.join(base, "ruse-dev", "parity") if base else None
-    add(cache, "$RUSE_PARITY_CACHE")
-    for name in sorted(k for k in env if k.startswith("XDG_")):
-        if name.endswith("_DIRS"):
-            for entry in env[name].split(os.pathsep):
-                if _norm(entry) not in XDG_DIR_DEFAULTS:
-                    add(entry, f"${name}")
-        else:
-            add(env[name], f"${name}")
-    for tmp in (env.get("TMPDIR"), env.get("TMP"), env.get("TEMP")):
-        if tmp and _norm(os.path.realpath(tmp)) not in SYSTEM_TMP and _norm(tmp) not in SYSTEM_TMP:
-            add(tmp, "$TMPDIR")
-    add(home, "$HOME")
-    return sorted(pairs, key=lambda pr: -len(pr[0]))
+    base = xdg if xdg and os.path.isabs(xdg) else (os.path.join(home, ".cache") if home else None)
+    return os.path.join(base, "ruse-dev", "parity") if base else None
 
 
-def _path_entries(env: Mapping[str, str]) -> list[str]:
-    seen: list[str] = []
-    for e in (env.get("PATH") or "").split(os.pathsep):
-        if e and os.path.isabs(e) and e not in seen:
-            seen.append(e)
-    return sorted(seen, key=len, reverse=True)
-
-
-def neutral_str(value: str, env: Mapping[str, str] | None = None, cache: str | None = None) -> str:
+def probe_env(scratch: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The fixed environment an upstream probe runs under; `scratch` is a fresh directory."""
     env = os.environ if env is None else env
-    shell = env.get("SHELL")
-    if shell and value == shell:
-        return "$SHELL"
-    # PATH entries: only whole list tokens (a quoted Lisp string or a `,`/`:` list element), so a
-    # constant like `/usr/bin/env` elsewhere is left alone. A run of them collapses to one `$PATH`.
-    for entry in _path_entries(env):
-        value = re.sub(r'(?<=")' + re.escape(entry) + r'/?(?=")', "$PATH", value)
-        value = re.sub(r"(?:(?<=^)|(?<=[,:]))" + re.escape(entry) + r"/?(?=$|[,:])", "$PATH", value)
-    value = re.sub(r'"\$PATH"(?:\s+"\$PATH")+', '"$PATH"', value)
-    value = re.sub(r"\$PATH(?:[,:]\$PATH)+", "$PATH", value)
-    for path, placeholder in substitutions(env, cache):
-        value = re.sub(re.escape(path) + _END, lambda _m, p=placeholder: p, value)
-    return value
+    home, tmp = os.path.join(scratch, "home"), os.path.join(scratch, "tmp")
+    os.makedirs(home, exist_ok=True)
+    os.makedirs(tmp, exist_ok=True)
+    out = {k: env[k] for k in PROBE_KEEP if k in env}
+    out.update(HOME=home, TMPDIR=tmp + "/", PATH=PROBE_PATH, SHELL=PROBE_SHELL, USER="ruse", LOGNAME="ruse")
+    return out
 
 
-def neutralize(value, env: Mapping[str, str] | None = None, cache: str | None = None):
-    """`value` with every machine path in every string (nested lists/dicts included) replaced."""
-    if isinstance(value, str):
-        return neutral_str(value, env, cache)
-    if isinstance(value, list):
-        return [neutralize(v, env, cache) for v in value]
-    if isinstance(value, dict):
-        return {k: neutralize(v, env, cache) for k, v in value.items()}
-    return value
+class Neutralizer:
+    """Rewrites machine paths to placeholders. The substitutions are computed once, at construction."""
+
+    def __init__(self, env: Mapping[str, str] | None = None, cache: str | None = None,
+                 prefixes: Sequence[tuple[str | None, str]] = (), then: "Neutralizer | None" = None):
+        env = os.environ if env is None else env
+        self.then = then
+        self.shell = env.get("SHELL")
+        pairs: list[tuple[str | None, str]] = []
+
+        def add(path: str | None, placeholder: str) -> None:
+            pairs.append((path, placeholder))
+
+        for path, placeholder in prefixes:
+            add(path, placeholder)
+        add(cache if cache is not None else default_cache(env), "$RUSE_PARITY_CACHE")
+        for name in sorted(k for k in env if k.startswith("XDG_")):
+            if name.endswith("_DIRS"):
+                for entry in env[name].split(os.pathsep):
+                    if _norm(entry) not in XDG_DIR_DEFAULTS:
+                        add(entry, f"${name}")
+            else:
+                add(env[name], f"${name}")
+        for tmp in (env.get("TMPDIR"), env.get("TMP"), env.get("TEMP")):
+            if tmp and not _is_system_tmp(tmp):
+                add(tmp, "$TMPDIR")
+        add(env.get("HOME"), "$HOME")
+        self.pairs: list[tuple[str, str]] = []
+        self.extend(pairs)
+
+        entries: list[str] = []
+        for e in (env.get("PATH") or "").split(os.pathsep):
+            if e and os.path.isabs(e) and e not in entries:
+                entries.append(e)
+        # PATH entries: only whole list tokens (a quoted Lisp string or a `,`/`:` list element), so a
+        # constant like `/usr/bin/env` is left alone. A run of them collapses to one `$PATH`.
+        self._path_tokens = []
+        for e in sorted(entries, key=len, reverse=True):
+            self._path_tokens.append(re.compile(r'(?<=")' + re.escape(e) + r'/?(?=")'))
+            self._path_tokens.append(re.compile(r"(?:(?<=^)|(?<=[,:]))" + re.escape(e) + r"/?(?=$|[,:])"))
+
+    def extend(self, pairs: Sequence[tuple[str | None, str]]) -> None:
+        """Add (path, placeholder) pairs, e.g. a directory only the probe itself reports."""
+        for path, placeholder in pairs:
+            if not path or not os.path.isabs(path) or _norm(path) == "/":
+                continue
+            for f in _forms(path):
+                if f != "/" and all(f != p for p, _ in self.pairs):
+                    self.pairs.append((f, placeholder))
+        self.pairs.sort(key=lambda pr: -len(pr[0]))
+        self._paths = [(re.compile(LEFT + re.escape(p) + RIGHT), ph) for p, ph in self.pairs]
+
+    def text(self, value: str) -> str:
+        if self.shell and value == self.shell:
+            return "$SHELL"
+        for rx in self._path_tokens:
+            value = rx.sub("$PATH", value)
+        value = re.sub(r'"\$PATH"(?:\s+"\$PATH")+', '"$PATH"', value)
+        value = re.sub(r"\$PATH(?:[,:]\$PATH)+", "$PATH", value)
+        for rx, placeholder in self._paths:
+            value = rx.sub(lambda _m, p=placeholder: p, value)
+        return self.then.text(value) if self.then is not None else value
+
+    def __call__(self, value):
+        """`value` with every machine path in every string (nested lists/dicts included) replaced."""
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, list):
+            return [self(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self(v) for k, v in value.items()}
+        return value
+
+
+def neutralize(value, env: Mapping[str, str] | None = None, cache: str | None = None,
+               prefixes: Sequence[tuple[str | None, str]] = ()):
+    return Neutralizer(env, cache, prefixes)(value)
+
+
+@contextlib.contextmanager
+def fixed_probe(binary: str, placeholder: str):
+    """`(argv0, env, neutralizer)` for one upstream probe: the binary resolved on the caller's PATH, the
+    fixed `probe_env()` in a scratch directory, and a Neutralizer that rewrites the scratch dirs, the
+    binary's install prefix (to `placeholder`) and the pin cache, then this machine's own paths."""
+    argv0 = shutil.which(binary) or binary
+    prefix = install_prefix(argv0)
+    with tempfile.TemporaryDirectory(prefix="ruse-probe-") as scratch:
+        env = probe_env(scratch)
+        yield argv0, env, Neutralizer(env, cache=default_cache(), prefixes=[(prefix, placeholder)],
+                                      then=Neutralizer())
 
 
 def machine_needles(env: Mapping[str, str] | None = None) -> list[str]:
@@ -122,6 +189,11 @@ def machine_needles(env: Mapping[str, str] | None = None) -> list[str]:
     if home and _norm(home) != "/":
         out += _forms(home)
     for tmp in (env.get("TMPDIR"), tempfile.gettempdir()):
-        if tmp and _norm(os.path.realpath(tmp)) not in SYSTEM_TMP and _norm(tmp) not in SYSTEM_TMP:
+        if tmp and not _is_system_tmp(tmp):
             out += [f for f in _forms(tmp) if f not in out]
     return out
+
+
+def contains_path(line: str, needle: str) -> bool:
+    """`needle` occurs in `line` between path boundaries (the same rule the Neutralizer applies)."""
+    return re.search(LEFT + re.escape(needle) + RIGHT, line) is not None
