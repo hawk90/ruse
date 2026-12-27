@@ -96,7 +96,7 @@ impl InputEngine {
     /// (including `C-g`) cancels the prefix and is inert — the prefix was already cleared by the caller, so
     /// the engine is never left wedged.
     fn feed_emacs_prefix(&mut self, prefix: char, key: KeyEvent) -> Feed {
-        let plain = |c: char| key.code == KeyCode::Char(c) && key.modifiers.is_empty();
+        let plain = |c: char| key.code == KeyCode::Char(c) && crate::input::is_unmodified(key);
         match prefix {
             // `C-x x` (`ctl-x-x-map`): `C-x x g` is `revert-buffer-quick`.
             'x' if plain('x') => {

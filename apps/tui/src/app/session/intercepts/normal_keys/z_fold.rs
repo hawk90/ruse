@@ -86,7 +86,7 @@ impl Session {
             // nvim lacks too beeps there (`nv_zet` → `clearopbeep`), stopping a macro or `:normal`
             // (#1111).
             KeyCode::Char(c)
-                if key.modifiers.is_empty()
+                if crate::input::is_unmodified(key)
                     && !"abcdefghijklmnoprstuvwxyzACDEFGHLMNOPRWX0123456789+-.^=".contains(c) =>
             {
                 ed.ws.beep();

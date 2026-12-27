@@ -71,7 +71,11 @@ impl InputEngine {
             _ if motion_key(key.code).is_some() => None,
             // `<Space>`/`<BS>` extend a Visual selection like `l`/`h`, wrapping across lines. In Select
             // they stay with the namespace policy (a typed space replaces the selection).
-            KeyCode::Char(' ') | KeyCode::Backspace if visual && key.modifiers.is_empty() => None,
+            KeyCode::Char(' ') | KeyCode::Backspace
+                if visual && crate::input::is_unmodified(key) =>
+            {
+                None
+            }
             _ => {
                 let ns = if visual { Ns::Visual } else { Ns::Select };
                 Some(self.unmatched(ns, key))

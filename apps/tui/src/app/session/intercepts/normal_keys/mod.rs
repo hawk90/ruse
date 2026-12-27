@@ -346,7 +346,7 @@ impl Session {
         if let Prefix::Window(count) = *prefix {
             // A count may also follow `C-w` (`C-w 3 w`, as in nvim); a leading `0` is not a count.
             if let KeyCode::Char(d @ '0'..='9') = key.code {
-                if key.modifiers.is_empty() && (d != '0' || count > 0) {
+                if crate::input::is_unmodified(key) && (d != '0' || count > 0) {
                     let digit = d.to_digit(10).unwrap_or(0);
                     *prefix = Prefix::Window(count.saturating_mul(10).saturating_add(digit));
                     return true;
@@ -569,7 +569,7 @@ fn dispatch_window(
         KeyCode::Char('w' | 'W') if count > 0 => nth(ws),
         _ if is_ctrl(key, 'w') && count > 0 => nth(ws),
         _ if is_ctrl(key, 'w') => ws.focus_next(),
-        KeyCode::Char('w') if key.modifiers.is_empty() => ws.focus_next(),
+        KeyCode::Char('w') if crate::input::is_unmodified(key) => ws.focus_next(),
         KeyCode::Char('W') => ws.focus_prev(),
         KeyCode::Char(c @ ('s' | 'v')) => {
             let dir = if c == 's' {
@@ -583,8 +583,8 @@ fn dispatch_window(
         }
         // `C-w c` is `:close` and `C-w q` (`C-w C-q`) is `:quit` (`:help CTRL-W_c`): they run as those Ex
         // commands once routing is done, so 'hidden', 'autowrite' and 'confirm' apply as they do (#619).
-        KeyCode::Char('c') if key.modifiers.is_empty() => *window_ex = Some("close"),
-        KeyCode::Char('q') if key.modifiers.is_empty() => *window_ex = Some("quit"),
+        KeyCode::Char('c') if crate::input::is_unmodified(key) => *window_ex = Some("close"),
+        KeyCode::Char('q') if crate::input::is_unmodified(key) => *window_ex = Some("quit"),
         _ if is_ctrl(key, 'q') => *window_ex = Some("quit"),
         _ => {}
     }

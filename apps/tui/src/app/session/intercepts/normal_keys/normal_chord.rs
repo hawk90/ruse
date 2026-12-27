@@ -42,7 +42,7 @@ impl Session {
         if self.bracket_fold_owns(key, at) {
             return true;
         }
-        let plain_z = key.code == KeyCode::Char('z') && key.modifiers.is_empty();
+        let plain_z = key.code == KeyCode::Char('z') && crate::input::is_unmodified(key);
         // The Native profile keeps `C-f`/`C-b` for its file / buffer pickers; under Vim they page-scroll.
         let native = self.profile_name == "native";
         let keys = ChordKeys {
@@ -73,7 +73,7 @@ impl Session {
         let Pending::Bracket { open } = at.pending else {
             return false;
         };
-        if !(at.normal && key.code == KeyCode::Char('z') && key.modifiers.is_empty()) {
+        if !(at.normal && key.code == KeyCode::Char('z') && crate::input::is_unmodified(key)) {
             return false;
         }
         let Session {
@@ -123,7 +123,7 @@ impl Session {
     fn cancel_op_owns(&mut self, key: KeyEvent, at: KeyCtx, keys: ChordKeys) -> bool {
         let session_chord = keys.plain_z
             || keys.page.is_some()
-            || (key.code == KeyCode::Char('&') && key.modifiers.is_empty())
+            || (key.code == KeyCode::Char('&') && crate::input::is_unmodified(key))
             || ['w', 'p', 'l', 'b', 'f', 'd', 'u', 'e', 'y']
                 .iter()
                 .any(|&c| is_ctrl(key, c));
@@ -239,7 +239,7 @@ impl Session {
     /// `&` repeats the last `:s` on the current line, keeping its flags (nvim's `&-default` mapping). The
     /// session owns the key so it can read the count; see [`Session::repeat_substitute_lines`].
     fn repeat_substitute_owns(&mut self, key: KeyEvent, at: KeyCtx) -> bool {
-        if !(at.chord && key.code == KeyCode::Char('&') && key.modifiers.is_empty()) {
+        if !(at.chord && key.code == KeyCode::Char('&') && crate::input::is_unmodified(key)) {
             return false;
         }
         let count = self.engine.take_count().max(1) as usize;

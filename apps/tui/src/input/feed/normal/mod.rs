@@ -128,7 +128,7 @@ impl InputEngine {
             // `dp`/`do` are `:diffput`/`:diffget`; ruse has no diff mode, so they fail as nvim does outside
             // one (#1087).
             if p.op == Op::Delete
-                && key.modifiers.is_empty()
+                && crate::input::is_unmodified(key)
                 && matches!(key.code, KeyCode::Char('p' | 'o'))
             {
                 self.error = Some("E99: Current buffer is not in diff mode");
@@ -315,7 +315,7 @@ impl InputEngine {
             && mode == Mode::Normal
             && self.normal.is_clean()
             && key.code == KeyCode::Char(' ')
-            && key.modifiers.is_empty()
+            && crate::input::is_unmodified(key)
         {
             self.leader = true;
             return Feed::Pending;

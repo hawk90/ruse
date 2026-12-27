@@ -1557,3 +1557,57 @@ fn a_resize_keeps_the_sizes_and_a_split_re_tiles_them() {
     assert_ne!(row(&mut h, 9), "2", "the last window has one row");
     h.assert_invariants();
 }
+
+// ---- Shift on a key that is no ASCII letter (#1118) ----------------------------------------------------
+// A terminal under modifyOtherKeys reports `S-&` as `CSI 27 ; 2 ; 38 ~`, which ruse reads as `&` with Shift,
+// as nvim reads `<S-&>`. nvim gives that Shift to mappings only: every other reader takes the bare key.
+
+fn shifted(c: char) -> crossterm::event::KeyEvent {
+    crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char(c),
+        crossterm::event::KeyModifiers::SHIFT,
+    )
+}
+
+#[test]
+fn a_shifted_ampersand_repeats_the_last_substitute() {
+    let mut h = Headless::vim("ab\nab\n");
+    h.keys(":s/b/X/<CR>j");
+    h.key(shifted('&'));
+    assert_eq!(h.text(), "aX\naX\n");
+}
+
+#[test]
+fn a_shifted_space_moves_right_in_normal_and_visual() {
+    let mut h = Headless::vim("abc\n");
+    h.key(shifted(' '));
+    h.keys("x");
+    assert_eq!(h.text(), "ac\n");
+    let mut h = Headless::vim("abc\n");
+    h.keys("v");
+    h.key(shifted(' '));
+    h.keys("d");
+    assert_eq!(h.text(), "c\n");
+}
+
+/// `zB` is no command: nvim beeps (`nv_zet`), which ends a `:normal` (#1111). The `B` comes with Shift, as a
+/// terminal types it.
+#[test]
+fn an_unknown_uppercase_z_command_beeps() {
+    assert_eq!(edit("abc\n", ":normal zBix<CR>"), "abc\n");
+    let mut h = Headless::vim("abc\n");
+    h.keys("z");
+    h.key(shifted('B'));
+    h.keys("ix<Esc>");
+    assert_eq!(h.text(), "xabc\n", "typed keys after a beep still run");
+}
+
+/// `z<S-&>` is no command: nvim beeps, which ends the `:normal` (#1111, #1118). A beep shows only where it
+/// flushes keys, and ruse's `\<S-&>` and macro record both hand over the bare `&`, so this pins the outcome;
+/// the typed `<S-&>` takes the same `z_fold` arm through `input::is_unmodified`.
+#[test]
+fn z_then_a_shifted_non_letter_beeps_as_the_bare_key() {
+    let mut h = Headless::vim("abc\n");
+    h.keys(r#":exe "normal z\<S-&>ix"<CR>"#);
+    assert_eq!(h.text(), "abc\n", "the beep ends the :normal");
+}
