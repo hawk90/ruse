@@ -459,7 +459,8 @@ A byte a forced read cannot decode, and a multi-byte sequence that does not enco
 as it is (`++bad=keep`, or `drop` / `{c}`), so an unmodified buffer always writes its file back (F-008); a
 forced read whose kept bytes would not survive the write is not converted (`[NOT converted]`). The read
 message carries nvim's `[converted]`, `[ILLEGAL BYTE in line N]` and `[converted][CONVERSION ERROR in line N]`;
-the write report starts with `[converted]`, and the status line flags the encoding (`[latin1]`). `'fenc'` is
+the write report starts with `[converted]` and counts the text before the conversion, in the file's line
+endings without its BOM or CTRL-Z, as nvim does (#2843); the status line flags the encoding (`[latin1]`). `'fenc'` is
 per buffer (`:set fenc=` modifies, E474 for a name outside the table, E21 in a `'nomodifiable'` buffer;
 `:setglobal fenc=` / `files.fileencoding` for new buffers). `:w ++enc=` writes one file in that encoding.
 A character the encoding cannot hold fails every write with E513 before any file is opened.

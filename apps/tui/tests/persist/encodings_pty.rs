@@ -25,7 +25,7 @@ fn the_start_file_is_read_with_the_configured_fileencodings() {
     assert!(rows.iter().any(|r| r.starts_with("café")), "{rows:#?}");
     // Unmodified, it writes Latin-1 back.
     ed.keys(":w\r");
-    ed.wait_for("[converted] 1L, 5B written");
+    ed.wait_for("[converted] 1L, 6B written");
     expect_file(&file, b"caf\xe9\n");
     // A character Latin-1 cannot hold fails the write, and the file is not touched.
     ed.keys("A\u{d55c}\x1b:w\r");

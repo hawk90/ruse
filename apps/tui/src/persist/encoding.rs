@@ -314,6 +314,21 @@ impl FileFormat {
         })?;
         Ok([bom, &encoded].concat())
     }
+
+    /// The bytes nvim's write message counts for `buffer`: the text [`FileFormat::to_disk`] writes, in its
+    /// line endings and final newline, before the encoding conversion and without the BOM or
+    /// `'endoffile'`'s CTRL-Z (nvim v0.13.0: `abc` as utf-16le dos without `'fixeol'` is `3B`, 6 on disk;
+    /// with it `5B`, #2843).
+    pub fn text_len(self, buffer: &[u8]) -> usize {
+        let buffer = match buffer.strip_suffix(b"\n") {
+            Some(body) if !self.final_newline => body,
+            _ => buffer,
+        };
+        if self.binary || self.eol != Eol::Crlf {
+            return buffer.len();
+        }
+        buffer.len() + buffer.iter().filter(|&&b| b == b'\n').count()
+    }
 }
 
 #[cfg(test)]
