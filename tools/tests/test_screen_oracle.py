@@ -107,10 +107,10 @@ class ScreenFixturesTest(unittest.TestCase):
         self.assertEqual(seen, [("b", True), ("t", False)])
 
     def test_entry_frames_reads_resizes_in_order(self):
-        entry = {"expect": {"text": ["a"], "caret": [0, 0],
-                            "resized": [{"size": [20, 5], "text": ["b"], "caret": [0, 1]}]}}
-        self.assertEqual(screen.entry_frames(entry), [{"text": ["a"], "caret": [0, 0]},
-                                                      {"text": ["b"], "caret": [0, 1]}])
+        entry = {"expect": {"text": ["a"], "caret": [0, 0], "skipcol": 0,
+                            "resized": [{"size": [20, 5], "text": ["b"], "caret": [0, 1], "skipcol": 3}]}}
+        self.assertEqual(screen.entry_frames(entry), [{"text": ["a"], "caret": [0, 0], "skipcol": 0},
+                                                      {"text": ["b"], "caret": [0, 1], "skipcol": 3}])
 
 
     def test_a_set_may_not_change_the_normalised_options(self):
@@ -120,6 +120,20 @@ class ScreenFixturesTest(unittest.TestCase):
             self.assertIsNotNone(screen.fixture_problem({**OK, "set": held}), held)
         for free in ("nu", "nonu", "nowrap", "siso=5", "sbr=>>", "nuw=6", "list lcs=space:."):
             self.assertIsNone(screen.fixture_problem({**OK, "set": free}), free)
+
+    def test_a_smooth_scroll_fixture_must_skip_columns(self):
+        frames = lambda skip: {"frames": [{"text": [], "caret": [0, 0], "skipcol": skip}]}  # noqa: E731
+        self.assertIsNotNone(screen.scroll_problem({"name": "scr_smoothscroll_x"}, frames(0)))
+        self.assertIsNone(screen.scroll_problem({"name": "scr_smoothscroll_x"}, frames(56)))
+        self.assertIsNone(screen.scroll_problem({"name": "scr_plain"}, frames(0)))
+
+    def test_the_committed_smooth_scrolls_scroll(self):
+        # #2576: at 'scrolloff' 5 nvim cancelled three of these scrolls; the corpus records skipcol to show it.
+        corpus = json.loads(screen.DEFAULT_CORPUS.read_text(encoding="utf-8"))
+        tagged = [e for e in corpus["fixtures"] if screen.SCROLL_TAG in e["name"]]
+        self.assertGreaterEqual(len(tagged), 3)
+        for e in tagged:
+            self.assertGreater(e["expect"].get("skipcol") or 0, 0, e["name"])
 
     def test_the_base_scrolloff_is_ruses_default(self):
         # nvim runs ruse's 'scrolloff' so a frame compares at the default users get (#2576).

@@ -16,6 +16,4 @@ scr_resize_rows_tall # #2092: 24x16 to 24x26 with the cursor on line 40: nvim's 
 # leaves the row its character is on; ruse keeps the caret on the character.
 scr_cpo_n_zb_sms # #2675: the caret row (ruse on its character, nvim two rows above it)
 scr_cpo_n_zz_sms # #2675: nvim skips one more row of the tall line, and its caret is below its character
-scr_cpo_n_smoothscroll # #2675: the caret row (ruse on its character, nvim one row above it), at 'scrolloff' 5
-scr_cpo_n_smoothscroll_back # #2675: the caret row (ruse on its character, nvim one row above it), at 'scrolloff' 5
-scr_cpo_n_smoothscroll_nosbr # #2675: the caret row (ruse on its character, nvim one row above it), at 'scrolloff' 5
+scr_cpo_n_ctrl_e_held # #2675: 'scrolloff' 5 cancels the <C-e> (skipcol 0), and nvim's caret is one row above its character

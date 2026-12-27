@@ -10,7 +10,7 @@
     "pin_revision": "16d7f0183c8213197910de9c444f7e918d30cf30",
     "base_set": "laststatus=3 scrolloff=5 splitright splitbelow",
     "foldtext": "printf('▸ %d lines', v:foldend - v:foldstart + 1) .. (trim(getline(v:foldstart)) ==# '' ? '' : ': ' .. trim(getline(v:foldstart)))",
-    "observables": "text: the window rows (every screen row but the last two), screenstring() per cell after :redraw!, a wide glyph's right half left out, trailing blanks trimmed. caret: [row, col], 0-based, from win_screenpos(0) + winline()/wincol(). resized: the same after each resize step.",
+    "observables": "text: the window rows (every screen row but the last two), screenstring() per cell after :redraw!, a wide glyph's right half left out, trailing blanks trimmed. caret: [row, col], 0-based, from win_screenpos(0) + winline()/wincol(). skipcol: winsaveview().skipcol, evidence that a smooth scroll happened (not compared with ruse). resized: the same after each resize step.",
     "feed": "nvim_feedkeys(keys, 'xt') in one batch; a fixture with feed: typed has its keys typed one per event-loop turn (nvim_input), as oracle.py (#1622)."
   },
   "fixtures": [
@@ -114,6 +114,7 @@
           6,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -149,7 +150,8 @@
             "caret": [
               11,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -169,7 +171,8 @@
             "caret": [
               3,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -198,7 +201,8 @@
         "caret": [
           3,
           5
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -225,7 +229,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -263,7 +268,8 @@
         "caret": [
           2,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -291,7 +297,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -319,7 +326,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -347,7 +355,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -375,7 +384,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -403,7 +413,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -431,7 +442,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -459,7 +471,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -487,7 +500,8 @@
         "caret": [
           3,
           13
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -515,7 +529,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -543,7 +558,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -574,7 +590,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -605,7 +622,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -636,7 +654,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -667,7 +686,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -698,7 +718,8 @@
         "caret": [
           3,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -734,7 +755,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -790,7 +812,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -827,7 +850,8 @@
         "caret": [
           1,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -852,7 +876,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -908,7 +933,8 @@
         "caret": [
           3,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -932,7 +958,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -965,7 +992,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1024,7 +1052,8 @@
         "caret": [
           6,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1083,7 +1112,8 @@
         "caret": [
           8,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1141,7 +1171,8 @@
         "caret": [
           5,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1168,7 +1199,8 @@
         "caret": [
           4,
           36
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1203,7 +1235,8 @@
         "caret": [
           0,
           27
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1263,7 +1296,8 @@
         "caret": [
           6,
           21
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1300,7 +1334,8 @@
         "caret": [
           2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1337,7 +1372,8 @@
         "caret": [
           2,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1374,7 +1410,8 @@
         "caret": [
           2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1411,7 +1448,8 @@
         "caret": [
           2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1556,7 +1594,8 @@
         "caret": [
           5,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1593,7 +1632,8 @@
         "caret": [
           2,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1621,7 +1661,8 @@
         "caret": [
           3,
           21
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1654,7 +1695,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1687,7 +1729,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1715,7 +1758,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1743,7 +1787,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1767,7 +1812,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1795,7 +1841,8 @@
         "caret": [
           0,
           7
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1823,7 +1870,8 @@
         "caret": [
           1,
           10
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1851,7 +1899,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1881,7 +1930,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1911,7 +1961,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1941,7 +1992,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1968,7 +2020,8 @@
         "caret": [
           5,
           5
-        ]
+        ],
+        "skipcol": 15
       }
     },
     {
@@ -1996,7 +2049,8 @@
         "caret": [
           5,
           11
-        ]
+        ],
+        "skipcol": 33
       }
     },
     {
@@ -2024,7 +2078,8 @@
         "caret": [
           5,
           5
-        ]
+        ],
+        "skipcol": 15
       }
     },
     {
@@ -2052,7 +2107,8 @@
         "caret": [
           5,
           4
-        ]
+        ],
+        "skipcol": 30
       }
     },
     {
@@ -2078,7 +2134,8 @@
         "caret": [
           5,
           8
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2120,6 +2177,7 @@
           3,
           5
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2137,7 +2195,8 @@
             "caret": [
               5,
               5
-            ]
+            ],
+            "skipcol": 15
           },
           {
             "size": [
@@ -2152,7 +2211,8 @@
             "caret": [
               2,
               11
-            ]
+            ],
+            "skipcol": 60
           },
           {
             "size": [
@@ -2168,7 +2228,8 @@
             "caret": [
               2,
               5
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2235,6 +2296,7 @@
           2,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2258,7 +2320,8 @@
             "caret": [
               5,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2273,7 +2336,8 @@
             "caret": [
               1,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2314,6 +2378,7 @@
           0,
           15
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2331,7 +2396,8 @@
             "caret": [
               0,
               15
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2349,7 +2415,8 @@
             "caret": [
               0,
               15
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2378,7 +2445,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2405,7 +2473,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2443,6 +2512,7 @@
           0,
           31
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2460,7 +2530,8 @@
             "caret": [
               0,
               31
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2478,7 +2549,8 @@
             "caret": [
               0,
               31
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2518,6 +2590,7 @@
           0,
           21
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2535,7 +2608,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2553,7 +2627,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2625,6 +2700,7 @@
           8,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2643,7 +2719,8 @@
             "caret": [
               6,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2666,7 +2743,8 @@
             "caret": [
               6,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2710,6 +2788,7 @@
           0,
           42
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2727,7 +2806,8 @@
             "caret": [
               0,
               13
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2745,7 +2825,8 @@
             "caret": [
               0,
               11
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2763,7 +2844,8 @@
             "caret": [
               0,
               11
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2839,6 +2921,7 @@
           12,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2858,7 +2941,8 @@
             "caret": [
               7,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2885,7 +2969,8 @@
             "caret": [
               7,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2954,6 +3039,7 @@
           0,
           21
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2969,7 +3055,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2991,7 +3078,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -3021,7 +3109,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3049,7 +3138,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3077,7 +3167,8 @@
         "caret": [
           0,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3105,7 +3196,8 @@
         "caret": [
           0,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3132,7 +3224,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3159,7 +3252,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3186,7 +3280,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3213,7 +3308,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3241,7 +3337,8 @@
         "caret": [
           0,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3269,7 +3366,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3297,7 +3395,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3325,7 +3424,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3353,7 +3453,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3381,7 +3482,8 @@
         "caret": [
           1,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3411,7 +3513,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3439,7 +3542,8 @@
         "caret": [
           3,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3467,7 +3571,8 @@
         "caret": [
           2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3495,7 +3600,8 @@
         "caret": [
           1,
           29
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3523,7 +3629,8 @@
         "caret": [
           2,
           2
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3551,7 +3658,8 @@
         "caret": [
           1,
           29
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3579,7 +3687,8 @@
         "caret": [
           1,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3606,7 +3715,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3633,7 +3743,8 @@
         "caret": [
           2,
           16
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3658,7 +3769,8 @@
         "caret": [
           2,
           28
-        ]
+        ],
+        "skipcol": 116
       }
     },
     {
@@ -3683,11 +3795,12 @@
         "caret": [
           2,
           16
-        ]
+        ],
+        "skipcol": 116
       }
     },
     {
-      "name": "scr_cpo_n_smoothscroll",
+      "name": "scr_cpo_n_ctrl_e_held",
       "lines": [
         "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
         "z",
@@ -3714,7 +3827,45 @@
         "caret": [
           4,
           2
-        ]
+        ],
+        "skipcol": 0
+      }
+    },
+    {
+      "name": "scr_cpo_n_smoothscroll",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        16
+      ],
+      "keys": "<C-e><C-e>",
+      "set": "sbr=>> nu sms cpo+=n",
+      "expect": {
+        "text": [
+          ">>again, and then it rests by",
+          ">>the river bank the quick bro",
+          ">>wn fox jumps over the lazy d",
+          ">>og again and again, and then",
+          ">> it rests by the river bank",
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th",
+          ">>e river bank",
+          "  2 z",
+          "  3 y",
+          "~",
+          "~",
+          "~"
+        ],
+        "caret": [
+          5,
+          2
+        ],
+        "skipcol": 56
       }
     },
     {
@@ -3742,7 +3893,8 @@
         "caret": [
           0,
           17
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3770,7 +3922,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3801,7 +3954,8 @@
         "caret": [
           1,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3813,26 +3967,32 @@
       ],
       "size": [
         30,
-        10
+        16
       ],
       "keys": "<C-e><C-e><C-e><C-y>",
       "set": "sbr=>> nu sms cpo+=n",
-      "feed": "typed",
       "expect": {
         "text": [
-          "  1 the quick brown fox jumps",
-          ">>over the lazy dog again and",
           ">>again, and then it rests by",
           ">>the river bank the quick bro",
           ">>wn fox jumps over the lazy d",
           ">>og again and again, and then",
           ">> it rests by the river bank",
-          ">>the quick brown fox jumps ov"
+          ">>the quick brown fox jumps ov",
+          ">>er the lazy dog again and ag",
+          ">>ain, and then it rests by th",
+          ">>e river bank",
+          "  2 z",
+          "  3 y",
+          "~",
+          "~",
+          "~"
         ],
         "caret": [
-          4,
+          6,
           2
-        ]
+        ],
+        "skipcol": 56
       }
     },
     {
@@ -3844,26 +4004,32 @@
       ],
       "size": [
         30,
-        10
+        16
       ],
       "keys": "<C-e><C-e>",
       "set": "nu sms cpo+=n",
-      "feed": "typed",
       "expect": {
         "text": [
-          "  1 the quick brown fox jumps",
-          "over the lazy dog again and ag",
-          "ain, and then it rests by the",
+          "<<<, and then it rests by the",
           "river bank the quick brown fox",
           " jumps over the lazy dog again",
           " and again, and then it rests",
           "by the river bank the quick br",
-          "own fox jumps over the lazy do"
+          "own fox jumps over the lazy do",
+          "g again and again, and then it",
+          " rests by the river bank",
+          "  2 z",
+          "  3 y",
+          "~",
+          "~",
+          "~",
+          "~"
         ],
         "caret": [
-          4,
+          5,
           0
-        ]
+        ],
+        "skipcol": 56
       }
     },
     {
@@ -3891,7 +4057,8 @@
         "caret": [
           3,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3918,7 +4085,8 @@
         "caret": [
           2,
           29
-        ]
+        ],
+        "skipcol": 176
       }
     },
     {
@@ -3947,7 +4115,8 @@
         "caret": [
           4,
           13
-        ]
+        ],
+        "skipcol": 206
       }
     },
     {
@@ -3977,7 +4146,8 @@
         "caret": [
           2,
           13
-        ]
+        ],
+        "skipcol": 176
       }
     },
     {
@@ -4010,7 +4180,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -4043,7 +4214,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -4076,7 +4248,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     }
   ]
