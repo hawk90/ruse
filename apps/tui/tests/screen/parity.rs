@@ -6,7 +6,7 @@
 //! THE NORMALISATION (the nvim half is in the oracle's docstring): only the window rows are compared, every
 //! screen row but the last two (ruse's bar and its message line; nvim's global status line under
 //! `'laststatus'` 3 and its command line), each with trailing blanks trimmed, a wide glyph's right half left out;
-//! and the caret cell. nvim runs `'scrolloff'` 3 (ruse's default), `'splitright'`/`'splitbelow'` (where ruse
+//! and the caret cell. nvim runs `'scrolloff'` 5 (ruse's default), `'splitright'`/`'splitbelow'` (where ruse
 //! opens a split, #634) and a `'foldtext'` that paints ruse's fold summary (#637). A fixture's `set` runs in
 //! ruse through [`Headless::set_options`]; one ruse refuses is a divergence, not a skip. Faces are not compared
 //! yet (#2103 slice B2).

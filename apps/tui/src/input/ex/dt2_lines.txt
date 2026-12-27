@@ -1570,6 +1570,7 @@ set fencs=ucs-bom,bogus,latin1
 set fencs=ucs-bom,utf-8,cp949
 set fencs?
 set ff=dos
+set ff=dos nofixeol
 set ff=foo
 set ff=mac
 set ff?
@@ -1653,6 +1654,8 @@ set noeol
 set noet
 set noet ts=4
 set nofen
+set nofixeol
+set nofixeol noeol
 set nohid
 set nohls
 set noic
@@ -1764,7 +1767,7 @@ set so=0 ts=8
 set so=3
 set so=3 smoothscroll
 set so=5
-set so=7
+set so=9
 set so={so}
 set so?
 set srr&
@@ -2072,6 +2075,7 @@ setlocal so<
 setlocal so=-1
 setlocal so=0
 setlocal so=5
+setlocal so=7
 setlocal so=8
 setlocal so?
 setlocal sw<

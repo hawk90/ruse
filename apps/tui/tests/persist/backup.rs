@@ -92,7 +92,10 @@ fn endofline_endoffile_and_bomb_shape_the_file() {
     let file = dir.file("e.txt", b"one\n");
     let mut ed = Editor::start(&dir, &[Path::new("e.txt")]);
     ed.keys_then_wait_for(":set eol?\r", "  endofline");
+    // Under the default 'fixeol' the newline is written whatever 'endofline' says (nvim v0.13.0, #2576).
     ed.keys(":set noeol\r:w\r");
+    expect_file(&file, b"one\n");
+    ed.keys(":set nofixeol\r:w\r");
     expect_file(&file, b"one");
     // nvim: `:set bomb` modifies the buffer, `:set noeol` does not.
     ed.keys_then_wait_for(":set bomb\r", "e.txt [+]");
@@ -100,13 +103,13 @@ fn endofline_endoffile_and_bomb_shape_the_file() {
     expect_file(&file, b"\xEF\xBB\xBFone\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
-    // A DOS file's final CTRL-Z is 'endoffile', written back as read.
+    // A DOS file's final CTRL-Z is 'endoffile', written back as read under 'nofixeol'.
     let dos = dir.file("z.txt", b"one\r\ntwo\r\n\x1a");
     let mut ed = Editor::start(&dir, &[Path::new("z.txt")]);
     ed.keys_then_wait_for(":set eof?\r", "  endoffile");
-    ed.keys("x:w\r");
+    ed.keys(":set nofixeol\rx:w\r");
     expect_file(&dos, b"ne\r\ntwo\r\n\x1a");
-    // With 'fixeol' it is dropped, as nvim does.
+    // With 'fixeol', the default, it is dropped, as nvim does.
     ed.keys(":set fixeol\r:w\r");
     expect_file(&dos, b"ne\r\ntwo\r\n");
     ed.keys(":q\r");

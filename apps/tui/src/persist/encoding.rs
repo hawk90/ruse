@@ -60,8 +60,8 @@ pub struct FileFormat {
     /// UTF-8), which a write emits again.
     pub bom: bool,
     /// Vim's `'endofline'` (#1107): a write ends the last line with a newline. Set when the file was
-    /// missing, empty, or ended in one; clear only for a file opened without one, which ruse keeps that way
-    /// (byte-preserve, as nvim with `'nofixeol'`). So a new or emptied-and-retyped buffer saves as `a\n`.
+    /// missing, empty, or ended in one; clear only for a file opened without one, which a write keeps that
+    /// way only under `'nofixeol'` (nvim's default `'fixeol'` adds it, #2576). So a new or emptied-and-retyped buffer saves as `a\n`.
     pub final_newline: bool,
     /// Vim's `'endoffile'` (#619): a DOS file ended with a CTRL-Z, which is not buffer text and is written
     /// back after the last line (unless `'fixeol'`, as nvim).

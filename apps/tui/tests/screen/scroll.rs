@@ -588,11 +588,11 @@ fn image_rows_that_push_the_cursor_off_scroll_it_back() {
 /// #1003: an unfocused window counts its buffer's image blocks too. The cursor on line 6 is 15 rows down
 /// with its block: it fits the whole window, but `:split` leaves the old window about half the rows, so it
 /// must scroll while unfocused. Counting lines alone it would stay at the top (5 rows); then focusing it
-/// does not move it again.
+/// does not move it again. At `'scrolloff'` 3, which leaves the cursor's block whole in the first window.
 #[test]
 fn an_unfocused_window_counts_its_image_rows() {
     let mut h = Headless::vim_named(&images(), "img.md");
-    h.keys("5j");
+    h.keys(":set so=3<CR>5j");
     assert_eq!(h.topline(), 0);
     h.keys(":split<CR>");
     let ws = h.workspace();

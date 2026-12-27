@@ -1017,7 +1017,8 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships spaces (editor.indent_style space); recorded deviation, docs/parity/neovim.md (shipped defaults, #2576)'
 - id: nvim.opt.exrc
   surface: option
   option: exrc
@@ -1050,7 +1051,9 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships ucs-bom,utf-8 (files.fileencodings), no latin1 fallback; recorded deviation, docs/parity/neovim.md (shipped
+    defaults, #2576)'
 - id: nvim.opt.fileformat
   surface: option
   option: fileformat
@@ -1127,7 +1130,8 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: targeted
+  note: editor.fixeol, on as nvim (#2576)
 - id: nvim.opt.foldclose
   surface: option
   option: foldclose
@@ -1567,7 +1571,8 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships on with smartcase (editor.ignorecase); recorded deviation, docs/parity/neovim.md (shipped defaults, #2576)'
 - id: nvim.opt.imcmdline
   surface: option
   option: imcmdline
@@ -2777,7 +2782,8 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships 5 (editor.scrolloff); recorded deviation, docs/parity/neovim.md (shipped defaults, #2576)'
 - id: nvim.opt.scrolloffpad
   surface: option
   option: scrolloffpad
@@ -2997,7 +3003,8 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships 4 (editor.shift_width); recorded deviation, docs/parity/neovim.md (shipped defaults, #2576)'
 - id: nvim.opt.shortmess
   surface: option
   option: shortmess
@@ -3129,7 +3136,8 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships on with ignorecase (editor.smartcase); recorded deviation, docs/parity/neovim.md (shipped defaults, #2576)'
 - id: nvim.opt.smartindent
   surface: option
   option: smartindent
@@ -3250,7 +3258,9 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse opens a new window below; recorded deviation, docs/parity/neovim.md (shipped defaults, #2576); the option itself
+    is #2836'
 - id: nvim.opt.splitkeep
   surface: option
   option: splitkeep
@@ -3272,7 +3282,9 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse opens a new window to the right; recorded deviation, docs/parity/neovim.md (shipped defaults, #2576); the option
+    itself is #2836'
 - id: nvim.opt.startofline
   surface: option
   option: startofline
@@ -3419,7 +3431,9 @@ items:
   attestation:
   - R
   - S
-  status: unclassified
+  status: intentionally-different
+  note: 'ruse ships 4 (editor.tab_width); recorded deviation, docs/parity/neovim.md (shipped defaults, #2576). Per-file width:
+    EditorConfig and indent detection (#2837)'
 - id: nvim.opt.tagbsearch
   surface: option
   option: tagbsearch

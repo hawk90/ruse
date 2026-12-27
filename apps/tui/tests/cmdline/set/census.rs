@@ -112,18 +112,18 @@ fn scrollback_reads_sets_and_checks_its_range() {
 fn scrolloff_is_global_local() {
     // nvim: `:setlocal so?` is -1 until set; `:set` drops the window's value.
     assert_eq!(status(":setlocal so?<CR>"), "  scrolloff=-1");
-    assert_eq!(status(":setlocal so=5<CR>:set so?<CR>"), "  scrolloff=5");
+    assert_eq!(status(":setlocal so=7<CR>:set so?<CR>"), "  scrolloff=7");
     assert_eq!(
-        status(":setlocal so=5<CR>:setglobal so?<CR>"),
-        "  scrolloff=3"
+        status(":setlocal so=7<CR>:setglobal so?<CR>"),
+        "  scrolloff=5"
     );
     assert_eq!(
-        status(":setlocal so=5<CR>:set so=7<CR>:setlocal so?<CR>"),
+        status(":setlocal so=7<CR>:set so=9<CR>:setlocal so?<CR>"),
         "  scrolloff=-1"
     );
     assert_eq!(
-        status(":setlocal so=5<CR>:setlocal so<<CR>:setlocal so?<CR>"),
-        "  scrolloff=3"
+        status(":setlocal so=7<CR>:setlocal so<<CR>:setlocal so?<CR>"),
+        "  scrolloff=5"
     );
 }
 

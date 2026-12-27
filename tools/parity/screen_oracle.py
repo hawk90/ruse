@@ -14,7 +14,7 @@ a wide glyph's right half as `""`, as ruse's golden leaves it out. The caret is 
 read yet (text first); `--embed` is the upgrade path if they need more than `nvim__inspect_cell`.
 
 THE NORMALISATION, the same for every fixture (stated once; the Rust test states the ruse half):
-    nvim runs `-u NONE -i NONE -n` with `laststatus=3` (one global bar and `─` dividers, as ruse), `scrolloff=3`
+    nvim runs `-u NONE -i NONE -n` with `laststatus=3` (one global bar and `─` dividers, as ruse), `scrolloff=5`
     (ruse's default), `splitright splitbelow` (where ruse opens a split, #634), and a `'foldtext'` that paints
     ruse's summary `▸ N lines: text` (#637), so a closed fold is compared by its row, its width and its fill,
     not by its summary's words. Only the window rows are compared: the last two rows (ruse's bar, nvim's global
@@ -65,7 +65,7 @@ _ISSUE_FILE = re.compile(r"i([1-9][0-9]*)\.jsonl")
 FEEDS = ("typed",)
 FIXTURE_KEYS = {"name", "lines", "size", "keys", "set", "feed", "resize"}
 # The options every run starts from (see THE NORMALISATION).
-BASE_SET = "laststatus=3 scrolloff=3 splitright splitbelow"
+BASE_SET = "laststatus=3 scrolloff=5 splitright splitbelow"
 # ruse's fold summary (`folds::summary`): `▸ N lines: text`, the first line trimmed, `▸ N lines` when it is
 # blank. #637 tracks nvim's own default `+--  N lines: text`.
 FOLDTEXT = (

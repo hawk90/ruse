@@ -60,7 +60,7 @@ use crate::{platform::pty, vterm::buffer as term_buffer};
 
 /// Rows of context kept above and below the cursor when scrolling (Vim's `scrolloff`): ruse's default
 /// (`editor.scrolloff`), until `:set so` changes [`Session::scrolloff`].
-const SCROLLOFF: i64 = 3;
+const SCROLLOFF: i64 = 5;
 
 /// The session-level key prefix awaiting its next key (#878). One value instead of one flag per prefix, so
 /// two prefixes can never be armed at once.

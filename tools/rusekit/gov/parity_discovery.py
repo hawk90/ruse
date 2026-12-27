@@ -25,6 +25,17 @@ FAILS on: inventory/pin drift, an unknown status value, a silently empty surface
 classified surface, or an upstream-removed item that ruse had already committed to without a
 `superseded_by`. WARNS on the legacy hand-authored catalog still acting as a PRD source.
 
+THE DEFAULT RATCHET (#2576), a sibling rule: every shipped default that differs from the pinned nvim has
+one owner, a recorded decision. An nvim option that ruse backs with a config key (the `:set` table's long
+name, `input/options/set/table.rs`, joined to `config_key()` in `app/set_exec/config.rs`, the explicit
+option -> key mapping) whose inventory default differs from `spec/config-schema.yaml`'s FAILS while it is
+`unclassified`: record the deviation (`intentionally-different`, with a row in docs/parity/neovim.md) or
+follow nvim. Defaults nvim computes from the machine it ran on (MACHINE_DEFAULTS) are not compared (#2838);
+value forms that name the same value (VALUE_FORMS, KEY_CODES, `0` against "0") are equal. A mapping that
+does not resolve (an option with no long name, a key the schema lacks, an empty parse) also fails, so the
+ratchet cannot go quiet by losing its join. The option surface is checked item by item by this rule, so
+it is RULE_OPENED: classifying the items the rule names does not trip the surface lock.
+
 One upstream cannot be checked the same way. Neovim publishes its surfaces as tables in-tree, so
 its census is a parse and `revision` is a real check. Emacs publishes nothing equivalent — its
 surfaces exist only in a running image — so its census is a probe against an installed binary, and
@@ -54,6 +65,25 @@ PRD = "spec/PRD.yaml"
 LEGACY_GLOB = "docs/parity/*.md"
 
 STATUSES = {"unclassified", "targeted", "deferred", "unsupported", "intentionally-different"}
+CONFIG_SCHEMA = "spec/config-schema.yaml"
+OPT_TABLE = "apps/tui/src/input/options/set/table.rs"
+OPT_KEYS = "apps/tui/src/app/set_exec/config.rs"
+# Surfaces a whole-surface rule classifies item by item (the default ratchet), exempt from the lock.
+RULE_OPENED = {"neovim/option"}
+# nvim options whose inventory default is the capturing machine's (its $HOME, $TMPDIR, $SHELL), or derived
+# from another option at startup ('shellredir' from 'shell'): no literal to compare until #2838.
+MACHINE_DEFAULTS = {
+    "backupdir": "$XDG_STATE_HOME against the capturing machine's path (#2838)",
+    "backupskip": "$TMPDIR against the capturing machine's path (#2838)",
+    "shell": "$SHELL against the capturing machine's shell (#2838)",
+    "shellredir": "nvim sets it from 'shell' at startup; the inventory holds the pre-startup '>' (#2838)",
+}
+# A config key whose value names an option value in another form (`editor.indent_style` is 'expandtab').
+VALUE_FORMS = {"editor.indent_style": {"space": True, "tab": False}}
+# Key names a config default spells where nvim's inventory has the key code ('wildchar').
+KEY_CODES = {"<tab>": 9, "<c-z>": 26, "<esc>": 27}
+_TABLE_DEF = re.compile(r'def\(\s*Opt::(\w+),\s*"([a-z]+)"')
+_KEY_ARM = re.compile(r'Opt::(\w+) => "([a-z_]+\.[a-z_.]+)"')
 # Statuses that mean "ruse committed to this item" — losing one upstream is a migration event.
 COMMITTED = {"targeted", "intentionally-different"}
 LEGACY_ID_RE = re.compile(r"^(?:VIM|NVIM|EMACS|COM|TERM|WS|REM|ECO|NAT)-[A-Z0-9][A-Z0-9-]*$")
@@ -100,6 +130,64 @@ def _prd_parity_refs() -> set[str]:
 
     walk(_load(PRD))
     return acc
+
+
+def same_default(key: str, nvim, ruse) -> bool:
+    """Whether a config key's default `ruse` names the nvim default `nvim`, form differences aside."""
+    if key in VALUE_FORMS and ruse in VALUE_FORMS[key]:
+        ruse = VALUE_FORMS[key][ruse]
+    if isinstance(nvim, bool) or isinstance(ruse, bool):
+        return nvim is ruse
+    if isinstance(nvim, int) and isinstance(ruse, str):
+        return KEY_CODES.get(ruse.lower()) == nvim or ruse == str(nvim)
+    return nvim == ruse
+
+
+def option_keys(table_src: str, keys_src: str, schema: dict) -> tuple[dict[str, str], list[str]]:
+    """The nvim long name -> config key mapping ruse ships, and why any arm of it does not resolve."""
+    names = dict(_TABLE_DEF.findall(table_src))
+    out, problems = {}, []
+    for opt, key in _KEY_ARM.findall(keys_src):
+        if opt not in names:
+            problems.append(f"Opt::{opt} -> {key}: no `def(Opt::{opt}, \"name\"` in {OPT_TABLE}")
+        elif key not in schema:
+            problems.append(f"Opt::{opt} -> {key}: {CONFIG_SCHEMA} has no such key")
+        else:
+            out[names[opt]] = key
+    if not out:
+        problems.append(f"no option -> key mapping parsed from {OPT_KEYS} and {OPT_TABLE}")
+    return out, problems
+
+
+def unjudged_defaults(items: list[dict], mapping: dict[str, str], schema: dict) -> list[tuple]:
+    """(id, option, key, nvim default, ruse default) of each unclassified option whose defaults differ."""
+    out = []
+    for i in items:
+        name, key = i.get("option"), mapping.get(i.get("option"))
+        if key is None or name in MACHINE_DEFAULTS or i.get("status", "unclassified") != "unclassified":
+            continue
+        ruse = (schema.get(key) or {}).get("default")
+        if not same_default(key, i.get("default"), ruse):
+            out.append((i.get("id"), name, key, i.get("default"), ruse))
+    return out
+
+
+def _read(path: str) -> str:
+    try:
+        with open(repo.path(path), encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return ""
+
+
+def default_ratchet(invs: list[tuple[str, str, dict]]) -> tuple[list[tuple], list[str]]:
+    """The default ratchet over the nvim option inventory: (unjudged defaults, mapping problems)."""
+    doc = next((d for e, _, d in invs if e == "neovim" and d.get("surface") == "option"), None)
+    if doc is None:
+        return [], []
+    schema = _load(CONFIG_SCHEMA).get("settings") or {}
+    mapping, problems = option_keys(_read(OPT_TABLE), _read(OPT_KEYS), schema)
+    return unjudged_defaults(doc.get("items") or [], mapping, schema), problems
 
 
 def check() -> dict:
@@ -156,8 +244,9 @@ def check() -> dict:
     for key, counts in sorted(per_surface.items()):
         classified = sum(v for k, v in counts.items() if k != "unclassified")
         unclassified = counts.get("unclassified", 0)
-        if classified and unclassified:
+        if classified and unclassified and key not in RULE_OPENED:
             partial.append((key, classified, unclassified))
+    unjudged, mapping_problems = default_ratchet(invs)
 
     # families.yaml declares, per family, what census state each upstream is in. That claim is what a
     # reader trusts when they see `census_status: measured` — and it drifted: six families said
@@ -197,6 +286,8 @@ def check() -> dict:
         "empty_surface": empty_surface,
         "partial": partial,
         "orphan_gone": orphan_gone,
+        "unjudged_defaults": unjudged,
+        "mapping_problems": mapping_problems,
         "legacy_in_prd": legacy_in_prd,
         "surfaces": len(per_surface),
     }
@@ -253,8 +344,16 @@ def main(argv=None) -> int:
     for relpath, iid, st in r["orphan_gone"]:
         render.bullet(f"{relpath}: {iid} is '{st}' but vanished upstream and has no superseded_by", mark="!")
 
+    for iid, name, key, nvim, ruse in r["unjudged_defaults"]:
+        render.bullet(f"{iid}: ruse ships {key} = {ruse!r}, nvim's '{name}' is {nvim!r}, and the option is "
+                      f"unclassified — record the deviation (status intentionally-different, a row in "
+                      f"docs/parity/neovim.md) or follow nvim (#2576)", mark="!")
+    for problem in r["mapping_problems"]:
+        render.bullet(f"default ratchet: {problem}", mark="!")
+
     blocking = (r["pin_drift"] or r["binary_drift"] or r["bad_status"] or r["empty_surface"]
-                or r["partial"] or r["orphan_gone"] or r["family_claims"])
+                or r["partial"] or r["orphan_gone"] or r["family_claims"] or r["unjudged_defaults"]
+                or r["mapping_problems"])
     if blocking:
         render.fail("the census is not answerable to its pin")
         return 1
@@ -267,7 +366,8 @@ def main(argv=None) -> int:
                     f"becomes blocking per-surface once that surface is classified — not globally, so "
                     f"the first contract does not turn the whole build red")
     render.ok(f"{discovered} upstream items enumerated at their pinned revision; "
-              f"{r['surfaces']} surfaces, none partially classified")
+              f"{r['surfaces']} surfaces, none partially classified but the rule-opened "
+              f"{', '.join(sorted(RULE_OPENED))}; no unjudged default")
     return 0
 
 

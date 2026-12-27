@@ -592,7 +592,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
 - **Grounding.** Each golden is checked against pinned nvim (`spec/parity/upstreams.yaml`) for the same keys and
   size: `nvim --clean --headless`, `screenstring()` per cell after `:redraw!`, the caret from `win_screenpos()` +
   `winline()`/`wincol()` (`screenpos()` gives a tab's first cell, not the caret). nvim runs with its defaults but
-  for `'laststatus'` 3 (ruse's one bar and `─` dividers) and `'scrolloff'` 3 (ruse's default, `editor.scrolloff`);
+  for `'laststatus'` 3 (ruse's one bar and `─` dividers) and `'scrolloff'` 5 (ruse's default, `editor.scrolloff`);
   a golden that sets `'tabstop'` or another option sets it in both. The test's doc comment states the nvim
   evidence. The ruse-only goldens have no nvim counterpart and are exempt: `picker`, `image_placeholders`,
   `image_unfocused`'s image band, and the bar's text past nvim's `'statusline'` (`NORMAL`, `[win n/m]`). A golden
@@ -618,7 +618,7 @@ keys → Headless session → gather (Session::with_frame_input) → paint_frame
   (+ `resize`) and compares the window rows (all but the bar and message rows, trailing blanks trimmed) and the
   caret, under the ratchet of `tests/parity/screen/known-divergences.txt` (`parity_ratchet/mod.rs`: an
   unlisted divergence and a listed fixture that now matches both fail; `divergence_issues.py` checks each cited
-  issue is open). nvim runs `'laststatus'` 3, `'scrolloff'` 3, `'splitright'`/`'splitbelow'` and a `'foldtext'`
+  issue is open). nvim runs `'laststatus'` 3, `'scrolloff'` 5 (ruse's default; `test_screen_oracle.py` fails when the two drift), `'splitright'`/`'splitbelow'` and a `'foldtext'`
   painting ruse's summary (#637); split fixtures keep windows at least 20 columns wide (#634); a fixture with a
   tab sets `'tabstop'`. A fixture whose keys err or end outside Normal mode in nvim is refused, and every
   fixture is captured under both feeds so no feed artifact is recorded (#1622). The oracle cannot see a message

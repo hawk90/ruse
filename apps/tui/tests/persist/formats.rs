@@ -144,7 +144,7 @@ fn emacs_large_file_warning() {
 fn emptying_the_last_line_of_a_file_without_a_final_newline_keeps_the_line() {
     let f = scratch("e.txt", b"\nh");
     let mut h = vim(&f);
-    h.keys("Gx");
+    h.keys(":set nofixeol<CR>Gx");
     assert_eq!(h.bytes(), b"\n\n");
     assert_eq!(h.cursor_row_col(), (2, 0), "1-based: the second line");
     h.keys("g<C-g>");
@@ -169,10 +169,15 @@ fn emptying_the_last_line_of_a_file_without_a_final_newline_keeps_the_line() {
 fn set_noeol_drops_the_final_newline_on_the_next_write() {
     let f = scratch("n.txt", b"a\n");
     let mut h = vim(&f);
-    h.keys(":set noeol<CR>:w<CR>");
+    h.keys(":set nofixeol noeol<CR>:w<CR>");
     assert_eq!(read(&f), b"a");
     h.keys(":set eol<CR>:w<CR>");
     assert_eq!(read(&f), b"a\n");
+    // #2576: under the default `'fixeol'` the newline is written whatever `'endofline'` says (nvim v0.13.0).
+    let mut h = vim(&f);
+    h.keys(":set noeol<CR>:w<CR>");
+    assert_eq!(read(&f), b"a\n");
+    assert_eq!(h.keys(":set eol?<CR>").status(), "noendofline");
 }
 
 /// RFC-0024 §3: text that leaves a buffer without `'endofline'` ends as the file does. nvim v0.12.6
@@ -184,6 +189,7 @@ fn ranges_pipes_and_filters_end_as_the_file_does() {
     let first = scratch("first.txt", b"");
     let last = scratch("last.txt", b"");
     let mut h = vim(&f);
+    h.keys(":set nofixeol<CR>");
     h.keys(&format!(":1w! {}<CR>", first.display()));
     assert_eq!(read(&first), b"a\n");
     h.keys(&format!(":2w! {}<CR>", last.display()));
@@ -197,13 +203,16 @@ fn ranges_pipes_and_filters_end_as_the_file_does() {
     );
     h.keys(":%!cat<CR>:w<CR>");
     assert_eq!(read(&f), b"a\nb");
-    // What the filter reads, counted: three bytes, for `:%!` and for `gq` through 'formatprg'.
-    let mut h = vim(&f);
-    h.keys(":%!wc -c<CR>");
-    assert_eq!(String::from_utf8_lossy(&h.bytes()).trim(), "3");
-    let mut h = vim(&f);
-    h.keys(":set formatprg=wc\\ -c<CR>gqG");
-    assert_eq!(String::from_utf8_lossy(&h.bytes()).trim(), "3");
+    // What the filter reads, counted: three bytes, for `:%!` and for `gq` through 'formatprg'; four under
+    // the default `'fixeol'`, which adds the newline to what a filter reads too (nvim v0.13.0, #2576).
+    for (set, want) in [(":set nofixeol<CR>", "3"), ("", "4")] {
+        let mut h = vim(&f);
+        h.keys(set).keys(":%!wc -c<CR>");
+        assert_eq!(String::from_utf8_lossy(&h.bytes()).trim(), want, "{set}");
+        let mut h = vim(&f);
+        h.keys(set).keys(":set formatprg=wc\\ -c<CR>gqG");
+        assert_eq!(String::from_utf8_lossy(&h.bytes()).trim(), want, "{set}");
+    }
 }
 
 /// A read whose format is forced reads `'endofline'` anew (RFC-0024): `:e ++ff=mac` of a classic Mac file

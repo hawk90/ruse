@@ -885,7 +885,8 @@ features:
       # COM-12 large files [Adapted], COM-13 encoding/line-endings) — burn down when a persistence
       # census surface or a ruse-choice PILLAR is written. VIM-STATE-1 (viminfo/session
       # statefulness) is a vim.md prose bullet, never a catalog row — demoted to this annotation.
-      parity: []
+      # nvim.opt.fixendofline (editor.fixeol, on as nvim since #2576) is the one census item it owns.
+      parity: [nvim.opt.fixendofline]
       design: [../docs/design/persistence-and-recovery.md]
       verify: [../apps/tui/tests/persist/journal_torn_write.rs, ../apps/tui/tests/persist/journal_roundtrip.rs, ../apps/tui/tests/persist/fs_faults.rs, ../apps/tui/src/persist/atomic/tests/mod.rs, ../apps/tui/tests/persist/recovery_prompt.rs]
     acceptance:

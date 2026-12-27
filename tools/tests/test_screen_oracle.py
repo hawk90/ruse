@@ -121,6 +121,13 @@ class ScreenFixturesTest(unittest.TestCase):
         for free in ("nu", "nonu", "nowrap", "siso=5", "sbr=>>", "nuw=6", "list lcs=space:."):
             self.assertIsNone(screen.fixture_problem({**OK, "set": free}), free)
 
+    def test_the_base_scrolloff_is_ruses_default(self):
+        # nvim runs ruse's 'scrolloff' so a frame compares at the default users get (#2576).
+        import yaml
+        schema = yaml.safe_load(screen.REPO_ROOT.joinpath("spec", "config-schema.yaml").read_text())
+        so = re.search(r"\bscrolloff=(\d+)", screen.BASE_SET).group(1)
+        self.assertEqual(int(so), schema["settings"]["editor.scrolloff"]["default"])
+
     def test_keys_that_type_a_tab_name_their_tabstop(self):
         for keys in ("i<Tab><Esc>", "i<tab><Esc>", "i\t<Esc>"):
             self.assertIsNotNone(screen.fixture_problem({**OK, "keys": keys}), keys)

@@ -3,7 +3,7 @@
 //! process start. `pty_intercepts.rs` stays as the end-to-end check that the binary wires the same path.
 //!
 //! The terminal is 80x24 as in the PTY harness (a 22-row text area above the bar and the message row, as
-//! nvim's default; ruse hardcodes `scrolloff=3`). Expected
+//! nvim's default) at `scrolloff=3`, ruse's default before #2576, which [`SO`] sets in both. Expected
 //! results match Neovim 0.12.6 unless a comment pins a known divergence by its issue.
 
 use crate::support;
@@ -25,10 +25,13 @@ fn without(n: usize, gone: &[usize]) -> String {
         .collect()
 }
 
-/// Open `text`, type `keys` then `<Esc>`, and return the buffer.
+/// The `'scrolloff'` the nvim measurements ran at.
+const SO: &str = ":set so=3<CR>";
+
+/// Open `text`, type `keys` then `<Esc>` at [`SO`], and return the buffer.
 fn edit(text: &str, keys: &str) -> String {
     let mut h = Headless::vim(text);
-    h.keys(keys).keys("<Esc>");
+    h.keys(SO).keys(keys).keys("<Esc>");
     assert!(!h.quit(), "keys {keys:?} quit the session");
     h.text()
 }
@@ -212,7 +215,7 @@ fn zz_then_m_lands_on_the_cursor_line() {
 #[test]
 fn zt_sets_the_view_top_inside_scrolloff() {
     let mut h = Headless::vim(&numbered(100));
-    h.keys("50Gzt");
+    h.keys(SO).keys("50Gzt");
     assert_eq!(
         h.workspace().focused().view.top(),
         46,

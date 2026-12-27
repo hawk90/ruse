@@ -864,7 +864,7 @@ pub const OPTIONS: &[OptDef] = &[
         "fixeol",
         OptKind::Bool,
         OptVal::Bool(true),
-        OptVal::Bool(false),
+        OptVal::Bool(true),
         Locality::Global,
     ),
     def(
@@ -1260,7 +1260,7 @@ pub const OPTIONS: &[OptDef] = &[
             max: INT_MAX,
         },
         OptVal::Num(0),
-        OptVal::Num(3),
+        OptVal::Num(5),
         Locality::GlobalLocal,
     ),
     def(

@@ -2,9 +2,9 @@
 //! `tests/fixtures/files/` (line-ending mixes, BOMs, no final newline, lone and trailing CR, NUL, invalid
 //! UTF-8, UTF-16 and Latin-1 bytes, wide, combining and ZWJ text, a long line, control bytes) is opened by
 //! the real binary on a PTY and written unedited under a new name, and the written bytes must equal the
-//! file's. Neovim v0.12.6 writes every one of them back unchanged with `'nofixeol'`, which is the
-//! byte-preserving default ruse keeps (#1107); with its default `'fixeol'` it adds a final newline to the
-//! three files that lack one. The pure half (detect, strip, restore) is a property in
+//! file's, under `'nofixeol'`: Neovim v0.12.6 writes every one of them back unchanged then (#1107); with
+//! its default `'fixeol'`, which ruse ships too (#2576), it adds a final newline to the three files that
+//! lack one. The pure half (detect, strip, restore) is a property in
 //! `persist/encoding.rs`.
 
 #![cfg(unix)]
@@ -42,6 +42,7 @@ fn opening_and_writing_a_file_keeps_its_bytes() {
     }
     let first = Path::new(&files[0].0);
     let mut ed = Editor::start(&dir, &[first]);
+    ed.keys(":set nofixeol\r");
     let mut bad = Vec::new();
     for (name, bytes) in &files {
         let out = format!("out-{name}");
