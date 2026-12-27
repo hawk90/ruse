@@ -498,7 +498,8 @@ pub enum Command {
     /// `g CTRL-G` — print cursor position and buffer counts (column/line/word/char/byte) to the status
     /// line. Frontend-resolved via [`crate::editor::info::cursor_pos_info`]; no buffer mutation.
     CursorInfo,
-    /// `m{a-z}` — set the named mark `char` at the cursor (Vim). Per-buffer; the cursor does not move.
+    /// `m{c}` — set mark `char` at the cursor as `:mark` does (Vim's `setmark`): a letter, a digit, `[`/`]`,
+    /// `'`/`` ` `` or `<`/`>` (#2868). The cursor does not move.
     SetNamedMark(char),
     /// `` `{a-z} `` — jump the cursor to named mark `char` (Vim). A no-op if that mark is unset.
     GotoNamedMark(char),

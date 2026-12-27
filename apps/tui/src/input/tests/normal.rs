@@ -1283,6 +1283,14 @@ fn single_key_edits() {
     assert_eq!(feed("g;"), Feed::Cmd(Command::GotoOlderChange));
     assert_eq!(feed("g,"), Feed::Cmd(Command::GotoNewerChange));
     assert_eq!(feed("ma"), Feed::Cmd(Command::SetNamedMark('a')));
+    for c in ['<', '>', '[', ']', '\'', '`', '1'] {
+        let keys = format!("m{c}");
+        assert_eq!(
+            feed(&keys),
+            Feed::Cmd(Command::SetNamedMark(c)),
+            "{keys} (#2868)"
+        );
+    }
     assert_eq!(feed("`a"), Feed::Cmd(Command::GotoNamedMark('a')));
     assert_eq!(feed("gi"), Feed::Cmd(Command::InsertAtLastInsert));
     // `gI` — insert at column 0 (before indentation); `gr{char}` — classic virtual-replace one char.

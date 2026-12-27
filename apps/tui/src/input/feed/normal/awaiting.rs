@@ -246,10 +246,13 @@ impl InputEngine {
     /// The mark name after `m`.
     pub(super) fn await_set_mark(&mut self, key: KeyEvent) -> Feed {
         match key.code {
-            // `m{a-zA-Z}` — set a named mark at the cursor (an uppercase one stays with this
-            // buffer, #1088).
-            KeyCode::Char(c @ ('a'..='z' | 'A'..='Z')) => self.action(Command::SetNamedMark(c)),
-            // The other marks `m` can set are deferred — abort.
+            // `m{c}` sets at the cursor every mark `:mark c` sets (both are nvim's `setmark`): a letter
+            // (an uppercase one stays with this buffer, #1088), a digit, `[`/`]`, `'`/`` ` `` and the
+            // Visual area's `<`/`>` (#2868).
+            KeyCode::Char(
+                c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '<' | '>' | '[' | ']' | '\'' | '`'),
+            ) => self.action(Command::SetNamedMark(c)),
+            // `m"` (the last-exit mark) is not wired; any other name fails, as in nvim — abort.
             _ => self.unmatched(Ns::OperatorPending, key),
         }
     }
