@@ -15,17 +15,22 @@ use super::ledger::{Capability, KeyEncoding, Ledger};
 /// types = `3`. Matches neovim's `tui_set_key_encoding` (`CSI > 3 u`).
 const KITTY_FLAGS: u8 = 3;
 
+/// xterm modifyOtherKeys on at level 2, and back to its default (0).
+const MODIFY_OTHER_KEYS_ON: &[u8] = b"\x1b[>4;2m";
+const MODIFY_OTHER_KEYS_OFF: &[u8] = b"\x1b[>4;0m";
+
 /// The sequences to PUSH on enter, in application order. Popped in reverse by [`exit`].
 ///
 /// Order: keyboard encoding first (so the very next keypress is already disambiguated), then the
-/// screen modes. Kitty uses the stack form `CSI > <flags> u` (paired with `CSI < u` on exit).
-/// xterm modifyOtherKeys (`CSI > 4 ; 2 m`) is never pushed (#772): the input parser (crossterm) cannot
-/// decode its `CSI 27 ; mods ; code ~` keys and drops them, so asking for it loses every Ctrl chord.
+/// screen modes. Kitty uses the stack form `CSI > <flags> u` (paired with `CSI < u` on exit); xterm
+/// modifyOtherKeys level 2 is `CSI > 4 ; 2 m` (reset by `CSI > 4 ; 0 m`), as nvim's `tui_set_key_encoding`
+/// (`tui.c:318-350`). The ledger holds `Xterm` only where ruse's decoder reads the keys (RFC-0030 R6, #1118).
 pub fn enter(ledger: &Ledger) -> Vec<u8> {
     let mut out = Vec::new();
     match ledger.key_encoding() {
         KeyEncoding::Kitty => out.extend_from_slice(format!("\x1b[>{KITTY_FLAGS}u").as_bytes()),
-        KeyEncoding::Xterm | KeyEncoding::Legacy => {}
+        KeyEncoding::Xterm => out.extend_from_slice(MODIFY_OTHER_KEYS_ON),
+        KeyEncoding::Legacy => {}
     }
     if ledger.enabled(Capability::BracketedPaste) {
         out.extend_from_slice(b"\x1b[?2004h");
@@ -64,7 +69,8 @@ pub fn exit(ledger: &Ledger) -> Vec<u8> {
     }
     match ledger.key_encoding() {
         KeyEncoding::Kitty => out.extend_from_slice(b"\x1b[<u"), // pop the pushed flags
-        KeyEncoding::Xterm | KeyEncoding::Legacy => {}           // nothing was pushed
+        KeyEncoding::Xterm => out.extend_from_slice(MODIFY_OTHER_KEYS_OFF),
+        KeyEncoding::Legacy => {} // nothing was pushed
     }
     out
 }
@@ -104,16 +110,18 @@ mod tests {
     }
 
     #[test]
-    fn modify_other_keys_is_never_requested() {
-        // #772: `CSI > 4 ; 2 m` makes the terminal send `CSI 27 ; 5 ; 117 ~` for C-u, which the input
-        // parser drops. Even a ledger that believes in it pushes and pops nothing.
+    fn modify_other_keys_is_requested_and_reset() {
         let mut l = Ledger::with_defaults();
         l.set_override(
             Capability::KeyEncoding,
             CapValue::Encoding(KeyEncoding::Xterm),
         );
-        assert!(enter(&l).is_empty());
-        assert!(exit(&l).is_empty());
+        assert_eq!(enter(&l), b"\x1b[>4;2m");
+        assert_eq!(exit(&l), b"\x1b[>4;0m");
+        let (c, e) = on(Capability::BracketedPaste);
+        l.record(c, e);
+        assert_eq!(enter(&l), b"\x1b[>4;2m\x1b[?2004h");
+        assert_eq!(exit(&l), b"\x1b[?2004l\x1b[>4;0m");
     }
 
     #[test]

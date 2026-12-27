@@ -162,20 +162,94 @@ fn kitty_alt_key_is_esc_then_the_key() {
     );
 }
 
-/// #772: modifyOtherKeys (`CSI > 4 ; 2 m`) is never requested, under xterm or tmux, because its Ctrl keys
-/// (`CSI 27 ; 5 ; 117 ~`, which tmux 3.8 sends with `extended-keys on`) cannot be decoded.
+/// RFC-0030 R6 (#1118): modifyOtherKeys (`CSI > 4 ; 2 m`) is requested where nvim 0.13.0 requests it, once the
+/// probe's DA1 fence replied with no kitty reply (the harness answers DA1 only), and reset (`CSI > 4 ; 0 m`)
+/// before the alternate screen is left. Not on `TERM=dumb`, a kitty `$TERM`, VTE below 5400, under
+/// `RUSE_NO_KITTY`, or when crossterm reads the keys (`RUSE_INPUT=crossterm`).
 #[test]
-fn modify_other_keys_is_never_requested() {
-    for term in ["TERM=xterm-256color", "TERM=tmux-256color", "TERM=xterm"] {
+fn modify_other_keys_is_requested_where_nvim_requests_it() {
+    let rows: &[(&[&str], bool)] = &[
+        (&["TERM=xterm-256color"], true),
+        (&["TERM=tmux-256color"], true),
+        (&["TERM=xterm"], true),
+        (&["TERM=vt100"], true),
+        (&["TERM=xterm", "VTE_VERSION=6003"], true),
+        (&["TERM=dumb"], false),
+        (&["TERM=xterm-kitty"], false),
+        (&["TERM=xterm", "VTE_VERSION=5202"], false),
+        (&["TERM=xterm", "RUSE_NO_KITTY=1"], false),
+        (&["TERM=xterm", "RUSE_INPUT=crossterm"], false),
+    ];
+    for &(env, asked) in rows {
         let dir = Scratch::new();
         dir.file("f.txt", b"abc\n");
-        let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[term]);
+        let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], env);
         ed.raw_chunks(&[b":q\r"]);
-        assert_eq!(ed.exit_status(), 0, "{term}");
+        assert_eq!(ed.exit_status(), 0, "{env:?}");
         // Everything up to the teardown, so the check below sees the whole session.
         let shown = ed.wait_for("\u{1b}[?1049l");
-        assert!(!shown.contains("\u{1b}[>4;"), "{term}");
+        let leave = shown.rfind("\u{1b}[?1049l").unwrap();
+        let on = shown.find("\u{1b}[>4;2m");
+        let off = shown.rfind("\u{1b}[>4;0m");
+        assert_eq!(on.is_some(), asked, "{env:?}: requested");
+        assert_eq!(off.is_some(), asked, "{env:?}: reset");
+        if asked {
+            assert!(on < off && off < Some(leave), "{env:?}: {shown:?}");
+        } else {
+            assert!(!shown.contains("\u{1b}[>4;"), "{env:?}");
+        }
     }
+}
+
+/// #1118: under modifyOtherKeys the keys a legacy terminal cannot send arrive, each split across reads: in
+/// Insert mode `C-i` is a Tab, `C-m` a new line and `C-[` leaves Insert (nvim's `i_CTRL-I`, `i_CTRL-M`,
+/// `i_CTRL-[`), and Shift on a letter is the uppercase letter (`S-a` is nvim's `A`, append at the end).
+#[test]
+fn modify_other_keys_keys_decode_split_across_reads() {
+    // What the legacy Tab, CR and Esc bytes do (a Tab follows 'expandtab').
+    let legacy = vim_joined(b"\n", &[b"ia\tb\rc\x1bx"]);
+    assert_eq!(
+        legacy.iter().filter(|&&b| b == b'\n').count(),
+        2,
+        "{legacy:?}"
+    );
+    assert_eq!(
+        vim_joined(
+            b"\n",
+            &[
+                b"ia",
+                b"\x1b[27;5;1",
+                b"05~b",
+                b"\x1b[27;5;109~",
+                b"c\x1b[27;",
+                b"5;91~x"
+            ]
+        ),
+        legacy
+    );
+    assert_eq!(
+        vim_joined(b"xy\n", &[b"\x1b[27;2", b";97~Z", b"\x1b"]),
+        b"xyZ\n"
+    );
+    // Alt-Shift-a, sent unshifted as tmux does: Esc, then `A`.
+    assert_eq!(vim_joined(b"xy\n", &[b"\x1b[27;4;97~Z", b"\x1b"]), b"xyZ\n");
+    // tmux `extended-keys-format csi-u` (formatOtherKeys=1): the same keys.
+    assert_eq!(
+        vim_joined(b"\n", &[b"ia\x1b[105;5", b"ub\x1b[109;5uc\x1b[91;5ux"]),
+        legacy
+    );
+    assert_eq!(
+        vim_joined(b"xy\n", &[b"\x1b[97;2", b"uZ", b"\x1b"]),
+        b"xyZ\n"
+    );
+}
+
+/// #1118: Emacs 31.1's `C-S-<backspace>` (kill-whole-line), which only an extended encoding can send:
+/// xterm's `CSI 27 ; 6 ; 127 ~` and tmux's `CSI 127 ; 6 u`.
+#[test]
+fn emacs_kill_whole_line_arrives_under_modify_other_keys() {
+    assert_eq!(emacs(b"one\ntwo\n", &[b"\x1b[27;6;12", b"7~"]), b"two\n");
+    assert_eq!(emacs(b"one\ntwo\n", &[b"\x1b[127;6u"]), b"two\n");
 }
 
 /// Ctrl keys in the `CSI code ; mods u` form (kitty, or tmux with `extended-keys-format csi-u`) decode on

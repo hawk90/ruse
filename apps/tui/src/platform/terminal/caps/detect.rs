@@ -19,7 +19,7 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
                 if crate::platform::terminal::tty::stdin_is_terminal() {
                     // Best-effort; env/default belief stands on failure, and the log says so (#966).
                     match live_probe(ledger, &mut typed) {
-                        Ok(true) => {}
+                        Ok(true) => return true,
                         Ok(false) => {
                             crate::observe::log::degrade("terminal", "probe_unanswered", "")
                         }
@@ -29,6 +29,7 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
             }
             #[cfg(not(unix))]
             let _ = ledger;
+            false
         },
     );
     (ledger, typed)
@@ -36,10 +37,11 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
 
 /// The detection order, pure in its inputs so the TERM/COLORTERM matrix unit-tests without a process
 /// environment or a tty (#896): `env` reads a variable (empty when unset), and `probe` folds the
-/// terminal's replies into the ledger between the env seed and the user overrides.
+/// terminal's replies into the ledger between the env seed and the user overrides, and says whether the DA1
+/// fence replied.
 fn build_ledger(
     env: impl Fn(&str) -> String,
-    probe: impl FnOnce(&mut caps::ledger::Ledger),
+    probe: impl FnOnce(&mut caps::ledger::Ledger) -> bool,
 ) -> caps::ledger::Ledger {
     let mut ledger = caps::ledger::Ledger::with_defaults();
     caps::seed_env(
@@ -48,7 +50,14 @@ fn build_ledger(
         &env("COLORTERM"),
         &env("TERM_PROGRAM"),
     );
-    probe(&mut ledger);
+    let fenced = probe(&mut ledger);
+    caps::fall_back_to_modify_other_keys(
+        &mut ledger,
+        fenced,
+        &env("TERM"),
+        &env("VTE_VERSION"),
+        crate::platform::terminal::events::ruse_decodes(&env("RUSE_INPUT")),
+    );
     // User overrides win over everything the probe found (architecture §6.3).
     caps::apply_overrides(
         &mut ledger,
@@ -240,7 +249,9 @@ mod tests {
     //! (a developer's `TMUX` or `COLORTERM` cannot leak in).
 
     use super::*;
-    use crate::platform::terminal::caps::ledger::{Capability, KeyEncoding, Ledger, Source};
+    use crate::platform::terminal::caps::ledger::{
+        Capability, Confidence, KeyEncoding, Ledger, Source,
+    };
     use crate::platform::terminal::caps::probe::ProbeParser;
 
     fn env_of<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> String + 'a {
@@ -254,7 +265,7 @@ mod tests {
 
     /// Detection with no tty reply: the env seed and the overrides only.
     fn no_reply(vars: &[(&str, &str)]) -> Ledger {
-        build_ledger(env_of(vars), |_| {})
+        build_ledger(env_of(vars), |_| false)
     }
 
     /// Detection whose probe receives `chunks`, one read each. Returns whether the DA1 fence arrived.
@@ -266,6 +277,7 @@ mod tests {
                 parser.feed(c, l);
             }
             fenced = parser.is_fenced();
+            fenced
         });
         (ledger, fenced)
     }
@@ -388,8 +400,72 @@ mod tests {
         assert!(fenced);
         assert!(!l.enabled(Capability::BracketedPaste));
         assert!(!l.enabled(Capability::FocusEvents));
-        // Nothing left to push: modifyOtherKeys is never requested (#772).
-        assert!(caps::sequences::enter(&l).is_empty());
+        // A fence with no kitty reply: only modifyOtherKeys is pushed (RFC-0030 R6).
+        assert_eq!(caps::sequences::enter(&l), b"\x1b[>4;2m");
+    }
+
+    /// RFC-0030 R6 (#1118): a fence with no kitty reply asks for modifyOtherKeys where nvim does
+    /// (`tui.c:2585-2595`), not on `TERM=dumb`, and only where ruse's decoder reads the keys.
+    #[test]
+    fn a_fence_without_a_kitty_reply_asks_for_modify_other_keys() {
+        const DA1: &[&[u8]] = &[b"\x1b[?62;22c"];
+        const NO_FENCE: &[&[u8]] = &[b"\x1b[?2004;2$y"];
+        type Row<'a> = (&'a [(&'a str, &'a str)], &'a [&'a [u8]], KeyEncoding);
+        let rows: &[Row] = &[
+            (&[("TERM", "xterm-256color")], DA1, KeyEncoding::Xterm),
+            (&[("TERM", "tmux-256color")], DA1, KeyEncoding::Xterm),
+            (&[("TERM", "screen")], DA1, KeyEncoding::Xterm),
+            (&[("TERM", "vt100")], DA1, KeyEncoding::Xterm),
+            (&[("TERM", "")], DA1, KeyEncoding::Xterm),
+            (
+                &[("TERM", "xterm"), ("VTE_VERSION", "5400")],
+                DA1,
+                KeyEncoding::Xterm,
+            ),
+            (
+                &[("TERM", "xterm"), ("VTE_VERSION", "0")],
+                DA1,
+                KeyEncoding::Xterm,
+            ),
+            // The kitty reply wins.
+            (&[("TERM", "xterm-256color")], MODERN, KeyEncoding::Kitty),
+            // A kitty TERM keeps its hint (ruse, `silence_before_the_fence_keeps_the_env_belief`).
+            (&[("TERM", "xterm-kitty")], DA1, KeyEncoding::Kitty),
+            // No fence, no request.
+            (&[("TERM", "xterm-256color")], NO_FENCE, KeyEncoding::Legacy),
+            (&[("TERM", "xterm-256color")], &[], KeyEncoding::Legacy),
+            (&[("TERM", "dumb")], DA1, KeyEncoding::Legacy),
+            (
+                &[("TERM", "xterm"), ("VTE_VERSION", "5399")],
+                DA1,
+                KeyEncoding::Legacy,
+            ),
+            (
+                &[("TERM", "xterm"), ("RUSE_INPUT", "crossterm")],
+                DA1,
+                KeyEncoding::Legacy,
+            ),
+            (
+                &[("TERM", "xterm"), ("RUSE_NO_KITTY", "1")],
+                DA1,
+                KeyEncoding::Legacy,
+            ),
+        ];
+        for &(vars, reply, want) in rows {
+            let (l, _) = with_reply(vars, reply);
+            assert_eq!(l.key_encoding(), want, "{vars:?} {reply:?}");
+            let pushed = caps::sequences::enter(&l);
+            let popped = caps::sequences::exit(&l);
+            let asked = pushed.windows(7).any(|w| w == b"\x1b[>4;2m");
+            assert_eq!(asked, want == KeyEncoding::Xterm, "{vars:?}");
+            assert_eq!(popped.ends_with(b"\x1b[>4;0m"), asked, "{vars:?}");
+        }
+        let (l, _) = with_reply(&[("TERM", "xterm")], DA1);
+        let e = l.get(Capability::KeyEncoding).unwrap();
+        assert_eq!(
+            (e.source, e.confidence),
+            (Source::Probed, Confidence::Assumed)
+        );
     }
 
     #[test]

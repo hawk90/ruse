@@ -15,66 +15,119 @@ fn pristine_events(bytes: &[u8]) -> Vec<Event> {
     .collect()
 }
 
-/// P1: `CSI 27 ; m ; c ~` is the key of `CSI c ; m u` (N1: a shifted letter folded to lowercase).
+/// P1: `CSI 27 ; m ; c ~` is the key of `CSI c ; m u`, normalised as nvim 0.13.0 reads it (N1). The middle
+/// column is the key nvim reads, probed through its TUI after `CSI > 4 ; 2 m` (#1118).
 #[test]
-fn p1_modify_other_keys_is_the_csi_u_key() {
+fn p1_modify_other_keys_is_the_key_nvim_reads() {
     let ctrl = KeyModifiers::CONTROL;
-    let cases: &[(&[u8], &[u8], Event)] = &[
-        // xterm and tmux: C-i, C-m and C-[ apart from Tab, Enter and Esc (#1118).
+    let shift = KeyModifiers::SHIFT;
+    let alt_m = KeyModifiers::ALT;
+    let cases: &[(&[u8], &str, Event)] = &[
+        // C-i, C-m and C-[ apart from Tab, Enter and Esc.
+        (b"\x1b[27;5;105~", "<C-I>", key(KeyCode::Char('i'), ctrl)),
+        (b"\x1b[27;5;109~", "<C-M>", key(KeyCode::Char('m'), ctrl)),
+        (b"\x1b[27;5;91~", "<C-[>", key(KeyCode::Char('['), ctrl)),
+        (b"\x1b[27;5;117~", "<C-U>", key(KeyCode::Char('u'), ctrl)),
+        (b"\x1b[27;5;59~", "<C-;>", key(KeyCode::Char(';'), ctrl)),
+        (b"\x1b[27;5;49~", "<C-1>", key(KeyCode::Char('1'), ctrl)),
+        (b"\x1b[27;5;32~", "<C-Space>", key(KeyCode::Char(' '), ctrl)),
+        (b"\x1b[27;3;120~", "<M-x>", alt(KeyCode::Char('x'))),
         (
-            b"\x1b[27;5;105~",
-            b"\x1b[105;5u",
-            key(KeyCode::Char('i'), ctrl),
+            b"\x1b[27;7;97~",
+            "<M-C-A>",
+            key(KeyCode::Char('a'), ctrl | alt_m),
         ),
-        (
-            b"\x1b[27;5;109~",
-            b"\x1b[109;5u",
-            key(KeyCode::Char('m'), ctrl),
-        ),
-        (
-            b"\x1b[27;5;91~",
-            b"\x1b[91;5u",
-            key(KeyCode::Char('['), ctrl),
-        ),
-        (b"\x1b[27;5;13~", b"\x1b[13;5u", key(KeyCode::Enter, ctrl)),
-        (b"\x1b[27;3;120~", b"\x1b[120;3u", alt(KeyCode::Char('x'))),
-        (
-            b"\x1b[27;5;32~",
-            b"\x1b[32;5u",
-            key(KeyCode::Char(' '), ctrl),
-        ),
-        (
-            b"\x1b[27;2;9~",
-            b"\x1b[9;2u",
-            key(KeyCode::BackTab, KeyModifiers::SHIFT),
-        ),
-        // N1: xterm sends C-S-a as 65 (probed, XTerm(407)), tmux as 97; both are the kitty path's shape.
+        // The special keys keep their modifiers.
+        (b"\x1b[27;5;13~", "<C-CR>", key(KeyCode::Enter, ctrl)),
+        (b"\x1b[27;2;13~", "<S-CR>", key(KeyCode::Enter, shift)),
+        (b"\x1b[27;5;9~", "<C-Tab>", key(KeyCode::Tab, ctrl)),
+        (b"\x1b[27;2;9~", "<S-Tab>", key(KeyCode::BackTab, shift)),
+        (b"\x1b[27;5;27~", "<C-Esc>", key(KeyCode::Esc, ctrl)),
+        (b"\x1b[27;5;127~", "<C-BS>", key(KeyCode::Backspace, ctrl)),
+        // C-S-a: xterm sends 65, tmux 97, and Ctrl on an uppercase letter is C-S as well.
         (
             b"\x1b[27;6;65~",
-            b"\x1b[97;6u",
-            key(KeyCode::Char('a'), ctrl | KeyModifiers::SHIFT),
+            "<C-S-A>",
+            key(KeyCode::Char('a'), ctrl | shift),
         ),
         (
             b"\x1b[27;6;97~",
-            b"\x1b[97;6u",
-            key(KeyCode::Char('a'), ctrl | KeyModifiers::SHIFT),
+            "<C-S-A>",
+            key(KeyCode::Char('a'), ctrl | shift),
         ),
-        // Not shifted: an uppercase codepoint stays as it is.
         (
             b"\x1b[27;5;65~",
-            b"\x1b[65;5u",
-            key(KeyCode::Char('A'), ctrl),
+            "<C-S-A>",
+            key(KeyCode::Char('a'), ctrl | shift),
         ),
+        (
+            b"\x1b[27;6;33~",
+            "<C-S-!>",
+            key(KeyCode::Char('!'), ctrl | shift),
+        ),
+        (
+            b"\x1b[27;6;196~",
+            "<C-S-Ä>",
+            key(KeyCode::Char('ä'), ctrl | shift),
+        ),
+        // Without Ctrl, Shift is in the codepoint: the key a legacy terminal types.
+        (b"\x1b[27;2;97~", "A", ch('A')),
+        (b"\x1b[27;2;65~", "A", ch('A')),
+        (
+            b"\x1b[27;4;97~",
+            "<M-A>",
+            key(KeyCode::Char('A'), alt_m | shift),
+        ),
+        (
+            b"\x1b[27;3;65~",
+            "<M-A>",
+            key(KeyCode::Char('A'), alt_m | shift),
+        ),
+        (b"\x1b[27;2;33~", "<S-!> (runs as !)", ch('!')),
+        (b"\x1b[27;2;58~", "<S-:> (runs as :)", ch(':')),
+        (b"\x1b[27;2;196~", "<S-Ä>", ch('Ä')),
+        (b"\x1b[27;1;97~", "a", ch('a')),
     ];
     // crossterm's `KeyEvent` equality folds case under Shift (`normalize_case`), so `Char('A')` with Shift
     // equals `Char('a')` with Shift: compare the fields as they are (N1 is about the code itself).
     let exact = |events: Vec<Event>| format!("{events:?}");
-    for (input, csi_u, want) in cases {
-        assert_eq!(exact(decode(input)), exact(vec![want.clone()]), "{input:?}");
-        if *input != b"\x1b[27;6;65~" {
-            assert_eq!(exact(decode(csi_u)), exact(vec![want.clone()]), "{csi_u:?}");
-        }
+    for (input, nvim, want) in cases {
+        assert_eq!(
+            exact(decode(input)),
+            exact(vec![want.clone()]),
+            "{input:?} ({nvim})"
+        );
         assert_eq!(pristine_events(input), vec![], "pristine drops {input:?}");
+    }
+    // The `CSI u` form (tmux `extended-keys-format csi-u`, formatOtherKeys=1) of the keys tmux sends.
+    for (csi_u, want) in [
+        (&b"\x1b[105;5u"[..], key(KeyCode::Char('i'), ctrl)),
+        (b"\x1b[109;5u", key(KeyCode::Char('m'), ctrl)),
+        (b"\x1b[91;5u", key(KeyCode::Char('['), ctrl)),
+        (b"\x1b[120;3u", alt(KeyCode::Char('x'))),
+        (b"\x1b[97;6u", key(KeyCode::Char('a'), ctrl | shift)),
+        (b"\x1b[13;5u", key(KeyCode::Enter, ctrl)),
+        (b"\x1b[9;2u", key(KeyCode::BackTab, shift)),
+        // N1 holds in this form too: tmux sends `S-a` as `CSI 97 ; 2 u`.
+        (b"\x1b[97;2u", ch('A')),
+        (b"\x1b[97;4u", key(KeyCode::Char('A'), alt_m | shift)),
+        (b"\x1b[65;5u", key(KeyCode::Char('a'), ctrl | shift)),
+        (b"\x1b[33;2u", ch('!')),
+    ] {
+        assert_eq!(exact(decode(csi_u)), exact(vec![want]), "{csi_u:?}");
+    }
+    // A kitty alternate codepoint or a functional key (a keypad key, a modifier) keeps crossterm's reading.
+    for kept in [
+        &b"\x1b[97:65;2u"[..],
+        b"\x1b[57399;2u",
+        b"\x1b[57399;6u",
+        b"\x1b[57441;2u",
+    ] {
+        assert_eq!(
+            exact(decode(kept)),
+            exact(pristine_events(kept)),
+            "{kept:?}"
+        );
     }
     // Malformed: dropped alone, the next key kept.
     for bad in [
@@ -82,8 +135,55 @@ fn p1_modify_other_keys_is_the_csi_u_key() {
         b"\x1b[27;5;105;1~x",
         b"\x1b[27~x",
         b"\x1b[27;5;;~x",
+        b"\x1b[27;5;1114112~x",
     ] {
         assert_eq!(decode(bad), vec![ch('x')], "{bad:?}");
+    }
+}
+
+/// P1 in both formats, cut at every point between two reads: one key, the same as fed whole, with the key
+/// before and after it kept.
+#[test]
+fn p1_both_formats_cut_at_every_point_are_one_key() {
+    let ctrl = KeyModifiers::CONTROL;
+    for (seq, want) in [
+        (&b"\x1b[27;5;105~"[..], key(KeyCode::Char('i'), ctrl)),
+        (b"\x1b[105;5u", key(KeyCode::Char('i'), ctrl)),
+        (
+            b"\x1b[27;6;65~",
+            key(KeyCode::Char('a'), ctrl | KeyModifiers::SHIFT),
+        ),
+        (
+            b"\x1b[97;6u",
+            key(KeyCode::Char('a'), ctrl | KeyModifiers::SHIFT),
+        ),
+        (b"\x1b[27;2;97~", ch('A')),
+        (b"\x1b[97;2u", ch('A')),
+    ] {
+        let input = [&b"x"[..], seq, b"y"].concat();
+        let whole = vec![ch('x'), want, ch('y')];
+        let exact = |events: Vec<Event>| format!("{events:?}");
+        assert_eq!(exact(decode(&input)), exact(whole.clone()), "{seq:?}");
+        for at in 1..input.len() {
+            let got = decode_chunks(&[&input[..at], &input[at..]]);
+            assert_eq!(exact(got), exact(whole.clone()), "{seq:?} cut at {at}");
+            // Before the expire, the cut sequence is held whole: nothing of it comes out early.
+            let mut d = Decoder::new();
+            d.feed(&input[..at]);
+            let early = drain(&mut d);
+            assert!(
+                exact(whole[..early.len()].to_vec()) == exact(early.clone()),
+                "{seq:?} cut at {at}: {early:?}"
+            );
+            d.feed(&input[at..]);
+            let mut all = early;
+            all.extend(drain(&mut d));
+            assert_eq!(
+                exact(all),
+                exact(whole.clone()),
+                "{seq:?} cut at {at}, no expire"
+            );
+        }
     }
 }
 

@@ -644,14 +644,26 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
         .ok_or_else(could_not_parse_event_error)?
         .split(':');
 
-    let codepoint = codepoints
+    let mut codepoint = codepoints
         .next()
         .ok_or_else(could_not_parse_event_error)?
         .parse::<u32>()
         .map_err(|_| could_not_parse_event_error())?;
 
+    // RUSE P1 (N1): a key with no alternate codepoint (kitty's flag 4, which ruse does not set) and no
+    // functional code is normalised as nvim reads it, the same rule as `CSI 27 ; m ; c ~` (tmux's
+    // `extended-keys-format csi-u` sends `S-a` as `CSI 97 ; 2 u`).
+    let plain_key =
+        codepoints.clone().next().is_none() && translate_functional_key_code(codepoint).is_none();
     let (mut modifiers, kind, state_from_modifiers) =
         if let Ok((modifier_mask, kind_code)) = modifier_and_kind_parsed(&mut split) {
+            let modifier_mask = if plain_key {
+                let (mask, c) = normalise_n1(modifier_mask, codepoint);
+                codepoint = c;
+                mask
+            } else {
+                modifier_mask
+            };
             (
                 parse_modifiers(modifier_mask),
                 parse_key_event_kind(kind_code),
@@ -743,18 +755,45 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
 // RUSE P1: the first parameter of xterm's modifyOtherKeys form; a fixed marker, not a key code.
 const MODIFY_OTHER_KEYS: u8 = 27;
 
-// RUSE P1 (N1): an uppercase letter's lowercase, when that is one character; any other codepoint as it is.
-fn fold_shifted(codepoint: u32) -> u32 {
-    match char::from_u32(codepoint) {
-        Some(c) if c.is_uppercase() => {
+// RUSE P1 (N1): the modifier mask and codepoint of a `CSI 27 ; mask ; codepoint ~` or `CSI codepoint ; mask u` key
+// as nvim reads it (termkey `driver-csi.c:143-150`, then `tui/input.c:317-345`; probed on nvim 0.13.0). With Ctrl, a letter
+// is lowercase and Shift says the case: xterm sends `C-S-a` as 65 (XTerm(407)), tmux as 97, and Ctrl on an
+// uppercase ASCII letter is `<C-S-A>` in nvim, all the kitty path's `CSI 97 ; 6 u`. Without Ctrl, Shift is
+// already in the codepoint: a lowercase ASCII letter is raised (`S-a` and `M-S-a` are nvim's `A` and `<M-A>`),
+// and Shift is on an uppercase letter only, the shape crossterm gives a typed one (`S-!` is `!`).
+fn normalise_n1(mask: u8, codepoint: u32) -> (u8, u32) {
+    const SHIFT: u8 = 1;
+    let mods = parse_modifiers(mask);
+    let Some(c) = char::from_u32(codepoint) else {
+        return (mask, codepoint);
+    };
+    if c.is_control() || mask == 0 {
+        return (mask, codepoint);
+    }
+    let bits = mask - 1;
+    if mods.contains(KeyModifiers::CONTROL) {
+        if c.is_ascii_uppercase() {
+            return ((bits | SHIFT) + 1, u32::from(c.to_ascii_lowercase()));
+        }
+        if mods.contains(KeyModifiers::SHIFT) && c.is_uppercase() {
             let mut lower = c.to_lowercase();
-            match (lower.next(), lower.next()) {
-                (Some(l), None) => u32::from(l),
-                _ => codepoint,
+            if let (Some(l), None) = (lower.next(), lower.next()) {
+                return (mask, u32::from(l));
             }
         }
-        _ => codepoint,
+        return (mask, codepoint);
     }
+    let c = if mods.contains(KeyModifiers::SHIFT) {
+        c.to_ascii_uppercase()
+    } else {
+        c
+    };
+    let bits = if c.is_uppercase() {
+        bits | SHIFT
+    } else {
+        bits & !SHIFT
+    };
+    (bits + 1, u32::from(c))
 }
 
 pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
@@ -769,18 +808,13 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
     let first = next_parsed::<u8>(&mut split)?;
 
     // RUSE P1: xterm's modifyOtherKeys form `CSI 27 ; modifiers ; codepoint ~` carries the key of
-    // `CSI codepoint ; modifiers u`, so it is parsed as that form (rule N1; crossterm #1182, master
-    // `parse.rs:609-640`; nvim termkey `driver-csi.c:143-150`). xterm sends a shifted letter shifted
-    // (`C-S-a` is `CSI 27 ; 6 ; 65 ~`, probed on XTerm(407)), tmux unshifted (97): with Shift held the letter
-    // is folded to lowercase, the shape of the kitty path (`CSI 97 ; 6 u`).
+    // `CSI codepoint ; modifiers u`, so it is parsed as that form, which normalises it as nvim reads it (rule N1;
+    // crossterm #1182, master `parse.rs:609-640`; [`normalise_n1`]).
     if first == MODIFY_OTHER_KEYS {
         let modifier_mask = next_parsed::<u8>(&mut split)?;
-        let mut codepoint = next_parsed::<u32>(&mut split)?;
+        let codepoint = next_parsed::<u32>(&mut split)?;
         if split.next().is_some() {
             return Err(could_not_parse_event_error());
-        }
-        if parse_modifiers(modifier_mask).contains(KeyModifiers::SHIFT) {
-            codepoint = fold_shifted(codepoint);
         }
         return parse_csi_u_encoded_key_code(
             format!("\x1B[{codepoint};{modifier_mask}u").as_bytes(),

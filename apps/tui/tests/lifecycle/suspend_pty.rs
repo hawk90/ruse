@@ -20,6 +20,8 @@ use support::{Editor, Scratch};
 const LEAVE_ALT: &str = "\u{1b}[?1049l";
 const ENTER_ALT: &str = "\u{1b}[?1049h";
 const SHOW_CURSOR: &str = "\u{1b}[?25h";
+const MOK_ON: &str = "\u{1b}[>4;2m";
+const MOK_OFF: &str = "\u{1b}[>4;0m";
 /// How long a job report may take: every wait here expects one, so the bound is a liveness guard
 /// ([`support::HANG_GUARD`]), not a latency check (#2297).
 const REPORT_WAIT: Duration = support::HANG_GUARD;
@@ -79,6 +81,16 @@ fn ctrl_z_stops_with_the_terminal_restored_and_sigcont_enters_it_again() {
             "mode {n} is popped before the alternate screen is left"
         );
     }
+    // modifyOtherKeys (the harness answers DA1 with no kitty reply, RFC-0030 R6) is reset before the stop.
+    assert!(
+        start.contains(MOK_ON),
+        "modifyOtherKeys is requested at start"
+    );
+    let reset = suspend.find(MOK_OFF);
+    assert!(
+        reset.is_some() && reset < suspend.find(LEAVE_ALT),
+        "modifyOtherKeys is reset before the alternate screen is left: {suspend:?}"
+    );
     let left = suspend.rfind(LEAVE_ALT).unwrap();
     assert!(suspend[left..].contains(SHOW_CURSOR), "the cursor is shown");
     assert!(
@@ -101,6 +113,10 @@ fn ctrl_z_stops_with_the_terminal_restored_and_sigcont_enters_it_again() {
             "mode {n} is pushed again: {resume:?}"
         );
     }
+    assert!(
+        resume.contains(MOK_ON),
+        "modifyOtherKeys is requested again"
+    );
     assert!(
         resume.find("hello") > entered,
         "redrawn on the alternate screen"

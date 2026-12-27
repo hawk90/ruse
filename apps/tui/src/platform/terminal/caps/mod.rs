@@ -35,10 +35,7 @@ pub fn seed_env(ledger: &mut Ledger, term: &str, _colorterm: &str, term_program:
         confidence: Confidence::Assumed,
     };
 
-    // No hint for xterm modifyOtherKeys (#772): a terminal in that mode (xterm, or tmux with `extended-keys
-    // on`) sends Ctrl chords as `CSI 27 ; mods ; code ~`, which crossterm cannot decode, so every Ctrl key
-    // would be dropped. nvim decodes that form and asks for it; ruse stays on the legacy encoding until its
-    // input parser can. The `CSI code ; mods u` form needs no request: crossterm decodes it.
+    // No env hint for xterm modifyOtherKeys: it follows the probe ([`fall_back_to_modify_other_keys`]).
     let looks_kitty = term.contains("kitty") || term_program.eq_ignore_ascii_case("kitty");
     if looks_kitty {
         ledger.record(
@@ -90,6 +87,40 @@ pub fn seed_env(ledger: &mut Ledger, term: &str, _colorterm: &str, term_program:
     }
 }
 
+/// The keyboard ladder's middle rung (RFC-0030 R6, #1118; INV-CAP-DEGRADE): a probe fenced with no kitty reply
+/// asks for xterm's modifyOtherKeys, as nvim does (`tui.c:2585-2595`; the request goes out on the DA1 reply,
+/// `tui.c:313-330`). Not when the fence never came, nor on a kitty `$TERM` (nvim), nor VTE below 5400
+/// (`$VTE_VERSION`, nvim), nor on `TERM=dumb` (ruse's own: a dumb terminal prints the bytes), nor when the loop
+/// reads with crossterm (`ruse_reader` false: `RUSE_INPUT=crossterm`), whose parser drops `CSI 27 ; m ; c ~`.
+/// No confirmation is asked (tmux 3.8 answers no XTQMODKEYS): a terminal that ignores the request sends the
+/// legacy bytes, which decode as before. `$RUSE_NO_KITTY` forces the legacy rung afterwards.
+pub fn fall_back_to_modify_other_keys(
+    ledger: &mut Ledger,
+    fenced: bool,
+    term: &str,
+    vte_version: &str,
+    ruse_reader: bool,
+) {
+    let old_vte = matches!(vte_version.trim().parse::<u32>(), Ok(v) if v != 0 && v < 5400);
+    if !fenced
+        || !ruse_reader
+        || ledger.key_encoding() != KeyEncoding::Legacy
+        || term.contains("kitty")
+        || term == "dumb"
+        || old_vte
+    {
+        return;
+    }
+    ledger.record(
+        Capability::KeyEncoding,
+        Entry {
+            value: CapValue::Encoding(KeyEncoding::Xterm),
+            source: Source::Probed,
+            confidence: Confidence::Assumed,
+        },
+    );
+}
+
 /// Whether an override flag such as `$RUSE_NO_PASTE` is set (`1`/`true`/`yes`/`on`): see
 /// [`apply_overrides`].
 #[must_use]
@@ -103,7 +134,7 @@ pub fn override_set(v: &str) -> bool {
 /// capability OFF regardless of what the probe found. Pure in its inputs so it is testable without a
 /// process environment.
 ///
-/// * `no_kitty` — `$RUSE_NO_KITTY`: force the legacy keyboard encoding (disable kitty/xterm).
+/// * `no_kitty` — `$RUSE_NO_KITTY`: force the legacy keyboard encoding (no kitty push, no modifyOtherKeys).
 /// * `no_mouse` — `$RUSE_NO_MOUSE`: force SGR mouse off.
 /// * `no_paste` — `$RUSE_NO_PASTE`: force bracketed paste off.
 /// * `no_focus` — `$RUSE_NO_FOCUS`: force focus reporting (mode 1004) off.

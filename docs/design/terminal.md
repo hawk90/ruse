@@ -366,7 +366,10 @@ tell apart (`C-1`, `C-S-a`, `C-M-a`) plus a modified Enter or Tab, at level 2 ev
 Tab, Backspace and Esc (Shift alone is in the char; Shift-Tab stays `CSI Z`). nvim's `:terminal` ignores
 modifyOtherKeys, so these follow xterm. **DECKPAM**/**DECKPNM** (`ESC =`/`ESC >`) are recorded but change
 no key: the host terminal reports keypad keys as the plain keys. The kitty keyboard protocol is not
-supported.
+supported. The outer terminal's own encoding does not reach the child: ruse asks the terminal it runs in for
+modifyOtherKeys where nvim does (RFC-0030 R6, #1118) and decodes its `CSI 27 ; m ; c ~` and `CSI c ; m u` keys
+into the same key events the kitty protocol gives, so `C-i` arrives apart from Tab and is encoded for the child
+by the child's modes as any other key (`0x09` unless the child asked for modifyOtherKeys).
 
 **Slice 2b (partly landed):** scroll regions (`DECSTBM`) + insert/delete line (`IL`/`DL`) + insert/delete/erase
 char (`ICH`/`DCH`/`ECH`) are in, so region-scrolling apps (less, vim, git log, tmux) render correctly. Still

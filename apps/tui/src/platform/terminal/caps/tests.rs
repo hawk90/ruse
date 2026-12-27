@@ -89,7 +89,7 @@ fn kitty_term_hints_kitty_encoding() {
 
 #[test]
 fn plain_xterm_stays_on_the_legacy_encoding() {
-    // Not modifyOtherKeys: its `CSI 27 ; mods ; code ~` replies cannot be decoded (#772).
+    // modifyOtherKeys is never an env hint: it waits for the probe's fence (RFC-0030 R6).
     let mut l = Ledger::with_defaults();
     seed_env(&mut l, "xterm-256color", "", "");
     assert_eq!(l.key_encoding(), KeyEncoding::Legacy);

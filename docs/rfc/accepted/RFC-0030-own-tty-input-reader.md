@@ -406,6 +406,12 @@ separate commit with its tests:
 
 N1 has one unverified shape, unchanged from the draft: whether a real xterm sends `C-S-a` as codepoint 97 or 65
 (tmux sends 97, **[draft-probe]**). If 65, slice 1 folds a shifted letter to lowercase, which is the kitty path's shape.
+Erratum (slice 3, #1118): N1 is nvim 0.13.0's reading, probed through its TUI, and holds in both forms. With Ctrl a
+letter is lowercase and Shift gives the case (`CSI 27 ; 5 ; 65 ~` is `<C-S-A>` too); without Ctrl, Shift is in the
+codepoint: a lowercase ASCII letter is raised and Shift stays only on an uppercase one (`S-a` is `A`, `M-S-a`
+`<M-A>`, `S-!` `!`). tmux 3.8a sends `S-a` as `CSI 27 ; 2 ; 97 ~` and, in format `csi-u`, `CSI 97 ; 2 u`, so the
+`CSI c ; m u` form is normalised alike (no alternate codepoint, no functional key), and the differential's P1 class
+covers a `CSI … u` key with Shift or Ctrl held.
 
 Strings outside a query: `ESC P` is Alt-P at once, as crossterm reads it today. nvim's termkey always opens a
 string on `ESC P`, `ESC ]`, `ESC _` and forces Alt plus the rest when it is not terminated in time

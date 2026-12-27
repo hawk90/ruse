@@ -64,6 +64,13 @@ pub(crate) fn open() {
     }
 }
 
+/// Whether the loop reads with ruse's reader under `switch` (`$RUSE_INPUT`), decided before the reader opens: the
+/// probe asks for modifyOtherKeys only then (RFC-0030 R6). A reader that then fails to open falls back to crossterm,
+/// which drops each `CSI 27 ; m ; c ~` key alone.
+pub(crate) fn ruse_decodes(switch: &str) -> bool {
+    choose(Some(switch)).0 == InputSource::Ruse
+}
+
 fn choose(switch: Option<&str>) -> (InputSource, &'static str) {
     if !cfg!(unix) {
         (InputSource::Crossterm, "not Unix")
@@ -344,5 +351,7 @@ mod tests {
             assert_eq!(choose(v).0, want, "{v:?}");
         }
         assert_eq!(choose(Some("crossterm")).0, InputSource::Crossterm);
+        assert_eq!(ruse_decodes(""), cfg!(unix));
+        assert!(!ruse_decodes("crossterm"));
     }
 }

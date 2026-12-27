@@ -6,4 +6,5 @@ mod terminal {
     mod input;
     mod reader;
     mod reopen;
+    mod tmux;
 }

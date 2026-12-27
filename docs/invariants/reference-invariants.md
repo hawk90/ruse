@@ -389,7 +389,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`pty_chords.rs`) fails when the flag is left off. Rung E for the alternate screen and the pushed modes: only
   the guard writes them, which nothing checks (clippy's `disallowed-types` does not see a unit struct used as a
   value). Rung X: `Editor::assert_restored` (`apps/tui/tests/support/mod.rs`) checks the alternate screen left,
-  every set mode reset and the termios out of raw mode after SIGTERM, SIGHUP, SIGINT, SIGABRT, SIGSEGV, SIGQUIT,
+  every set mode reset, the key encoding popped (modifyOtherKeys `CSI > 4 ; 0 m` after `CSI > 4 ; 2 m`, RFC-0030
+  R6, #1118; the kitty `CSI < u` after `CSI > 3 u`) and the termios out of raw mode after SIGTERM, SIGHUP, SIGINT, SIGABRT, SIGSEGV, SIGQUIT,
   SIGUSR1 and a real `abort()` (`pty_lifecycle.rs`) and a quit after two resumes (`pty_suspend.rs`);
   `every_crash_signal_gets_the_restore_handler` (`signals.rs`) checks the handler on every crash signal against
   a list of its own. Not held: SIGKILL (and the kernel's out-of-memory kill) runs nothing in the process; only a
