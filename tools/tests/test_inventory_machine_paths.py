@@ -53,7 +53,11 @@ class HelperTest(unittest.TestCase):
     def test_path_entries_collapse_and_shell_is_exact(self):
         self.assertEqual(self.n('("/home/planted/.cargo/bin" "/opt/planted/bin" "/usr/bin" "/bin" ...)'),
                          '("$PATH" ...)')
-        self.assertEqual(self.n("/opt/planted/bin/fish"), "$SHELL")
+        self.assertEqual(self.n({"option": "shell", "default": "/opt/planted/bin/fish"}),
+                         {"option": "shell", "default": "$SHELL"})
+        self.assertEqual(self.n({"option": "makeprg", "default": "/opt/planted/bin/fish"}),
+                         {"option": "makeprg", "default": "/opt/planted/bin/fish"})
+        self.assertEqual(self.n("/opt/planted/bin/fish"), "/opt/planted/bin/fish")
         self.assertEqual(self.n("/usr/bin/env"), "/usr/bin/env")
 
     def test_a_path_boundary_is_respected_and_nesting_is_walked(self):
@@ -86,13 +90,15 @@ class HelperTest(unittest.TestCase):
 
 class ProbeEnvTest(unittest.TestCase):
     CALLER = {"HOME": "/home/planted", "TMPDIR": "/scratch/x/", "XDG_DATA_DIRS": "/opt/term/share",
-              "XDG_CONFIG_HOME": "/home/planted/cfg", "SHELL": "/bin/fish", "PATH": "/opt/x/bin", "LANG": "C"}
+              "XDG_CONFIG_HOME": "/home/planted/cfg", "SHELL": "/bin/fish", "PATH": "/opt/x/bin", "LANG": "ko_KR.UTF-8",
+              "LC_ALL": "C", "LC_CTYPE": "ko_KR.UTF-8", "LC_MESSAGES": "ko_KR.UTF-8"}
 
     def test_the_probe_environment_drops_the_callers_values(self):
         with tempfile.TemporaryDirectory() as scratch:
             env = mp.probe_env(scratch, self.CALLER)
         self.assertFalse([k for k in env if k.startswith("XDG_")])
-        self.assertEqual((env["SHELL"], env["PATH"], env["LANG"]), (mp.PROBE_SHELL, mp.PROBE_PATH, "C"))
+        self.assertEqual((env["SHELL"], env["PATH"], env["LANG"]), (mp.PROBE_SHELL, mp.PROBE_PATH, "C.UTF-8"))
+        self.assertFalse([k for k in env if k.startswith("LC_")])
         self.assertFalse({env["HOME"], env["TMPDIR"]} & {"/home/planted", "/scratch/x/"})
 
     def test_fixed_probe_neutralizes_its_scratch_dirs_and_prefix(self):

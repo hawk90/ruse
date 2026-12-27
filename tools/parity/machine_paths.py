@@ -3,8 +3,9 @@
 An extractor never writes a machine-specific value. Two layers keep it so:
 
 1. `probe_env()` — the upstream binary runs under a fixed environment (a scratch HOME and TMPDIR, no
-   `XDG_*`, `SHELL=/bin/sh`, a minimal PATH), so a default the upstream builds from the environment
-   does not depend on who ran the extractor or from which terminal.
+   `XDG_*`, `SHELL=/bin/sh`, a minimal PATH, `LANG=C.UTF-8` and no caller `LC_*`), so a default or
+   a loaded feature the upstream derives from the environment does not depend on who ran the
+   extractor, in which language environment, or from which terminal.
 2. `Neutralizer` — the safety net: every literal machine path left in a value (the scratch dirs, the
    binary's install prefix, the pin cache, PATH entries, any set XDG dir) becomes a placeholder.
 
@@ -15,7 +16,7 @@ Placeholders:
   $TMPDIR                       the temp directory, as given and resolved (`/var/folders/...`, `/private/var/...`)
   $HOME                         the home directory
   $PATH                         a run of PATH entries in a list value, collapsed to one token
-  $SHELL                        a value that is exactly the shell
+  $SHELL                        a shell option's default that is exactly the shell (SHELL_OPTIONS only)
 """
 from __future__ import annotations
 
@@ -32,8 +33,11 @@ SYSTEM_TMP = frozenset({"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"})
 XDG_DIR_DEFAULTS = frozenset({"/usr/local/share", "/usr/share", "/etc/xdg"})
 PROBE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 PROBE_SHELL = "/bin/sh"
-# Variables the probe keeps from the caller: locale only, so text decoding does not change.
-PROBE_KEEP = ("LANG", "LC_ALL", "LC_CTYPE")
+# The probe's locale is fixed, never the caller's: Emacs loads language support (korea-util under a
+# Korean locale) and renders curved quotes (not under `C`) by it. C.UTF-8 exists on macOS and glibc.
+PROBE_LANG = "C.UTF-8"
+# The options whose default an upstream takes from $SHELL; only these are rewritten to `$SHELL`.
+SHELL_OPTIONS = frozenset({"shell", "shell-file-name", "explicit-shell-file-name"})
 
 # A path matches only between path boundaries: `/home/al` never rewrites `/home/alice` or `/mnt/home/al`.
 LEFT = r"(?<![^\s\"',:;=(\[{<|])"
@@ -84,9 +88,8 @@ def probe_env(scratch: str, env: Mapping[str, str] | None = None) -> dict[str, s
     home, tmp = os.path.join(scratch, "home"), os.path.join(scratch, "tmp")
     os.makedirs(home, exist_ok=True)
     os.makedirs(tmp, exist_ok=True)
-    out = {k: env[k] for k in PROBE_KEEP if k in env}
-    out.update(HOME=home, TMPDIR=tmp + "/", PATH=PROBE_PATH, SHELL=PROBE_SHELL, USER="ruse", LOGNAME="ruse")
-    return out
+    return {"HOME": home, "TMPDIR": tmp + "/", "PATH": PROBE_PATH, "SHELL": PROBE_SHELL, "LANG": PROBE_LANG,
+            "USER": "ruse", "LOGNAME": "ruse"}
 
 
 class Neutralizer:
@@ -142,8 +145,6 @@ class Neutralizer:
         self._paths = [(re.compile(LEFT + re.escape(p) + RIGHT), ph) for p, ph in self.pairs]
 
     def text(self, value: str) -> str:
-        if self.shell and value == self.shell:
-            return "$SHELL"
         for rx in self._path_tokens:
             value = rx.sub("$PATH", value)
         value = re.sub(r'"\$PATH"(?:\s+"\$PATH")+', '"$PATH"', value)
@@ -159,8 +160,16 @@ class Neutralizer:
         if isinstance(value, list):
             return [self(v) for v in value]
         if isinstance(value, dict):
-            return {k: self(v) for k, v in value.items()}
+            out = {k: self(v) for k, v in value.items()}
+            if (value.get("option") in SHELL_OPTIONS or value.get("name") in SHELL_OPTIONS) \
+                    and value.get("default") in self._shells():
+                out["default"] = "$SHELL"
+            return out
         return value
+
+    def _shells(self) -> set[str]:
+        own = {self.shell} if self.shell else set()
+        return own | (self.then._shells() if self.then is not None else set())
 
 
 def neutralize(value, env: Mapping[str, str] | None = None, cache: str | None = None,

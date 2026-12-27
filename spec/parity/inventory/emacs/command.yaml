@@ -4299,28 +4299,6 @@ items:
   attestation:
   - R
   status: unclassified
-- id: emacs.command.isearch-hangul-switch-hanja
-  surface: command
-  name: isearch-hangul-switch-hanja
-  defined_in: korea-util.elc
-  builtin_c: false
-  interactive_spec: ''
-  desc: ''
-  derived_from: key_binding
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.command.isearch-hangul-switch-symbol-ksc
-  surface: command
-  name: isearch-hangul-switch-symbol-ksc
-  defined_in: korea-util.elc
-  builtin_c: false
-  interactive_spec: ''
-  desc: ''
-  derived_from: key_binding
-  attestation:
-  - R
-  status: unclassified
 - id: emacs.command.isearch-help-for-help
   surface: command
   name: isearch-help-for-help
@@ -4515,17 +4493,6 @@ items:
   builtin_c: false
   interactive_spec: ''
   desc: Toggle invisible searching on or off.
-  derived_from: key_binding
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.command.isearch-toggle-korean-input-method
-  surface: command
-  name: isearch-toggle-korean-input-method
-  defined_in: korea-util.elc
-  builtin_c: false
-  interactive_spec: ''
-  desc: ''
   derived_from: key_binding
   attestation:
   - R
@@ -7019,17 +6986,6 @@ items:
   attestation:
   - R
   status: unclassified
-- id: emacs.command.quail-hangul-switch-symbol-ksc
-  surface: command
-  name: quail-hangul-switch-symbol-ksc
-  defined_in: korea-util.elc
-  builtin_c: false
-  interactive_spec: i
-  desc: Switch to/from Korean symbol package.
-  derived_from: key_binding
-  attestation:
-  - R
-  status: unclassified
 - id: emacs.command.query-replace
   surface: command
   name: query-replace
@@ -8268,17 +8224,6 @@ items:
 
     p'
   desc: Enable or disable multilingual text input method for the current buffer.
-  derived_from: key_binding
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.command.toggle-korean-input-method
-  surface: command
-  name: toggle-korean-input-method
-  defined_in: korea-util.elc
-  builtin_c: false
-  interactive_spec: ''
-  desc: Turn on or off a Korean text input method for the current buffer.
   derived_from: key_binding
   attestation:
   - R
