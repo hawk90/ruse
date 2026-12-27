@@ -562,6 +562,19 @@ fn p6_a_string_reply_opens_only_on_its_first_byte_and_its_kind() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// P6, #2680: a string whose kind's query is cleared before it ends is dropped at its end: no reply, and no keys.
+#[test]
+fn p6_a_string_ended_after_its_query_cleared_is_no_reply() {
+    let mut d = Decoder::new();
+    d.set_queries(DCS_QUERY);
+    d.feed(b"\x1bP1+r");
+    d.set_queries(A_QUERY);
+    d.feed(b"\x1b\\");
+    d.expire();
+    assert_eq!(drain(&mut d), vec![]);
+    assert_eq!(d.pop_reply(), None);
+}
+
 /// P6, #2680: every query ruse sends (`caps::probe::queries`, the probe's batch) draws a reply the decoder reads as
 /// a reply under that query's window, however the reads cut it, and never as keys. A query added there whose
 /// reply `opens_reply` refuses (XTVERSION's `DCS > |`), or whose window misses its reply's kind, fails here.

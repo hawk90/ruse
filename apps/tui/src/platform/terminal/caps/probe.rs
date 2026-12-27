@@ -45,6 +45,9 @@ pub(crate) struct Query {
 /// window, and a control-string reply only when `decode::opens_reply` accepts its first byte (a digit, or
 /// `G` after `ESC _`): a query added here whose reply starts otherwise (XTVERSION's `DCS > |`, DA3's
 /// `DCS ! |`) fails the decoder's `p6_every_query_ruse_sends_draws_a_reply` until that arm widens.
+/// Kitty graphics commands (`ui/image/graphics.rs`) are not queries: each carries `q=2`, which silences its
+/// reply; a transmit's continuation chunks carry `m` alone, and whether kitty applies the first chunk's `q` to
+/// the final reply is unverified.
 pub(crate) fn queries() -> Vec<Query> {
     #[cfg(unix)]
     let csi = Queries {

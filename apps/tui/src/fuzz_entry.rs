@@ -43,7 +43,8 @@ pub fn lsp_frames(data: &[u8]) {
 }
 
 /// Terminal input bytes through ruse's decoder (RFC-0030 R2, #2667): the first byte picks the reader and the
-/// queries out, the second the read size; the rest is fed in reads of that size. Nothing panics, the held
+/// queries out (bit 1 the Emacs editing reader, 2 any, 4 a cursor-position query, 8 dcs, 16 osc, 32 apc; a seed
+/// holding a string reply sets its kind, `tools/tests/test_fuzz_corpus.py`), the second the read size; the rest is fed in reads of that size. Nothing panics, the held
 /// bytes stay bounded, `expire()` leaves nothing held, and the split gives what the whole input gives
 /// (`terminal::input::decode` proptests state the same).
 #[cfg(unix)]
