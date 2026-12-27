@@ -284240,7 +284240,7 @@
         "l4",
         "l5"
       ],
-      "keys": "jjm'G''x",
+      "keys": "jjm'jj''x",
       "expect": {
         "text": [
           "l1",
@@ -284282,6 +284282,56 @@
       }
     },
     {
+      "name": "i2868_context_mark_control",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjjj''x",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "5"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E20",
+        "failed": true,
+        "mode": "n",
+        "marks": {
+          "[": [
+            5,
+            0
+          ],
+          "]": [
+            5,
+            0
+          ],
+          ".": [
+            5,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
       "name": "i2868_context_mark_backtick",
       "lines": [
         "abc",
@@ -284289,7 +284339,7 @@
         "abc",
         "abc"
       ],
-      "keys": "jjlm`G``x",
+      "keys": "jjlm`j``x",
       "expect": {
         "text": [
           "abc",
@@ -284377,6 +284427,106 @@
           ]
         },
         "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_range_delete_control",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jvj<Esc>:2,5d<CR>",
+      "expect": {
+        "text": [
+          "l1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l2\nl3\nl4\nl5\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_both_ends_gv_cursor",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<jjm>gg0gv<Esc>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            4,
+            0
+          ]
+        },
+        "vmode": "charwise"
       }
     }
   ]

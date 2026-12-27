@@ -29,6 +29,9 @@
 {"name": "i2868_operator_aborts", "lines": ["l1","l2","l3","l4","l5"], "keys": "jdm<", "observe": ["marks"]}
 {"name": "i2868_change_start", "lines": ["abc","abc","abc"], "keys": "jlm[gg`[x", "observe": ["marks"]}
 {"name": "i2868_change_end", "lines": ["abc","abc","abc"], "keys": "jlm]gg`]x", "observe": ["marks"]}
-{"name": "i2868_context_mark", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm'G''x", "observe": ["marks"]}
-{"name": "i2868_context_mark_backtick", "lines": ["abc","abc","abc","abc"], "keys": "jjlm`G``x", "observe": ["marks"]}
+{"name": "i2868_context_mark", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm'jj''x", "observe": ["marks"]}
+{"name": "i2868_context_mark_control", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjjj''x", "observe": ["marks"]}
+{"name": "i2868_context_mark_backtick", "lines": ["abc","abc","abc","abc"], "keys": "jjlm`j``x", "observe": ["marks"]}
 {"name": "i2868_numbered", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm1gg'1x", "observe": ["marks"]}
+{"name": "i2868_range_delete_control", "lines": ["l1","l2","l3","l4","l5"], "keys": "jvj<Esc>:2,5d<CR>", "observe": ["marks"]}
+{"name": "i2868_both_ends_gv_cursor", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<jjm>gg0gv<Esc>", "observe": ["marks"]}

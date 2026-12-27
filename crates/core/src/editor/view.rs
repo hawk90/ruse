@@ -315,8 +315,8 @@ impl View {
         Some((BytePos(m.at), m.past))
     }
 
-    /// Set named mark `c` (`a`–`z`, `A`–`Z`) to `pos`. Any other `c` is ignored (the input layer only sends
-    /// letters, so this is a defensive guard).
+    /// Set named or numbered mark `c` (`a`–`z`, `A`–`Z`, `0`–`9`) to `pos`; any other `c` is ignored. `m{c}`
+    /// and `:mark` go through [`View::set_mark`], which also sets the special marks.
     pub(crate) fn set_named_mark(&mut self, c: char, pos: usize) {
         if let Some(i) = mark_slot(c) {
             self.named_marks[i] = Some(Mark::at(pos));

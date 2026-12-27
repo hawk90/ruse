@@ -252,7 +252,7 @@ impl InputEngine {
             KeyCode::Char(
                 c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '<' | '>' | '[' | ']' | '\'' | '`'),
             ) => self.action(Command::SetNamedMark(c)),
-            // `m"` (the last-exit mark) is not wired; any other name fails, as in nvim — abort.
+            // `m"` (the last-exit mark) is not wired (#2881); any other name fails, as in nvim — abort.
             _ => self.unmatched(Ns::OperatorPending, key),
         }
     }
