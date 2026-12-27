@@ -64,6 +64,10 @@ class ScreenFixturesTest(unittest.TestCase):
         })
         self.assertEqual([f["name"] for f in screen.load_fixtures(d)], ["a", "b"])
 
+    def test_a_dotfile_is_skipped(self):
+        d = self._dir({"i3.jsonl": json.dumps(OK) + "\n", ".DS_Store": "\x00Bud1"})
+        self.assertEqual([f["name"] for f in screen.load_fixtures(d)], ["a"])
+
     def test_bad_files_and_duplicate_names_are_refused(self):
         with self.assertRaises(screen.OracleError):
             screen.load_fixtures(self._dir({"01-legacy.jsonl": json.dumps(OK) + "\n"}))

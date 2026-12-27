@@ -58,8 +58,13 @@ _INLINE_MOD = re.compile(r"\bmod\s+[A-Za-z_]\w*\s*\{")
 
 def _walk(root: str, top: str):
     for d, dirs, files in os.walk(os.path.join(root, top)):
-        dirs[:] = sorted(x for x in dirs if x != "target")
-        yield os.path.relpath(d, root).replace(os.sep, "/"), list(dirs), sorted(files)
+        dirs[:] = sorted(x for x in dirs if x != "target" and not x.startswith("."))
+        rel = os.path.relpath(d, root).replace(os.sep, "/")
+        yield rel, list(dirs), sorted(f for f in files if not f.startswith("."))
+
+
+def _entries(root: str, rel: str) -> list[str]:
+    return sorted(e for e in os.listdir(os.path.join(root, rel)) if not e.startswith("."))
 
 
 def _read(root: str, rel: str) -> str:
@@ -165,14 +170,14 @@ def _placement(root: str, crate: str, chart: dict[str, set[str]]) -> tuple[list,
     src = f"{crate}/src"
     out, stale = [], []
     present = {f"{src}/{e}/" if os.path.isdir(os.path.join(root, src, e)) else f"{src}/{e}"
-               for e in os.listdir(os.path.join(root, src))}
+               for e in _entries(root, src)}
     for p in sorted(present):
         if p not in chart:
             out.append((p, "P4", f"`{p}` has no row in the Source tables of {DOC}: place it in a charted "
                         "folder, or chart it (R4.3)"))
             continue
         if p.endswith("/"):
-            subs = {e for e in os.listdir(os.path.join(root, p)) if os.path.isdir(os.path.join(root, p, e))}
+            subs = {e for e in _entries(root, p) if os.path.isdir(os.path.join(root, p, e))}
             for s in sorted(subs - chart[p] - {"tests"}):
                 out.append((f"{p}{s}/", "P4", f"`{p}{s}/` is not a subfolder its row `{p}` lists in {DOC} (R4)"))
             for s in sorted(chart[p] - subs):
@@ -237,7 +242,7 @@ def violations(root: str, chart: dict[str, set[str]] | None = None) -> tuple[lis
         tests = f"{crate}/tests"
         if not os.path.isdir(os.path.join(root, tests)):
             continue
-        entries = sorted(os.listdir(os.path.join(root, tests)))
+        entries = _entries(root, tests)
         dirs = {e for e in entries if os.path.isdir(os.path.join(root, tests, e))}
         for e in entries:
             p = f"{tests}/{e}"

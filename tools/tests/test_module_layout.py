@@ -62,6 +62,12 @@ class CheckTest(unittest.TestCase):
     def test_a_conforming_tree_passes(self):
         self.assertEqual(self.check(), ([], []))
 
+    def test_dotfiles_are_skipped(self):
+        for rel in ("apps/tui/src/.DS_Store", "apps/tui/src/ui/.DS_Store", "apps/tui/tests/.DS_Store",
+                    "apps/tui/src/.cache/x.rs", "apps/tui/src/ui/.caret.rs"):
+            _touch(self.root, rel)
+        self.assertEqual(self.check(), ([], []))
+
     def test_p1_a_self_named_module_file_fails(self):
         _touch(self.root, "apps/tui/src/ui/caret/blink.rs")
         self.assertIn("P1", self.rules())

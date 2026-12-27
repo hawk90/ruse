@@ -374,9 +374,12 @@ def set_option_names(args: str) -> set[str]:
 
 
 def fixture_files(directory: Path = FIXTURE_DIR) -> list[Path]:
-    """The `i<issue>.jsonl` files of `directory`, by issue number; any other name is an error."""
+    """The `i<issue>.jsonl` files of `directory`, by issue number; dotfiles (`.DS_Store`) are
+    skipped, and any other name is an error."""
     found: list[tuple[int, Path]] = []
     for path in directory.iterdir():
+        if path.name.startswith("."):
+            continue
         m = _ISSUE_FILE.fullmatch(path.name)
         if not m:
             raise OracleError(f"{path}: not a screen fixture file name (i<issue>.jsonl)")

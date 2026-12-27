@@ -659,10 +659,13 @@ SETTLED_MODES = ("n", "v", "V", "\x16", "s", "S", "\x13", "c")
 
 
 def fixture_files(directory: Path = FIXTURE_DIR) -> list[Path]:
-    """The fixture files in load order: `NN-*.jsonl` by name, then `i<issue>.jsonl` by issue number."""
+    """The fixture files in load order: `NN-*.jsonl` by name, then `i<issue>.jsonl` by issue number. Dotfiles
+    (`.DS_Store`) are skipped; any other name is an error."""
     legacy: list[Path] = []
     issues: list[tuple[int, Path]] = []
     for path in directory.iterdir():
+        if path.name.startswith("."):
+            continue
         if _LEGACY_FILE.fullmatch(path.name):
             legacy.append(path)
         elif m := _ISSUE_FILE.fullmatch(path.name):
