@@ -205,7 +205,7 @@ items:
   type: string
   scope: global
   abbreviation: bdir
-  default: .,/Users/hawk/.local/state/nvim/backup//
+  default: .,$HOME/.local/state/nvim/backup//
   attestation:
   - R
   - S
@@ -227,7 +227,7 @@ items:
   type: string
   scope: global
   abbreviation: bsk
-  default: /private/tmp/*,/var/folders/62/1n0w6tvd2j53zx21hzdrz1xw0000gn/T/*
+  default: /private/tmp/*,$TMPDIR/*
   attestation:
   - R
   - S
@@ -843,7 +843,7 @@ items:
   type: string
   scope: global
   abbreviation: dir
-  default: /Users/hawk/.local/state/nvim/swap//
+  default: $HOME/.local/state/nvim/swap//
   attestation:
   - R
   - S
@@ -1446,7 +1446,7 @@ items:
   type: string
   scope: global
   abbreviation: hf
-  default: /Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime/doc/help.txt
+  default: $RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime/doc/help.txt
   attestation:
   - R
   - S
@@ -2360,7 +2360,7 @@ items:
   type: string
   scope: global
   abbreviation: plf
-  default: /Users/hawk/.config/nvim/nvim-pack-lock.json
+  default: $HOME/.config/nvim/nvim-pack-lock.json
   attestation:
   - R
   - S
@@ -2371,7 +2371,7 @@ items:
   type: string
   scope: global
   abbreviation: pp
-  default: /Users/hawk/.config/nvim,/etc/xdg/nvim,/Users/hawk/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/Users/hawk/.local/share/nvim/site/after,/etc/xdg/nvim/after,/Users/hawk/.config/nvim/after
+  default: $HOME/.config/nvim,/etc/xdg/nvim,$HOME/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,$XDG_DATA_DIRS/nvim/site,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,$XDG_DATA_DIRS/nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,$HOME/.local/share/nvim/site/after,/etc/xdg/nvim/after,$HOME/.config/nvim/after
   attestation:
   - R
   - S
@@ -2723,7 +2723,7 @@ items:
   type: string
   scope: global
   abbreviation: rtp
-  default: /Users/hawk/.config/nvim,/etc/xdg/nvim,/Users/hawk/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/Users/hawk/.local/share/nvim/site/after,/etc/xdg/nvim/after,/Users/hawk/.config/nvim/after
+  default: $HOME/.config/nvim,/etc/xdg/nvim,$HOME/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,$XDG_DATA_DIRS/nvim/site,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,$RUSE_PARITY_CACHE/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,$XDG_DATA_DIRS/nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,$HOME/.local/share/nvim/site/after,/etc/xdg/nvim/after,$HOME/.config/nvim/after
   attestation:
   - R
   - S
@@ -2889,7 +2889,7 @@ items:
   type: string
   scope: global
   abbreviation: sh
-  default: /bin/zsh
+  default: $SHELL
   attestation:
   - R
   - S
@@ -3726,7 +3726,7 @@ items:
   type: string
   scope: global
   abbreviation: udir
-  default: /Users/hawk/.local/state/nvim/undo//
+  default: $HOME/.local/state/nvim/undo//
   attestation:
   - R
   - S
@@ -3836,7 +3836,7 @@ items:
   type: string
   scope: global
   abbreviation: vdir
-  default: /Users/hawk/.local/state/nvim/view//
+  default: $HOME/.local/state/nvim/view//
   attestation:
   - R
   - S

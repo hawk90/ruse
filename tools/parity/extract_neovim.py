@@ -45,6 +45,7 @@ from rusekit import render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch import cache_dir, load_upstreams  # noqa: E402
+from machine_paths import neutralize  # noqa: E402
 from oracle import nvim_binary  # noqa: E402
 
 EDITOR = "neovim"
@@ -559,7 +560,7 @@ def write_surface(surface_file: str, title: str, source: str, items: list[dict],
     if dup:
         raise SystemExit(f"{surface_file}: duplicate item ids {dup} — ids must be unique (#1964)")
     prior = load_existing(surface_file)
-    merged, added, gone = merge(items, prior)
+    merged, added, gone = merge(neutralize(items), prior)
     unclassified = sum(1 for i in merged if i.get("status") == "unclassified")
     stats = {"total": len(merged), "added": added, "upstream_gone": gone,
              "unclassified": unclassified}
