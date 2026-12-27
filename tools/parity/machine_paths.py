@@ -16,7 +16,7 @@ Placeholders:
   $TMPDIR                       the temp directory, as given and resolved (`/var/folders/...`, `/private/var/...`)
   $HOME                         the home directory
   $PATH                         a run of PATH entries in a list value, collapsed to one token
-  $SHELL                        a shell option's default that is exactly the shell (SHELL_OPTIONS only)
+  $SHELL                        nvim's `shell` default when it is exactly the shell
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ PROBE_SHELL = "/bin/sh"
 # Korean locale) and renders curved quotes (not under `C`) by it. C.UTF-8 exists on macOS and glibc.
 PROBE_LANG = "C.UTF-8"
 # The options whose default an upstream takes from $SHELL; only these are rewritten to `$SHELL`.
-SHELL_OPTIONS = frozenset({"shell", "shell-file-name", "explicit-shell-file-name"})
+SHELL_OPTIONS = frozenset({"shell"})
 
 # A path matches only between path boundaries: `/home/al` never rewrites `/home/alice` or `/mnt/home/al`.
 LEFT = r"(?<![^\s\"',:;=(\[{<|])"
@@ -82,9 +82,8 @@ def default_cache(env: Mapping[str, str] | None = None) -> str | None:
     return os.path.join(base, "ruse-dev", "parity") if base else None
 
 
-def probe_env(scratch: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
+def probe_env(scratch: str) -> dict[str, str]:
     """The fixed environment an upstream probe runs under; `scratch` is a fresh directory."""
-    env = os.environ if env is None else env
     home, tmp = os.path.join(scratch, "home"), os.path.join(scratch, "tmp")
     os.makedirs(home, exist_ok=True)
     os.makedirs(tmp, exist_ok=True)
@@ -161,15 +160,11 @@ class Neutralizer:
             return [self(v) for v in value]
         if isinstance(value, dict):
             out = {k: self(v) for k, v in value.items()}
-            if (value.get("option") in SHELL_OPTIONS or value.get("name") in SHELL_OPTIONS) \
-                    and value.get("default") in self._shells():
+            if value.get("option") in SHELL_OPTIONS and self.shell and value.get("default") == self.shell:
                 out["default"] = "$SHELL"
             return out
         return value
 
-    def _shells(self) -> set[str]:
-        own = {self.shell} if self.shell else set()
-        return own | (self.then._shells() if self.then is not None else set())
 
 
 def neutralize(value, env: Mapping[str, str] | None = None, cache: str | None = None,

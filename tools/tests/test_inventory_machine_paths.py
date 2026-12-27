@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from . import _support  # noqa: F401
 
@@ -95,7 +96,8 @@ class ProbeEnvTest(unittest.TestCase):
 
     def test_the_probe_environment_drops_the_callers_values(self):
         with tempfile.TemporaryDirectory() as scratch:
-            env = mp.probe_env(scratch, self.CALLER)
+            with mock.patch.dict(os.environ, self.CALLER):
+                env = mp.probe_env(scratch)
         self.assertFalse([k for k in env if k.startswith("XDG_")])
         self.assertEqual((env["SHELL"], env["PATH"], env["LANG"]), (mp.PROBE_SHELL, mp.PROBE_PATH, "C.UTF-8"))
         self.assertFalse([k for k in env if k.startswith("LC_")])
