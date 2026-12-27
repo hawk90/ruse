@@ -24,7 +24,7 @@ import os
 import re
 import tomllib
 
-from rusekit import repo
+from rusekit import live_paths, repo
 from rusekit.arch import rust_attrs
 from rusekit.gov.rust_discipline import strip_comments_strings
 
@@ -72,9 +72,20 @@ def scan(paths: list[str], forbid: list[str], allow: list[str] | None = None) ->
     return hits
 
 
+def dead_paths(entry: str, block: dict) -> list[str]:
+    """An error per `paths` or `allow` pattern of `block` that matches no file, naming `entry`. A glob
+    listed in `block["optional"]` may match nothing (RFC-0054 R7)."""
+    out = []
+    for key in ("paths", "allow"):
+        for p in live_paths.dead(repo.ROOT, block.get(key) or [], block.get("optional") or []):
+            out.append(f"{entry}: {key} entry `{p}`: {live_paths.describe(p)} (spec/architecture.yaml)")
+    return out
+
+
 def check(arch: dict) -> tuple[list[str], list[str]]:
     """Run every source rule `arch` (spec/architecture.yaml) declares. Returns `(errors, notes)`; a rule
-    with no `scan` block is reported as not source-checked rather than passing silently."""
+    with no `scan` block is reported as not source-checked rather than passing silently, and a scan or
+    allow path that matches nothing is an error."""
     errors: list[str] = []
     notes: list[str] = []
     for e in arch.get("forbidden_module_edges") or []:
@@ -83,12 +94,14 @@ def check(arch: dict) -> tuple[list[str], list[str]]:
         if not sc:
             notes.append(f"forbidden edge {name}: no scan declared (not source-checked)")
             continue
+        errors += dead_paths(f"forbidden edge {name}", sc)
         hits = scan(sc.get("paths") or [], sc.get("forbid") or [], sc.get("allow"))
         for rel, ln, pat in hits:
             errors.append(f"forbidden edge {name}: {rel}:{ln} matches `{pat}` ({e.get('reason', '')})")
         notes.append(f"forbidden edge {name}: {len(_files(sc.get('paths') or []))} files scanned")
     t = arch.get("txn_only_mutation")
     if t:
+        errors += dead_paths("txn_only_mutation", t)
         hits = scan(t.get("paths") or [], t.get("forbid") or [], t.get("allow"))
         for rel, ln, pat in hits:
             errors.append(f"direct document mutation: {rel}:{ln} matches `{pat}` — edits go through "

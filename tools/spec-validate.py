@@ -11,7 +11,8 @@ Runs from the repo root. Enforces the doc-system discipline (one fact one home r
   4. POLICY `invariants:` resolve to the INV-* registry (docs/invariants/reference-invariants.md).
   5. POLICY `antipattern.refs` resolve to a real anti-pattern catalog ID (docs/anti-patterns), and each
      `evidence_tests` entry names a cited evidence and an existing test file.
-  6. context-profiles `include` resolve to a known ID (F/C/ENG/ARCH/D/INV) or an existing file.
+  6. context-profiles `include` resolve to a known ID (F/C/ENG/ARCH/D/INV) or an existing file (a path that
+     does not exist fails).
   7. Every Markdown relative link under spec/ and docs/ resolves.
 
 Exit code 0 = PASS, 1 = FAIL. This is intentionally precise (no fuzzy free-text ref checking) so it has
@@ -201,6 +202,9 @@ for sid,s in (cfg.get("settings") or {}).items():
 
 # ---------- 6. context-profiles include ----------
 KNOWN = FEAT|COMP|ENG|ARCH|D|INV
+for inc in prof.get("always_include") or []:
+    if not os.path.exists(os.path.normpath(os.path.join("spec", inc.split("#")[0]))):
+        err(f"context-profiles always_include '{inc}' names a path that does not exist (RFC-0054 R7)")
 for name,p in (prof.get("profiles") or {}).items():
     for inc in p.get("include",[]) or []:
         if inc in KNOWN: continue
@@ -208,7 +212,10 @@ for name,p in (prof.get("profiles") or {}).items():
         cand = os.path.normpath(os.path.join("spec", inc.split("#")[0]))
         if os.path.exists(cand) or os.path.exists(inc.split("#")[0]): continue
         if ap_ok(inc): continue
-        warn(f"context-profiles {name}: include '{inc}' does not resolve to a known ID or file")
+        if "/" in inc or inc.split("#")[0].endswith(".md"):
+            err(f"context-profiles {name}: include '{inc}' names a path that does not exist (RFC-0054 R7)")
+        else:
+            warn(f"context-profiles {name}: include '{inc}' does not resolve to a known ID or file")
 
 # ---------- 7. Markdown relative links ----------
 mdfiles = glob.glob("spec/**/*.md", recursive=True) + glob.glob("docs/**/*.md", recursive=True)

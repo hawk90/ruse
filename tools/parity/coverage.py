@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import yaml  # noqa: E402
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch import load_upstreams  # noqa: E402
@@ -189,7 +189,7 @@ def main(argv=None) -> int:
         "# are honest outcomes; an item nobody knew existed is not. classification_pct is expected\n"
         "# to sit near zero for a long time and that is the design (classification is lazy).\n"
     )
-    with open(repo.path(OUT), "w", encoding="utf-8") as fh:
+    with open(live_paths.committed_output(repo.path(OUT), "coverage"), "w", encoding="utf-8") as fh:
         fh.write(header)
         yaml.safe_dump(doc, fh, sort_keys=False, allow_unicode=True, width=110)
     render.ok(f"wrote {OUT}")

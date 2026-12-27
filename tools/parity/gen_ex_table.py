@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import yaml  # noqa: E402
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 INVENTORY = "spec/parity/inventory/neovim/ex_command.yaml"
 TABLE = "apps/tui/src/input/ex/table.rs"
@@ -99,7 +99,7 @@ def main(argv=None) -> int:
             return 1
         render.ok(f"{TABLE} matches {INVENTORY}")
         return 0
-    with open(repo.path(TABLE), "w", encoding="utf-8") as fh:
+    with open(live_paths.committed_output(repo.path(TABLE), "gen_ex_table"), "w", encoding="utf-8") as fh:
         fh.write(render_table(doc))
     render.ok(f"wrote {TABLE} ({len(doc['items'])} commands)")
     return 0

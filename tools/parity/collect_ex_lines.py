@@ -23,9 +23,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 CORPUS = "apps/tui/src/input/ex/dt2_lines.txt"
+SOURCES = "apps/tui/**/*.rs"
 
 # RFC-0033 § 1 / § 1.2 probe lines (the divergences slice 1b fixes and the ones it must not change).
 RFC_PROBES = [
@@ -68,7 +69,7 @@ def collect(root: str | None = None) -> list[str]:
     """Every Ex line the sources above type, sorted and unique."""
     root = root or repo.path()
     lines: set[str] = set()
-    for path in glob.glob(os.path.join(root, "apps/tui/**/*.rs"), recursive=True):
+    for path in glob.glob(os.path.join(root, SOURCES), recursive=True):
         src = open(path, encoding="utf-8").read()
         for m in CALL.finditer(src):
             lines.add(_unescape(m.group(1)))
@@ -108,7 +109,7 @@ def main(argv=None) -> int:
         render.ok(f"{CORPUS} holds every collected Ex line")
         return 0
     lines = collect()
-    with open(repo.path(CORPUS), "w", encoding="utf-8") as fh:
+    with open(live_paths.committed_output(repo.path(CORPUS), "collect_ex_lines"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     render.ok(f"wrote {CORPUS} ({len(lines)} lines)")
     return 0

@@ -63,6 +63,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 UPSTREAMS = REPO_ROOT / "spec" / "parity" / "upstreams.yaml"
 DEFAULT_CORPUS = REPO_ROOT / "tests" / "parity" / "emacs" / "fixtures" / "corpus.yaml"
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from rusekit import live_paths  # noqa: E402
 
 INVOKE = "emacs -Q --batch -l <script>"
 
@@ -618,8 +620,7 @@ def generate(path: Path) -> int:
         },
         "fixtures": fixtures,
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    live_paths.output(path, DEFAULT_CORPUS, "emacs_oracle").write_text(
         json.dumps(corpus, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     print(f"wrote {len(fixtures)} oracle-captured fixtures to {path}")

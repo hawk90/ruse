@@ -38,10 +38,12 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 from oracle import OracleError, assert_pin, nvim_binary, nvim_version, read_pin  # noqa: E402
+from rusekit import live_paths  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TABLE = REPO_ROOT / "crates" / "core" / "tests" / "pattern_oracle" / "cases.rs"
+TABLE = REPO_ROOT / "crates" / "core" / "tests" / "pattern" / "cases.rs"
 
 # (pattern, subject, options, expectation). `subject` is a str (one line) or a list of lines. `options`
 # is "" | "ic" | "ic scs". `expectation` is "" (ruse agrees with nvim), "unsupported", or `known(n)`: a
@@ -854,6 +856,7 @@ def render(results: list[dict], version: str) -> str:
 
 
 def main(argv: list[str]) -> int:
+    live_paths.committed_output(TABLE, "pattern_oracle")
     try:
         results, version = capture()
     except OracleError as exc:
@@ -861,13 +864,11 @@ def main(argv: list[str]) -> int:
         return 2
     text = render(results, version)
     if "--check" in argv:
-        current = TABLE.read_text(encoding="utf-8") if TABLE.exists() else ""
-        if current != text:
+        if TABLE.read_text(encoding="utf-8") != text:
             print(f"pattern_oracle: {TABLE} is stale; regenerate it", file=sys.stderr)
             return 1
         print(f"pattern_oracle: {len(ROWS)} cases up to date")
         return 0
-    TABLE.parent.mkdir(parents=True, exist_ok=True)
     TABLE.write_text(text, encoding="utf-8")
     print(f"pattern_oracle: wrote {len(ROWS)} cases to {TABLE.relative_to(REPO_ROOT)}")
     return 0

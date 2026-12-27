@@ -25,7 +25,7 @@ import sys
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 DECISIONS = "spec/DECISIONS.md"
 IRRECON = "spec/parity/concepts/irreconcilable.yaml"
@@ -73,6 +73,7 @@ def main(argv=None) -> int:
     defined = defined_decisions()
     dangling = dangling_refs(defined)
     unified_no_kernel, pending_no_blocks = concept_issues()
+    dead = live_paths.dead(repo.ROOT, SPEC_GLOBS)
 
     render.heading("gov decision_consistency (decision refs + tension coherence)")
     render.field("Decisions defined", str(len(defined)))
@@ -87,8 +88,11 @@ def main(argv=None) -> int:
         render.bullet(f"{cid}: resolution=pending but blocks nothing — resolve it or state what it blocks",
                       mark="!")
 
-    if dangling or unified_no_kernel or pending_no_blocks:
-        render.fail(f"{len(dangling)} dangling ref(s), {len(unified_no_kernel)} unified-without-kernel, "
+    for g in dead:
+        render.bullet(f"SPEC_GLOBS entry `{g}`: {live_paths.describe(g)} (RFC-0054 R7)", mark="!")
+
+    if dangling or unified_no_kernel or pending_no_blocks or dead:
+        render.fail(f"{len(dead)} dead scan path(s), {len(dangling)} dangling ref(s), {len(unified_no_kernel)} unified-without-kernel, "
                     f"{len(pending_no_blocks)} pending-without-blocks")
         return 1
     render.ok("every D-<n> ref resolves; every unified concept names its kernel; every pending concept "

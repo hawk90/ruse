@@ -57,7 +57,7 @@ import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from machine_paths import neutralize  # noqa: E402
@@ -444,7 +444,7 @@ def write_surface(fname: str, title: str, source: str, items: list[dict],
         "source_of_record": source,
         "items": merged,
     }
-    os.makedirs(repo.path(OUT_DIR), exist_ok=True)
+    live_paths.committed_dir(repo.path(OUT_DIR), "extract_helix")
     header = (
         "# GENERATED — do not hand-edit item enumeration. Regenerate:\n"
         "#   python3 tools/parity/fetch.py helix && python3 tools/parity/extract_helix.py\n"
