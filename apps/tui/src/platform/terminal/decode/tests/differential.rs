@@ -198,11 +198,15 @@ fn classes(input: &[u8], at: usize, queries: Queries, pristine: &PristineRun) ->
     if pristine.held_at_a_read_end || (at > 0 && input[at - 1] == ESC) {
         c.insert(Class::P5);
     }
-    if queries.any
-        && input
-            .windows(2)
-            .any(|w| w[0] == ESC && matches!(w[1], b'P' | b']' | b'_'))
-    {
+    if input.windows(2).any(|w| {
+        w[0] == ESC
+            && match w[1] {
+                b'P' => queries.dcs,
+                b']' => queries.osc,
+                b'_' => queries.apc,
+                _ => false,
+            }
+    }) {
         c.insert(Class::P6);
     }
     if input.windows(2).any(|w| w == [ESC, ESC]) {
@@ -253,18 +257,28 @@ fn patched_run(input: &[u8], at: usize, reader: Reader, queries: Queries) -> Vec
     drain(&mut d)
 }
 
-const QUERIES: [Queries; 3] = [
-    Queries {
-        any: false,
-        cursor_position: false,
-    },
-    Queries {
-        any: true,
-        cursor_position: false,
-    },
+const NONE: Queries = Queries {
+    any: false,
+    cursor_position: false,
+    dcs: false,
+    osc: false,
+    apc: false,
+};
+
+const QUERIES: [Queries; 4] = [
+    NONE,
+    Queries { any: true, ..NONE },
     Queries {
         any: true,
         cursor_position: true,
+        ..NONE
+    },
+    Queries {
+        any: true,
+        dcs: true,
+        osc: true,
+        apc: true,
+        ..NONE
     },
 ];
 

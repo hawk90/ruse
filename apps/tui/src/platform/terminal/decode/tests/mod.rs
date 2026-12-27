@@ -32,6 +32,17 @@ pub(super) fn plain(code: KeyCode) -> Event {
     key(code, KeyModifiers::NONE)
 }
 
+/// With `out`, every kind of query is out (a `CSI ?` report and each control string); else none.
+pub(super) fn all_queries(out: bool) -> Queries {
+    Queries {
+        any: out,
+        cursor_position: false,
+        dcs: out,
+        osc: out,
+        apc: out,
+    }
+}
+
 /// Everything `d` has decoded so far.
 pub(super) fn drain(d: &mut Decoder) -> Vec<Event> {
     std::iter::from_fn(|| d.pop()).collect()
@@ -142,10 +153,7 @@ fn expire_resolves_an_opener_its_own_refeed_opens() {
         for any in [false, true] {
             let mut d = Decoder::new();
             d.set_reader(reader);
-            d.set_queries(Queries {
-                any,
-                cursor_position: false,
-            });
+            d.set_queries(all_queries(any));
             d.feed(b"\x1b[M\x1b]");
             d.expire();
             assert_eq!(d.pending(), Pending::None, "{reader:?} any={any}");
@@ -160,10 +168,7 @@ fn expire_resolves_an_opener_its_own_refeed_opens() {
     let oom = b"\x1b\x1b[\x1b[M\x06\x96R\x1bP1+r5\xb04e~A\x1b\xba\xba[\x1b[M\x1b]";
     let mut d = Decoder::new();
     d.set_reader(Reader::EmacsEditing);
-    d.set_queries(Queries {
-        any: true,
-        cursor_position: false,
-    });
+    d.set_queries(all_queries(true));
     d.feed(oom);
     d.expire();
     assert_eq!(d.pending(), Pending::None);
@@ -206,10 +211,7 @@ fn the_room_reserved_stays_within_the_bytes_held() {
     );
     // A sequence dropped at its bound, a string dropped past it, then a long run of mixed input.
     let mut d = Decoder::with_limits(max_held, max_paste);
-    d.set_queries(Queries {
-        any: true,
-        cursor_position: false,
-    });
+    d.set_queries(all_queries(true));
     d.feed(b"\x1b[1");
     d.feed(&[b'1'; 2000]);
     d.feed(b"\x1b]1");
@@ -277,10 +279,7 @@ fn an_opener_held_at_expire_decodes_as_with_no_query_out() {
         for any in [false, true] {
             let mut d = Decoder::new();
             d.set_reader(*reader);
-            d.set_queries(Queries {
-                any,
-                cursor_position: false,
-            });
+            d.set_queries(all_queries(any));
             d.feed(bytes);
             d.expire();
             assert_eq!(d.pending(), Pending::None, "{reader:?} {bytes:?} any={any}");

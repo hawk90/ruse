@@ -236,6 +236,30 @@ mod tests {
         );
     }
 
+    /// #2680 item 3, through the decoder: every cut of a paste opener behind a leading `ESC` (`ESC ESC [ 2 0`) is
+    /// held whole, and waits the floor under each profile whose reader holds it.
+    #[test]
+    fn a_cut_paste_opener_behind_an_esc_waits_a_second_through_the_decoder() {
+        use super::super::decode::Decoder;
+        let other = Profile::EmacsOther {
+            read_key_delay: MS(10),
+        };
+        for profile in [vim(50), other] {
+            for cut in 4..b"\x1b\x1b[200~".len() {
+                let opener = &b"\x1b\x1b[200~"[..cut];
+                let mut d = Decoder::new();
+                d.set_reader(profile.reader());
+                d.feed(opener);
+                assert_eq!(d.held(), opener, "{profile:?} {opener:?}");
+                assert_eq!(
+                    wait(profile, d.pending(), d.held(), LEGACY),
+                    Some(NOT_A_KEY),
+                    "{profile:?} {opener:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn only_the_emacs_editing_keymap_is_the_emacs_reader() {
         assert_eq!(vim(50).reader(), Reader::Other);

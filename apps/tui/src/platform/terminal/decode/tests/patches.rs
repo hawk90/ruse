@@ -144,10 +144,7 @@ fn p3_modified_f3_unless_a_cursor_query_is_out() {
         "crossterm reads a report"
     );
     let mut d = Decoder::new();
-    d.set_queries(Queries {
-        any: true,
-        cursor_position: true,
-    });
+    d.set_queries(CPR_QUERY);
     d.feed(b"\x1b[1;5Rx");
     assert_eq!(
         drain(&mut d),
@@ -155,10 +152,7 @@ fn p3_modified_f3_unless_a_cursor_query_is_out() {
         "a report while the query is out"
     );
     // Any other query out does not make it a report.
-    d.set_queries(Queries {
-        any: true,
-        cursor_position: false,
-    });
+    d.set_queries(A_QUERY);
     d.feed(b"\x1b[1;5R");
     assert_eq!(drain(&mut d), vec![f3(KeyModifiers::CONTROL)]);
 }
@@ -298,14 +292,33 @@ fn with_queries(bytes: &[u8], queries: Queries) -> (Vec<Event>, Vec<Reply>) {
 const NO_QUERY: Queries = Queries {
     any: false,
     cursor_position: false,
+    dcs: false,
+    osc: false,
+    apc: false,
 };
+/// A query whose reply is a `CSI ?` report, as every query of the probe's batch.
 const A_QUERY: Queries = Queries {
     any: true,
-    cursor_position: false,
+    ..NO_QUERY
 };
 const CPR_QUERY: Queries = Queries {
-    any: true,
     cursor_position: true,
+    ..A_QUERY
+};
+/// Queries out whose replies are control strings of each kind.
+const STRING_QUERY: Queries = Queries {
+    dcs: true,
+    osc: true,
+    apc: true,
+    ..A_QUERY
+};
+const OSC_QUERY: Queries = Queries {
+    osc: true,
+    ..A_QUERY
+};
+const DCS_QUERY: Queries = Queries {
+    dcs: true,
+    ..A_QUERY
 };
 
 /// P6: replies go to the sink while a query is out and are dropped otherwise; never keys.
@@ -352,25 +365,25 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         ),
         (
             b"\x1bP1+r544e\x1b\\x",
-            A_QUERY,
+            STRING_QUERY,
             x(),
             vec![string(StringKind::Dcs, b"1+r544e")],
         ),
         (
             b"\x1b]11;rgb:0/0/0\x07x",
-            A_QUERY,
+            STRING_QUERY,
             x(),
             vec![string(StringKind::Osc, b"11;rgb:0/0/0")],
         ),
         (
             b"\x1b]11;rgb:0/0/0\x1b\\x",
-            A_QUERY,
+            STRING_QUERY,
             x(),
             vec![string(StringKind::Osc, b"11;rgb:0/0/0")],
         ),
         (
             b"\x1b_Gi=1;OK\x1b\\x",
-            A_QUERY,
+            STRING_QUERY,
             x(),
             vec![string(StringKind::Apc, b"Gi=1;OK")],
         ),
@@ -378,7 +391,7 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         // sequence.
         (
             b"\x1bP1a\x1b[A",
-            A_QUERY,
+            STRING_QUERY,
             vec![
                 key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
                 ch('1'),
@@ -389,7 +402,7 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         ),
         (
             b"\x1b]11;x\x1bx",
-            A_QUERY,
+            STRING_QUERY,
             vec![
                 alt(KeyCode::Char(']')),
                 ch('1'),
@@ -403,7 +416,7 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         // Only a reply's first byte opens a string: a user's Alt-] then letters stay keys, ESC x and C-g too.
         (
             b"\x1b]ab\x1bx",
-            A_QUERY,
+            STRING_QUERY,
             vec![
                 alt(KeyCode::Char(']')),
                 ch('a'),
@@ -414,7 +427,7 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         ),
         (
             b"\x1b]ab\x07",
-            A_QUERY,
+            STRING_QUERY,
             vec![
                 alt(KeyCode::Char(']')),
                 ch('a'),
@@ -425,7 +438,7 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         ),
         (
             b"\x1bPab\x1b[A",
-            A_QUERY,
+            STRING_QUERY,
             vec![
                 key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
                 ch('a'),
@@ -438,14 +451,14 @@ fn p6_replies_are_routed_while_a_query_is_out() {
         // that one is in p7).
         (
             b"\x1b\x1b]11;x\x07y",
-            A_QUERY,
+            STRING_QUERY,
             vec![plain(KeyCode::Esc), ch('y')],
             vec![string(StringKind::Osc, b"11;x")],
         ),
         // A string the deadline cuts is keys, as nvim forces it.
         (
             b"\x1bP1b",
-            A_QUERY,
+            STRING_QUERY,
             vec![
                 key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
                 ch('1'),
@@ -454,7 +467,12 @@ fn p6_replies_are_routed_while_a_query_is_out() {
             vec![],
         ),
         // An opener the deadline cuts is keys.
-        (b"\x1b]", A_QUERY, vec![alt(KeyCode::Char(']'))], vec![]),
+        (
+            b"\x1b]",
+            STRING_QUERY,
+            vec![alt(KeyCode::Char(']'))],
+            vec![],
+        ),
         // No query out: replies are dropped and never swallow the keys after them; strings are Alt keys.
         (b"\x1b[?2004;2$yx", NO_QUERY, x(), vec![]),
         (b"\x1b[?62cx", NO_QUERY, x(), vec![]),
@@ -487,42 +505,50 @@ fn p6_replies_are_routed_while_a_query_is_out() {
     assert_eq!(pristine_events(b"\x1b[?2004;2$yxyz"), vec![]);
 }
 
-/// P6, #2680: a string opens on its first byte alone (`opens_reply`), whatever query is out. XTVERSION and
-/// DA3 replies come out as keys (ruse sends neither query); a user's `Alt-] 1 a b C-g` while a query is out is
-/// an OSC reply, its keys lost (the declared window, `Queries`).
+/// P6, #2680: a string opens on its first byte alone (`opens_reply`), and only while a query of its kind is out.
+/// XTVERSION and DA3 replies come out as keys (ruse sends neither query); a user's `Alt-] 1 a b C-g` is keys
+/// unless an OSC query is out (the declared window, `Queries`): while only the probe's `CSI` queries or a DCS
+/// query are out it is keys.
 #[test]
-fn p6_a_string_reply_opens_only_on_its_first_byte() {
+fn p6_a_string_reply_opens_only_on_its_first_byte_and_its_kind() {
     let alt_p = || key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT);
     let st = || alt(KeyCode::Char('\\'));
     let osc = |body: &[u8]| Reply::String {
         kind: StringKind::Osc,
         body: body.to_vec(),
     };
+    let typed = || {
+        vec![
+            alt(KeyCode::Char(']')),
+            ch('1'),
+            ch('a'),
+            ch('b'),
+            key(KeyCode::Char('g'), KeyModifiers::CONTROL),
+        ]
+    };
     type Case = (&'static [u8], Queries, Vec<Event>, Vec<Reply>);
     let cases: Vec<Case> = vec![
         (
             b"\x1bP>|x\x1b\\",
-            A_QUERY,
+            STRING_QUERY,
             vec![alt_p(), ch('>'), ch('|'), ch('x'), st()],
             vec![],
         ),
         (
             b"\x1bP!|00\x1b\\",
-            A_QUERY,
+            STRING_QUERY,
             vec![alt_p(), ch('!'), ch('|'), ch('0'), ch('0'), st()],
             vec![],
         ),
-        (b"\x1b]1ab\x07", A_QUERY, vec![], vec![osc(b"1ab")]),
+        (b"\x1b]1ab\x07", OSC_QUERY, vec![], vec![osc(b"1ab")]),
+        (b"\x1b]1ab\x07", A_QUERY, typed(), vec![]),
+        (b"\x1b]1ab\x07", CPR_QUERY, typed(), vec![]),
+        (b"\x1b]1ab\x07", DCS_QUERY, typed(), vec![]),
+        (b"\x1b]1ab\x07", NO_QUERY, typed(), vec![]),
         (
-            b"\x1b]1ab\x07",
-            NO_QUERY,
-            vec![
-                alt(KeyCode::Char(']')),
-                ch('1'),
-                ch('a'),
-                ch('b'),
-                key(KeyCode::Char('g'), KeyModifiers::CONTROL),
-            ],
+            b"\x1bP1+r\x1b\\",
+            OSC_QUERY,
+            vec![alt_p(), ch('1'), ch('+'), ch('r'), st()],
             vec![],
         ),
     ];
@@ -531,6 +557,32 @@ fn p6_a_string_reply_opens_only_on_its_first_byte() {
         let got = with_queries(input, *q);
         if got != (events.clone(), replies.clone()) {
             wrong.push(format!("{input:?} {q:?}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// P6, #2680: every query ruse sends (`caps::probe::queries`, the probe's batch) draws a reply the decoder reads as
+/// a reply under that query's window, however the reads cut it, and never as keys. A query added there whose
+/// reply `opens_reply` refuses (XTVERSION's `DCS > |`), or whose window misses its reply's kind, fails here.
+#[test]
+fn p6_every_query_ruse_sends_draws_a_reply() {
+    let mut wrong = Vec::new();
+    for q in crate::platform::terminal::caps::probe::queries() {
+        for at in 0..=q.reply.len() {
+            let mut d = Decoder::new();
+            d.set_queries(q.window);
+            d.feed(&q.reply[..at]);
+            d.feed(&q.reply[at..]);
+            let events = drain(&mut d);
+            let replies: Vec<Reply> = std::iter::from_fn(|| d.pop_reply()).collect();
+            if !events.is_empty() || replies.len() != 1 || d.pending() != Pending::None {
+                wrong.push(format!(
+                    "{:?} cut at {at}: {events:?} {replies:?} {:?}",
+                    String::from_utf8_lossy(&q.reply),
+                    d.pending()
+                ));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -681,7 +733,7 @@ fn p7_esc_before_an_event_that_is_no_key_is_kept() {
                 },
             ),
         ] {
-            let got = as_set(input, reader, A_QUERY);
+            let got = as_set(input, reader, STRING_QUERY);
             if got != (vec![esc()], vec![reply.clone()]) {
                 wrong.push(format!("{reader:?} {input:?}: {got:?}"));
             }

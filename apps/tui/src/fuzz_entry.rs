@@ -64,6 +64,9 @@ pub fn tty_decode(data: &[u8]) {
         d.set_queries(Queries {
             any: flags & 2 != 0,
             cursor_position: flags & 4 != 0,
+            dcs: flags & 8 != 0,
+            osc: flags & 16 != 0,
+            apc: flags & 32 != 0,
         });
         d
     };
