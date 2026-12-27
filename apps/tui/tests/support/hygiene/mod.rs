@@ -26,7 +26,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The tests' liveness bound and process probes, loaded here so that every includer of this file has them
 /// once (the sweep uses [`proc_probe::gone_now`]).
-#[path = "proc_probe.rs"]
 pub mod proc_probe;
 
 /// The variable that names the test process to a grandchild (set by the PTY harness on the editor, which

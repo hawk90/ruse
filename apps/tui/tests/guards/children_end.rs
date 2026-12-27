@@ -4,7 +4,7 @@
 //! child is gone within the hang guard (an event: each ends at its own next look, not after a quiet time)
 //! and that the copy's dir is swept.
 //!
-//! The kinds, each by the one mechanism of `tests/support/hygiene.rs`:
+//! The kinds, each by the one mechanism of `tests/support/hygiene/mod.rs`:
 //!
 //! - a script on pipes that waits with `UNTIL_ORPHANED` (it watches its parent);
 //! - a script behind a lingering intermediate (a shell that `wait`s for it): it watches the test named by

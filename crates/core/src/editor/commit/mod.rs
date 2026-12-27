@@ -340,7 +340,7 @@ fn apply_action(st: &mut EditorState, action: Action, mode: Mode, entry: &Entry)
             }
         }
         Action::SetNamedMark { ch } => {
-            st.view.set_named_mark(ch, st.view.cursor);
+            st.view.set_mark(ch, st.view.cursor);
         }
         Action::BlockInsertArm {
             edits,

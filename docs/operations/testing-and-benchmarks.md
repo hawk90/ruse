@@ -986,9 +986,9 @@ transformation pipeline stays dumpable (§3.2).
   why.
 - **Golden/protocol payloads are frozen once published** — a changed byte is a signal, reviewed as a
   breaking change, not silently re-recorded.
-- **A test leaves nothing behind** (#2023, #2311, #2552, #2553). One owner: `apps/tui/tests/support/hygiene.rs`,
+- **A test leaves nothing behind** (#2023, #2311, #2552, #2553). One owner: `apps/tui/tests/support/hygiene/mod.rs`,
   shared by the unit tests (`crate::TestDir`), the integration tests and the benches.
-  - Its `proc_probe` (`tests/support/proc_probe.rs`, #2807) is the one definition of `HANG_GUARD`,
+  - Its `proc_probe` (`tests/support/hygiene/proc_probe.rs`, #2807) is the one definition of `HANG_GUARD`,
     `wait_until`, `thread_cpu`, `threads(pid)`, `gone_now`/`gone_within` and `assert_shutdown_then_exit`:
     `crate::…` in unit tests, `support::…` or `hygiene::proc_probe::…` elsewhere. A pid is gone only when
     `kill(pid, 0)` fails with `ESRCH`; `EPERM` is a live process.

@@ -1,0 +1,37 @@
+# #2868: `m<` and `m>` set the `'<` and `'>` marks, as `:mark <` and `:mark >` do (both are nvim's `setmark`).
+# With no Visual area before, the one end set is both `'<` and `'>` and `gv` has nothing to reselect; once
+# both ends are set, `gv` reselects charwise. A `'<` set after `'>` reads swapped: the marks are ordered on
+# read. `m` sets every other mark `:mark` does the same way: `[`, `]`, `'`, `` ` `` and `0`-`9`.
+{"name": "i2868_issue_repro", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<G'<x", "observe": ["marks"]}
+{"name": "i2868_start_alone", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<", "observe": ["marks"]}
+{"name": "i2868_end_alone", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm>", "observe": ["marks"]}
+{"name": "i2868_end_line_jump", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm>gg'>x", "observe": ["marks"]}
+{"name": "i2868_start_alone_end_jump", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<G`>x", "observe": ["marks"]}
+{"name": "i2868_start_column", "lines": ["abc","abc","abc"], "keys": "jlm<G`<x", "observe": ["marks"]}
+{"name": "i2868_end_column", "lines": ["abc","abc","abc"], "keys": "jjlm>gg`>x", "observe": ["marks"]}
+{"name": "i2868_both_ends", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<jjm>", "observe": ["marks"]}
+{"name": "i2868_one_end_gv", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<gv<Esc>", "observe": ["marks"]}
+{"name": "i2868_both_ends_gv", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<jjm>gvd", "observe": ["marks"]}
+{"name": "i2868_both_ends_range", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<jjm>gg:'<,'>d<CR>", "observe": ["marks"]}
+{"name": "i2868_one_end_range", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm<:'<,'>d<CR>", "observe": ["marks"]}
+{"name": "i2868_start_after_end", "lines": ["l1","l2","l3","l4","l5"], "keys": "vj<Esc>Gm<", "observe": ["marks"]}
+{"name": "i2868_start_after_end_gv", "lines": ["l1","l2","l3","l4","l5"], "keys": "vj<Esc>Gm<gv<Esc>", "observe": ["marks"]}
+{"name": "i2868_start_after_end_range", "lines": ["l1","l2","l3","l4","l5"], "keys": "vj<Esc>Gm<:'<,'>d<CR>", "observe": ["marks"]}
+{"name": "i2868_end_before_start_linewise", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjVj<Esc>ggm>", "observe": ["marks"]}
+{"name": "i2868_end_before_start_linewise_gv", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjVj<Esc>ggm>gvd", "observe": ["marks"]}
+{"name": "i2868_end_before_start_linewise_range", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjVj<Esc>ggm>:'<,'>d<CR>", "observe": ["marks"]}
+{"name": "i2868_block_start_moved_gv", "lines": ["abc","abc","abc","abc"], "keys": "<C-v>jl<Esc>Gm<gv<Esc>", "observe": ["marks"]}
+{"name": "i2868_undo_edit_elsewhere", "lines": ["l1","l2","l3","l4","l5"], "keys": "vj<Esc>Gm<xu", "observe": ["marks"]}
+{"name": "i2868_delete_above", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<ggdd", "observe": ["marks"]}
+{"name": "i2868_delete_above_undo", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<ggddu", "observe": ["marks"]}
+{"name": "i2868_delete_mark_line_undo", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm<ddu", "observe": ["marks"]}
+{"name": "i2868_count_ignored", "lines": ["l1","l2","l3","l4","l5"], "keys": "j2m<", "observe": ["marks"]}
+{"name": "i2868_operator_aborts", "lines": ["l1","l2","l3","l4","l5"], "keys": "jdm<", "observe": ["marks"]}
+{"name": "i2868_change_start", "lines": ["abc","abc","abc"], "keys": "jlm[gg`[x", "observe": ["marks"]}
+{"name": "i2868_change_end", "lines": ["abc","abc","abc"], "keys": "jlm]gg`]x", "observe": ["marks"]}
+{"name": "i2868_context_mark", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm'jj''x", "observe": ["marks"]}
+{"name": "i2868_context_mark_control", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjjj''x", "observe": ["marks"]}
+{"name": "i2868_context_mark_backtick", "lines": ["abc","abc","abc","abc"], "keys": "jjlm`j``x", "observe": ["marks"]}
+{"name": "i2868_numbered", "lines": ["l1","l2","l3","l4","l5"], "keys": "jjm1gg'1x", "observe": ["marks"]}
+{"name": "i2868_range_delete_control", "lines": ["l1","l2","l3","l4","l5"], "keys": "jvj<Esc>:2,5d<CR>", "observe": ["marks"]}
+{"name": "i2868_both_ends_gv_cursor", "lines": ["l1","l2","l3","l4","l5"], "keys": "jm<jjm>gg0gv<Esc>", "observe": ["marks"]}

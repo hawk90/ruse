@@ -282844,6 +282844,1690 @@
         },
         "undo": []
       }
+    },
+    {
+      "name": "i2868_issue_repro",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<G'<x",
+      "expect": {
+        "text": [
+          "l1",
+          "2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_start_alone",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_end_alone",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjm>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            3,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_end_line_jump",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjm>gg'>x",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            3,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ],
+          "[": [
+            3,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_start_alone_end_jump",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<G`>x",
+      "expect": {
+        "text": [
+          "l1",
+          "2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_start_column",
+      "lines": [
+        "abc",
+        "abc",
+        "abc"
+      ],
+      "keys": "jlm<G`<x",
+      "expect": {
+        "text": [
+          "abc",
+          "ac",
+          "abc"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            1
+          ],
+          ">": [
+            2,
+            1
+          ],
+          "[": [
+            2,
+            1
+          ],
+          "]": [
+            2,
+            1
+          ],
+          ".": [
+            2,
+            1
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_end_column",
+      "lines": [
+        "abc",
+        "abc",
+        "abc"
+      ],
+      "keys": "jjlm>gg`>x",
+      "expect": {
+        "text": [
+          "abc",
+          "abc",
+          "ac"
+        ],
+        "cursor": [
+          3,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            3,
+            1
+          ],
+          ">": [
+            3,
+            1
+          ],
+          "[": [
+            3,
+            1
+          ],
+          "]": [
+            3,
+            1
+          ],
+          ".": [
+            3,
+            1
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_both_ends",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<jjm>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            4,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_one_end_gv",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<gv<Esc>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_both_ends_gv",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<jjm>gvd",
+      "expect": {
+        "text": [
+          "l1",
+          "4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l2\nl3\nl",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_both_ends_range",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<jjm>gg:'<,'>d<CR>",
+      "expect": {
+        "text": [
+          "l1",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l2\nl3\nl4\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_one_end_range",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjm<:'<,'>d<CR>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l3\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            3,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ],
+          "[": [
+            3,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_start_after_end",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "vj<Esc>Gm<",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            5,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_start_after_end_gv",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "vj<Esc>Gm<gv<Esc>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            5,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_start_after_end_range",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "vj<Esc>Gm<:'<,'>d<CR>",
+      "expect": {
+        "text": [
+          "l1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l2\nl3\nl4\nl5\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_end_before_start_linewise",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjVj<Esc>ggm>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            3,
+            -1
+          ]
+        },
+        "vmode": "linewise"
+      }
+    },
+    {
+      "name": "i2868_end_before_start_linewise_gv",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjVj<Esc>ggm>gvd",
+      "expect": {
+        "text": [
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l1\nl2\nl3\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            -1
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": "linewise"
+      }
+    },
+    {
+      "name": "i2868_end_before_start_linewise_range",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjVj<Esc>ggm>:'<,'>d<CR>",
+      "expect": {
+        "text": [
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l1\nl2\nl3\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            -1
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": "linewise"
+      }
+    },
+    {
+      "name": "i2868_block_start_moved_gv",
+      "lines": [
+        "abc",
+        "abc",
+        "abc",
+        "abc"
+      ],
+      "keys": "<C-v>jl<Esc>Gm<gv<Esc>",
+      "expect": {
+        "text": [
+          "abc",
+          "abc",
+          "abc",
+          "abc"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            1
+          ],
+          ">": [
+            4,
+            1
+          ]
+        },
+        "vmode": "blockwise"
+      }
+    },
+    {
+      "name": "i2868_undo_edit_elsewhere",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "vj<Esc>Gm<xu",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            5,
+            0
+          ],
+          "[": [
+            5,
+            0
+          ],
+          "]": [
+            5,
+            0
+          ],
+          ".": [
+            5,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_delete_above",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<ggdd",
+      "expect": {
+        "text": [
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l1\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            1,
+            0
+          ],
+          ">": [
+            1,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_delete_above_undo",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<ggddu",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l1\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_delete_mark_line_undo",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjm<ddu",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l3\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            3,
+            0
+          ],
+          ">": [
+            3,
+            0
+          ],
+          "[": [
+            3,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_count_ignored",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "j2m<",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_operator_aborts",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jdm<",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n",
+        "marks": {},
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_change_start",
+      "lines": [
+        "abc",
+        "abc",
+        "abc"
+      ],
+      "keys": "jlm[gg`[x",
+      "expect": {
+        "text": [
+          "abc",
+          "ac",
+          "abc"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            1
+          ],
+          "]": [
+            2,
+            1
+          ],
+          ".": [
+            2,
+            1
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_change_end",
+      "lines": [
+        "abc",
+        "abc",
+        "abc"
+      ],
+      "keys": "jlm]gg`]x",
+      "expect": {
+        "text": [
+          "abc",
+          "ac",
+          "abc"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            1
+          ],
+          "]": [
+            2,
+            1
+          ],
+          ".": [
+            2,
+            1
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_context_mark",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjm'jj''x",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            3,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_context_mark_control",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjjj''x",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "5"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E20",
+        "failed": true,
+        "mode": "n",
+        "marks": {
+          "[": [
+            5,
+            0
+          ],
+          "]": [
+            5,
+            0
+          ],
+          ".": [
+            5,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_context_mark_backtick",
+      "lines": [
+        "abc",
+        "abc",
+        "abc",
+        "abc"
+      ],
+      "keys": "jjlm`j``x",
+      "expect": {
+        "text": [
+          "abc",
+          "abc",
+          "ac",
+          "abc"
+        ],
+        "cursor": [
+          3,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "b",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            3,
+            1
+          ],
+          "]": [
+            3,
+            1
+          ],
+          ".": [
+            3,
+            1
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_numbered",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jjm1gg'1x",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            3,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i2868_range_delete_control",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jvj<Esc>:2,5d<CR>",
+      "expect": {
+        "text": [
+          "l1"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "l2\nl3\nl4\nl5\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            2,
+            0
+          ],
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
+    },
+    {
+      "name": "i2868_both_ends_gv_cursor",
+      "lines": [
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5"
+      ],
+      "keys": "jm<jjm>gg0gv<Esc>",
+      "expect": {
+        "text": [
+          "l1",
+          "l2",
+          "l3",
+          "l4",
+          "l5"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "<": [
+            2,
+            0
+          ],
+          ">": [
+            4,
+            0
+          ]
+        },
+        "vmode": "charwise"
+      }
     }
   ]
 }

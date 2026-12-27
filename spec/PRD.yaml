@@ -427,7 +427,8 @@ features:
     # count, glued on or not (`:d2`, `:j2`), never a register, and a `"` starts a comment. #1241: `:dl`/`:dp`
     # (and `:dell` … `:deletep`) delete then show the new line; `:mark`/`:k` set `0`-`9`, `'`, `[`, `]`, `<`
     # and `>` too (E191 for any other mark), on the line's first non-blank. Oracle fixtures `exc_*`, `exd_*`,
-    # `exk_*`. #1245: `:g/pat/{cmd}` runs any Ex command line (`|` included) once per marked line through the
+    # `exk_*`. #2868: `m{c}` sets every mark `:mark` sets (`m<`/`m>` the Visual area's ends); oracle fixtures
+    # `i2868_*`. #1245: `:g/pat/{cmd}` runs any Ex command line (`|` included) once per marked line through the
     # one Ex dispatch, cursor at the line's start (`:g/b/d 2`, `:g/^/m0`, `:g/b/j`); the first failing command
     # stops it, a nested `:g` runs on the current line (E147 with a range), the whole `:g` is one undo step
     # and one trace group. A bare `d` and a plain `s///` keep core's one-pass. #1246: `:d #`/`:y #` write

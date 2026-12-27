@@ -33,6 +33,10 @@ class OracleFixturesTest(unittest.TestCase):
         names = [f["name"] for f in oracle.load_fixtures(d)]
         self.assertEqual(names, ["a", "b", "z", "c"])
 
+    def test_a_dotfile_is_skipped(self):
+        d = self._dir({"i1.jsonl": '{"name": "a", "lines": [""], "keys": "x"}\n', ".DS_Store": "\x00Bud1"})
+        self.assertEqual([f["name"] for f in oracle.load_fixtures(d)], ["a"])
+
     def test_strings_round_trip_exactly(self):
         spec = {"name": "t", "lines": ["a\t \u0085  ", "\xff"], "keys": "\tj\x7f", "bytes": True}
         d = self._dir({"i1.jsonl": json.dumps(spec) + "\n"})

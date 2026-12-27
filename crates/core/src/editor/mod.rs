@@ -243,8 +243,8 @@ pub struct View {
     /// toward the newest on `g,`. Reset to `changes.len()` whenever a new change is pushed.
     change_idx: usize,
     /// The named marks `a`–`z`, `A`–`Z`, then `0`–`9` (Vim `m{a-zA-Z}` / `` `{a-zA-Z0-9} ``), indexed by
-    /// [`mark_slot`]. `None` = unset. Set by [`Command::SetNamedMark`] (a numbered mark only by `:mark`,
-    /// #1241), read by [`Command::GotoNamedMark`], and snapped on every commit like the change list. An
+    /// [`mark_slot`]. `None` = unset. Set by [`Command::SetNamedMark`] (`m{c}`, #2868) and `:mark`
+    /// (#1241), read by [`Command::GotoNamedMark`], and snapped on every commit like the change list. An
     /// uppercase or numbered (file) mark is kept with this view's buffer: a jump to one set in another
     /// buffer is deferred (#1088), and the numbered marks are not filled from a shada file.
     named_marks: [Option<Mark>; 62],

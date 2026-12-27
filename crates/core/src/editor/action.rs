@@ -38,8 +38,8 @@ pub(super) enum Action {
     JumpList {
         older: bool,
     },
-    /// `m{a-z}`: install named mark `ch` at the current cursor. Mutates the mark table, so it applies in
-    /// [`commit`]; the cursor does not move.
+    /// `m{c}`: set mark `ch` at the current cursor (`View::set_mark`). Mutates the mark table, so it
+    /// applies in [`commit`]; the cursor does not move.
     SetNamedMark {
         ch: char,
     },

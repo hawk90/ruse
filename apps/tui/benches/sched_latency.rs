@@ -47,7 +47,7 @@
     dead_code,
     reason = "the shared test hygiene module: this bench uses only its TestDir"
 )]
-#[path = "../tests/support/hygiene.rs"]
+#[path = "../tests/support/hygiene/mod.rs"]
 mod hygiene;
 
 #[cfg(unix)]

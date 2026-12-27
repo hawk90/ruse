@@ -1,5 +1,5 @@
 //! The gate of the test-hygiene rules (#2023, #2202, #1589, #2000, #2311, #2794), whose one owner is
-//! `tests/support/hygiene.rs`:
+//! `tests/support/hygiene/mod.rs`:
 //!
 //! 1. **Every test scratch directory is a `TestDir`** (fresh, short, removed on drop). No Rust source in
 //!    the repository names a temp base by hand ([`TEMP_BASES`]: `temp_dir`, `CARGO_TARGET_TMPDIR`, the
@@ -75,7 +75,7 @@ use source_scan::rust_files;
 /// The count is exact, so a new site fails and a removed one shrinks the entry.
 const ALLOWED: &[(&str, usize, &str)] = &[
     (
-        "apps/tui/tests/support/hygiene.rs",
+        "apps/tui/tests/support/hygiene/mod.rs",
         2,
         "the one helper: `TestDir`'s base (`/tmp` on Unix, the OS temp dir elsewhere)",
     ),
@@ -712,7 +712,7 @@ fn every_test_scratch_dir_comes_from_test_dir() {
                 for (line, text) in sites {
                     problems.push(format!(
                         "{rel}:{line}: a temp base by hand (`{text}`): use `TestDir` \
-                         (tests/support/hygiene.rs)"
+                         (tests/support/hygiene/mod.rs)"
                     ));
                 }
             }

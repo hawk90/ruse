@@ -12,8 +12,9 @@ the delta, biased (like spec-validate) toward ZERO false positives:
     (a split moved the code). Scanned in docs/ and spec/ Markdown AND in spec/**/*.yaml, where
     `evidence:`/`source:` lists cite code. Dated records quote the tree as it was and are
     skipped: docs/reviews/, accepted/rejected RFCs, and the spec/DECISIONS.md log.
-  * the layout rules P1-P3 of docs/contributing/module-layout.md (rusekit.docs.module_layout, RFC-0054
-    R5): a file that breaks one, or a stale exception row -> ERROR.
+  * the layout rules P1-P5 and P7 of docs/contributing/module-layout.md (rusekit.docs.module_layout,
+    RFC-0054 R5): a file that breaks one with no row, a count other than its ratchet ceiling (`--write`
+    lowers a ceiling), a stale row, or a row new or raised since the merge base -> ERROR.
   * a `path.rs::name` evidence reference whose file exists but defines no `name` -> WARN.
     Rule: only the FIRST `::` segment is checked, and it must appear in the file as
     `fn|struct|enum|trait|type|const|static|mod|union|macro_rules! <name>` (a plain grep, no
@@ -144,7 +145,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="ruse docs check")
     ap.add_argument("--max-warn", type=int, default=40, help="cap warnings printed")
     ap.add_argument("--write", action="store_true",
-                    help=f"rewrite stale counts in {module_layout.DOC} before checking")
+                    help=f"lower the ratchet ceilings in {module_layout.DOC} before checking")
     args = ap.parse_args(argv)
 
     marker = contract.load_kinds().get("generated_marker")

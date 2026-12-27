@@ -746,6 +746,41 @@ mod single_key_edit_tests {
     }
 
     #[test]
+    fn m_lt_gt_set_the_visual_area_marks() {
+        // #2868: `jm<G'<` returns to line 2, and with no Visual area before the one end set is both marks.
+        let lines = "l1\nl2\nl3\nl4\nl5";
+        let st = run(
+            lines,
+            &[
+                Command::Move(1, Motion::Down),
+                Command::SetNamedMark('<'),
+                Command::Move(0, Motion::LastLine),
+                Command::GotoVisualMarkStartLine,
+            ],
+        );
+        assert_eq!(st.cursor().0, 3, "'< goes to the line m< set");
+        assert_eq!(
+            st.view.named_mark('>'),
+            Some(BytePos(3)),
+            "'> reads the only end"
+        );
+        // `m>` sets the other end, so the area is whole: `'>` is line 4.
+        let st = run(
+            lines,
+            &[
+                Command::Move(1, Motion::Down),
+                Command::SetNamedMark('<'),
+                Command::Move(2, Motion::Down),
+                Command::SetNamedMark('>'),
+                Command::Move(1, Motion::GotoLine),
+                Command::GotoVisualMarkEndLine,
+            ],
+        );
+        assert_eq!(st.cursor().0, 9, "'> goes to the line m> set");
+        assert_eq!(st.view.named_mark('<'), Some(BytePos(3)));
+    }
+
+    #[test]
     fn goto_unset_named_mark_is_noop() {
         let st = run("abc", &[Command::GotoNamedMark('q')]);
         assert_eq!(st.cursor().0, 0, "jumping an unset mark does not move");

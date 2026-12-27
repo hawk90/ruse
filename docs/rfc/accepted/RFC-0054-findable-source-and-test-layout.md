@@ -593,6 +593,8 @@ every `run_probe` caller's literal:
     - the `target/debug/deps` size;
     - the nextest wall time.
   - **No number is claimed.** The decision rests on findability.
+  - The counts slice 1 recorded, and the build numbers it did not, are in
+    [§ R3.6 measurements](#r36-measurements-slice-1-recorded-2026-12-27).
 - **Sequencing:** after RFC-0053 slice 2 (#2791).
 - **D-096.**
   - D-096 rejected merging the binaries on run-time and isolation grounds. Under nextest the isolation
@@ -722,7 +724,8 @@ name one path.
 **These folders are not a dependency layering.**
 - The non-test edges among the 14 folders form one strongly connected component of 11 folders: `app`,
   `config`, `highlight`, `lsp`, `observe`, `persist`, `platform`, `remote`, `sched`, `ui` and `vterm`.
-- That component has 46 folder edges, made of 79 module edges. `input`, `screen` and `syntax` are outside it.
+- That component has 46 folder edges at `28e1a8f0` (47 on the moved tree, as the `ruse arch deps` tally
+  counts them), made of 79 module edges. `input`, `screen` and `syntax` are outside it.
 - At module level, 23 of the 40 modules form one cycle.
 - So no folder-direction rule is proposed: it would be a new guard that fails the day it lands.
 - The trigger for a layering or a crate split is a warn-only tally in `ruse arch deps`. It prints the
@@ -869,6 +872,31 @@ at three pieces:
        dependency root, and both files are std and proptest only (R3.3).
 
    The seed rule extends `gov proptest_seeds` instead (R3.4).
+
+   **As implemented (#2826, 2026-12-27).** These readings are not new rule kinds:
+   - P1 behaviour counts, in each `mod.rs` and `lib.rs` under `src/`, the `fn` bodies, `impl` blocks,
+     `macro_rules!`, inline `mod {}` and item-position macro invocations outside a `fn` body (`include!`,
+     `thread_local!`, `proptest!`). Nested `fn`s and the items of an inline `mod tests {}` count too: M2′
+     forbids the behaviour wherever it sits in the file, and a count that skipped them would not move when
+     a test hub grows.
+   - P4 reads the doc's Source tables: one row per top-level entry of each crate's `src/`, with a charter and,
+     for a folder, the subfolders it holds. A subfolder its row does not list fails (`tests/` hubs aside);
+     deeper folders stay a review call (N1). So a new subfolder of a charted folder edits its row in the same
+     change, and the R4.2 second-level folders are not checked.
+   - P5 reads `src/`, `tests/` and `benches/`. N6 keys a code file by its module path, so `foo/mod.rs` is
+     `parent/foo`, and test files are left out.
+   - P7 rows are keyed `<file> → <target>`, one per site. `tests/support/hygiene.rs` became
+     `hygiene/mod.rs`, so its child `proc_probe` resolves without a `#[path]` from every loader. Six area
+     roots (`guards`, `persist`, `session`, `trace`, `vim`, `vterm`) include core's support files themselves
+     instead of through `tests/support/mod.rs`; they are ratchet rows, removed by #2866.
+   - The crates are the workspace members of the root `Cargo.toml`, so a new crate is checked from its first
+     commit (R4.3).
+   - The ratchet at slice 2 holds 105 rows: 96 `P1 behaviour` (#2829), 6 `P7` (#2866), and 3 `P5 N7`
+     (`apps/tui/benches/term_{scroll,slice,snapshot}.rs`, #2867, which also owns the `scripts/bootstrap.sh`
+     blame hint of R6.4). The move left no M1, test-path, placement or N3/N4/N6 row. A count must equal its
+     ceiling (below it fails until `docs check --write`), and a new row or a raised ceiling fails against
+     the merge base unless the base has no ratchet block at all (this slice's own landing); a later rule
+     kind's seeded rows are reviewed with its D-097 amendment. With no base it fails in CI and warns locally.
 2. **clippy `self_named_module_files`**, per crate, once that crate is clean (R1). It is a second guard that
    costs no maintenance.
 3. **A warn-only tally** in `ruse arch deps` of the folder-level SCC (R4.1). It is a measurement, not a guard.
@@ -1571,6 +1599,23 @@ strings and test items with `rust_discipline.strip_comments_strings` and `source
 - **Naming scans:** N3, N4, N6 and N7.
 - **Name-content match:** 112 of 228.
 - **Scan fit:** the `document → view` forbid list, checked against the `text/` candidates.
+
+### R3.6 measurements (slice 1, recorded 2026-12-27)
+
+Taken from the #2832 PR body: its base `main` against the move, squashed as `1c851a95` (parent `7779f06a`).
+
+| Metric | Before | After |
+| --- | --- | --- |
+| test targets (`cargo test --workspace`; integration binaries plus the lib and bin unit tests) | 129 | 24 |
+| integration binaries in `apps/tui/tests` | 115 | 16 (14 areas and the 2 allocator binaries, R3.5) |
+| integration binaries in `crates/core/tests` | 11 | 5 |
+| `apps/tui/tests` top-level entries | 118 | 32 |
+| tests listed by `cargo test --workspace -- --list` | 4557 | 4559 (the 2 added by #2820 and #2821) |
+
+**Not measured.** #2832 recorded none of the four build numbers R3.6 asks for: the test build cold and after a
+one-line library change, the rebuild after a one-file edit inside one area, the `target/debug/deps` size, and
+the nextest wall time. The "before" tree for these can still be rebuilt from `7779f06a`. R3.6 claims no number,
+so the decision does not depend on them.
 
 ## Appendix A: the replacement `module-layout.md`
 

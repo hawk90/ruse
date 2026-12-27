@@ -15,6 +15,8 @@ rather than guessing a layering from prose.
   4. The INV exemption rule (`exemptions`, RFC-0049 R3, D-091): every exemption from a clippy INV ban
      carries an INV reason, is an `expect` in production code and is never module-wide; no group-level
      `clippy::style`/`clippy::all` exemption in production code.
+  5. A warn-only tally of the folder cycle in each crate's `src/` (`source_scan.folder_tally`, RFC-0054
+     R4.1): a measurement and the trigger for a layering or a crate split, never a failure.
 """
 from __future__ import annotations
 
@@ -185,6 +187,8 @@ def main(argv: list[str]) -> int:
     exempt_errors, scanned = exemptions.check()
     render.bullet(f"INV exemptions: {scanned} files scanned (RFC-0049 R3)", mark="·")
     errors.extend(exempt_errors)
+    # 5. The folder cycle tally (RFC-0054 R4.1): warn-only.
+    warns.extend(f"folder tally (RFC-0054 R4.1, not a gate): {line}" for line in source_scan.folder_tally())
 
     print()
     for w in warns:
