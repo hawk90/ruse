@@ -85,7 +85,7 @@ fn a_save_over_an_external_change_needs_a_bang() {
     ed.keys(":wq\r");
     assert!(ed.is_running(), "`:wq` is refused too");
     ed.keys(":w!\r");
-    support::wait_for_file(&file, b"ne\n");
+    support::expect_file(&file, b"ne\n");
     let b = bar(&mut ed);
     assert!(b.contains("f.txt    tabstop=4"), "{b:?}");
     ed.keys(":q\r");
@@ -170,7 +170,7 @@ fn a_deleted_file_is_e211_not_a_change() {
     let b = bar(&mut ed);
     assert!(!b.contains("E211"), "{b:?}");
     ed.keys(":w\r");
-    support::wait_for_file(&file, b"ne\n");
+    support::expect_file(&file, b"ne\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -189,7 +189,7 @@ fn an_append_to_the_own_file_is_not_a_change() {
     assert!(b.contains("f.txt    tabstop=4"), "{b:?}");
     ed.keys("x");
     ed.keys(":w\r");
-    support::wait_for_file(&file, b"ne\n");
+    support::expect_file(&file, b"ne\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }

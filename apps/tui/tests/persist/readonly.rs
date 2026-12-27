@@ -28,7 +28,7 @@ fn dash_r_opens_read_only_and_w_bang_resets_it() {
     // No `[RO]` after the name once written.
     ed.keys_then_wait_for(":w!\r", "\"f.txt\"");
     assert_eq!(ed.rows()[22], "NORMAL  f.txt");
-    support::wait_for_file(&file, b"ne\n");
+    support::expect_file(&file, b"ne\n");
     // `:set ro` puts it back.
     ed.keys_then_wait_for(":set ro\r", "f.txt [RO]");
     ed.keys(":q\r");

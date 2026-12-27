@@ -8,7 +8,7 @@ use crate::support;
 
 use std::path::Path;
 
-use support::{wait_for_file, Editor, Scratch};
+use support::{expect_file, Editor, Scratch};
 
 fn emacs(dir: &Scratch, config: &str) -> Editor {
     std::fs::create_dir_all(dir.path("home/ruse")).unwrap();
@@ -51,7 +51,7 @@ fn view_read_only_enters_view_mode_and_q_leaves_it_writable() {
     }
     // `q` is View mode's: it quits View mode and makes the buffer writable again, so `z` inserts.
     ed.keys("qz\x18\x13");
-    wait_for_file(&file, b"zone\n");
+    expect_file(&file, b"zone\n");
     // `e` leaves View mode but keeps the buffer read-only.
     ed.keys("\x18\x11e");
     {
@@ -95,7 +95,7 @@ fn revert_without_query_rereads_silently() {
         ed.wait_for_row("two");
     }
     ed.keys("X\x18\x13");
-    wait_for_file(&file, b"Xtwo\n");
+    expect_file(&file, b"Xtwo\n");
     ed.keys("\x18\x03");
     assert_eq!(ed.exit_status(), 0);
 }

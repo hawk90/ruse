@@ -9,7 +9,7 @@ use crate::support;
 
 use std::path::Path;
 
-use support::{wait_for_file, Editor, Scratch};
+use support::{expect_file, Editor, Scratch};
 
 /// Whether `f.txt` has a live journal after a change and a sync.
 fn journaled(dir: &Scratch, setup: &str, env: &[&str]) -> bool {
@@ -79,7 +79,7 @@ fn emacs_auto_save_visited_mode_saves_the_file() {
     let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &["RUSE_PROFILE=emacs"]);
     ed.wait_for_row("f.txt");
     ed.keys("X");
-    wait_for_file(&file, b"Xone\n");
+    expect_file(&file, b"Xone\n");
     ed.keys("\x18\x03");
     assert_eq!(ed.exit_status(), 0);
 }

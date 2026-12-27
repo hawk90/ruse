@@ -38,7 +38,7 @@ fn a_long_error_is_shown_whole_and_enter_is_used_up() {
     // `<CR>` answers the prompt and does not move the cursor down: `x` deletes on line 1.
     ed.keys("\r");
     ed.keys("x:w\r");
-    support::wait_for_file(&file, b"ne\ntwo\n");
+    support::expect_file(&file, b"ne\ntwo\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -52,7 +52,7 @@ fn another_key_clears_the_prompt_and_runs() {
     ed.wait_for_row(HIT_ENTER);
     // `j` runs: the cursor goes to line 2, where `x` deletes.
     ed.keys("jx:w\r");
-    support::wait_for_file(&file, b"one\nwo\n");
+    support::expect_file(&file, b"one\nwo\n");
     // `:` opens the command line straight from the prompt, and the bar is whole again after it.
     ed.keys(&format!(":{}\r", long_command()));
     ed.wait_for_row(HIT_ENTER);
@@ -181,7 +181,7 @@ fn a_tall_message_is_paged_with_more() {
     let rows = ed.wait_for_row("NORMAL  f.txt");
     assert_eq!(rows[0], "one", "{rows:#?}");
     ed.keys("x:w\r");
-    support::wait_for_file(&file, b"ne\ntwo\n");
+    support::expect_file(&file, b"ne\ntwo\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
