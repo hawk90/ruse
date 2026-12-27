@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from . import _support  # noqa: F401
 from rusekit import repo  # noqa: E402
@@ -257,16 +258,45 @@ class CheckTest(unittest.TestCase):
                        "| `apps/tui/src/ui/mod.rs` | P1 behaviour | 1 | |\n"
                        "| `apps/tui/tests/loose.rs` | P3 | 1 | |\n")
         errs = self.errors(ratchet=now, base=old)
-        self.assertEqual(len(errs), 1, errs)
+        self.assertEqual(len(errs), 2, errs)
         self.assertIn("`apps/tui/src/ui/mod.rs` | P1 behaviour is new since the base", errs[0])
+        self.assertIn("`apps/tui/tests/loose.rs` | P3 is new since the base", errs[1])
 
-    def test_a_seed_for_a_new_rule_kind_passes_against_the_base(self):
+    def test_a_row_of_a_kind_the_base_has_no_row_for_still_fails(self):
+        _touch(self.root, "apps/tui/src/ui/ui_extra.rs")
+        _touch(self.root, "apps/tui/src/ui/mod.rs", "mod caret;\nmod image;\nmod ui_extra;\n#[cfg(test)]\nmod tests;\n"
+               "fn f() {}\n")
+        old = CHARTS + ROWS + _ratchet("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 1 | #2829 |\n")
+        now = _ratchet("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 1 | #2829 |\n"
+                       "| `apps/tui/src/ui/ui_extra.rs` | P5 N3 | 1 | |\n")
+        self.assertEqual(self.errors(ratchet=now), [])
+        errs = self.errors(ratchet=now, base=old)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("`apps/tui/src/ui/ui_extra.rs` | P5 N3 is new since the base", errs[0])
+
+    def test_rows_may_be_added_only_where_the_base_has_no_ratchet_block(self):
         _touch(self.root, "apps/tui/tests/loose.rs")
-        base = CHARTS + ROWS + _ratchet()
-        seeded = ml.seed(base, self.root, "#1")
+        seeded = ml.seed(CHARTS + ROWS + _ratchet(), self.root, "#1")
         self.assertIn("| `apps/tui/tests/loose.rs` | P3 | 1 | #1 |", seeded)
-        self.assertEqual(ml.check(seeded, self.root, base), ([], []))
+        self.assertEqual(ml.check(seeded, self.root, CHARTS + ROWS), ([], []))
         self.assertEqual(ml.check(seeded, self.root, ""), ([], []))
+        self.assertIn("is new since the base", ml.check(seeded, self.root, CHARTS + ROWS + _ratchet())[0][0])
+
+    def _run(self, env):
+        _touch(self.root, ml.DOC, CHARTS + ROWS + _ratchet())
+        with mock.patch.dict(os.environ, env, clear=False):
+            if not env:
+                os.environ.pop("GITHUB_BASE_REF", None)
+            return ml.run(self.root)
+
+    def test_no_base_fails_on_a_ci_pull_request_and_warns_locally(self):
+        errs, warns = self._run({"GITHUB_BASE_REF": "main"})
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("not compared with a base (no merge base with origin/main)", errs[0])
+        self.assertEqual(warns, [])
+        errs, warns = self._run({})
+        self.assertEqual(errs, [])
+        self.assertIn("not compared with a base", warns[0])
 
     def test_a_new_workspace_crate_is_checked_from_its_first_commit(self):
         _touch(self.root, "crates/dap/Cargo.toml")

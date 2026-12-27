@@ -30,16 +30,17 @@ Exceptions are rows of the doc. A permanent row is `| `<path>` | <rule> | <reaso
 block. A ratchet row is `| `<path>` | <rule> | <ceiling> | <tracked in> |` inside it: the file's count must
 equal its ceiling. A count above it fails; a count below it fails until `write=True` lowers the ceiling, which
 also removes the rows at 0 and never adds a row. A row that matches no violation fails, so neither table can
-go stale. Against the merge base with `origin/main` (`base_text`), a new ratchet row or a raised ceiling
-fails, unless its rule kind has no row on the base: that is a new rule kind's first landing, whose rows
-`seed()` writes (a D-097 amendment).
+go stale. Against the doc at the merge base (`rusekit.base`), a new ratchet row or a raised ceiling fails,
+unless the base has no ratchet block at all (the ratchet's own landing). A later rule kind's rows are written
+by `seed()` and land with its D-097 amendment, reviewed in that diff. No base fails on a CI pull request
+(`GITHUB_BASE_REF` set) and warns locally.
 """
 from __future__ import annotations
 
 import os
 import re
-import subprocess
 
+from rusekit import base
 from rusekit.arch import exemptions, rust_attrs, source_scan
 from rusekit.gov.rust_discipline import strip_comments_strings
 
@@ -354,45 +355,32 @@ def seed(text: str, root: str, note: str = "") -> str:
 
 
 def base_text(root: str) -> tuple[str | None, str]:
-    """(the doc at the merge base of HEAD with `origin/$GITHUB_BASE_REF` or `origin/main`, how). The text is
-    "" when the doc does not exist there, and None when there is no base to read."""
-    env = (os.environ.get("GITHUB_BASE_REF") or "").strip()
-    ref = f"origin/{env}" if env else "origin/main"
-
-    def git(*args):
-        try:
-            p = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            return 127, ""
-        return p.returncode, p.stdout
-
-    code, mb = git("merge-base", "HEAD", ref)
-    if code != 0 or not mb.strip():
-        return None, f"no merge base with {ref}"
-    rev = mb.strip()
-    code, text = git("show", f"{rev}:{DOC}")
-    return (text if code == 0 else ""), f"merge base {rev[:10]} with {ref}"
+    """(the doc at the merge base, `rusekit.base`; how). "" when the doc does not exist there, None when there
+    is no base to read."""
+    return base.file_at_merge_base(DOC, base.base_ref(), root)
 
 
-def base_errors(text: str, base: str) -> list[str]:
-    """A ratchet row new since `base`, or a ceiling above the base's; a rule kind with no row on the base is
-    a first landing and may add rows."""
+def base_errors(text: str, base_doc: str) -> list[str]:
+    """A ratchet row new since `base_doc`, or a ceiling above the base's. Rows may be added only where the
+    base has no ratchet block at all (the ratchet's own landing); a later rule kind's seed lands with its
+    D-097 amendment and is reviewed in that diff."""
+    if RATCHET_BEGIN not in base_doc:
+        return []
     _, now, _ = _rows(text)
-    _, old, _ = _rows(base)
-    kinds = {rule for _, rule in old}
+    _, old, _ = _rows(base_doc)
     errors = []
     for (path, rule), (ceiling, _) in sorted(now.items()):
         if (path, rule) in old:
             if ceiling > old[(path, rule)][0]:
                 errors.append(f"{DOC}: the ratchet row `{path}` | {rule} rose from {old[(path, rule)][0]} to "
                               f"{ceiling} since the base; a ceiling only falls (fix the file instead)")
-        elif rule in kinds:
+        else:
             errors.append(f"{DOC}: the ratchet row `{path}` | {rule} is new since the base; a ratchet only "
                           "loses rows (fix the file, or give it a permanent row with its reason)")
     return errors
 
 
-def check(text: str, root: str, base: str | None = None) -> tuple[list[str], list[str]]:
+def check(text: str, root: str, base_doc: str | None = None) -> tuple[list[str], list[str]]:
     permanent, ratchet, errors = _rows(text)
     counts, stale = _counts(text, root)
     errors.extend(stale)
@@ -414,8 +402,8 @@ def check(text: str, root: str, base: str | None = None) -> tuple[list[str], lis
                       "(`python3 tools/ruse.py docs check --write`)")
     for path, rule in sorted(ratchet.keys() & permanent):
         errors.append(f"{DOC}: `{path}` | {rule} is both a permanent and a ratchet row; keep one")
-    if base is not None:
-        errors.extend(base_errors(text, base))
+    if base_doc is not None:
+        errors.extend(base_errors(text, base_doc))
     return errors, []
 
 
@@ -430,9 +418,10 @@ def run(root: str, write: bool = False) -> tuple[list[str], list[str]]:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(new)
             text = new
-    base, how = base_text(root)
-    errors, warns = check(text, root, base)
-    if base is None:
-        warns.append(f"{DOC}: the ratchet was not compared with a base ({how}); a raised ceiling or a new "
-                     "row is caught only where `origin/main` exists")
+    base_doc, how = base_text(root)
+    errors, warns = check(text, root, base_doc)
+    if base_doc is None:
+        msg = (f"{DOC}: the ratchet was not compared with a base ({how}); a raised ceiling or a new row "
+               "would go unseen")
+        (errors if base.missing_base_is_error() else warns).append(msg)
     return errors, warns

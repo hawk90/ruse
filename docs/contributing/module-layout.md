@@ -163,10 +163,11 @@ ceiling:
   also removes the rows at 0, and never adds a row or raises a ceiling;
 - a row that matches no violation fails. There are no glob rows.
 
-`docs check` also compares the rows with the copy of this file at the merge base with `origin/main`: a new
-row or a raised ceiling fails, unless its rule kind has no row on the base. That is a new rule kind's first
-landing (a D-097 amendment), whose rows `module_layout.seed()` writes. Without `origin/main` the comparison is
-skipped with a warning.
+`docs check` also compares the rows with the copy of this file at the merge base with `origin/main` (or
+`origin/$GITHUB_BASE_REF`): a new row or a raised ceiling fails. Rows are added only where the base has no
+ratchet block at all, as in the change that introduced it. A later rule kind's rows are written by
+`module_layout.seed()` and land with its D-097 amendment, reviewed in that diff. With no base, the comparison
+fails on a CI pull request and is skipped with a warning locally.
 
 The `P1 behaviour` rows go with RFC-0054 slice 4 (#2829), the `P7` rows with #2866, and the `P5 N7` rows
 (the `term_*` benches) with #2867.

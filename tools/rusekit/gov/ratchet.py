@@ -24,12 +24,11 @@ its default ratchet compares or lists may be classified. Auto-discovered into `r
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import base, render, repo  # noqa: E402
 from rusekit.gov import parity_discovery, review_coverage  # noqa: E402
 
 BASELINE = "spec/parity/ratchet.yaml"
@@ -61,28 +60,17 @@ def current_buckets() -> dict:
             "backlog": backlog, "legacy_in_prd": legacy, "review_machine_unwired": _review_unwired()}
 
 
-def base_ref(explicit: str | None) -> str | None:
-    if explicit:
-        return explicit
-    env = (os.environ.get("GITHUB_BASE_REF") or "").strip()
-    return f"origin/{env}" if env else "origin/main"
+base_ref = base.base_ref
 
 
 def base_baseline(ref: str) -> tuple[dict | None, str]:
     """The ratchet file as of the merge base with `ref`: (data, how). data None = could not be read;
     {} = the file does not exist there (nothing to compare)."""
-    code, mb = repo._git("merge-base", "HEAD", ref)
-    if code != 0 or not mb.strip():
-        return None, f"no merge base with {ref}"
-    rev = mb.strip()
-    code, _ = repo._git("cat-file", "-e", f"{rev}:{BASELINE}")
-    if code != 0:
-        return {}, f"{BASELINE} absent at {rev[:10]}"
-    code, text = repo._git("show", f"{rev}:{BASELINE}")
-    if code != 0:
-        return None, f"cannot read {BASELINE} at {rev[:10]}"
+    text, how = base.file_at_merge_base(BASELINE, ref)
+    if not text:
+        return ({} if text == "" else None), how
     try:
-        return yaml.safe_load(text) or {}, f"merge base {rev[:10]} with {ref}"
+        return yaml.safe_load(text) or {}, how
     except yaml.YAMLError as e:
         return None, f"base {BASELINE} does not parse: {e}"
 
@@ -138,16 +126,16 @@ def main(argv=None) -> int:
             tighten.append(f"{b}: {cur} is below ceiling {ceil} — lower the ceiling to lock the gain")
 
     ref = base_ref(args.base)
-    base, how = base_baseline(ref) if repo.is_git_repo() else (None, "not a git checkout")
+    based, how = base_baseline(ref) if repo.is_git_repo() else (None, "not a git checkout")
     raises: list[str] = []
-    if base is None:
-        if os.environ.get("GITHUB_BASE_REF") or args.base:
+    if based is None:
+        if base.missing_base_is_error(args.base):
             rose.append(f"cannot compare ceilings with the base ({how}) — a raised ceiling would go unseen")
         else:
             render.warn(f"raised-ceiling check skipped: {how} (pass --base)")
     else:
         render.field("compared with", how)
-        raises = unexplained_raises(base, head, current)
+        raises = unexplained_raises(based, head, current)
 
     for r in rose + raises:
         render.bullet(r, mark="!")

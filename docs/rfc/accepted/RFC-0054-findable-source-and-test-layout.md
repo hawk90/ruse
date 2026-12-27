@@ -895,7 +895,8 @@ at three pieces:
      (`apps/tui/benches/term_{scroll,slice,snapshot}.rs`, #2867, which also owns the `scripts/bootstrap.sh`
      blame hint of R6.4). The move left no M1, test-path, placement or N3/N4/N6 row. A count must equal its
      ceiling (below it fails until `docs check --write`), and a new row or a raised ceiling fails against
-     the merge base unless its rule kind is new there.
+     the merge base unless the base has no ratchet block at all (this slice's own landing); a later rule
+     kind's seeded rows are reviewed with its D-097 amendment. With no base it fails in CI and warns locally.
 2. **clippy `self_named_module_files`**, per crate, once that crate is clean (R1). It is a second guard that
    costs no maintenance.
 3. **A warn-only tally** in `ruse arch deps` of the folder-level SCC (R4.1). It is a measurement, not a guard.
