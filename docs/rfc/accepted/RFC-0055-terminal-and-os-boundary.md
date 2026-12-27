@@ -1115,15 +1115,15 @@ platform_containment:
 
 ### Slices and what waits for them
 
-The slices are issues to file under #2844. They land as **bundle PRs per wave** (the maintainer: "PR 잦으면
+The slices are filed under #2844 as #2870-#2874 (S0 #2870, S1 #2871, S2 #2872, S3 #2873, S4 #2874). They land as **bundle PRs per wave** (the maintainer: "PR 잦으면
 너무 안좋으니깐 뭉치는건 어때? 한번에 올리자"; frequent PRs are bad, so bundle them and upload at once).
 Pure moves and merge-gated changes stay in their own PRs.
 
 | Slice | Content | Patterns | After | Milestone | PRs [reasoned] | Rollback |
 | --- | --- | --- | --- | --- | --- | --- |
 | **S0** | `platform_containment` + ceilings (R5); INV-PLATFORM-CONTAIN; amend `DEP-CROSSTERM`'s exit strategy (S8) | — | — | v0.2.23 | 1 | delete the rule |
-| **S1** | the recording format, `tools/tty_record`, `TtyBytes` (real, recording, faulty), `Headless::feed_bytes` (boundaries from the recording's reads) and `parse_keys` through `Decoder` (`expire()` after each notation key; never split inside a key); replay (R3); INV-PORT-CONFORM text (with `TtyBytes`, its first port); tmux both formats (have), dumb, Apple Terminal, xterm on macOS; Linux by the maintainer; `spec/tty-matrix.yaml` | Adapter/Port, recorder tool, State machine | — | v0.2.23 | 2 | delete the corpus, the port and the test; the decoder is untouched |
-| **S2** | `negotiate.rs` + `profiles.rs` (R2); `caps/mod.rs:42-64` → rows; the startup Factory; INV-PROTOCOL-PURE edge and text | State machine, Table-driven profile, Factory | RFC-0030 slice 2b (#2680, the probe through the decoder) | v0.2.23 | 1-2 | revert; the ledger API is unchanged |
+| **S1** | the recording format, `tools/tty_record`, `TtyBytes` (real, recording, faulty), `Headless::feed_bytes` (boundaries from the recording's reads) and `parse_keys` through `Decoder` (`expire()` after each notation key; never split inside a key); replay (R3); INV-PORT-CONFORM text (with `TtyBytes`, its first port); tmux both formats (have), dumb, Apple Terminal, xterm on macOS; Linux by the maintainer; `spec/tty-matrix.yaml` | Adapter/Port, recorder tool, State machine | S0, for the ratchet only | v0.2.23 | 2 | delete the corpus, the port and the test; the decoder is untouched |
+| **S2** | `negotiate.rs` + `profiles.rs` (R2); `caps/mod.rs:42-64` → rows; the startup Factory; INV-PROTOCOL-PURE edge and text | State machine, Table-driven profile, Factory | RFC-0030 slice 2b (#2680, merged in #2847; the probe through the decoder) | v0.2.23 | 1-2 | revert; the ledger API is unchanged |
 | **S3** | `encode/`: the SGR writer, mode push and pop, restore bytes; `crossterm::{terminal,cursor,style}` out of `ui/` and `app/`; size from `TtyBytes`; the stalled-tty lifecycle case (#2851) and a bounded or non-blocking restore write | Composition, RAII guard | RFC-0031 merged (#1011's branch, unpushed); if RFC-0031 is rejected, S3 is encode-only (mode push and pop, restore bytes, size; crossterm's SGR writer stays) | v0.2.24 | 2 | revert; crossterm output stays underneath |
 | **S4** | containment moves + `Fs`, `ChildStreams`, widened `Pty`, `Clock` (if Q5) + fault fakes + conformance suites (R4); the pty capability; Headless fakes; move upper tests off the PTY | Adapter/Port, Composition, Null Object | S1 | v0.2.24-v0.2.25 | 3-5, by effect | revert per PR; content-identical renames first (RFC-0054 R6) |
 
@@ -1140,7 +1140,8 @@ Pure moves and merge-gated changes stay in their own PRs.
 
 **v0.2.23 (47 open), by slice:**
 - **S1:**
-  - #1118 needs xterm and tmux recordings before ruse requests modifyOtherKeys.
+  - #1118 needs xterm and tmux recordings before ruse requests modifyOtherKeys. Note: #1118 goes ahead on nvim
+    probes (decided after acceptance, see #2871); S1 records its xterm and tmux traces afterwards.
   - #2841 needs a recorded reply.
   - #2770 and #2771 move into the replay and `TtyBytes` fault tests.
 - **S2:** #627, #1011, #1869, #1868 (measured per family).

@@ -2926,9 +2926,9 @@ related:
     `DEP-CROSSTERM`'s exit strategy becomes "the `TtyBytes` port and the pure encoder".
   - XPLAT-003's "signal semantics abstracted" is met by one contained signals module with a conformance suite on
     both OSes, not by a trait.
-- **Rollout:** tracking #2844, one issue per slice. S0 ratchet + DEP-CROSSTERM amendment (v0.2.23); S1 recordings,
-  `TtyBytes`, byte-fed Headless (v0.2.23); S2 negotiation + profiles + Factory, after RFC-0030 slice 2b #2680
-  (v0.2.23); S3 encode and the stalled-tty case, after RFC-0031 (#1011), encode-only if RFC-0031 is rejected
+- **Rollout:** tracking #2844; slices S0 #2870, S1 #2871, S2 #2872, S3 #2873, S4 #2874. S0 ratchet +
+  DEP-CROSSTERM amendment (v0.2.23); S1 recordings, `TtyBytes`, byte-fed Headless (v0.2.23); S2 negotiation +
+  profiles + Factory, after RFC-0030 slice 2b #2680 (merged in #2847) (v0.2.23); S3 encode and the stalled-tty case, after RFC-0031 (#1011), encode-only if RFC-0031 is rejected
   (v0.2.24); S4 OS containment, `Fs`/`ChildStreams`/`Pty`/`Clock` ports, fault fakes, conformance suites, upper
   tests off the PTY (v0.2.24-v0.2.25). Bundle PRs per wave; moves and merge-gated changes apart.
 - **Rejected:** ports on every effect (A′: signals and waker buy no bug class; no new port for the output sink; it
