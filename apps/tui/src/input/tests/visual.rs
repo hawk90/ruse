@@ -725,3 +725,62 @@ fn visual_star_hash_emit_search_selection() {
         Feed::Cmd(Command::ReplaceSelection('*'))
     );
 }
+
+#[test]
+fn visual_hands_out_the_viewport_motions_normal_does() {
+    // `H` / `M` / `L` are one motion table in every mode (#2512): Visual hands them to the frontend with
+    // the count, as Normal does, and the finished motion moves the selection's cursor.
+    for kind in [
+        SelectKind::Charwise,
+        SelectKind::Linewise,
+        SelectKind::Blockwise,
+    ] {
+        let vis = Mode::Visual { kind };
+        for (c, motion) in [
+            ('H', ScreenMotion::ViewHigh),
+            ('M', ScreenMotion::ViewMiddle),
+            ('L', ScreenMotion::ViewLow),
+        ] {
+            for mode in [Mode::Normal, vis] {
+                let mut e = InputEngine::new();
+                assert_eq!(e.feed(k('3'), mode), Feed::Pending);
+                assert_eq!(
+                    e.feed(k(c), mode),
+                    Feed::ScreenMotion { motion, count: 3 },
+                    "{c} in {mode:?}"
+                );
+                assert!(!e.has_op(), "{c} in {mode:?} keeps 'scrolloff'");
+                assert_eq!(
+                    e.screen_op(motion, 3, 7),
+                    Feed::Cmd(Command::Move(7, Motion::GotoLine))
+                );
+            }
+        }
+    }
+    // Under an operator the motion continues it, and `has_op` drops 'scrolloff'.
+    let mut e = InputEngine::new();
+    e.feed(k('d'), Mode::Normal);
+    assert_eq!(
+        e.feed(k('L'), Mode::Normal),
+        Feed::ScreenMotion {
+            motion: ScreenMotion::ViewLow,
+            count: 1
+        }
+    );
+    assert!(e.has_op());
+    assert_eq!(
+        e.screen_op(ScreenMotion::ViewLow, 1, 9),
+        Feed::Cmd(Command::Delete(9, Motion::GotoLine))
+    );
+    // In Select a typed `L` still replaces the selection.
+    let mut e = InputEngine::new();
+    assert_eq!(
+        e.feed(
+            k('L'),
+            Mode::Select {
+                kind: SelectKind::Charwise
+            }
+        ),
+        Feed::Cmd(Command::ReplaceSelection('L'))
+    );
+}

@@ -39,6 +39,23 @@ pub(crate) fn motion_key(code: KeyCode) -> Option<Motion> {
     })
 }
 
+/// The viewport motion `H` / `M` / `L` name: a cursor motion of the same table as [`motion_key`]'s, whose
+/// target line only the frontend knows, so the engine hands it out as a [`super::Feed::ScreenMotion`].
+pub(crate) fn viewport_key(code: KeyCode) -> Option<super::ScreenMotion> {
+    use super::ScreenMotion;
+    Some(match code {
+        KeyCode::Char('H') => ScreenMotion::ViewHigh,
+        KeyCode::Char('M') => ScreenMotion::ViewMiddle,
+        KeyCode::Char('L') => ScreenMotion::ViewLow,
+        _ => return None,
+    })
+}
+
+/// Whether `code` is a cursor motion key: one table for Normal, under an operator and in Visual (#2512).
+pub(crate) fn is_motion_key(code: KeyCode) -> bool {
+    motion_key(code).is_some() || viewport_key(code).is_some()
+}
+
 /// The text object a char names after `i`/`a`, or `None` if the char is not a text-object selector. `inner`
 /// picks `i…` (interior) vs `a…` (around). Aliases collapse per Vim: `b`≡`(`≡`)`, `B`≡`{`≡`}`, `]`≡`[`, etc.
 ///
@@ -82,7 +99,7 @@ pub(super) fn continues_op(op: super::Op, key: KeyEvent) -> bool {
     // Chords (`d<C-v>`, `d<C-j>`, `d<C-k>`) are decided by the engine's chord table, never here.
     debug_assert!(!super::is_chord(key), "chords are resolved by feed_chord");
     // `<Space>` / `<BS>` are the wrapping `l` / `h` (`Motion::WrapRight` / `WrapLeft`).
-    if motion_key(key.code).is_some() || key.code == KeyCode::Backspace {
+    if is_motion_key(key.code) || key.code == KeyCode::Backspace {
         return true;
     }
     let KeyCode::Char(c) = key.code else {

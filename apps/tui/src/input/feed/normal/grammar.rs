@@ -7,7 +7,9 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ruse_core::{Command, ForcedWise, Motion, SelectKind};
 
-use crate::input::{motion_key, push_count_digit, Awaiting, Feed, InputEngine, Ns, Op, OpPending};
+use crate::input::{
+    motion_key, push_count_digit, viewport_key, Awaiting, Feed, InputEngine, Ns, Op, OpPending,
+};
 
 impl InputEngine {
     /// The count / operator / motion grammar and the Normal-only keys: what is left of `feed_base` once
@@ -20,6 +22,9 @@ impl InputEngine {
             KeyCode::Char('0') => self.motion(Motion::LineStart),
             code if motion_key(code).is_some() => {
                 self.motion(motion_key(code).expect("guarded by is_some"))
+            }
+            code if viewport_key(code).is_some() => {
+                self.screen_motion(viewport_key(code).expect("guarded by is_some"))
             }
             // `<Space>` / `<BS>` move like `l` / `h` but wrap across lines (nvim's default 'whichwrap' is
             // `b,s`); under an operator see [`Motion::WrapRight`] / [`Motion::WrapLeft`].

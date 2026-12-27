@@ -254,6 +254,7 @@ impl Session {
     /// where the window's screen rows are known.
     fn engine_feed(&mut self, key: KeyEvent, frame: &FrameCtx) -> Feed {
         let focused_h = self.focused_height(frame);
+        let so = self.scrolloff_rows();
         let Session {
             ed: Editing { ws, status, .. },
             line_idx,
@@ -270,11 +271,13 @@ impl Session {
         }
         // A screen-line motion (#615) lands where the window's screen rows say; the engine finishes it.
         let fed = match fed {
-            // `.` of a change over `H` / `M` / `L` resolves the line in the window as it is now (#1577);
-            // the repeat runs as an operator's, so 'scrolloff' does not apply.
+            // `H` / `M` / `L` (and `.` of a change over one, #1577) land on a line of the window as it is
+            // now. The bare move keeps the 'scrolloff' margin, in Normal and Visual alike; under an operator
+            // nvim ignores it, so `dH` / `dL` reach the true top / bottom line.
             Feed::ScreenMotion { motion, count } if motion.is_viewport() => {
                 let fv = focused_folds(folds, ws);
-                let row = viewport_line(motion, count, 0, ws, frame, line_idx, fv, focused_h);
+                let so = if engine.has_op() { 0 } else { so };
+                let row = viewport_line(motion, count, so, ws, frame, line_idx, fv, focused_h);
                 engine.screen_op(motion, count, u32::try_from(row + 1).unwrap_or(u32::MAX))
             }
             Feed::ScreenMotion { motion, count } => {
