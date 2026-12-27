@@ -41,10 +41,12 @@ import unicodedata
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OUT = REPO_ROOT / "crates" / "core" / "src" / "case_tables.rs"
+OUT = REPO_ROOT / "crates" / "core" / "src" / "chars" / "case_tables.rs"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 import emacs_oracle  # noqa: E402
+from rusekit import live_paths  # noqa: E402
 import oracle  # noqa: E402
 
 MAX_CP = 0x10FFFF
@@ -243,6 +245,7 @@ def generate() -> str:
 
 
 def main(argv: list[str]) -> int:
+    live_paths.committed_output(OUT, "case_tables")
     text = generate()
     if "--check" in argv:
         if OUT.read_text(encoding="utf-8") != text:

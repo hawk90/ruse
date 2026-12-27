@@ -23,7 +23,7 @@ import sys
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 LIST = "tests/quarantine.yaml"
 ROOTS = ("crates", "apps")
@@ -67,10 +67,7 @@ def scan_workspace() -> list[dict]:
 
 
 def load() -> list[dict]:
-    p = repo.path(LIST)
-    if not os.path.isfile(p):
-        return []
-    with open(p, encoding="utf-8") as fh:
+    with open(live_paths.require(repo.path(LIST), "gov quarantine"), encoding="utf-8") as fh:
         return (yaml.safe_load(fh) or {}).get("quarantine") or []
 
 
@@ -122,6 +119,7 @@ def validate(entries: list[dict], ignored: list[dict], today: datetime.date | No
     return errors, warns
 
 
+@live_paths.reports_stale
 def main(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="ruse gov quarantine").parse_args(argv)
     entries = load()

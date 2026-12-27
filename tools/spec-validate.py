@@ -11,7 +11,8 @@ Runs from the repo root. Enforces the doc-system discipline (one fact one home r
   4. POLICY `invariants:` resolve to the INV-* registry (docs/invariants/reference-invariants.md).
   5. POLICY `antipattern.refs` resolve to a real anti-pattern catalog ID (docs/anti-patterns), and each
      `evidence_tests` entry names a cited evidence and an existing test file.
-  6. context-profiles `include` resolve to a known ID (F/C/ENG/ARCH/D/INV) or an existing file.
+  6. context-profiles `include` resolve to a known ID (F/C/ENG/ARCH/D/INV) or an existing file (a path that
+     does not exist fails).
   7. Every Markdown relative link under spec/ and docs/ resolves.
 
 Exit code 0 = PASS, 1 = FAIL. This is intentionally precise (no fuzzy free-text ref checking) so it has
@@ -201,14 +202,10 @@ for sid,s in (cfg.get("settings") or {}).items():
 
 # ---------- 6. context-profiles include ----------
 KNOWN = FEAT|COMP|ENG|ARCH|D|INV
-for name,p in (prof.get("profiles") or {}).items():
-    for inc in p.get("include",[]) or []:
-        if inc in KNOWN: continue
-        # allow doc paths / anchors
-        cand = os.path.normpath(os.path.join("spec", inc.split("#")[0]))
-        if os.path.exists(cand) or os.path.exists(inc.split("#")[0]): continue
-        if ap_ok(inc): continue
-        warn(f"context-profiles {name}: include '{inc}' does not resolve to a known ID or file")
+from rusekit import live_paths as _lp  # noqa: E402
+_perr, _pwarn = _lp.context_profile_paths(prof, ROOT, lambda inc: inc in KNOWN or ap_ok(inc))
+for m in _perr: err(m)
+for m in _pwarn: warn(m)
 
 # ---------- 7. Markdown relative links ----------
 mdfiles = glob.glob("spec/**/*.md", recursive=True) + glob.glob("docs/**/*.md", recursive=True)

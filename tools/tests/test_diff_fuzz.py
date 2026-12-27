@@ -71,6 +71,32 @@ class GeneratorTest(unittest.TestCase):
         got = df.census_conflicts(vocab={"normal": {"<C-k>", "\\", "x", "<C-\\>n"}, "visual": {"<C-k>"}})
         self.assertEqual(got, ["normal: <C-\\>n", "normal: <C-k>", "normal: \\"])
 
+    def test_the_census_is_checked_in_the_mode_a_key_is_typed_in(self):
+        entries = [("normal", "gJ"), ("normal.g", "gU{motion}"), ("normal.g", "'[\"x]gP'"),
+                   ("normal.g", "g CTRL-A"), ("operator_pending", "w"), ("cmdline", "<CR>"),
+                   ("normal", "'{'"), ("text_object", "a{"), ("normal", "'`{'")]
+        census = "".join(f"\n- id: k{i}\n  surface: mode_key.{s}\n  key: {k}\n  status: unsupported\n"
+                         for i, (s, k) in enumerate(entries))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mode_key.yaml"
+            path.write_text("entries:" + census, encoding="utf-8")
+            got = df.census_conflicts(path)
+        # `gJ` is typed as a `g` key, not a Normal one; `g CTRL-A` is `g<C-a>`, not every `g` key; a literal
+        # `{` is a key, not an argument (`a{` is not every `a` object, `` `{ `` not every mark jump).
+        self.assertEqual(got, ["cmdline: <CR>", "normal.g: gP", "normal.g: gU", "normal.g: gUU", "normal: {",
+                               "operator_pending: w", "text_object: a{"])
+
+    def test_a_combining_mark_is_one_key_with_its_base(self):
+        self.assertEqual(df.tokens("ie\u0301x<Esc>\u0301"), ["i", "e\u0301", "x", "<Esc>", "\u0301"])
+        self.assertIsNone(df.join_keys(["i", "\u0301"]))
+        self.assertEqual(df.join_keys(["i", "e\u0301", "<Esc>"]), "ie\u0301<Esc>")
+
+    def test_a_bracket_span_the_session_already_types_is_kept(self):
+        self.assertEqual(df.literal_spans("j<2i>dd<Esc>"), {"<2i>"})
+        self.assertIsNone(df.join_keys(list("<2i>")))
+        self.assertEqual(df.join_keys(list("<2i>"), {"<2i>"}), "<2i>")
+        self.assertIsNone(df.join_keys(list("<F1>"), {"<2i>"}))
+
     def test_keys_split_and_join_as_both_editors_read_them(self):
         self.assertEqual(df.tokens("d<C-v>j<<CR>i<tag><Esc>"),
                          ["d", "<C-v>", "j", "<", "<CR>", "i", "<", "t", "a", "g", ">", "<Esc>"])
@@ -138,6 +164,31 @@ class MinimiserTest(unittest.TestCase):
         self.assertEqual(df.gs.signature(got["diffs"]), ("text",))
         self.assertIn("dd", got["fixture"]["keys"])
 
+    def test_the_stages_repeat_until_nothing_is_removed(self):
+        # A `zap` word needs a `j` key: the keys stage can drop `j` only after the words stage dropped `zap`.
+        def ev(batch):
+            out = []
+            for fx in batch:
+                toks, words = df.tokens(fx["keys"]), " ".join(fx["lines"]).split()
+                hit = "qux" in words and ["d", "d"] == toks[-3:-1] and ("j" in toks or "zap" not in words)
+                out.append(["text a != b"] if hit else [])
+            return out
+        fx = df.make_fixture("t", ["foo qux zap"], [["jdd", "op:dd"]], ())
+        state = {}
+        got = df.run_minimisers({"k": (df.minimise(fx, ("text",), ["text a != b"], state), state)}, ev,
+                                time.monotonic() + 60)["k"]
+        self.assertEqual((got["fixture"]["keys"], got["fixture"]["lines"]), ("dd<Esc>", ["qux"]))
+        self.assertEqual(got["passes"], 3)
+        self.assertNotIn("partial", got)
+
+    def test_a_bracket_span_the_session_types_survives_the_keys_stage(self):
+        ev = lambda batch: [["text a != b"] if "<2i>" in fx["keys"] else [] for fx in batch]  # noqa: E731
+        fx = df.make_fixture("t", ["a"], [["j<2i>", "op:<:tobj"]], ())
+        state = {}
+        got = df.run_minimisers({"k": (df.minimise(fx, ("text",), ["text a != b"], state), state)}, ev,
+                                time.monotonic() + 60)["k"]
+        self.assertEqual(got["fixture"]["keys"], "<2i><Esc>")
+
     def test_a_spent_budget_returns_the_progress_so_far(self):
         got = self.run_one(self.FX, deadline=time.monotonic() - 1)
         self.assertTrue(got["partial"])
@@ -198,6 +249,26 @@ class FuzzTest(unittest.TestCase):
         for fx in seen:
             members = classes[df.bucket(fx, ["text a != b"])]
             self.assertEqual(df.gs.size(fx), min(df.gs.size(m) for m in members))
+
+    def test_core_classes_are_minimised_first_then_the_largest(self):
+        # Every case diverges; one case in five on the text (core), the rest on a mark (extended).
+        def ev(batch):
+            return [["text a != b"] if int(fx["name"].rsplit("-", 1)[1]) % 5 == 0 else ["mark 'a [1,0] != [2,0]"]
+                    for fx in batch]
+        rec = df.fuzz(5, 120, 30, ev, (), batch=40, max_minimise=3, log=lambda _: None)
+        classes = {}
+        for i, fx in enumerate(df.cases(5, 120, ())):
+            d = ev([{**fx, "name": f"x-{i}"}])[0]
+            classes.setdefault(df.bucket(fx, d), 0)
+            classes[df.bucket(fx, d)] += 1
+        core = sorted((k for k in classes if k.startswith("text")), key=lambda k: -classes[k])
+        self.assertGreater(len(classes), 3)
+        self.assertGreaterEqual(len(core), 3)
+        self.assertLess(classes[core[2]], max(classes.values()))
+        got = [f["bucket"] for f in rec["findings"]]
+        self.assertEqual([classes[k] for k in got], [classes[k] for k in core[:3]])
+        self.assertTrue(all(k.startswith("text") for k in got), got)
+        self.assertFalse(any(f["partial"] for f in rec["findings"]))
 
     def test_a_run_reports_minimised_classes(self):
         logs = []

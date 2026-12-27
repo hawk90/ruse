@@ -1621,7 +1621,8 @@ items:
   - D
   tag: H
   moves_cursor: true
-  status: deferred
+  status: targeted
+  family: FAM-EDIT-VIM-GRAMMAR
 - id: nvim.key.normal.I
   surface: mode_key.normal
   key: I
@@ -1658,7 +1659,8 @@ items:
   - D
   tag: L
   moves_cursor: true
-  status: deferred
+  status: targeted
+  family: FAM-EDIT-VIM-GRAMMAR
 - id: nvim.key.normal.M
   surface: mode_key.normal
   key: M
@@ -1667,7 +1669,8 @@ items:
   - D
   tag: M
   moves_cursor: true
-  status: deferred
+  status: targeted
+  family: FAM-EDIT-VIM-GRAMMAR
 - id: nvim.key.normal.N
   surface: mode_key.normal
   key: N

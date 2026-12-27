@@ -38,7 +38,7 @@ import sys
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 PRD = "spec/PRD.yaml"
 CFG = "spec/config-schema.yaml"
@@ -49,11 +49,8 @@ SCREENED_STATUS = {"targeted", "intentionally-different"}
 
 
 def _load(path: str) -> dict:
-    try:
-        with open(repo.path(path), encoding="utf-8") as fh:
-            return yaml.safe_load(fh) or {}
-    except FileNotFoundError:
-        return {}
+    with open(live_paths.require(repo.path(path), "gov implementable"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
 
 
 def census_index() -> dict:
@@ -159,6 +156,7 @@ def detail(fid: str, a: dict) -> None:
         render.fail("chain not closed — screen the census / repoint legacy before implementing")
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="gov implementable")
     ap.add_argument("feature", nargs="?", help="feature id, e.g. F-003; omit for an all-mvp summary")

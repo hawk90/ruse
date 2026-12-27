@@ -34,6 +34,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from oracle import OracleError, assert_pin, nvim_binary, nvim_version, read_pin  # noqa: E402
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from rusekit import live_paths  # noqa: E402
 
 ROWS, COLS = 24, 80
 VTTEST_VERSION = "2.7 (20251205)"
@@ -125,6 +127,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default=DEFAULT_OUT)
     args = ap.parse_args()
+    out = live_paths.output(args.out, DEFAULT_OUT, "vttest_record")
     # The screens are nvim's libvterm answers: refuse a binary off the pin, as the oracle does. The script
     # still runs under `-l`: it parses no Ex range, so `-l`'s `silent_mode` (#2332) does not reach it.
     try:
@@ -155,7 +158,7 @@ def main():
         "regenerate": "python3 tools/parity/vttest_record.py",
         "screens": screens,
     }
-    with open(args.out, "w", encoding="utf-8") as f:
+    with open(out, "w", encoding="utf-8") as f:
         json.dump(fixture, f, indent=1, ensure_ascii=False)
         f.write("\n")
 

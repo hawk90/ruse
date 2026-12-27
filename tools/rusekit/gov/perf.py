@@ -25,7 +25,7 @@ import sys
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 BASELINE = "spec/perf-baseline.yaml"
 MANIFESTS = ["crates/core/Cargo.toml", "apps/tui/Cargo.toml"]
@@ -35,10 +35,7 @@ def registered_benches() -> set[str]:
     """The `name` of every `[[bench]]` across the workspace manifests."""
     names: set[str] = set()
     for manifest in MANIFESTS:
-        p = repo.path(manifest)
-        if not os.path.exists(p):
-            continue
-        with open(p, encoding="utf-8") as fh:
+        with open(live_paths.require(repo.path(manifest), "gov perf"), encoding="utf-8") as fh:
             in_bench = False
             for line in fh:
                 s = line.strip()
@@ -64,6 +61,7 @@ def baseline_benches() -> set[str]:
     return set((data.get("benches") or {}).keys())
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     argparse.ArgumentParser(prog="gov perf").parse_args(argv or [])
     render.heading("gov perf (every [[bench]] has a committed baseline)")

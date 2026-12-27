@@ -309,13 +309,15 @@ impl EmacsFiles {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Encoded {
     /// The text written, as lines (line-terminated unless it is the emptied buffer's or a range's typed
-    /// text): what the `:w` message counts.
+    /// text): the `:w` message's line count; its byte count is [`Encoded::bytes`].
     pub source: Vec<u8>,
     /// The bytes on disk: without the final newline when [`Encoded::noeol`], in the file's line endings,
     /// BOM and `'endoffile'`.
     pub disk: Vec<u8>,
     /// The file ends without a newline (`[noeol]` in the message).
     pub noeol: bool,
+    /// What the message counts: [`FileFormat::text_len`] of the text, not `disk`'s length.
+    pub bytes: usize,
 }
 
 /// The write options of a session.
@@ -517,14 +519,15 @@ impl WriteOptions {
         if final_newline && !source.is_empty() && source.last() != Some(&b'\n') {
             source.push(b'\n');
         }
-        let disk = FileFormat {
+        let fmt = FileFormat {
             eof: self.add_eof(fmt),
             final_newline,
             ..fmt
-        }
-        .to_disk(&source)?;
+        };
+        let disk = fmt.to_disk(&source)?;
         Ok(Encoded {
             noeol: !final_newline && !source.is_empty(),
+            bytes: fmt.text_len(&source),
             source,
             disk,
         })
@@ -688,6 +691,46 @@ mod tests {
         assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n", "fixeol on");
         w.fixeol = false;
         assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n\x1a");
+    }
+
+    /// #2843: the message counts the text before the encoding conversion, in the file's line endings and
+    /// final newline, without a BOM or CTRL-Z (nvim v0.13.0, probed): `(text, fenc, eol, bomb, eof, fixeol,
+    /// endofline, binary)` to `(bytes, disk)`.
+    #[test]
+    fn the_counted_bytes_are_the_text_before_conversion() {
+        use crate::persist::{codec::FileEncoding, encoding::Eol};
+        let (t, f) = (true, false);
+        let cases = [
+            ("abc", "utf-16le", Eol::Crlf, f, f, f, f, f, 3, 6),
+            ("abc", "utf-16le", Eol::Crlf, f, f, t, f, f, 5, 10),
+            ("abc\n", "utf-16le", Eol::Lf, f, f, t, t, f, 4, 8),
+            ("abc\n", "utf-16", Eol::Lf, t, f, t, t, f, 4, 10),
+            ("abc\n", "utf-8", Eol::Lf, t, f, t, t, f, 4, 7),
+            ("abc\n", "utf-8", Eol::Lf, f, t, f, t, f, 4, 5),
+            ("café\n", "latin1", Eol::Lf, f, f, t, t, f, 6, 5),
+            ("café\n", "utf-16le", Eol::Crlf, f, f, t, t, f, 7, 12),
+            ("café\n", "utf-16le", Eol::Cr, f, f, t, t, f, 6, 10),
+            ("café\n", "latin1", Eol::Crlf, f, t, f, t, f, 7, 7),
+            ("漢字\n", "utf-16le", Eol::Lf, f, f, t, t, f, 7, 6),
+            ("a\n", "utf-8", Eol::Crlf, f, f, t, t, t, 2, 2),
+            ("", "utf-8", Eol::Lf, t, f, t, t, f, 0, 3),
+            ("a\n", "utf-8", Eol::Crlf, f, f, f, f, f, 1, 1),
+        ];
+        for (text, fenc, eol, bom, eof, fixeol, final_newline, binary, bytes, disk) in cases {
+            let fmt = FileFormat {
+                encoding: FileEncoding::from_name(fenc).unwrap(),
+                eol,
+                bom,
+                eof,
+                final_newline,
+                binary,
+            };
+            let mut w = WriteOptions::new(false);
+            w.fixeol = fixeol;
+            let e = w.encode(text.as_bytes(), fmt).unwrap();
+            assert_eq!((e.bytes, e.disk.len()), (bytes, disk), "{text:?} {fenc}");
+            assert!(!binary || !e.disk.contains(&b'\r'), "{text:?} binary");
+        }
     }
 
     #[test]

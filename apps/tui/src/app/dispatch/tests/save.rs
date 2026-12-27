@@ -19,6 +19,8 @@ fn write_report_tags_follow_nvim() {
         source: source.to_vec(),
         disk: vec![0; disk],
         noeol,
+        // UTF-8 without a BOM or CTRL-Z: the counted text is the disk image.
+        bytes: disk,
     };
     let shm = crate::app::shortmess::Shortmess::default();
     assert_eq!(

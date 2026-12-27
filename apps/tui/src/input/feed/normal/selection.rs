@@ -10,7 +10,7 @@ use ruse_core::{Command, Mode, Motion, SelectKind};
 
 // `input/mod.rs` imports these for the selection keys; they reach this module through it.
 use crate::input::{
-    motion_key, Awaiting, BlockInsertKind, Feed, InputEngine, Ns, OpKind, VisualOp, WordCase,
+    is_motion_key, Awaiting, BlockInsertKind, Feed, InputEngine, Ns, OpKind, VisualOp, WordCase,
 };
 
 impl InputEngine {
@@ -68,7 +68,7 @@ impl InputEngine {
             KeyCode::Char('1'..='9') => None,
             KeyCode::Char('0') if self.normal.count > 0 => None,
             KeyCode::Char('0') => Some(self.motion(Motion::LineStart)),
-            _ if motion_key(key.code).is_some() => None,
+            _ if is_motion_key(key.code) => None,
             // `<Space>`/`<BS>` extend a Visual selection like `l`/`h`, wrapping across lines. In Select
             // they stay with the namespace policy (a typed space replaces the selection).
             KeyCode::Char(' ') | KeyCode::Backspace

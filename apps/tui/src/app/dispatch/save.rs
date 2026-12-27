@@ -58,8 +58,9 @@ pub(crate) fn save(ws: &mut Workspace, files: &Files, status: &mut Status) -> bo
             ws.focused_doc_mut().mark_saved();
             persist::journal::clear(Some(bf.path.as_path())); // saved bytes are durable — nothing to recover
             crate::observe::log::save(&bf.path, bytes.len());
-            // Vim-style write report: `"file" 42L, 1024B written` (L = buffer lines, B = bytes on disk), with
-            // `[noeol]` when the text written has no final newline, and what was not proven.
+            // Vim-style write report: `"file" 42L, 1024B written` (L = buffer lines, B = the text before the
+            // encoding conversion, #2843), with `[noeol]` when the text written has no final newline, and what
+            // was not proven.
             status.echo(
                 crate::app::file_cmds::write_report(
                     &bf.path.display().to_string(),

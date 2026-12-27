@@ -10,11 +10,10 @@ engine; the articles are per-repo. Auto-discovered into `ruse gov check`.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 
-from rusekit import repo, render  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 try:
     import yaml
@@ -27,9 +26,9 @@ ID_RE = re.compile(r"^CON-[A-Z0-9-]+$")
 
 
 def load() -> list[dict]:
-    p = repo.path(CONSTITUTION)
-    if yaml is None or not os.path.isfile(p):
+    if yaml is None:
         return []
+    p = live_paths.require(repo.path(CONSTITUTION), "gov constitution")
     data = yaml.safe_load(open(p, encoding="utf-8")) or {}
     return data.get("articles") or []
 
@@ -61,6 +60,7 @@ def validate(articles: list[dict]):
     return errors, warns, (checked, review)
 
 
+@live_paths.reports_stale
 def main(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="ruse gov constitution").parse_args(argv)
     articles = load()

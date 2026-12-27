@@ -40,7 +40,7 @@ from __future__ import annotations
 import os
 import re
 
-from rusekit import base
+from rusekit import base, live_paths
 from rusekit.arch import exemptions, rust_attrs, source_scan
 from rusekit.gov.rust_discipline import strip_comments_strings
 
@@ -409,7 +409,7 @@ def check(text: str, root: str, base_doc: str | None = None) -> tuple[list[str],
 
 def run(root: str, write: bool = False) -> tuple[list[str], list[str]]:
     """The (errors, warnings) of the layout rules under `root`. `write` lowers the ratchet first."""
-    path = os.path.join(root, DOC)
+    path = live_paths.committed_output(os.path.join(root, DOC), "docs module_layout")
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     if write:

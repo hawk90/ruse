@@ -22,32 +22,9 @@ fn any_key() -> impl Strategy<Value = KeyEvent> {
     ]
 }
 
-/// The viewport motion `key` is when the frontend takes it before the engine, as `screen_line_owns`
-/// does for `H` / `M` / `L` in Normal mode at a command boundary or under an operator (#1577). The
-/// property draws a mode per key, so it also asks for no Insert-side prefix and no command line: in the
-/// session the view cannot be in Normal mode with one of them open.
-fn viewport_key(e: &InputEngine, key: KeyEvent, mode: Mode) -> Option<ScreenMotion> {
-    let insert_state = e.insert.ctrl_g || e.insert.ctrl_r || e.insert.ctrl_x || e.insert.keep_undo;
-    if mode != Mode::Normal
-        || !key.modifiers.is_empty()
-        || insert_state
-        || !e.activations.is_empty()
-        || e.cmdline.is_some()
-        || !matches!(e.pending(), Pending::Base | Pending::Operator)
-    {
-        return None;
-    }
-    match key.code {
-        KeyCode::Char('H') => Some(ScreenMotion::ViewHigh),
-        KeyCode::Char('M') => Some(ScreenMotion::ViewMiddle),
-        KeyCode::Char('L') => Some(ScreenMotion::ViewLow),
-        _ => None,
-    }
-}
-
 /// Finish a `Feed::ScreenMotion` the way the frontend's `resolve_screen_motion` can, rotating through
 /// its four finishers by step index so every one of them is held to the no-leak invariant. A viewport
-/// motion (`.` of a `dL`) is finished as the session does, through `screen_op`.
+/// motion (`H`, `dL`, `.` of a `dL`) is finished as the session does, through `screen_op`.
 fn finish_screen_motion(
     e: &mut InputEngine,
     motion: ScreenMotion,
@@ -99,14 +76,7 @@ proptest! {
     fn no_pending_state_ever_leaks(steps in prop::collection::vec((any_key(), any_mode()), 0..80)) {
         let mut e = InputEngine::new();
         for (i, (key, mode)) in steps.into_iter().enumerate() {
-            // `H` / `M` / `L` never reach `feed`: the frontend resolves the line and finishes them (#1577).
-            let mut feed = match viewport_key(&e, key, mode) {
-                Some(motion) => {
-                    let count = e.screen_count();
-                    e.screen_op(motion, count, 1 + (i % 3) as u32)
-                }
-                None => e.feed(key, mode),
-            };
+            let mut feed = e.feed(key, mode);
             if let Feed::ScreenMotion { motion, count } = feed {
                 // `.` of a change over a screen motion hands it out with the recorded count and no
                 // operator armed, though it resolves as one (#1539).

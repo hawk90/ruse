@@ -31,7 +31,7 @@ import os
 import re
 import sys
 
-from rusekit import render
+from rusekit import live_paths, render
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 SRC_GLOBS = ["crates/*/src/**/*.rs", "apps/*/src/**/*.rs"]
@@ -161,7 +161,9 @@ def string_errors(code: str) -> list[int]:
 
 
 def scan_source() -> list[dict]:
-    findings: list[dict] = []
+    findings: list[dict] = [{"rel": "tools/rusekit/gov/rust_discipline.py", "ln": 0, "rule": "dead-scan-path",
+                             "msg": f"SRC_GLOBS entry `{g}`: {live_paths.describe(g)} (RFC-0054 R7)"}
+                            for g in live_paths.dead(ROOT, SRC_GLOBS)]
     files: list[str] = []
     for g in SRC_GLOBS:
         files.extend(glob.glob(os.path.join(ROOT, g), recursive=True))

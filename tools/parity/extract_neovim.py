@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import yaml  # noqa: E402
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch import cache_dir, load_upstreams  # noqa: E402
@@ -579,7 +579,7 @@ def write_surface(surface_file: str, title: str, source: str, items: list[dict],
         "source_of_record": source,
         "items": merged,
     }
-    os.makedirs(repo.path(OUT_DIR), exist_ok=True)
+    live_paths.committed_dir(repo.path(OUT_DIR), "extract_neovim")
     header = (
         f"# GENERATED — do not hand-edit item enumeration. Regenerate:\n"
         f"#   python3 tools/parity/fetch.py {EDITOR} && python3 tools/parity/extract_neovim.py\n"

@@ -784,7 +784,7 @@ use state::{
 
 mod vim;
 use vim::continues_op;
-pub(crate) use vim::{motion_key, text_object, Ns, VimProfile};
+pub(crate) use vim::{is_motion_key, motion_key, text_object, viewport_key, Ns, VimProfile};
 
 mod native;
 pub(crate) use native::{native_leader_command, NATIVE_LEADER_MENU};

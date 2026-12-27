@@ -196,12 +196,13 @@ class TestForbiddenEdgesPlanted(unittest.TestCase):
 
     def _plant(self, edge: dict, src: str) -> list[str]:
         """`check` errors for `src` planted at the edge's first path (a glob's `**/*.rs` made a file)."""
-        rel = edge["scan"]["paths"][0].replace("**/*.rs", "planted.rs")
+        rels = [p.replace("**/*.rs", "planted.rs") for p in edge["scan"]["paths"]]
         arch = {"forbidden_module_edges": [edge]}
         with tempfile.TemporaryDirectory() as root:
-            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-            with open(os.path.join(root, rel), "w") as fh:
-                fh.write(src)
+            for i, rel in enumerate(rels):
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                with open(os.path.join(root, rel), "w") as fh:
+                    fh.write(src if i == 0 else "")
             with mock.patch.object(repo, "ROOT", root):
                 errors, _ = source_scan.check(arch)
         return errors

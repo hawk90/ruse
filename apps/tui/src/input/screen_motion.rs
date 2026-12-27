@@ -1,6 +1,6 @@
 //! Frontend-resolved motions (#615): the screen-line motions (`gj`, `gk`, `g0`, `g^`, `gm`, `g$`) and the
 //! viewport motions `H`/`M`/`L`. The engine hands them out with their folded count and the frontend
-//! finishes them through the methods here. Moved out of `input/mod.rs` (#1493).
+//! finishes them through the methods here, in Normal, under an operator and in Visual alike (#2512). Moved out of `input/mod.rs` (#1493).
 
 use ruse_core::{Mode, Motion};
 
@@ -21,9 +21,10 @@ pub enum ScreenMotion {
     Middle,
     /// `g$` / `g<End>`.
     End,
-    /// `H`: a viewport line, not a screen row. The frontend resolves `H` / `M` / `L` itself through
-    /// [`InputEngine::screen_op`] and hands this variant out only for `.` of a change over one, so the
-    /// repeat resolves the line in the window as it is then (#1577).
+    /// `H`: a viewport line, not a screen row. The engine hands it out for `H` / `M` / `L` in Normal,
+    /// under an operator and in Visual (#2512), and for `.` of a change over one, so the repeat resolves
+    /// the line in the window as it is then (#1577); the frontend finishes it through
+    /// [`InputEngine::screen_op`].
     ViewHigh,
     /// `M`, as [`ViewHigh`](Self::ViewHigh).
     ViewMiddle,
@@ -54,8 +55,7 @@ impl InputEngine {
     /// The EFFECTIVE count for a viewport screen-motion (`H`/`M`/`L`), WITHOUT consuming any state. When an
     /// operator is armed this is the operator count times the motion count (`3d2H` = 6H → the 6th line from
     /// the top, verified against nvim), the SAME multiplication [`motion`](Self::motion) applies; with no
-    /// operator it is the raw pending count (0 = none, which the viewport resolver treats as 1). A frontend
-    /// intercept resolves its target line from this, then hands the line to [`screen_op`](Self::screen_op).
+    /// operator it is the raw pending count (0 = none, which the viewport resolver treats as 1).
     pub fn screen_count(&self) -> u32 {
         if self.normal.op.is_some() {
             self.mcount()
@@ -64,11 +64,10 @@ impl InputEngine {
         }
     }
 
-    /// Whether an operator (`d`/`c`/`y`/`>`/`=`/`gu`…) is currently armed, WITHOUT consuming it. The `H`/`M`/
-    /// `L` frontend intercept peeks this to pick the target line's SCROLLOFF: the bare cursor-motion keeps a
-    /// `'scrolloff'` margin from the window edge, but under an operator Vim IGNORES scrolloff — `dH`/`dL`
-    /// operate through the TRUE top/bottom visible line (verified against nvim). So the intercept resolves the
-    /// line with `scrolloff = 0` when this is true, and the normal margin otherwise.
+    /// Whether an operator (`d`/`c`/`y`/`>`/`=`/`gu`…) is currently armed, WITHOUT consuming it. The frontend
+    /// peeks this to pick the SCROLLOFF of an `H`/`M`/`L` handed out: the bare cursor motion keeps a
+    /// `'scrolloff'` margin from the window edge, in Normal and Visual, but under an operator Vim IGNORES
+    /// scrolloff — `dH`/`dL` operate through the TRUE top/bottom visible line (verified against nvim).
     pub fn has_op(&self) -> bool {
         // `.` repeating an operator over a screen-line motion has no operator armed, but resolves as one.
         self.normal.op.is_some()
@@ -84,12 +83,12 @@ impl InputEngine {
     /// operator (`:help H`), which the core `GotoLine` operator path already gives — the range is `[min,max]`
     /// of the cursor and target lines, so direction does not matter. With NO operator armed this is the bare
     /// cursor move (`Move(line, GotoLine)`), preserving plain `H`/`M`/`L`. The frontend owns the viewport, so
-    /// it resolves `line` (honoring the effective `count`, [`screen_count`](Self::screen_count)) and passes
-    /// it in with the viewport motion (`motion`) it resolved. The change is recorded for `.` with the motion,
+    /// it resolves `line` from the [`Feed::ScreenMotion`] [`feed`](Self::feed) handed out and passes it in
+    /// with that motion and count. The change is recorded for `.` with the motion,
     /// as a screen-line motion's is, so `.` hands the motion back to resolve the line again (#1577); under
     /// that `.`, this finishes the repeated change over `line`.
     pub fn screen_op(&mut self, motion: ScreenMotion, count: u32, line: u32) -> Feed {
-        // The frontend took the key before `feed`, so this arms what `feed` arms for a screen-line motion.
+        // `feed` armed the handoff already; a caller that skipped it still records the change for `.`.
         self.arm_screen_handoff(motion, count, Some(Mode::Normal));
         self.finish_screen_motion(Motion::GotoLine, line, false)
     }

@@ -56,6 +56,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The pin check and the binary choice are oracle.py's, imported, never copied: one rule for which nvim is
 # evidence (#2208).
 from oracle import OracleError, Unsettled, assert_pin, keys_problem, nvim_binary, nvim_version, read_pin  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from rusekit import live_paths  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "screen"
@@ -527,8 +529,8 @@ def generate(path: Path) -> int:
         },
         "fixtures": entries,
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(corpus, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    live_paths.output(path, DEFAULT_CORPUS, "screen_oracle").write_text(
+        json.dumps(corpus, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {len(entries)} screen fixtures to {path}")
     print(f"oracle: {version_line} (pin {pin['version_label']} / {pin['revision']})")
     return 0

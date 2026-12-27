@@ -1,6 +1,6 @@
 //! Differential test of the Vim-pattern front-end against the pinned Neovim (issue #692).
 //!
-//! Every row of `pattern_oracle/cases.rs` was captured from nvim by `tools/parity/pattern_oracle.py`
+//! Every row of `pattern/cases.rs` was captured from nvim by `tools/parity/pattern_oracle.py`
 //! (first match of the pattern in the subject: `matchstrpos` for one line, `searchpos` over a buffer for
 //! several lines joined by "\n" or under 'smartcase'). This test replays each row through
 //! `Regex::compile` + `find_at(hay, 0)`:

@@ -511,7 +511,9 @@ python3 tools/parity/diff_fuzz.py --ruse-bin <the built vim test binary>    # sk
   changes, registers, Insert runs, `.`, `u`/`<C-r>`/`U`, marks, Visual char/line/block with their operators,
   search, `<C-a>`/`<C-x>` and short Ex lines. The same seed gives the same cases in any run length. The run
   refuses to start if the grammar types a key the census (`spec/parity/inventory/neovim/mode_key.yaml`) marks
-  `unsupported` in that mode. Macros, `:g`, windows, shell and file commands are not generated.
+  `unsupported` in the mode it is typed in: Normal, its `g` keys (`mode_key.normal.g`), after an operator
+  (`operator_pending`), Visual, Insert, text objects and the command line (`cmdline`). Macros, `:g`, windows,
+  shell and file commands are not generated.
 - **Same options on both sides.** Each case edits its lines as a file (`disk`), so the undo history starts
   empty on both sides, under `setup` `set tabstop=4 shiftwidth=4 expandtab scrolloff=5`: nvim is set to the
   shipped defaults ruse deliberately keeps apart from nvim ([parity/neovim.md](../parity/neovim.md), #2576),
@@ -524,9 +526,11 @@ python3 tools/parity/diff_fuzz.py --ruse-bin <the built vim test binary>    # sk
   their divergences today are open issues and batch-feed artifacts.
 - **Minimising.** Each divergence class (the fields that differ × the kind of the last command) gives its
   smallest session, which ddmin reduces over its commands, then its buffer lines, then its keys one by one
-  (the final `<Esc>` kept, and a candidate whose keys join into another key, such as `<lt>` or `<F1>`,
-  dropped), then the words of its lines. Only a candidate that differs on the same fields is kept; triage
-  checks the cause. Each round's candidates of all classes are one batch: one oracle pool and one ruse run.
+  (the final `<Esc>` kept, a combining mark kept with its base, and a candidate whose keys join into another
+  key, such as `<lt>` or `<F1>`, dropped unless the session already typed that span, such as `<2i>`), then the
+  words of its lines; the four stages repeat until a pass removes nothing. Only a candidate that differs on the
+  same fields is kept; triage checks the cause. Each round's candidates of all classes are one batch: one
+  oracle pool and one ruse run.
 - **Bounds.** Comparison stops at `--cases` or half of `--budget-s`, minimising at the budget (a class cut
   off is printed as `partial`). The budget is checked between rounds, so the last round can overshoot it by
   one round's time. `--max-minimise` (8) classes are minimised; the rest are listed. Building the test binary

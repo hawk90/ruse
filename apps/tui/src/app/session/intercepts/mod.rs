@@ -4,7 +4,7 @@
 //! them, through the command path (INV-CMD-PATH), in its one finishing point, `Session::finish_owned`. Whether the engine waits for
 //! the key as its own argument is read once per key ([`KeyCtx::waits`]); the owners a waiting engine
 //! outranks (the boundary owners: Emacs View mode, the completion popup, the snippet `<Tab>`, the Normal and
-//! Insert chords, `H`/`M`/`L`) are not offered it. The modal owners (a prompt, a picker, a terminal buffer)
+//! Insert chords) are not offered it. The modal owners (a prompt, a picker, a terminal buffer)
 //! and the session's own prefixes (`z`, `zf`, `C-w`) take their keys whatever the engine holds.
 //!
 //! The declarative scan `intercepts_run_no_command` in `spec/architecture.yaml` (slice 5b) forbids a call
@@ -142,11 +142,7 @@ impl Session {
         if self.normal_chord_owns(key, at, frame, focused_h) {
             return Decision::done();
         }
-        let d = self.insert_chord_owns(key);
-        if !d.passes() {
-            return d;
-        }
-        self.screen_line_owns(key, at, frame, focused_h)
+        self.insert_chord_owns(key)
     }
 
     /// Where the focused view stands for the intercepts.

@@ -54,7 +54,7 @@ fn the_default_list_detects_utf8_and_boms() {
     h.keys(":w!<CR>");
     assert_eq!(
         h.status(),
-        format!("\"{}\" [converted] 1L, 8B written", f.display())
+        format!("\"{}\" [converted] 1L, 3B written", f.display())
     );
     assert_eq!(read(&f), raw);
     // Latin-1 bytes: every entry fails, so the bytes are kept and `'fenc'` is empty.
@@ -83,7 +83,7 @@ fn enc_forces_one_read() {
     h.keys(":w!<CR>");
     assert_eq!(
         h.status(),
-        format!("\"{}\" [converted] 2L, 11B written", f.display())
+        format!("\"{}\" [converted] 2L, 13B written", f.display())
     );
     assert_eq!(read(&f), b"caf\xe9\nna\xefve\n");
     h.keys(":e!<CR>");
@@ -234,7 +234,7 @@ fn setting_fileencoding_converts_the_file_on_write() {
     h.keys(":w<CR>");
     assert_eq!(
         h.status(),
-        format!("\"{}\" [converted] 1L, 5B written", f.display())
+        format!("\"{}\" [converted] 1L, 6B written", f.display())
     );
     assert_eq!(read(&f), b"caf\xe9\n");
     h.keys(":set fenc=shift_jis<CR>");
@@ -301,7 +301,7 @@ fn write_enc_writes_one_file() {
     assert_eq!(
         h.status(),
         format!(
-            "\"{}\" [converted][New][noeol][dos] 1L, 6B written",
+            "\"{}\" [converted][New][noeol][dos] 1L, 3B written",
             out.display()
         )
     );
@@ -325,6 +325,49 @@ fn write_enc_writes_one_file() {
         h.status(),
         "E513: Write error, conversion failed in line 1 (make 'fenc' empty to override)"
     );
+}
+
+/// #2843: every write message counts the text before the encoding conversion, in the file's line endings,
+/// without a BOM or CTRL-Z (nvim v0.13.0, probed): `:w ++enc`, `'fenc'`, `'bomb'`, `:sav`, `:up`, `:w >>`.
+#[test]
+fn the_write_message_counts_the_text_before_conversion() {
+    let f = scratch("u.txt", b"abc");
+    let mut h = vim(&f);
+    let out = f.with_file_name("out.txt");
+    h.keys(&format!(
+        ":set ff=dos<CR>:w ++enc=utf-16le {}<CR>",
+        out.display()
+    ));
+    assert_eq!(
+        h.status(),
+        format!("\"{}\" [converted][New][dos] 1L, 5B written", out.display())
+    );
+    assert_eq!(read(&out).len(), 10);
+    let f = scratch("b.txt", "abc\n".as_bytes());
+    let mut h = vim(&f);
+    h.keys(":set bomb<CR>:w<CR>");
+    assert_eq!(h.status(), format!("\"{}\" 1L, 4B written", f.display()));
+    assert_eq!(read(&f), b"\xef\xbb\xbfabc\n");
+    let f = scratch("c.txt", "café\n".as_bytes());
+    let mut h = vim(&f);
+    let saved = f.with_file_name("saved.txt");
+    h.keys(&format!(":set fenc=latin1<CR>:sav {}<CR>", saved.display()));
+    assert_eq!(
+        h.status(),
+        format!("\"{}\" [converted][New] 1L, 6B written", saved.display())
+    );
+    assert_eq!(read(&saved), b"caf\xe9\n");
+    h.keys("A!<Esc>:up<CR>");
+    assert_eq!(
+        h.status(),
+        format!("\"{}\" [converted] 1L, 7B written", saved.display())
+    );
+    h.keys(&format!(":w >> {}<CR>", saved.display()));
+    assert_eq!(
+        h.status(),
+        format!("\"{}\" [converted] 1L, 7B appended", saved.display())
+    );
+    assert_eq!(read(&saved), b"caf\xe9!\ncaf\xe9!\n");
 }
 
 /// `++bad=drop` / `++bad={c}` that changed bytes make the buffer `'readonly'`, as nvim does, so a later `:w`

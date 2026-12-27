@@ -49,7 +49,8 @@ def main(argv):
     ap.add_argument("--write", action="store_true", help="rewrite the table in place (default is --check)")
     args = ap.parse_args(argv)
 
-    text = open(ROADMAP).read()
+    from rusekit import live_paths
+    text = open(live_paths.committed_output(ROADMAP, "gen_roadmap")).read()
     cur = _current(text)
     if cur is None:
         print(f"FAIL: markers not found in {ROADMAP} — add the BEGIN/END phase markers first")

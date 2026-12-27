@@ -11,8 +11,9 @@ the feed a user's typing gives, #2558) and through ruse's real key path (the ign
 committed parity ratchet). A case diverges when that comparator reports a difference that the normalisation
 below does not drop. Each divergence class (the fields that differ x the kind of the last command) is then
 minimised by delta debugging (ddmin) over the session's commands, its buffer lines, its keys and the words of its
-lines, and printed as a fixture line for `tools/parity/fixtures/nvim/i<issue>.jsonl`. Only a candidate that differs
-on the same fields is kept; triage checks the cause.
+lines, repeated until a pass removes nothing, and printed as a fixture line for
+`tools/parity/fixtures/nvim/i<issue>.jsonl`. Only a candidate that differs on the same fields is kept; triage
+checks the cause.
 
 The run is bounded: generation and comparison stop at `--cases` or half of `--budget-s`, minimisation at the
 budget; what is left unminimised is reported as found. The budget is checked between rounds, so the last round
@@ -23,7 +24,8 @@ session that does it, which is reported as a `timeout` or `crash` divergence; th
 Both editors run under the same options: nvim is set to ruse's shipped defaults where they are recorded
 deviations (`tabstop`, `shiftwidth`, `expandtab`, `scrolloff`; docs/parity/neovim.md, #2576), and the comparator
 runs ruse with Vim's factory search case, as for every fixture. The generator's vocabulary is checked against the
-parity census: a key the census marks `unsupported` in its mode refuses the run (`census_conflicts`).
+parity census: a key the census marks `unsupported` in the mode it is typed in (Normal, its `g` keys, after an
+operator, Visual, Insert, text objects, the command line) refuses the run (`census_conflicts`).
 
 Stdlib only (D-034).
 """
@@ -39,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 
@@ -78,33 +81,49 @@ _ANY_BRACKET = re.compile(r"<[^<>\s]+>")
 
 
 def tokens(keys: str) -> list[str]:
-    """`keys` as a list of keys: a bracketed name is one key, any other char is one."""
-    out, i = [], 0
+    """`keys` as a list of keys: a bracketed name is one key, any other char is one, and a combining mark stays
+    with the char before it (`e` + U+0301 is one key), so no candidate keeps a mark without its base."""
+    out: list[str] = []
+    i = 0
     while i < len(keys):
         m = _KEY_NAME.match(keys, i)
         if m:
             out.append(m.group(0))
             i = m.end()
+        elif out and not _is_name(out[-1]) and unicodedata.category(keys[i]).startswith("M"):
+            out[-1] += keys[i]
+            i += 1
         else:
             out.append(keys[i])
             i += 1
     return out
 
 
-def join_keys(toks: list[str]) -> str | None:
+def _is_name(tok: str) -> bool:
+    return len(tok) > 1 and tok.startswith("<")
+
+
+def literal_spans(keys: str) -> set[str]:
+    """The bracketed spans of `keys` that `tokens` reads as plain chars, such as `<2i>` (the `<` operator, a
+    count and `i>`)."""
+    named, at = set(), 0
+    for t in tokens(keys):
+        if _is_name(t):
+            named.add((at, at + len(t)))
+        at += len(t)
+    return {m.group(0) for m in _ANY_BRACKET.finditer(keys) if m.span() not in named}
+
+
+def join_keys(toks: list[str], literal: Iterable[str] = ()) -> str | None:
     """The keys `toks` spell, or None when joining them makes other keys: a `<`, `C`, `-`, `v`, `>` that reads
     back as `<C-v>`, or a `<`, `l`, `t`, `>` that nvim reads as `<lt>`. Any bracketed name in the joined keys
     must be one of the bracketed tokens it was joined from, also one `tokens` does not know (`<F1>`, `<Undo>`,
-    `<Cmd>`): nvim reads those as one key. Such a candidate does not type what it says."""
+    `<Cmd>`): nvim reads those as one key. Such a candidate does not type what it says. A span in `literal` (one
+    the session being minimised already types as plain chars, `literal_spans`) reads as it read there."""
     keys = "".join(toks)
     if tokens(keys) != toks:
         return None
-    named, at = set(), 0
-    for t in toks:
-        if len(t) > 1:
-            named.add((at, at + len(t)))
-        at += len(t)
-    if any(m.span() not in named for m in _ANY_BRACKET.finditer(keys)):
+    if literal_spans(keys) - set(literal):
         return None
     return keys
 
@@ -116,10 +135,26 @@ def vocabulary() -> dict[str, set[str]]:
     normal = (set(gs.MOTIONS) | set(gs.OPERATORS) | set(gs.DOUBLED) | set(gs.SIMPLE) | set(gs.INSERT_START)
               | set(gs.FIND) | {"r", ".", "u", "<C-r>", "U", "m", "'", "`", "/", "?", "n", "N", "*", "#",
                                 "<C-a>", "<C-x>", ":", "v", "V", "<C-v>", '"'})
+    g = {k for k in normal if len(k) > 1 and k.startswith("g")}
     visual = set(gs.VISUAL_OPS) | set(gs.BLOCK_ONLY) | set(gs.MOTIONS) | set(gs.FIND)
     insert = set(gs.INSERT_EDIT) | {"<Esc>"}
     text_object = set(gs.TEXT_OBJECTS)
-    return {"normal": normal, "visual": visual, "insert": insert, "text_object": text_object}
+    operator_pending = set(gs.MOTIONS) | set(gs.FIND) | {"'", "`"}
+    return {"normal": normal - g, "normal.g": g, "visual": visual, "insert": insert, "text_object": text_object,
+            "operator_pending": operator_pending, "cmdline": cmdline_keys()}
+
+
+def cmdline_keys(samples: int = 4000) -> set[str]:
+    """The keys the grammar types on the command line: what follows `:`, `/` or `?` up to its `<CR>`. Read from
+    a fixed sample of the grammar's Ex lines and searches, which covers every choice they make."""
+    r = random.Random(0)
+    out: set[str] = set()
+    for _ in range(samples):
+        keys = gs.ex(r)[0]
+        out.update(tokens(keys[1:]))
+    out.update(t for w in gs.SEARCH_WORDS for t in tokens(w))
+    out.add("<CR>")
+    return out
 
 
 def _key_spelling(part: str) -> str:
@@ -129,10 +164,19 @@ def _key_spelling(part: str) -> str:
 
 def _census_spellings(key: str) -> tuple[set[str], set[str]]:
     """The Vim-notation spellings of a census `key`, as (whole keys, prefixes). `CTRL-K` is `<C-k>`; `CTRL-[
-    <Esc>` names one key twice, so it is both; a sequence such as `CTRL-\\ a - z` is unsupported as a prefix
-    (`<C-\\>`)."""
+    <Esc>` names one key twice, so it is both; `g CTRL-A` is the one key `g<C-a>`; a register before the key
+    (`["x]gP`) is dropped; a key with an argument (`gU{motion}`, `g'{mark}`) is unsupported as a prefix (`gU`),
+    as is a sequence such as `CTRL-\\ a - z` (`<C-\\>`)."""
+    key = key.removeprefix('["x]')
     parts = key.split(" ")
-    if len(parts) == 1 or all(re.fullmatch(r"CTRL-.|<[^<>]+>", p) for p in parts):
+    name = r"CTRL-.|<[^<>]+>"
+    if len(parts) > 1 and len(parts[0]) == 1 and all(re.fullmatch(name, p) for p in parts[1:]):
+        return {parts[0] + "".join(_key_spelling(p) for p in parts[1:])}, set()
+    arg = re.search(r"\{[^{}]+\}", key)
+    if len(parts) == 1 and arg:
+        head = key[: arg.start()]
+        return set(), {_key_spelling(head)} if head else set()
+    if len(parts) == 1 or all(re.fullmatch(name, p) for p in parts):
         return {_key_spelling(p) for p in parts}, set()
     return set(), {_key_spelling(parts[0])}
 
@@ -384,7 +428,7 @@ def ddmin(items: list, keep_one: bool = True) -> DD:
 
 
 # A stage: (name, how a fixture reads as items, how items make a fixture or None, whether one item must stay).
-def _stage_units() -> tuple:
+def _stage_units(_origin: dict) -> tuple:
     def get(fx):
         return list(fx["units"])
 
@@ -393,7 +437,7 @@ def _stage_units() -> tuple:
     return ("units", get, put, True)
 
 
-def _stage_lines() -> tuple:
+def _stage_lines(_origin: dict) -> tuple:
     def get(fx):
         return list(fx["lines"])
 
@@ -402,14 +446,17 @@ def _stage_lines() -> tuple:
     return ("lines", get, put, True)
 
 
-def _stage_keys() -> tuple:
-    """The keys before the session's final `<Esc>`, one by one. A minimised session no longer has units."""
+def _stage_keys(origin: dict) -> tuple:
+    """The keys before the session's final `<Esc>`, one by one. A minimised session no longer has units. A
+    bracketed span is kept only as `origin`, the session being minimised, already typed it (`join_keys`)."""
+    literal = literal_spans(origin["keys"])
+
     def get(fx):
         toks = tokens(fx["keys"])
         return toks[:-1] if toks and toks[-1] == "<Esc>" else toks
 
     def put(fx, toks):
-        keys = join_keys(toks + ["<Esc>"])
+        keys = join_keys(toks + ["<Esc>"], literal)
         if keys is None:
             return None
         kind = fx["units"][-1][1] if fx["units"] else "-"
@@ -417,7 +464,7 @@ def _stage_keys() -> tuple:
     return ("keys", get, put, False)
 
 
-def _stage_words() -> tuple:
+def _stage_words(_origin: dict) -> tuple:
     """The words of the lines (split at a space), each line kept, perhaps emptied."""
     def get(fx):
         return [(i, w, word) for i, line in enumerate(fx["lines"]) for w, word in enumerate(line.split(" "))]
@@ -435,31 +482,36 @@ STAGES = (_stage_units, _stage_lines, _stage_keys, _stage_words)
 
 def minimise(fx: dict, sig: tuple[str, ...], diffs: Diffs, state: dict | None = None
              ) -> Generator[list[dict], list["Diffs | None"], dict]:
-    """Minimise `fx`, which diverges with signature `sig`, stage by stage (`STAGES`). A generator: yields
-    batches of candidate fixtures, is sent their diffs, and returns `state`: the smallest fixture found
-    (`fixture`), its `diffs` and the `rounds` taken. `state` is kept current, so a caller that stops early
-    reads how far it got."""
+    """Minimise `fx`, which diverges with signature `sig`, stage by stage (`STAGES`), the stages repeated until
+    a pass of all of them removes nothing. A generator: yields batches of candidate fixtures, is sent their
+    diffs, and returns `state`: the smallest fixture found (`fixture`), its `diffs`, the `rounds` taken and the
+    `passes`. `state` is kept current, so a caller that stops early reads how far it got."""
     state = state if state is not None else {}
-    state.update(fixture=fx, diffs=diffs, rounds=0)
-    for make in STAGES:
-        _, get, put, keep_one = make()
-        base = state["fixture"]
-        dd = ddmin(get(base), keep_one)
-        try:
-            cands = next(dd)
-            while True:
-                fixtures = [put(base, c) for c in cands]
-                live = [f for f in fixtures if f is not None]
-                state["rounds"] += 1
-                got_live = iter((yield live) if live else [])
-                got = [next(got_live) if f is not None else None for f in fixtures]
-                ok = [interesting(d, sig) for d in got]
-                hit = next((i for i, good in enumerate(ok) if good), None)
-                if hit is not None:
-                    state.update(fixture=fixtures[hit], diffs=got[hit])
-                cands = dd.send(ok)
-        except StopIteration:
-            pass  # ddmin settled on the last candidate taken, which `state` holds
+    state.update(fixture=fx, diffs=diffs, rounds=0, passes=0)
+    seen = None
+    # A pass that changed the session made it smaller (`gs.size`), so this ends.
+    while seen != (state["fixture"]["keys"], state["fixture"]["lines"]):
+        seen = (state["fixture"]["keys"], state["fixture"]["lines"])
+        state["passes"] += 1
+        for make in STAGES:
+            _, get, put, keep_one = make(fx)
+            base = state["fixture"]
+            dd = ddmin(get(base), keep_one)
+            try:
+                cands = next(dd)
+                while True:
+                    fixtures = [put(base, c) for c in cands]
+                    live = [f for f in fixtures if f is not None]
+                    state["rounds"] += 1
+                    got_live = iter((yield live) if live else [])
+                    got = [next(got_live) if f is not None else None for f in fixtures]
+                    ok = [interesting(d, sig) for d in got]
+                    hit = next((i for i, good in enumerate(ok) if good), None)
+                    if hit is not None:
+                        state.update(fixture=fixtures[hit], diffs=got[hit])
+                    cands = dd.send(ok)
+            except StopIteration:
+                pass  # ddmin settled on the last candidate taken, which `state` holds
     return state
 
 

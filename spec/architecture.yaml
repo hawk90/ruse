@@ -22,7 +22,9 @@ crates:
 # Module-level forbidden edges (ARCH-FORBID-001), checked by scanning the source (#983): each edge's `scan`
 # names the files of the `from` side and the patterns that would name the `to` side (an import or one of its
 # types). Comments, strings and test code are skipped; the scan is direct (it does not follow a use through
-# another module). Paths and patterns are globs and Python regexes.
+# another module). Paths and patterns are globs and Python regexes. A `paths` or `allow` entry that matches
+# no file fails the check (RFC-0054 R7): a literal path must exist, and a glob must match a file unless the
+# block lists it under `optional`.
 forbidden_module_edges:
   - from: document
     to: view

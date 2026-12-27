@@ -31,10 +31,12 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OUT = REPO_ROOT / "crates" / "core" / "src" / "char_class_table.rs"
+OUT = REPO_ROOT / "crates" / "core" / "src" / "chars" / "char_class_table.rs"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 import oracle  # noqa: E402
+from rusekit import live_paths  # noqa: E402
 
 # Lua: `charclass()` of every scalar value from U+0001 (NUL cannot be passed in a string; it is
 # class 0, `mb_get_class`'s first test). Emits [first, last, class] runs of the classes that are not 2.
@@ -109,6 +111,7 @@ def generate() -> str:
 
 
 def main(argv: list[str]) -> int:
+    live_paths.committed_output(OUT, "char_classes")
     text = generate()
     if "--check" in argv:
         if OUT.read_text(encoding="utf-8") != text:

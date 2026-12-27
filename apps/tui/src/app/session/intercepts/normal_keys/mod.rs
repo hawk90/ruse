@@ -1,14 +1,13 @@
 //! The session's own Normal, Visual and Insert keys, offered a key before the input engine (#1354): the
 //! `z`, `zf` and `C-w` prefixes, the chords at a command boundary, the Insert keys the engine cannot
-//! resolve without the buffer, and `H`/`M`/`L`. Each borrows the `Session` fields it uses.
+//! resolve without the buffer. Each borrows the `Session` fields it uses.
 
 use super::{Act, Decision, KeyCtx};
 use crate::app::session::{
-    insert_page_key, is_ctrl, place_cursor, run_scroll, view_folds, viewport, viewport_line,
-    Command, Editing, Feed, FrameCtx, HScroll, HashMap, KeyCode, KeyEvent, KeyModifiers, Mode,
-    PaneLines, PaneText, Prefix, ScrollKey, Session, SplitDir, Step, Via, Workspace,
+    insert_page_key, is_ctrl, place_cursor, run_scroll, view_folds, viewport, Command, Editing,
+    Feed, FrameCtx, HScroll, HashMap, KeyCode, KeyEvent, KeyModifiers, Mode, PaneLines, PaneText,
+    Prefix, ScrollKey, Session, SplitDir, Step, Via, Workspace,
 };
-use crate::input::ScreenMotion;
 
 mod normal_chord;
 mod z_fold;
@@ -445,71 +444,6 @@ impl Session {
                 return Decision::plain(fed_cmd(engine.complete_cycle(true)));
             }
             // Otherwise a lone `CTRL-L` in Insert with no active completion — fall through (unbound, no-op).
-        }
-        Decision::Pass
-    }
-
-    /// `H`/`M`/`L`, alone or under an operator.
-    pub(super) fn screen_line_owns(
-        &mut self,
-        key: KeyEvent,
-        at: KeyCtx,
-        frame: &FrameCtx,
-        focused_h: usize,
-    ) -> Decision {
-        let so = self.scrolloff_rows();
-        let Session {
-            ed: Editing { ws, .. },
-            line_idx,
-            engine,
-            folds,
-            ..
-        } = self;
-        let KeyCtx {
-            chord, cancels_op, ..
-        } = at;
-        // `H` / `M` / `L` — the top / middle / bottom visible line (first non-blank via GotoLine). These are
-        // viewport-dependent, so they stay a FRONTEND intercept: the session resolves the target buffer line
-        // from the current viewport, then hands it to the engine, which composes it with any PENDING OPERATOR
-        // over `GotoLine` (`dH`/`yL`/`c2M`/`>H`/`gUL`…). Operator-pending is the `op` axis WITHIN Normal mode
-        // (not a distinct crossterm mode), so `normal` is still true after `d`/`c`/`y`/… and this intercept
-        // fires for the operator case too — `screen_op` returns the operator command when armed, else the bare
-        // move, preserving plain `H`/`M`/`L`. Under an operator `GotoLine` is LINEWISE in core (`:help H`), and
-        // its range is `[min,max]` of the cursor and target lines, so direction is handled for free. While the
-        // engine waits for an argument (`fH`, `rL`, `gM`, `]M`) the letter is that argument instead (#679).
-        if (chord || cancels_op)
-            && !key
-                .modifiers
-                .contains(crossterm::event::KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('H' | 'M' | 'L'))
-        {
-            let motion = match key.code {
-                KeyCode::Char('H') => ScreenMotion::ViewHigh,
-                KeyCode::Char('M') => ScreenMotion::ViewMiddle,
-                _ => ScreenMotion::ViewLow,
-            };
-            // The effective count (`2H` = 2nd line from top; `3d2H` = 6H) resolves the target line; the op
-            // itself is consumed by `screen_op`. `screen_count` applies the operator*motion multiplication.
-            let count = engine.screen_count();
-            // Under an operator Vim IGNORES 'scrolloff' — `dH`/`dL` operate through the TRUE top/bottom visible
-            // line (verified against nvim), whereas the bare cursor-motion keeps the scrolloff margin.
-            let scrolloff = if engine.has_op() { 0 } else { so };
-            let fv = focused_folds(folds, ws);
-            let row = viewport_line(motion, count, scrolloff, ws, frame, line_idx, fv, focused_h);
-            match engine.screen_op(motion, count, row as u32 + 1) {
-                // The operator (`dH`, `yL`) runs as the typed command it stands for: over closed folds, with
-                // its report (`6 fewer lines`) and the special registers (INV-CMD-PATH).
-                Feed::Cmd(cmd) => return Decision::typed(cmd),
-                // `!H` / `!L` / `!M`: the filter over the screen line opens its pre-seeded `:{range}!` line,
-                // exactly like `!{motion}` below (#800) — it was dropped, so the command was typed as text.
-                Feed::FilterMotion { count, motion } => {
-                    if let Some((first, last)) = ws.reindent_range(motion, count) {
-                        engine.open_filter_cmdline(&format!("{},{}!", first + 1, last + 1));
-                    }
-                }
-                _ => {}
-            }
-            return Decision::done();
         }
         Decision::Pass
     }

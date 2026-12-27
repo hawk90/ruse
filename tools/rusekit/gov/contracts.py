@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-from rusekit import repo, render  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 try:
     import yaml
@@ -30,9 +30,9 @@ ID_RE = re.compile(r"^CONTRACT-[A-Z0-9-]+$")
 
 
 def load() -> list[tuple[str, dict]]:
-    d = repo.path(CONTRACT_DIR)
-    if yaml is None or not os.path.isdir(d):
+    if yaml is None:
         return []
+    d = live_paths.require(repo.path(CONTRACT_DIR), "gov contracts")
     out = []
     for p in sorted(glob.glob(os.path.join(d, "*.yaml"))):
         out.append((repo.rel(p), yaml.safe_load(open(p, encoding="utf-8")) or {}))
@@ -74,6 +74,7 @@ def validate(contracts: list[tuple[str, dict]]):
     return errors, warns, (declared, active)
 
 
+@live_paths.reports_stale
 def main(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="ruse gov contracts").parse_args(argv)
     contracts = load()

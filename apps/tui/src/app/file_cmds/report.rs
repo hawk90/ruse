@@ -10,7 +10,10 @@ use crate::persist::encoding::{Eol, FileFormat};
 /// The Vim write report: `"f.txt" [New] 3L, 6B written` (`appended` for `:w >>`), with `[noeol]` when the
 /// text has no final newline (ruse keeps a missing one, so it is never a silent surprise), worded as
 /// `'shortmess'` says (`l`, `w`, `W`). A write in another encoding than UTF-8 starts with nvim's
-/// `[converted]` (`"f" [converted][New][dos]`, probed for #1673).
+/// `[converted]` (`"f" [converted][New][dos]`, probed for #1673). The size is [`Encoded::bytes`], the text
+/// before the encoding conversion, as nvim counts it (#2843).
+///
+/// [`Encoded::bytes`]: crate::app::write_opts::Encoded::bytes
 pub(crate) fn write_report(
     name: &str,
     new: bool,
@@ -19,7 +22,7 @@ pub(crate) fn write_report(
     fmt: FileFormat,
     shm: &Shortmess,
 ) -> String {
-    let (source, disk) = (&written.source[..], written.disk.len());
+    let (source, bytes) = (&written.source[..], written.bytes);
     let mut tags = String::new();
     if !fmt.binary && !fmt.encoding.is_utf8() {
         tags.push_str("[converted]");
@@ -33,7 +36,7 @@ pub(crate) fn write_report(
     } else {
         line_count(source)
     };
-    file_message(name, &tags, written.noeol, "", fmt, lines, disk, shm) + shm.write_verb(append)
+    file_message(name, &tags, written.noeol, "", fmt, lines, bytes, shm) + shm.write_verb(append)
 }
 
 /// The message for editing a file (nvim's `readfile`, probed with `'shortmess'` `-=F`): `"f.txt"
