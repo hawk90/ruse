@@ -82,23 +82,24 @@ const POLL: Duration = Duration::from_millis(2);
 /// `pid` is still our unreaped child ([`held`]): running, or exited and not yet waited for. Its pid and
 /// group id stay reserved for it until it is reaped, so neither id can then name anyone else's process.
 /// A pid that is no longer ours (already reaped, here or by the kernel) is left alone. The child must lead
-/// its own group.
+/// its own group. Returns the instant after the send: a grace that follows the signal runs from it
+/// (#2849), never from an earlier `now`.
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
 )]
-fn signal(pid: libc::pid_t, sig: libc::c_int) {
+fn signal(pid: libc::pid_t, sig: libc::c_int) -> Instant {
     let held = held(pid);
     #[cfg(test)]
     trace::record(pid, trace::Event::Signal { sig, sent: held });
-    if !held {
-        return;
+    if held {
+        // SAFETY: `pid` is our own unreaped child and leads its own process group; kill touches no memory.
+        unsafe {
+            libc::kill(-pid, sig);
+            libc::kill(pid, sig);
+        }
     }
-    // SAFETY: `pid` is our own unreaped child and leads its own process group; kill touches no memory.
-    unsafe {
-        libc::kill(-pid, sig);
-        libc::kill(pid, sig);
-    }
+    Instant::now()
 }
 
 /// Signal a registry member: only under the registry's lock (`live`) and only while it is listed, so its
@@ -483,15 +484,15 @@ impl ServerEnd {
         if let EndPhase::Watch(until) | EndPhase::Term(until) = self.phase {
             match peek(self.pid) {
                 // Exited: what is left of its group goes now (`end_all`'s rule before RFC-0050).
-                Ok(Some(_)) => self.kill(now),
+                Ok(Some(_)) => self.kill(),
                 Ok(None) if now < until => return false,
                 Ok(None) => {
                     if let EndPhase::Watch(_) = self.phase {
-                        signal(self.pid, libc::SIGTERM);
-                        self.phase = EndPhase::Term(now + crate::lsp::process::TERM_GRACE);
+                        let sent = signal(self.pid, libc::SIGTERM);
+                        self.phase = EndPhase::Term(sent + crate::lsp::process::TERM_GRACE);
                         return false;
                     }
-                    self.kill(now);
+                    self.kill();
                 }
                 // Not (or no longer) our child: nothing to signal or reap.
                 Err(_) => {
@@ -523,9 +524,9 @@ impl ServerEnd {
 
     /// `SIGKILL` the group and start the reap's grace. The pid leaves the group registry just before its
     /// reap (`try_reap`).
-    fn kill(&mut self, now: Instant) {
-        signal(self.pid, libc::SIGKILL);
-        self.phase = EndPhase::Kill(now + KILL_GRACE);
+    fn kill(&mut self) {
+        let sent = signal(self.pid, libc::SIGKILL);
+        self.phase = EndPhase::Kill(sent + KILL_GRACE);
     }
 
     /// The end is over: set the done flag, then wake the loop. Always `true`.
@@ -836,16 +837,17 @@ mod reaper {
                 Err(RecvTimeoutError::Disconnected) if idle => return,
                 Err(RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             }
-            let now = Instant::now();
+            // HURRY before `now` (#2849): a cut set after some instant is then never applied from a `now` before it.
             let hurry = *HURRY.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
             children.retain_mut(|c| {
                 if c.held {
                     if now < c.deadline {
                         return true; // the zombie holds the group id until then
                     }
-                    signal(c.pid, libc::SIGKILL); // what is left of the group
+                    let sent = signal(c.pid, libc::SIGKILL); // what is left of the group
                     c.held = false;
-                    c.deadline = now + c.escalation.first().map_or(Duration::ZERO, |s| s.grace);
+                    c.deadline = sent + c.escalation.first().map_or(Duration::ZERO, |s| s.grace);
                 }
                 // `Err` is ECHILD: nothing left to reap.
                 let reaped = try_reap(c.pid);
@@ -871,8 +873,7 @@ mod reaper {
                     done(); // give up: the zombie leaks
                     return false;
                 };
-                signal(c.pid, step.signal);
-                c.deadline = now + step.grace;
+                c.deadline = signal(c.pid, step.signal) + step.grace;
                 true
             });
             servers.retain_mut(|s| {
@@ -1356,6 +1357,43 @@ mod tests {
             "the reaped pid is still registered"
         );
         drop(job);
+    }
+
+    /// #2849: the SIGTERM grace runs from the signal, not from the `now` the step was handed, so a step
+    /// that runs late still leaves the whole grace.
+    #[test]
+    fn a_late_step_still_gives_the_whole_sigterm_grace() {
+        let (_child, pid) = spawn_ready(&nap("trap '' TERM; echo READY; {UNTIL_ORPHANED}"));
+        let stale = Instant::now();
+        std::thread::sleep(Duration::from_millis(50));
+        let mut end = ServerEnd {
+            id: u64::MAX,
+            pid,
+            phase: EndPhase::Watch(stale),
+            done: Arc::new(AtomicBool::new(false)),
+            wake: None,
+        };
+        let before = Instant::now();
+        assert!(!end.step(stale), "a running leader ended on its first step");
+        let EndPhase::Term(until) = end.phase else {
+            panic!("no SIGTERM after the watch: {:?}", end.phase);
+        };
+        assert!(
+            until >= before + crate::lsp::process::TERM_GRACE,
+            "the grace started at the stale `now`"
+        );
+        end.phase = EndPhase::Term(stale);
+        let before = Instant::now();
+        let done = end.step(stale);
+        assert!(
+            matches!(end.phase, EndPhase::Kill(u) if u >= before + KILL_GRACE),
+            "the reap's grace started at the stale `now`: {:?}",
+            end.phase
+        );
+        while !done && !end.step(Instant::now()) {
+            std::thread::sleep(POLL);
+        }
+        assert!(gone_now(pid));
     }
 
     /// RFC-0050 T2: a leader that outlives the watch (here already over) and ignores SIGTERM gets SIGTERM
