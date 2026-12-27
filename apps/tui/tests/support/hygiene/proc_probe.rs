@@ -1,6 +1,6 @@
 //! The one definition of the tests' liveness bound and process probes (#2807), shared by the lib's unit
 //! tests (`crate::HANG_GUARD`, `crate::gone_within`, …), the integration tests (`support::…`) and the
-//! benches. `hygiene.rs` loads it, so each includer of hygiene has it once (`hygiene::proc_probe`).
+//! benches. `hygiene/mod.rs` loads it, so each includer of hygiene has it once (`hygiene::proc_probe`).
 //! Self-contained: std and libc only, the libc items `cfg(unix)`.
 //!
 //! "A process is gone" means one thing here: `kill(pid, 0)` fails with `ESRCH`. A zombie still answers

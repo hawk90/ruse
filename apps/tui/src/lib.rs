@@ -86,19 +86,19 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
 
 /// A test's scratch directory (#1366, #2023), and the wait a test script that ignores SIGHUP uses so it
 /// dies with a killed test run (#2311): one helper for the unit tests, the integration tests and the
-/// benches (`tests/support/hygiene.rs`).
+/// benches (`tests/support/hygiene/mod.rs`).
 #[cfg(test)]
 #[allow(
     dead_code,
     reason = "the shared test hygiene module: unit tests use some of it (not TestFile)"
 )]
-#[path = "../tests/support/hygiene.rs"]
+#[path = "../tests/support/hygiene/mod.rs"]
 mod hygiene;
 #[cfg(all(test, unix))]
 pub(crate) use hygiene::{detached, output_tethered, spawn_tethered};
 #[cfg(test)]
 pub(crate) use hygiene::{TestDir, ALIVE, UNTIL_ORPHANED};
-// The tests' liveness bound and process probes (`tests/support/proc_probe.rs`, #2807), which hygiene loads.
+// The tests' liveness bound and process probes (`tests/support/hygiene/proc_probe.rs`, #2807), which hygiene loads.
 #[cfg(all(test, unix))]
 pub(crate) use hygiene::proc_probe::{
     assert_copy_ran, gone_now, gone_within, test_copy, thread_cpu, threads,
@@ -131,7 +131,7 @@ pub(crate) use proptest_cases::cases as test_cases;
 
 #[cfg(all(test, unix))]
 mod tests {
-    //! The shared test hygiene helper (`tests/support/hygiene.rs`, #2023, #2311): a `TestDir` is fresh, short
+    //! The shared test hygiene helper (`tests/support/hygiene/mod.rs`, #2023, #2311): a `TestDir` is fresh, short
     //! and removed whatever a test left in it, and `UNTIL_ORPHANED` ends when the process that started it dies.
 
     use std::os::unix::fs::PermissionsExt;
