@@ -871,6 +871,20 @@ at three pieces:
        dependency root, and both files are std and proptest only (R3.3).
 
    The seed rule extends `gov proptest_seeds` instead (R3.4).
+
+   **As implemented (#2826, 2026-12-27).** These readings are not new rule kinds:
+   - P4 reads the doc's Source tables: one row per top-level entry of each crate's `src/`, with a charter and,
+     for a folder, the subfolders it holds. A subfolder its row does not list fails (`tests/` hubs aside);
+     deeper folders stay a review call (N1).
+   - P5 reads `src/`, `tests/` and `benches/`. N6 keys a code file by its module path, so `foo/mod.rs` is
+     `parent/foo`, and test files are left out.
+   - P7 rows are keyed `<file> → <target>`, one per site. The tree has two sites this list lacks:
+     `apps/tui/tests/support/hygiene.rs → proc_probe.rs` (a permanent row: `hygiene.rs` is loaded both as
+     `support::hygiene` and by `#[path]`), and six area roots (`guards`, `persist`, `session`, `trace`,
+     `vim`, `vterm`) that include core's support files themselves instead of through `tests/support/mod.rs`
+     (ratchet rows).
+   - The ratchet at slice 2 holds 105 rows: 96 `P1 behaviour`, 6 `P7`, and 3 `P5 N7` (`apps/tui/benches/
+     term_{scroll,slice,snapshot}.rs`). The move left no M1, test-path, placement or N3/N4/N6 row.
 2. **clippy `self_named_module_files`**, per crate, once that crate is clean (R1). It is a second guard that
    costs no maintenance.
 3. **A warn-only tally** in `ruse arch deps` of the folder-level SCC (R4.1). It is a measurement, not a guard.

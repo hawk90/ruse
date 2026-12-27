@@ -12,6 +12,9 @@ Comments and string/char literals are blanked first (prose that names a pattern 
 code is skipped: files named `tests.rs` or `*_tests.rs`, files under a `src/**/tests/` hub (RFC-0054 U4), and every item under a `cfg` that implies `test`
 (`#[cfg(test)]`, `#[cfg(all(test, unix))]`, a test-only field or statement; RFC-0049 slice 0b). The scan is a
 direct-use check, line-based after blanking; it does not follow a use through another module.
+
+`folder_tally` is a measurement, not a rule (RFC-0054 R4.1): the strongly connected components of the graph
+of non-test `crate::<folder>` edges between the top-level folders of each crate's `src/`.
 """
 from __future__ import annotations
 
@@ -91,3 +94,94 @@ def check(arch: dict) -> tuple[list[str], list[str]]:
                           f"{', '.join(t.get('allow') or [])} (CON-TXN-ONLY-MUTATION, #691)")
         notes.append(f"txn-only mutation: {len(_files(t.get('paths') or []))} files scanned")
     return errors, notes
+
+
+_CRATE_PATH = re.compile(r"\bcrate::([a-z_][a-z0-9_]*)")
+_CRATE_GROUP = re.compile(r"\bcrate::\{")
+
+
+def _crate_names(code: str) -> set[str]:
+    """The first segments of every `crate::` path, grouped `crate::{a, b::c}` lists included."""
+    names = set(_CRATE_PATH.findall(code))
+    for m in _CRATE_GROUP.finditer(code):
+        close = rust_attrs._close(code, m.end() - 1, "{", "}")
+        depth = 0
+        for t in re.finditer(r"[{}]|[A-Za-z_]\w*(?=\s*(?:::|,|\}|$|\s+as\b))", code[m.end():close]):
+            if t.group(0) == "{":
+                depth += 1
+            elif t.group(0) == "}":
+                depth -= 1
+            elif depth == 0:
+                names.add(t.group(0))
+    return names
+
+
+def folder_graph(src: str, root: str = repo.ROOT) -> tuple[set[str], dict[str, set[str]]]:
+    """(the top-level folders of `src`, folder -> the folders its non-test code names by `crate::`)."""
+    base = os.path.join(root, src)
+    folders = {e for e in os.listdir(base) if os.path.isdir(os.path.join(base, e))}
+    edges: dict[str, set[str]] = {f: set() for f in folders}
+    for d, _, files in os.walk(base):
+        for f in files:
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
+            top = os.path.relpath(os.path.join(d, f), base).replace(os.sep, "/").split("/")[0]
+            if not f.endswith(".rs") or top not in folders or _TEST_FILE.search(rel):
+                continue
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                code = blank_test_items(strip_comments_strings(fh.read()))
+            edges[top] |= (_crate_names(code) & folders) - {top}
+    return folders, edges
+
+
+def sccs(nodes: set[str], edges: dict[str, set[str]]) -> list[list[str]]:
+    """The strongly connected components of a graph (Tarjan), each sorted, largest first."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    out: list[list[str]] = []
+
+    def visit(v: str) -> None:
+        index[v] = low[v] = len(index)
+        stack.append(v)
+        for w in sorted(edges.get(v, ())):
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in stack:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                comp.append(w)
+                if w == v:
+                    break
+            out.append(sorted(comp))
+
+    for v in sorted(nodes):
+        if v not in index:
+            visit(v)
+    return sorted(out, key=lambda c: (-len(c), c))
+
+
+TALLY_CRATES = ("apps/tui", "crates/core")
+
+
+def folder_tally(root: str = repo.ROOT, crates: tuple[str, ...] = TALLY_CRATES) -> list[str]:
+    """One line per crate: its largest folder cycle, with its size and edge count, and the folders outside."""
+    lines = []
+    for crate in crates:
+        src = f"{crate}/src"
+        if not os.path.isdir(os.path.join(root, src)):
+            continue
+        folders, edges = folder_graph(src, root)
+        comps = [c for c in sccs(folders, edges) if len(c) > 1]
+        if not comps:
+            lines.append(f"{src}: no folder cycle among {len(folders)} folders")
+            continue
+        big = set(comps[0])
+        n = sum(len(edges[f] & big) for f in big)
+        rest = sorted(folders - big)
+        lines.append(f"{src}: folder cycle of {len(big)} of {len(folders)} folders, {n} edges "
+                     f"({', '.join(sorted(big))}); outside it: {', '.join(rest) or 'none'}")
+    return lines
