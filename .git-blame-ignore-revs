@@ -1,0 +1,3 @@
+# Commits that `git blame` skips (GitHub honours this file; locally: git config blame.ignoreRevsFile .git-blame-ignore-revs).
+# RFC-0054 (D-097): the source and test layout move, #2832.
+1c851a95c170b2c3702a3c0980aea191099b81a0

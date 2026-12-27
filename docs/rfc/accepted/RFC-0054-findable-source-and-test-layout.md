@@ -593,6 +593,8 @@ every `run_probe` caller's literal:
     - the `target/debug/deps` size;
     - the nextest wall time.
   - **No number is claimed.** The decision rests on findability.
+  - The counts slice 1 recorded, and the build numbers it did not, are in
+    [§ R3.6 measurements](#r36-measurements-slice-1-recorded-2026-12-27).
 - **Sequencing:** after RFC-0053 slice 2 (#2791).
 - **D-096.**
   - D-096 rejected merging the binaries on run-time and isolation grounds. Under nextest the isolation
@@ -1571,6 +1573,23 @@ strings and test items with `rust_discipline.strip_comments_strings` and `source
 - **Naming scans:** N3, N4, N6 and N7.
 - **Name-content match:** 112 of 228.
 - **Scan fit:** the `document → view` forbid list, checked against the `text/` candidates.
+
+### R3.6 measurements (slice 1, recorded 2026-12-27)
+
+Taken from the #2832 PR body: its base `main` against the move, squashed as `1c851a95` (parent `7779f06a`).
+
+| Metric | Before | After |
+| --- | --- | --- |
+| test targets (`cargo test --workspace`; integration binaries plus the lib and bin unit tests) | 129 | 24 |
+| integration binaries in `apps/tui/tests` | 115 | 16 (14 areas and the 2 allocator binaries, R3.5) |
+| integration binaries in `crates/core/tests` | 11 | 5 |
+| `apps/tui/tests` top-level entries | 118 | 32 |
+| tests listed by `cargo test --workspace -- --list` | 4557 | 4559 (the 2 added by #2820 and #2821) |
+
+**Not measured.** #2832 recorded none of the four build numbers R3.6 asks for: the test build cold and after a
+one-line library change, the rebuild after a one-file edit inside one area, the `target/debug/deps` size, and
+the nextest wall time. The "before" tree for these can still be rebuilt from `7779f06a`. R3.6 claims no number,
+so the decision does not depend on them.
 
 ## Appendix A: the replacement `module-layout.md`
 
