@@ -421,8 +421,9 @@ every reader that means "the bare key" asks `input::is_unmodified` (no modifier,
 Erratum (slice 3, #1118, R6): the reader opens before the probe, not in `events::open` after it: `TermGuard::enter`
 calls `events::open_reader` once `tty::open_private` has run, and the modifyOtherKeys request follows the reader
 that is actually open (`events::ruse_reads`), so a reader that fails to open falls back to crossterm with no
-request. `events::open` (`event_loop.rs`) then only opens crossterm's source when crossterm reads. R1's table rows
-(D9, R7) that name `events::open` as where the reader opens read as this.
+request. `events::open` (`event_loop.rs`) then only opens crossterm's source when crossterm reads. The §2 row D9
+(line 131), R4's prose (line 539) and R7's table (line 576), which name `events::open` as where the reader opens,
+read as this.
 
 Strings outside a query: `ESC P` is Alt-P at once, as crossterm reads it today. nvim's termkey always opens a
 string on `ESC P`, `ESC ]`, `ESC _` and forces Alt plus the rest when it is not terminated in time

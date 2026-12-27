@@ -1611,3 +1611,26 @@ fn z_then_a_shifted_non_letter_beeps_as_the_bare_key() {
     h.keys(r#":exe "normal z\<S-&>ix"<CR>"#);
     assert_eq!(h.text(), "abc\n", "the beep ends the :normal");
 }
+
+/// `d<S-&>` cancels the operator as `d&` does, and the key after it runs as typed (nvim v0.13.0). The
+/// session owns the key, so the `"a` typed before the operator still names the register: `p` puts the empty
+/// `a`, not the unnamed `a` that `yl` yanked.
+#[test]
+fn a_shifted_ampersand_cancels_an_armed_operator() {
+    let mut h = Headless::vim("abcdef\n");
+    h.keys("yl\"ad");
+    h.key(shifted('&'));
+    h.keys("p<Esc>");
+    assert_eq!(h.text(), "abcdef\n");
+    let text = numbered(5);
+    let mut h = Headless::vim(&text);
+    h.keys("d");
+    h.key(shifted('&'));
+    h.keys("j<Esc>");
+    assert_eq!(h.text(), text);
+    let mut h = Headless::vim("ab\n");
+    h.keys("d");
+    h.key(shifted('&'));
+    h.keys("x<Esc>");
+    assert_eq!(h.text(), "b\n");
+}

@@ -58,7 +58,8 @@ ASCII letter is folded: with Ctrl it is lowercase and Shift gives the case (`C-S
 uppercase letter, is `<C-S-A>`); without Ctrl a shifted letter is uppercase (`S-a` is `A`, `M-S-a` is `<M-A>`).
 Any other key keeps its Shift, from either source: kitty's unshifted base key (`CSI 49 ; 4 u` is `<M-S-1>`,
 `CSI 228 ; 4 u` is `<M-S-ä>`) and tmux's shifted one (`S-!` is `<S-!>`). Shift on a non-letter is ignored except by mappings, as nvim:
-Normal, Visual and Insert read `<S-!>`, `<S-&>` and `<S-Space>` as `!`, `&` and Space (`input::is_unmodified`). Not followed: nvim reads a fourth
+Normal, Visual and Insert read `<S-!>`, `<S-&>` and `<S-Space>` as `!`, `&` and Space (`input::is_unmodified`),
+and so do the command line and the pending-char readers (`f`/`t`, `r`, marks, registers). Not followed: nvim reads a fourth
 parameter as nothing and `CSI 27 ; 5 ; 0 ~` as `<C-Space>`; ruse drops both alone (no terminal sends them).
 
 **⚠️ TERMIN-2/3/4**: disambiguate `Ctrl+I`/Tab, `Ctrl+M`/Enter, `Ctrl+[`/Esc; report release/repeat. This
