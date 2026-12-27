@@ -22,6 +22,7 @@ import fnmatch
 import glob
 import os
 import re
+import tomllib
 
 from rusekit import repo
 from rusekit.arch import rust_attrs
@@ -164,13 +165,27 @@ def sccs(nodes: set[str], edges: dict[str, set[str]]) -> list[list[str]]:
     return sorted(out, key=lambda c: (-len(c), c))
 
 
-TALLY_CRATES = ("apps/tui", "crates/core")
+def workspace_crates(root: str = repo.ROOT) -> tuple[str, ...]:
+    """The member crates of the root `Cargo.toml` workspace (its `members` globs, less `exclude`), sorted."""
+    path = os.path.join(root, "Cargo.toml")
+    if not os.path.isfile(path):
+        return ()
+    with open(path, "rb") as fh:
+        ws = tomllib.load(fh).get("workspace") or {}
+    excluded = {e.rstrip("/") for e in ws.get("exclude") or []}
+    found = set()
+    for pattern in ws.get("members") or []:
+        for d in glob.glob(os.path.join(root, pattern)):
+            rel = os.path.relpath(d, root).replace(os.sep, "/")
+            if rel not in excluded and os.path.isfile(os.path.join(d, "Cargo.toml")):
+                found.add(rel)
+    return tuple(sorted(found))
 
 
-def folder_tally(root: str = repo.ROOT, crates: tuple[str, ...] = TALLY_CRATES) -> list[str]:
+def folder_tally(root: str = repo.ROOT) -> list[str]:
     """One line per crate: its largest folder cycle, with its size and edge count, and the folders outside."""
     lines = []
-    for crate in crates:
+    for crate in workspace_crates(root):
         src = f"{crate}/src"
         if not os.path.isdir(os.path.join(root, src)):
             continue

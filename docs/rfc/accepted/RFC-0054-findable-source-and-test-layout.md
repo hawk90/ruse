@@ -724,7 +724,8 @@ name one path.
 **These folders are not a dependency layering.**
 - The non-test edges among the 14 folders form one strongly connected component of 11 folders: `app`,
   `config`, `highlight`, `lsp`, `observe`, `persist`, `platform`, `remote`, `sched`, `ui` and `vterm`.
-- That component has 46 folder edges, made of 79 module edges. `input`, `screen` and `syntax` are outside it.
+- That component has 46 folder edges at `28e1a8f0` (47 on the moved tree, as the `ruse arch deps` tally
+  counts them), made of 79 module edges. `input`, `screen` and `syntax` are outside it.
 - At module level, 23 of the 40 modules form one cycle.
 - So no folder-direction rule is proposed: it would be a new guard that fails the day it lands.
 - The trigger for a layering or a crate split is a warn-only tally in `ruse arch deps`. It prints the
@@ -873,18 +874,28 @@ at three pieces:
    The seed rule extends `gov proptest_seeds` instead (R3.4).
 
    **As implemented (#2826, 2026-12-27).** These readings are not new rule kinds:
+   - P1 behaviour counts, in each `mod.rs` and `lib.rs` under `src/`, the `fn` bodies, `impl` blocks,
+     `macro_rules!`, inline `mod {}` and item-position macro invocations outside a `fn` body (`include!`,
+     `thread_local!`, `proptest!`). Nested `fn`s and the items of an inline `mod tests {}` count too: M2′
+     forbids the behaviour wherever it sits in the file, and a count that skipped them would not move when
+     a test hub grows.
    - P4 reads the doc's Source tables: one row per top-level entry of each crate's `src/`, with a charter and,
      for a folder, the subfolders it holds. A subfolder its row does not list fails (`tests/` hubs aside);
-     deeper folders stay a review call (N1).
+     deeper folders stay a review call (N1). So a new subfolder of a charted folder edits its row in the same
+     change, and the R4.2 second-level folders are not checked.
    - P5 reads `src/`, `tests/` and `benches/`. N6 keys a code file by its module path, so `foo/mod.rs` is
      `parent/foo`, and test files are left out.
-   - P7 rows are keyed `<file> → <target>`, one per site. The tree has two sites this list lacks:
-     `apps/tui/tests/support/hygiene.rs → proc_probe.rs` (a permanent row: `hygiene.rs` is loaded both as
-     `support::hygiene` and by `#[path]`), and six area roots (`guards`, `persist`, `session`, `trace`,
-     `vim`, `vterm`) that include core's support files themselves instead of through `tests/support/mod.rs`
-     (ratchet rows).
-   - The ratchet at slice 2 holds 105 rows: 96 `P1 behaviour`, 6 `P7`, and 3 `P5 N7` (`apps/tui/benches/
-     term_{scroll,slice,snapshot}.rs`). The move left no M1, test-path, placement or N3/N4/N6 row.
+   - P7 rows are keyed `<file> → <target>`, one per site. `tests/support/hygiene.rs` became
+     `hygiene/mod.rs`, so its child `proc_probe` resolves without a `#[path]` from every loader. Six area
+     roots (`guards`, `persist`, `session`, `trace`, `vim`, `vterm`) include core's support files themselves
+     instead of through `tests/support/mod.rs`; they are ratchet rows, removed by #2866.
+   - The crates are the workspace members of the root `Cargo.toml`, so a new crate is checked from its first
+     commit (R4.3).
+   - The ratchet at slice 2 holds 105 rows: 96 `P1 behaviour` (#2829), 6 `P7` (#2866), and 3 `P5 N7`
+     (`apps/tui/benches/term_{scroll,slice,snapshot}.rs`, #2867, which also owns the `scripts/bootstrap.sh`
+     blame hint of R6.4). The move left no M1, test-path, placement or N3/N4/N6 row. A count must equal its
+     ceiling (below it fails until `docs check --write`), and a new row or a raised ceiling fails against
+     the merge base unless its rule kind is new there.
 2. **clippy `self_named_module_files`**, per crate, once that crate is clean (R1). It is a second guard that
    costs no maintenance.
 3. **A warn-only tally** in `ruse arch deps` of the folder-level SCC (R4.1). It is a measurement, not a guard.

@@ -180,11 +180,13 @@ _MOD_DECL = re.compile(r"(?:\bpub\s*(?:\([^)]*\))?\s*)?\bmod\s+([A-Za-z_]\w*)\s*
 _MOD_BLOCK = re.compile(r"\bmod\s+([A-Za-z_]\w*)\s*\{")
 
 
-def _declarations(rel: str, src: str) -> list[tuple[str, int, bool]]:
+def _declarations(rel: str, src: str, blank: str | None = None) -> list[tuple[str, int, bool]]:
     """`(target file, line, test-only)` for each out-of-line `mod name;` in a file: the target resolved as
     rustc does (`#[path]`, inline parent modules, `mod.rs`/`lib.rs`/`main.rs` versus a named file), and
-    whether the declaration is test-only (under a test `cfg`, `rust_attrs.test_spans`)."""
-    blank = strip_comments_strings(src)
+    whether the declaration is test-only (under a test `cfg`, `rust_attrs.test_spans`). A
+    `cfg_attr(…, path = …)` gives both its path and the default, since either may be compiled. `blank` is
+    `src` already blanked, when the caller has it."""
+    blank = strip_comments_strings(src) if blank is None else blank
     spans = rust_attrs.test_spans(blank)
     attrs = rust_attrs.attributes(src, blank)
     blocks = []
@@ -199,8 +201,13 @@ def _declarations(rel: str, src: str) -> list[tuple[str, int, bool]]:
         line = blank.count("\n", 0, at) + 1
         test_only = any(a <= at < b for a, b in spans)
         inline = [n for a, b, n in sorted(blocks) if a < at < b]
-        path = next((a.meta.value for a in attrs
-                     if a.meta.path == "path" and rust_attrs.item_start(blank, a.end) == at), None)
+        here_attrs = [a for a in attrs if rust_attrs.item_start(blank, a.end) == at]
+        path = next((a.meta.value for a in here_attrs if a.meta.path == "path"), None)
+        cfg_paths = [m.value for a in here_attrs if a.meta.path == "cfg_attr" and a.meta.args
+                     for m in a.meta.args[1:] if m.path == "path" and m.value is not None]
+        for alt in cfg_paths:
+            target = os.path.normpath(os.path.join(base if inline else here, *inline, alt)).replace(os.sep, "/")
+            out.append((target, line, test_only))
         if path is not None:
             # Outside an inline module `#[path]` is relative to the file's directory; inside one, to the
             # inline module's directory, which for `a/b.rs` is `a/b/<inline>/`.

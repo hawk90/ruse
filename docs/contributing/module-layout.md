@@ -44,7 +44,9 @@ and `python3 tools/ruse.py docs check` enforces the path-shaped rules marked **c
 - M1: a module with children is `foo/mod.rs`. **Checked (P1):** no `foo.rs` beside a `foo/` under `src/`,
   and every `.rs` under `src/` is declared by a `mod` (`P1 undeclared`).
 - M2′: `mod.rs` and `lib.rs` hold declarations and data, and no behaviour. **Checked (`P1 behaviour`)** by
-  count: `fn` bodies, `impl` blocks, `macro_rules!` and inline `mod {}`, comments and literals blanked. The
+  count: `fn` bodies, `impl` blocks, `macro_rules!`, inline `mod {}` and item-position macro invocations
+  outside a `fn` body (`include!`, `thread_local!`, `proptest!`), comments and literals blanked; nested `fn`s
+  and inline test items count too. The
   files that hold behaviour today are ratchet rows; RFC-0054 slice 4 (#2829) moves it out.
 - M3: a leaf is `foo.rs`.
 
@@ -75,6 +77,9 @@ Each entry at the top of a crate's `src/` is a row: its charter (what belongs, a
 folder the subfolders it holds. The reasons are in RFC-0054 R4.1, R4.2 and R4.4. A new module, area or crate
 is placed by these rows (R4.3). **Checked (P4):** an entry with no row, or a subfolder its row does not list
 (`tests/` hubs aside), fails, and so does a row that names nothing. Deeper folders are a review call (N1).
+Two consequences: a new subfolder of a charted folder (an N7 group, or a leaf split into `foo/mod.rs` +
+children) needs its row edited in the same change; and the second-level folders of RFC-0054 R4.2
+(`input/ex/`, `app/session/` and the like) list nothing, so their contents are not checked.
 
 ### `apps/tui/src`
 
@@ -128,7 +133,7 @@ Use `tools/layout_move.py` with a mapping under `tools/layout_moves/`, never by 
 below, keyed `<file> → <target>`. The sites are the crate roots and benches that include test support, and
 one row across crates: tui reaches core's `tests/support/{proptest_cases,source_scan}.rs`, because core is the
 dependency root and both files are std and proptest only (RFC-0054 R3.3). The area roots that include core's
-files themselves are ratchet rows until `tests/support/mod.rs` includes them once.
+files themselves are ratchet rows until `tests/support/mod.rs` includes them once (#2866).
 
 ## Exceptions
 
@@ -142,128 +147,138 @@ Permanent rows: path, rule, reason.
 | `apps/tui/tests/vterm_osc_bound.rs` | P5 N7 | a top-level target of its own (R3.5), named for its area |
 | `apps/tui/tests/vterm_scrollback_heap.rs` | P5 N7 | a top-level target of its own (R3.5), named for its area |
 | `crates/core/src/lib.rs → crates/core/tests/support/proptest_cases.rs` | P7 | the unit tests share the integration tests' proptest config (R3.3) |
-| `apps/tui/src/lib.rs → apps/tui/tests/support/hygiene.rs` | P7 | the unit tests share the process hygiene of the integration tests (R3.3) |
+| `apps/tui/src/lib.rs → apps/tui/tests/support/hygiene/mod.rs` | P7 | the unit tests share the process hygiene of the integration tests (R3.3) |
 | `apps/tui/src/lib.rs → apps/tui/tests/support/fake_lsp.rs` | P7 | the unit tests drive the same fake language server (R3.3) |
 | `apps/tui/src/lib.rs → crates/core/tests/support/proptest_cases.rs` | P7 | the one cross-crate row: core is the dependency root, and the file is std and proptest only (R3.3) |
-| `apps/tui/benches/disk_check.rs → apps/tui/tests/support/hygiene.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
-| `apps/tui/benches/frame_panes.rs → apps/tui/tests/support/hygiene.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
-| `apps/tui/benches/journal_replay.rs → apps/tui/tests/support/hygiene.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
-| `apps/tui/benches/sched_latency.rs → apps/tui/tests/support/hygiene.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
+| `apps/tui/benches/disk_check.rs → apps/tui/tests/support/hygiene/mod.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
+| `apps/tui/benches/frame_panes.rs → apps/tui/tests/support/hygiene/mod.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
+| `apps/tui/benches/journal_replay.rs → apps/tui/tests/support/hygiene/mod.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
+| `apps/tui/benches/sched_latency.rs → apps/tui/tests/support/hygiene/mod.rs` | P7 | a bench target cannot `use` the test support (R3.3) |
 | `apps/tui/benches/lsp_pos.rs → apps/tui/src/lsp/model.rs` | P7 | benches the crate-private position model without widening the public surface |
-| `apps/tui/tests/support/hygiene.rs → apps/tui/tests/support/proc_probe.rs` | P7 | `hygiene.rs` is loaded as `support::hygiene` and by `#[path]` from `src/lib.rs` and the benches; only a `#[path]` resolves its child the same in all three |
 
-Ratchet rows: path, rule, ceiling, generated. A count above its ceiling fails, and so does a file with no
-row; `python3 tools/ruse.py docs check --write` lowers each ceiling to its count and removes the rows at 0, and
-never adds one. A row that matches no violation fails. There are no glob rows.
+Ratchet rows: path, rule, ceiling and the issue that removes them, generated. The count must equal the
+ceiling:
+- a count above it fails, and so does a violation with no row;
+- a count below it fails too, until `python3 tools/ruse.py docs check --write` lowers the ceiling; `--write`
+  also removes the rows at 0, and never adds a row or raises a ceiling;
+- a row that matches no violation fails. There are no glob rows.
+
+`docs check` also compares the rows with the copy of this file at the merge base with `origin/main`: a new
+row or a raised ceiling fails, unless its rule kind has no row on the base. That is a new rule kind's first
+landing (a D-097 amendment), whose rows `module_layout.seed()` writes. Without `origin/main` the comparison is
+skipped with a warning.
+
+The `P1 behaviour` rows go with RFC-0054 slice 4 (#2829), the `P7` rows with #2866, and the `P5 N7` rows
+(the `term_*` benches) with #2867.
 
 <!-- module-layout ratchet: begin -->
-| Path | Rule | Ceiling |
-| --- | --- | --- |
-| `apps/tui/benches/term_scroll.rs` | P5 N7 | 1 |
-| `apps/tui/benches/term_slice.rs` | P5 N7 | 1 |
-| `apps/tui/benches/term_snapshot.rs` | P5 N7 | 1 |
-| `apps/tui/src/app/dispatch/mod.rs` | P1 behaviour | 25 |
-| `apps/tui/src/app/dispatch/quit/mod.rs` | P1 behaviour | 5 |
-| `apps/tui/src/app/dispatch/tests/mod.rs` | P1 behaviour | 2 |
-| `apps/tui/src/app/file_cmds/edit/mod.rs` | P1 behaviour | 3 |
-| `apps/tui/src/app/lsp_coordinator/completion/mod.rs` | P1 behaviour | 44 |
-| `apps/tui/src/app/lsp_coordinator/completion/tests/mod.rs` | P1 behaviour | 15 |
-| `apps/tui/src/app/lsp_coordinator/doc_sync/mod.rs` | P1 behaviour | 19 |
-| `apps/tui/src/app/lsp_coordinator/mod.rs` | P1 behaviour | 21 |
-| `apps/tui/src/app/lsp_coordinator/resource_ops/mod.rs` | P1 behaviour | 38 |
-| `apps/tui/src/app/lsp_coordinator/supervisor/command/mod.rs` | P1 behaviour | 18 |
-| `apps/tui/src/app/lsp_coordinator/supervisor/mod.rs` | P1 behaviour | 30 |
-| `apps/tui/src/app/lsp_coordinator/supervisor/tests/mod.rs` | P1 behaviour | 51 |
-| `apps/tui/src/app/lsp_coordinator/sync_poll/mod.rs` | P1 behaviour | 20 |
-| `apps/tui/src/app/lsp_coordinator/tests/mod.rs` | P1 behaviour | 89 |
-| `apps/tui/src/app/lsp_coordinator/workspace_edit/mod.rs` | P1 behaviour | 23 |
-| `apps/tui/src/app/session/emacs_files/mod.rs` | P1 behaviour | 17 |
-| `apps/tui/src/app/session/ex_line/exec/mod.rs` | P1 behaviour | 17 |
-| `apps/tui/src/app/session/frame/mod.rs` | P1 behaviour | 22 |
-| `apps/tui/src/app/session/intercepts/mod.rs` | P1 behaviour | 8 |
-| `apps/tui/src/app/session/intercepts/normal_keys/mod.rs` | P1 behaviour | 14 |
-| `apps/tui/src/app/session/keys/mod.rs` | P1 behaviour | 10 |
-| `apps/tui/src/app/session/mod.rs` | P1 behaviour | 21 |
-| `apps/tui/src/app/set_exec/mod.rs` | P1 behaviour | 26 |
-| `apps/tui/src/config/mod.rs` | P1 behaviour | 8 |
-| `apps/tui/src/highlight/mod.rs` | P1 behaviour | 8 |
-| `apps/tui/src/highlight/tests/mod.rs` | P1 behaviour | 14 |
-| `apps/tui/src/input/ex/cmd/mod.rs` | P1 behaviour | 13 |
-| `apps/tui/src/input/ex/cmd/tests/mod.rs` | P1 behaviour | 3 |
-| `apps/tui/src/input/ex/mod.rs` | P1 behaviour | 19 |
-| `apps/tui/src/input/feed/normal/mod.rs` | P1 behaviour | 7 |
-| `apps/tui/src/input/mod.rs` | P1 behaviour | 37 |
-| `apps/tui/src/input/options/set/mod.rs` | P1 behaviour | 17 |
-| `apps/tui/src/input/options/set/tests/mod.rs` | P1 behaviour | 6 |
-| `apps/tui/src/input/tests/mod.rs` | P1 behaviour | 6 |
-| `apps/tui/src/lib.rs` | P1 behaviour | 13 |
-| `apps/tui/src/lsp/libraries/mod.rs` | P1 behaviour | 14 |
-| `apps/tui/src/lsp/mod.rs` | P1 behaviour | 8 |
-| `apps/tui/src/lsp/roots/mod.rs` | P1 behaviour | 23 |
-| `apps/tui/src/lsp/sync/mod.rs` | P1 behaviour | 35 |
-| `apps/tui/src/lsp/writer/mod.rs` | P1 behaviour | 39 |
-| `apps/tui/src/persist/atomic/mod.rs` | P1 behaviour | 31 |
-| `apps/tui/src/persist/atomic/tests/mod.rs` | P1 behaviour | 34 |
-| `apps/tui/src/persist/codec/mod.rs` | P1 behaviour | 37 |
-| `apps/tui/src/persist/fenc/mod.rs` | P1 behaviour | 9 |
-| `apps/tui/src/persist/journal/mod.rs` | P1 behaviour | 33 |
-| `apps/tui/src/persist/journal/writer/mod.rs` | P1 behaviour | 25 |
-| `apps/tui/src/persist/mod.rs` | P1 behaviour | 6 |
-| `apps/tui/src/persist/rj01/mod.rs` | P1 behaviour | 49 |
-| `apps/tui/src/persist/rj01/tests/mod.rs` | P1 behaviour | 31 |
-| `apps/tui/src/platform/child/env/mod.rs` | P1 behaviour | 9 |
-| `apps/tui/src/platform/pty/mod.rs` | P1 behaviour | 42 |
-| `apps/tui/src/platform/pty/tests/mod.rs` | P1 behaviour | 20 |
-| `apps/tui/src/platform/shell/mod.rs` | P1 behaviour | 27 |
-| `apps/tui/src/platform/terminal/caps/mod.rs` | P1 behaviour | 3 |
-| `apps/tui/src/platform/terminal/decode/mod.rs` | P1 behaviour | 36 |
-| `apps/tui/src/platform/terminal/decode/tests/mod.rs` | P1 behaviour | 16 |
-| `apps/tui/src/platform/terminal/reader/mod.rs` | P1 behaviour | 23 |
-| `apps/tui/src/sched/mod.rs` | P1 behaviour | 59 |
-| `apps/tui/src/screen/mod.rs` | P1 behaviour | 16 |
-| `apps/tui/src/syntax/indent/mod.rs` | P1 behaviour | 28 |
-| `apps/tui/src/ui/line_layout/mod.rs` | P1 behaviour | 44 |
-| `apps/tui/src/ui/picker/mod.rs` | P1 behaviour | 16 |
-| `apps/tui/src/ui/render/mod.rs` | P1 behaviour | 19 |
-| `apps/tui/src/ui/window/folds/anchored/mod.rs` | P1 behaviour | 7 |
-| `apps/tui/src/ui/window/folds/indent/mod.rs` | P1 behaviour | 6 |
-| `apps/tui/src/ui/window/folds/mod.rs` | P1 behaviour | 36 |
-| `apps/tui/src/ui/window/folds/motion_keys/mod.rs` | P1 behaviour | 1 |
-| `apps/tui/src/ui/window/view/mod.rs` | P1 behaviour | 15 |
-| `apps/tui/src/vterm/buffer/mod.rs` | P1 behaviour | 32 |
-| `apps/tui/src/vterm/grid/mod.rs` | P1 behaviour | 57 |
-| `apps/tui/tests/guards.rs → crates/core/tests/support/source_scan.rs` | P7 | 1 |
-| `apps/tui/tests/persist.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 |
-| `apps/tui/tests/session.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 |
-| `apps/tui/tests/trace.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 |
-| `apps/tui/tests/vim.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 |
-| `apps/tui/tests/vterm.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 |
-| `crates/core/src/chars/cells/mod.rs` | P1 behaviour | 43 |
-| `crates/core/src/command/line_form/mod.rs` | P1 behaviour | 11 |
-| `crates/core/src/command/mod.rs` | P1 behaviour | 5 |
-| `crates/core/src/editor/cindent/indent/brace/mod.rs` | P1 behaviour | 12 |
-| `crates/core/src/editor/cindent/indent/mod.rs` | P1 behaviour | 2 |
-| `crates/core/src/editor/cindent/mod.rs` | P1 behaviour | 14 |
-| `crates/core/src/editor/commit/mod.rs` | P1 behaviour | 21 |
-| `crates/core/src/editor/ex_cmd/apply/mod.rs` | P1 behaviour | 7 |
-| `crates/core/src/editor/ex_cmd/codec/mod.rs` | P1 behaviour | 32 |
-| `crates/core/src/editor/ex_cmd/mod.rs` | P1 behaviour | 4 |
-| `crates/core/src/editor/format/mod.rs` | P1 behaviour | 32 |
-| `crates/core/src/editor/line_cmds/mod.rs` | P1 behaviour | 15 |
-| `crates/core/src/editor/mod.rs` | P1 behaviour | 25 |
-| `crates/core/src/editor/planner/insert/mod.rs` | P1 behaviour | 17 |
-| `crates/core/src/editor/planner/mod.rs` | P1 behaviour | 28 |
-| `crates/core/src/editor/substitute/mod.rs` | P1 behaviour | 23 |
-| `crates/core/src/editor/tests/mod.rs` | P1 behaviour | 7 |
-| `crates/core/src/lib.rs` | P1 behaviour | 3 |
-| `crates/core/src/motion/findmatch/mod.rs` | P1 behaviour | 20 |
-| `crates/core/src/motion/mod.rs` | P1 behaviour | 46 |
-| `crates/core/src/motion/textobj/mod.rs` | P1 behaviour | 26 |
-| `crates/core/src/pattern/mod.rs` | P1 behaviour | 27 |
-| `crates/core/src/register/mod.rs` | P1 behaviour | 43 |
-| `crates/core/src/text/document/mod.rs` | P1 behaviour | 123 |
-| `crates/core/src/workspace/mod.rs` | P1 behaviour | 27 |
-| `crates/core/src/workspace/tests/mod.rs` | P1 behaviour | 1 |
+| Path | Rule | Ceiling | Tracked in |
+| --- | --- | --- | --- |
+| `apps/tui/benches/term_scroll.rs` | P5 N7 | 1 | #2867 |
+| `apps/tui/benches/term_slice.rs` | P5 N7 | 1 | #2867 |
+| `apps/tui/benches/term_snapshot.rs` | P5 N7 | 1 | #2867 |
+| `apps/tui/src/app/dispatch/mod.rs` | P1 behaviour | 25 | #2829 |
+| `apps/tui/src/app/dispatch/quit/mod.rs` | P1 behaviour | 5 | #2829 |
+| `apps/tui/src/app/dispatch/tests/mod.rs` | P1 behaviour | 2 | #2829 |
+| `apps/tui/src/app/file_cmds/edit/mod.rs` | P1 behaviour | 3 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/completion/mod.rs` | P1 behaviour | 44 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/completion/tests/mod.rs` | P1 behaviour | 15 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/doc_sync/mod.rs` | P1 behaviour | 19 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/mod.rs` | P1 behaviour | 21 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/resource_ops/mod.rs` | P1 behaviour | 38 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/supervisor/command/mod.rs` | P1 behaviour | 18 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/supervisor/mod.rs` | P1 behaviour | 30 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/supervisor/tests/mod.rs` | P1 behaviour | 51 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/sync_poll/mod.rs` | P1 behaviour | 20 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/tests/mod.rs` | P1 behaviour | 90 | #2829 |
+| `apps/tui/src/app/lsp_coordinator/workspace_edit/mod.rs` | P1 behaviour | 23 | #2829 |
+| `apps/tui/src/app/session/emacs_files/mod.rs` | P1 behaviour | 17 | #2829 |
+| `apps/tui/src/app/session/ex_line/exec/mod.rs` | P1 behaviour | 17 | #2829 |
+| `apps/tui/src/app/session/frame/mod.rs` | P1 behaviour | 22 | #2829 |
+| `apps/tui/src/app/session/intercepts/mod.rs` | P1 behaviour | 8 | #2829 |
+| `apps/tui/src/app/session/intercepts/normal_keys/mod.rs` | P1 behaviour | 14 | #2829 |
+| `apps/tui/src/app/session/keys/mod.rs` | P1 behaviour | 10 | #2829 |
+| `apps/tui/src/app/session/mod.rs` | P1 behaviour | 21 | #2829 |
+| `apps/tui/src/app/set_exec/mod.rs` | P1 behaviour | 26 | #2829 |
+| `apps/tui/src/config/mod.rs` | P1 behaviour | 8 | #2829 |
+| `apps/tui/src/highlight/mod.rs` | P1 behaviour | 8 | #2829 |
+| `apps/tui/src/highlight/tests/mod.rs` | P1 behaviour | 14 | #2829 |
+| `apps/tui/src/input/ex/cmd/mod.rs` | P1 behaviour | 13 | #2829 |
+| `apps/tui/src/input/ex/cmd/tests/mod.rs` | P1 behaviour | 3 | #2829 |
+| `apps/tui/src/input/ex/mod.rs` | P1 behaviour | 19 | #2829 |
+| `apps/tui/src/input/feed/normal/mod.rs` | P1 behaviour | 7 | #2829 |
+| `apps/tui/src/input/mod.rs` | P1 behaviour | 37 | #2829 |
+| `apps/tui/src/input/options/set/mod.rs` | P1 behaviour | 17 | #2829 |
+| `apps/tui/src/input/options/set/tests/mod.rs` | P1 behaviour | 6 | #2829 |
+| `apps/tui/src/input/tests/mod.rs` | P1 behaviour | 6 | #2829 |
+| `apps/tui/src/lib.rs` | P1 behaviour | 13 | #2829 |
+| `apps/tui/src/lsp/libraries/mod.rs` | P1 behaviour | 14 | #2829 |
+| `apps/tui/src/lsp/mod.rs` | P1 behaviour | 8 | #2829 |
+| `apps/tui/src/lsp/roots/mod.rs` | P1 behaviour | 23 | #2829 |
+| `apps/tui/src/lsp/sync/mod.rs` | P1 behaviour | 35 | #2829 |
+| `apps/tui/src/lsp/writer/mod.rs` | P1 behaviour | 39 | #2829 |
+| `apps/tui/src/persist/atomic/mod.rs` | P1 behaviour | 31 | #2829 |
+| `apps/tui/src/persist/atomic/tests/mod.rs` | P1 behaviour | 34 | #2829 |
+| `apps/tui/src/persist/codec/mod.rs` | P1 behaviour | 37 | #2829 |
+| `apps/tui/src/persist/fenc/mod.rs` | P1 behaviour | 9 | #2829 |
+| `apps/tui/src/persist/journal/mod.rs` | P1 behaviour | 33 | #2829 |
+| `apps/tui/src/persist/journal/writer/mod.rs` | P1 behaviour | 25 | #2829 |
+| `apps/tui/src/persist/mod.rs` | P1 behaviour | 6 | #2829 |
+| `apps/tui/src/persist/rj01/mod.rs` | P1 behaviour | 49 | #2829 |
+| `apps/tui/src/persist/rj01/tests/mod.rs` | P1 behaviour | 32 | #2829 |
+| `apps/tui/src/platform/child/env/mod.rs` | P1 behaviour | 9 | #2829 |
+| `apps/tui/src/platform/pty/mod.rs` | P1 behaviour | 44 | #2829 |
+| `apps/tui/src/platform/pty/tests/mod.rs` | P1 behaviour | 20 | #2829 |
+| `apps/tui/src/platform/shell/mod.rs` | P1 behaviour | 27 | #2829 |
+| `apps/tui/src/platform/terminal/caps/mod.rs` | P1 behaviour | 3 | #2829 |
+| `apps/tui/src/platform/terminal/decode/mod.rs` | P1 behaviour | 36 | #2829 |
+| `apps/tui/src/platform/terminal/decode/tests/mod.rs` | P1 behaviour | 16 | #2829 |
+| `apps/tui/src/platform/terminal/reader/mod.rs` | P1 behaviour | 23 | #2829 |
+| `apps/tui/src/sched/mod.rs` | P1 behaviour | 59 | #2829 |
+| `apps/tui/src/screen/mod.rs` | P1 behaviour | 16 | #2829 |
+| `apps/tui/src/syntax/indent/mod.rs` | P1 behaviour | 28 | #2829 |
+| `apps/tui/src/ui/line_layout/mod.rs` | P1 behaviour | 44 | #2829 |
+| `apps/tui/src/ui/picker/mod.rs` | P1 behaviour | 16 | #2829 |
+| `apps/tui/src/ui/render/mod.rs` | P1 behaviour | 19 | #2829 |
+| `apps/tui/src/ui/window/folds/anchored/mod.rs` | P1 behaviour | 7 | #2829 |
+| `apps/tui/src/ui/window/folds/indent/mod.rs` | P1 behaviour | 6 | #2829 |
+| `apps/tui/src/ui/window/folds/mod.rs` | P1 behaviour | 36 | #2829 |
+| `apps/tui/src/ui/window/folds/motion_keys/mod.rs` | P1 behaviour | 1 | #2829 |
+| `apps/tui/src/ui/window/view/mod.rs` | P1 behaviour | 15 | #2829 |
+| `apps/tui/src/vterm/buffer/mod.rs` | P1 behaviour | 32 | #2829 |
+| `apps/tui/src/vterm/grid/mod.rs` | P1 behaviour | 57 | #2829 |
+| `apps/tui/tests/guards.rs → crates/core/tests/support/source_scan.rs` | P7 | 1 | #2866 |
+| `apps/tui/tests/persist.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 | #2866 |
+| `apps/tui/tests/session.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 | #2866 |
+| `apps/tui/tests/trace.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 | #2866 |
+| `apps/tui/tests/vim.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 | #2866 |
+| `apps/tui/tests/vterm.rs → crates/core/tests/support/proptest_cases.rs` | P7 | 1 | #2866 |
+| `crates/core/src/chars/cells/mod.rs` | P1 behaviour | 43 | #2829 |
+| `crates/core/src/command/line_form/mod.rs` | P1 behaviour | 11 | #2829 |
+| `crates/core/src/command/mod.rs` | P1 behaviour | 5 | #2829 |
+| `crates/core/src/editor/cindent/indent/brace/mod.rs` | P1 behaviour | 12 | #2829 |
+| `crates/core/src/editor/cindent/indent/mod.rs` | P1 behaviour | 2 | #2829 |
+| `crates/core/src/editor/cindent/mod.rs` | P1 behaviour | 14 | #2829 |
+| `crates/core/src/editor/commit/mod.rs` | P1 behaviour | 21 | #2829 |
+| `crates/core/src/editor/ex_cmd/apply/mod.rs` | P1 behaviour | 7 | #2829 |
+| `crates/core/src/editor/ex_cmd/codec/mod.rs` | P1 behaviour | 32 | #2829 |
+| `crates/core/src/editor/ex_cmd/mod.rs` | P1 behaviour | 4 | #2829 |
+| `crates/core/src/editor/format/mod.rs` | P1 behaviour | 32 | #2829 |
+| `crates/core/src/editor/line_cmds/mod.rs` | P1 behaviour | 15 | #2829 |
+| `crates/core/src/editor/mod.rs` | P1 behaviour | 25 | #2829 |
+| `crates/core/src/editor/planner/insert/mod.rs` | P1 behaviour | 17 | #2829 |
+| `crates/core/src/editor/planner/mod.rs` | P1 behaviour | 28 | #2829 |
+| `crates/core/src/editor/substitute/mod.rs` | P1 behaviour | 23 | #2829 |
+| `crates/core/src/editor/tests/mod.rs` | P1 behaviour | 7 | #2829 |
+| `crates/core/src/lib.rs` | P1 behaviour | 3 | #2829 |
+| `crates/core/src/motion/findmatch/mod.rs` | P1 behaviour | 21 | #2829 |
+| `crates/core/src/motion/mod.rs` | P1 behaviour | 47 | #2829 |
+| `crates/core/src/motion/textobj/mod.rs` | P1 behaviour | 26 | #2829 |
+| `crates/core/src/pattern/mod.rs` | P1 behaviour | 27 | #2829 |
+| `crates/core/src/register/mod.rs` | P1 behaviour | 43 | #2829 |
+| `crates/core/src/text/document/mod.rs` | P1 behaviour | 124 | #2829 |
+| `crates/core/src/workspace/mod.rs` | P1 behaviour | 27 | #2829 |
+| `crates/core/src/workspace/tests/mod.rs` | P1 behaviour | 1 | #2829 |
 <!-- module-layout ratchet: end -->
 
 ## Adding a rule

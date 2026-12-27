@@ -23,7 +23,8 @@ def _touch(root, rel, text=""):
 
 
 def _ratchet(rows=""):
-    return f"{ml.RATCHET_BEGIN}\n| Path | Rule | Ceiling |\n| --- | --- | --- |\n{rows}{ml.RATCHET_END}\n"
+    return (f"{ml.RATCHET_BEGIN}\n| Path | Rule | Ceiling | Tracked in |\n| --- | --- | --- | --- |\n{rows}"
+            f"{ml.RATCHET_END}\n")
 
 
 class CheckTest(unittest.TestCase):
@@ -31,6 +32,8 @@ class CheckTest(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root)
         files = {
+            "Cargo.toml": '[workspace]\nmembers = ["crates/*", "apps/*"]\nexclude = ["apps/old"]\n',
+            "apps/tui/Cargo.toml": "",
             "apps/tui/src/lib.rs": "pub mod ui;\n",
             "apps/tui/src/ui/mod.rs": "mod caret;\nmod image;\npub struct Ui;\n#[cfg(test)]\nmod tests;\n",
             "apps/tui/src/ui/caret.rs": "pub fn blink() {}\n",
@@ -47,17 +50,19 @@ class CheckTest(unittest.TestCase):
         for rel, text in files.items():
             _touch(self.root, rel, text)
 
-    def check(self, rows="", ratchet="", charts=CHARTS):
-        return ml.check(charts + ROWS + rows + ratchet, self.root)
+    def check(self, rows="", ratchet="", charts=CHARTS, base=None):
+        return ml.check(charts + ROWS + rows + ratchet, self.root, base)
 
-    def errors(self, rows="", ratchet="", charts=CHARTS):
-        return self.check(rows, ratchet, charts)[0]
+    def errors(self, rows="", ratchet="", charts=CHARTS, base=None):
+        return self.check(rows, ratchet, charts, base)[0]
 
     def rules(self, **kw):
         return sorted(e.split(":")[0] for e in self.errors(**kw))
 
     def test_the_doc_on_main_is_current(self):
-        self.assertEqual(ml.run(repo.ROOT), ([], []))
+        errors, warns = ml.run(repo.ROOT)
+        self.assertEqual(errors, [])
+        self.assertTrue(all("not compared with a base" in w for w in warns), warns)
 
     def test_a_conforming_tree_passes(self):
         self.assertEqual(self.check(), ([], []))
@@ -76,6 +81,12 @@ class CheckTest(unittest.TestCase):
         _touch(self.root, "apps/tui/src/ui/stray.rs")
         self.assertEqual(self.rules(), ["P1 undeclared"])
 
+    def test_p1_a_cfg_attr_path_declares_its_target(self):
+        _touch(self.root, "apps/tui/src/ui/unix_caret.rs")
+        _touch(self.root, "apps/tui/src/ui/mod.rs", 'mod image;\n#[cfg_attr(unix, path = "unix_caret.rs")]\n'
+               "mod caret;\n#[cfg(test)]\nmod tests;\n")
+        self.assertEqual(self.rules(), ["P7"])
+
     def test_p1_behaviour_in_a_mod_rs_fails(self):
         _touch(self.root, "apps/tui/src/ui/mod.rs",
                "mod caret;\nmod image;\n#[cfg(test)]\nmod tests;\nimpl Ui { fn f(&self) {} }\npub struct Ui;\n")
@@ -89,6 +100,13 @@ class CheckTest(unittest.TestCase):
                                       "// fn h() {}\nconst S: &str = \"fn i() {}\";\n"), 1)
         self.assertEqual(ml.behaviour("#[derive(Debug)]\nimpl A {}\nmacro_rules! m { () => {} }\n"
                                       "mod inline { }\nmod out;\n"), 3)
+
+    def test_behaviour_counts_item_macros_but_not_those_in_a_fn_body(self):
+        self.assertEqual(ml.behaviour('include!("x.rs");\nthread_local! { static A: u8 = 0; }\n'
+                                      "proptest::proptest! {\n    fn p(x in 0..1u8) { prop_assert!(x < 1); }\n}\n"
+                                      "foo! {}\n"), 5)
+        self.assertEqual(ml.behaviour('fn f() { println!("x"); assert!(true); }\n'
+                                      "const C: &str = concat!(\"a\", \"b\");\nmod out;\n"), 1)
 
     def test_p2_a_suffixed_test_file_or_unit_tests_hub_fails(self):
         _touch(self.root, "apps/tui/src/ui/unit_tests/a.rs")
@@ -154,6 +172,11 @@ class CheckTest(unittest.TestCase):
         self.assertEqual([e.split(":")[0] for e in errs], ["P5 N7"] * 3, errs)
         self.assertIn("group them in `apps/tui/tests/lsp/menu/`", errs[0])
 
+    def test_p5_n7_a_one_token_stem_counts_in_both_positions(self):
+        for f in ("picker", "a_picker", "b_picker"):
+            _touch(self.root, f"apps/tui/tests/lsp/{f}.rs")
+        self.assertEqual(self.rules(), ["P5 N7"] * 3)
+
     def test_p5_n7_needs_the_same_position(self):
         for f in ("undo", "undo_cursor", "line_undo", "tests", "a_tests", "b_tests"):
             _touch(self.root, f"apps/tui/tests/lsp/{f}.rs")
@@ -182,16 +205,15 @@ class CheckTest(unittest.TestCase):
         fns = "".join(f"fn f{i}() {{}}\n" for i in range(n))
         _touch(self.root, "apps/tui/src/ui/mod.rs", "mod caret;\nmod image;\n#[cfg(test)]\nmod tests;\n" + fns)
 
-    def test_the_ratchet_holds_a_count_fails_above_it_and_warns_below_it(self):
-        row = "| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 |\n"
+    def test_the_ratchet_holds_a_count_and_fails_above_or_below_it(self):
+        row = "| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 | #2829 |\n"
         self._grow(2)
         self.assertEqual(self.check(ratchet=_ratchet(row)), ([], []))
         self._grow(3)
         self.assertIn("above its ratchet ceiling 2", self.errors(ratchet=_ratchet(row))[0])
         self._grow(1)
-        errs, warns = self.check(ratchet=_ratchet(row))
-        self.assertEqual(errs, [])
-        self.assertIn("can fall from 2 to 1", warns[0])
+        self.assertIn("is 2, but the count is 1; lower it with `python3 tools/ruse.py docs check --write`",
+                      self.errors(ratchet=_ratchet(row))[0])
         self._grow(0)
         self.assertIn("ratchet row `apps/tui/src/ui/mod.rs` | P1 behaviour matches no violation",
                       self.errors(ratchet=_ratchet(row))[0])
@@ -206,10 +228,56 @@ class CheckTest(unittest.TestCase):
         self._grow(2)
         _touch(self.root, "apps/tui/tests/loose.rs")
         out = ml.rewrite(CHARTS + ROWS + _ratchet(rows), self.root)
-        self.assertIn("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 |", out)
+        self.assertIn("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 | |", out)
         self.assertNotIn("gone.rs", out)
         self.assertNotIn("loose.rs", out)
         self.assertIn("| `apps/tui/tests/loose.rs` | P3 | 1 |", ml.seed(out, self.root))
+
+    def test_write_never_raises_a_ceiling(self):
+        self._grow(4)
+        out = ml.rewrite(CHARTS + ROWS + _ratchet("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 | #2829 |\n"),
+                         self.root)
+        self.assertIn("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 | #2829 |", out)
+        self.assertIn("above its ratchet ceiling 2", ml.check(out, self.root)[0][0])
+
+    def test_against_the_base_a_raised_ceiling_or_a_new_row_fails(self):
+        self._grow(3)
+        old = CHARTS + ROWS + _ratchet("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 2 | |\n")
+        now = _ratchet("| `apps/tui/src/ui/mod.rs` | P1 behaviour | 3 | |\n")
+        self.assertEqual(self.errors(ratchet=now), [])
+        errs = self.errors(ratchet=now, base=old)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("rose from 2 to 3 since the base", errs[0])
+
+        _touch(self.root, "apps/tui/src/ui/image/mod.rs", "mod files;\nfn f() {}\n")
+        self._grow(1)
+        _touch(self.root, "apps/tui/tests/loose.rs")
+        old = CHARTS + ROWS + _ratchet("| `apps/tui/src/ui/image/mod.rs` | P1 behaviour | 1 | |\n")
+        now = _ratchet("| `apps/tui/src/ui/image/mod.rs` | P1 behaviour | 1 | |\n"
+                       "| `apps/tui/src/ui/mod.rs` | P1 behaviour | 1 | |\n"
+                       "| `apps/tui/tests/loose.rs` | P3 | 1 | |\n")
+        errs = self.errors(ratchet=now, base=old)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("`apps/tui/src/ui/mod.rs` | P1 behaviour is new since the base", errs[0])
+
+    def test_a_seed_for_a_new_rule_kind_passes_against_the_base(self):
+        _touch(self.root, "apps/tui/tests/loose.rs")
+        base = CHARTS + ROWS + _ratchet()
+        seeded = ml.seed(base, self.root, "#1")
+        self.assertIn("| `apps/tui/tests/loose.rs` | P3 | 1 | #1 |", seeded)
+        self.assertEqual(ml.check(seeded, self.root, base), ([], []))
+        self.assertEqual(ml.check(seeded, self.root, ""), ([], []))
+
+    def test_a_new_workspace_crate_is_checked_from_its_first_commit(self):
+        _touch(self.root, "crates/dap/Cargo.toml")
+        _touch(self.root, "crates/dap/src/lib.rs", "mod client;\n")
+        _touch(self.root, "crates/dap/src/client.rs")
+        _touch(self.root, "crates/dap/src/util.rs")
+        _touch(self.root, "apps/old/Cargo.toml")
+        _touch(self.root, "apps/old/src/stray.rs")
+        errs = self.errors()
+        self.assertEqual(sorted(e.split(":")[0] for e in errs), ["P1 undeclared", "P4", "P4", "P4", "P5 N4"], errs)
+        self.assertTrue(all("crates/dap/" in e for e in errs), errs)
 
     def test_a_row_in_both_tables_fails(self):
         _touch(self.root, "apps/tui/tests/loose.rs")
@@ -224,6 +292,8 @@ class FolderTallyTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
 
     def test_the_tally_reports_the_cycle_and_skips_tests_and_comments(self):
+        _touch(self.root, "Cargo.toml", '[workspace]\nmembers = ["apps/*"]\n')
+        _touch(self.root, "apps/x/Cargo.toml")
         _touch(self.root, "apps/x/src/lib.rs", "mod a;\nmod b;\nmod c;\n")
         _touch(self.root, "apps/x/src/a/mod.rs", "use crate::{b::B, c};\n")
         _touch(self.root, "apps/x/src/b/mod.rs", "use crate::a::A;\n// crate::c\n")
@@ -231,10 +301,10 @@ class FolderTallyTest(unittest.TestCase):
         _touch(self.root, "apps/x/src/c/tests.rs", "use crate::b;\n")
         folders, edges = source_scan.folder_graph("apps/x/src", self.root)
         self.assertEqual(edges, {"a": {"b", "c"}, "b": {"a"}, "c": set()})
-        self.assertEqual(source_scan.folder_tally(self.root, ("apps/x",)),
+        self.assertEqual(source_scan.folder_tally(self.root),
                          ["apps/x/src: folder cycle of 2 of 3 folders, 2 edges (a, b); outside it: c"])
         _touch(self.root, "apps/x/src/b/mod.rs", "")
-        self.assertEqual(source_scan.folder_tally(self.root, ("apps/x",)),
+        self.assertEqual(source_scan.folder_tally(self.root),
                          ["apps/x/src: no folder cycle among 3 folders"])
 
 
