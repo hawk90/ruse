@@ -415,7 +415,14 @@ with Ctrl it is lowercase with Shift held when Shift was held or the letter was 
 (`CSI 49 ; 4 u` is `<M-S-1>`, `CSI 228 ; 4 u` `<M-S-ä>`, crossterm's reading unchanged) and tmux's shifted one
 (`CSI 27 ; 2 ; 33 ~` is `<S-!>`, which runs as `!`). tmux 3.8a sends `S-a` as `CSI 27 ; 2 ; 97 ~` and, in format
 `csi-u`, `CSI 97 ; 2 u`, so the `CSI c ; m u` form is normalised alike (no alternate codepoint, no functional key),
-and the differential's P1 class covers a `CSI … u` key of an ASCII letter with a modifier held.
+and the differential's P1 class covers a `CSI … u` key of an ASCII letter with a modifier held. Shift on a
+non-letter is ignored except by mappings, as nvim (`nnoremap !` does not fire on `<S-!>`, Normal runs it as `!`):
+every reader that means "the bare key" asks `input::is_unmodified` (no modifier, or Shift alone on a char).
+Erratum (slice 3, #1118, R6): the reader opens before the probe, not in `events::open` after it: `TermGuard::enter`
+calls `events::open_reader` once `tty::open_private` has run, and the modifyOtherKeys request follows the reader
+that is actually open (`events::ruse_reads`), so a reader that fails to open falls back to crossterm with no
+request. `events::open` (`event_loop.rs`) then only opens crossterm's source when crossterm reads. R1's table rows
+(D9, R7) that name `events::open` as where the reader opens read as this.
 
 Strings outside a query: `ESC P` is Alt-P at once, as crossterm reads it today. nvim's termkey always opens a
 string on `ESC P`, `ESC ]`, `ESC _` and forces Alt plus the rest when it is not terminated in time
