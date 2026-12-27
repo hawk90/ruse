@@ -82,7 +82,8 @@ const POLL: Duration = Duration::from_millis(2);
 /// `pid` is still our unreaped child ([`held`]): running, or exited and not yet waited for. Its pid and
 /// group id stay reserved for it until it is reaped, so neither id can then name anyone else's process.
 /// A pid that is no longer ours (already reaped, here or by the kernel) is left alone. The child must lead
-/// its own group.
+/// its own group. Returns the instant after the send: a grace that follows the signal runs from it
+/// (#2849), never from an earlier `now`.
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-CHILD: reap's pid functions, the sanctioned teardown in child/"
@@ -98,7 +99,6 @@ fn signal(pid: libc::pid_t, sig: libc::c_int) -> Instant {
             libc::kill(pid, sig);
         }
     }
-    // A grace starts once its signal is out (#2849): a deadline taken earlier shortens it.
     Instant::now()
 }
 
@@ -837,8 +837,9 @@ mod reaper {
                 Err(RecvTimeoutError::Disconnected) if idle => return,
                 Err(RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             }
-            let now = Instant::now();
+            // HURRY before `now` (#2849): a cut set after some instant is then never applied from a `now` before it.
             let hurry = *HURRY.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
             children.retain_mut(|c| {
                 if c.held {
                     if now < c.deadline {
@@ -1382,7 +1383,14 @@ mod tests {
             "the grace started at the stale `now`"
         );
         end.phase = EndPhase::Term(stale);
-        while !end.step(Instant::now()) {
+        let before = Instant::now();
+        let done = end.step(stale);
+        assert!(
+            matches!(end.phase, EndPhase::Kill(u) if u >= before + KILL_GRACE),
+            "the reap's grace started at the stale `now`: {:?}",
+            end.phase
+        );
+        while !done && !end.step(Instant::now()) {
             std::thread::sleep(POLL);
         }
         assert!(gone_now(pid));
