@@ -494,7 +494,10 @@ generalize to any oracle:
 in the pinned nvim and in ruse, and minimises each divergence to a fixture line. It is a finder, not a gate:
 nothing it does changes the corpus or fails a build.
 `diff_fuzz.py` is the bounded entry point (find and minimise in one run); `gen_sessions.py` is the
-step-by-step corpus and bucket report of the #2505 spike, for runs of thousands of sessions.
+step-by-step corpus and bucket report of the #2505 spike, for runs of thousands of sessions. The two run under
+different setups (`gen_sessions.py` sets nvim's factory `tabstop=8 shiftwidth=8 noexpandtab` on both sides,
+`diff_fuzz.py` ruse's defaults), so their divergence counts are not comparable; for minimising, `diff_fuzz.py`'s
+ddmin supersedes `gen_sessions.py shrink`.
 
 ```sh
 python3 tools/parity/diff_fuzz.py --seed 904 --cases 200 --budget-s 60   # about a minute; --seed omitted = from the clock
@@ -521,13 +524,17 @@ python3 tools/parity/diff_fuzz.py --ruse-bin <the built vim test binary>    # sk
   their divergences today are open issues and batch-feed artifacts.
 - **Minimising.** Each divergence class (the fields that differ × the kind of the last command) gives its
   smallest session, which ddmin reduces over its commands, then its buffer lines, then its keys one by one
-  (the final `<Esc>` kept), then the words of its lines. A candidate counts only if it differs on the same
-  fields, so a reduction never slips onto another divergence. Each round's candidates of all classes are
-  one batch: one oracle pool and one ruse run.
+  (the final `<Esc>` kept, and a candidate whose keys join into another key, such as `<lt>` or `<F1>`,
+  dropped), then the words of its lines. Only a candidate that differs on the same fields is kept; triage
+  checks the cause. Each round's candidates of all classes are one batch: one oracle pool and one ruse run.
 - **Bounds.** Comparison stops at `--cases` or half of `--budget-s`, minimising at the budget (a class cut
-  off is printed as `partial`). `--max-minimise` (8) classes are minimised; the rest are listed. Building the
-  test binary is not counted: `cargo test --no-run` is a no-op on a fresh build. `--jobs` (half the CPUs, at
-  most 6) bounds the nvim processes.
+  off is printed as `partial`). The budget is checked between rounds, so the last round can overshoot it by
+  one round's time. `--max-minimise` (8) classes are minimised; the rest are listed. Building the test binary
+  is not counted: `cargo test --no-run` is a no-op on a fresh build. `--jobs` (half the CPUs, at most 6)
+  bounds the nvim processes and the replay threads; cargo builds with at most half the CPUs.
+- **Hangs and crashes.** A replay gets 10 s per session per thread plus a margin. One that hangs or exits
+  non-zero is bisected down to the session that does it, which is reported as a `timeout` or `crash`
+  divergence (a finding of its own); the run goes on.
 
 **From a finding to a fixture and an issue.** Each minimised class prints its diffs and a fixture line:
 

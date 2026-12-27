@@ -11,11 +11,14 @@ the feed a user's typing gives, #2558) and through ruse's real key path (the ign
 committed parity ratchet). A case diverges when that comparator reports a difference that the normalisation
 below does not drop. Each divergence class (the fields that differ x the kind of the last command) is then
 minimised by delta debugging (ddmin) over the session's commands, its buffer lines, its keys and the words of its
-lines, and printed as a fixture line for `tools/parity/fixtures/nvim/i<issue>.jsonl`.
+lines, and printed as a fixture line for `tools/parity/fixtures/nvim/i<issue>.jsonl`. Only a candidate that differs
+on the same fields is kept; triage checks the cause.
 
 The run is bounded: generation and comparison stop at `--cases` or half of `--budget-s`, minimisation at the
-budget; what is left unminimised is reported as found. Building the ruse test binary (`cargo test --no-run`, a
-no-op when it is fresh) is not counted in the budget; `--ruse-bin` skips it.
+budget; what is left unminimised is reported as found. The budget is checked between rounds, so the last round
+can overshoot it by one round's time. Building the ruse test binary (`cargo test --no-run`, a no-op when it is
+fresh) is not counted in the budget; `--ruse-bin` skips it. A replay that hangs or crashes is bisected down to the
+session that does it, which is reported as a `timeout` or `crash` divergence; the run goes on.
 
 Both editors run under the same options: nvim is set to ruse's shipped defaults where they are recorded
 deviations (`tabstop`, `shiftwidth`, `expandtab`, `scrolloff`; docs/parity/neovim.md, #2576), and the comparator
@@ -55,16 +58,23 @@ DISK = gs.DISK
 # divergences today are open issues (#1646, #1649, #1657, #1665, #1961) and batch-feed artifacts (#1622).
 DEFAULT_OBSERVE = ("regs",)
 REPLAY_TEST = "vim::parity::parity_generated_corpus_report"
-# A ruse replay of one batch; a session that hangs is cut at 10 s inside the test itself.
-REPLAY_TIMEOUT_S = 300
+# A ruse replay: the test cuts each session at 10 s, and runs `threads` at once, so a batch of n sessions takes at
+# most 10 s x ceil(n / threads); the margin covers the binary's start.
+PER_SESSION_S = 10.0
+REPLAY_MARGIN_S = 30.0
 BUILD_TIMEOUT_S = 1800
 
 
 # --- Keys ----------------------------------------------------------------------------------------------
 
 # A bracketed key name, as `nvim_replace_termcodes` and ruse's `parse_keys` read it: `<Esc>`, `<C-v>`, `<CR>`.
-_KEY_NAME = re.compile(r"<(?:(?:[CcMmAaSs]-)+(?:[^<>]|[A-Za-z]{2,})|(?i:esc|cr|enter|return|bs|tab|space|lt|del|nl|nul|"
-                       r"up|down|left|right|home|end|insert|pageup|pagedown|bar|bslash))>")
+_KEY_NAME = re.compile(
+    r"<(?:(?:[CcMmAaSs]-)+(?:[^<>]|[A-Za-z]{2,})"
+    r"|(?i:esc|cr|enter|return|bs|tab|space|lt|del|nl|nul|up|down|left|right|home|end|insert|pageup|pagedown"
+    r"|bar|bslash))>")
+# What nvim may read as one bracketed key (`<Undo>`, `<F1>`, `<D-x>`, `<kPlus>`, `<Cmd>`, `<LF>`), whether or not
+# `tokens` knows the name.
+_ANY_BRACKET = re.compile(r"<[^<>\s]+>")
 
 
 def tokens(keys: str) -> list[str]:
@@ -82,10 +92,21 @@ def tokens(keys: str) -> list[str]:
 
 
 def join_keys(toks: list[str]) -> str | None:
-    """The keys `toks` spell, or None when joining them makes other keys (a `<`, `C`, `-`, `v`, `>` that would
-    read back as `<C-v>`): such a candidate does not type what it says."""
+    """The keys `toks` spell, or None when joining them makes other keys: a `<`, `C`, `-`, `v`, `>` that reads
+    back as `<C-v>`, or a `<`, `l`, `t`, `>` that nvim reads as `<lt>`. Any bracketed name in the joined keys
+    must be one of the bracketed tokens it was joined from, also one `tokens` does not know (`<F1>`, `<Undo>`,
+    `<Cmd>`): nvim reads those as one key. Such a candidate does not type what it says."""
     keys = "".join(toks)
-    return keys if tokens(keys) == toks else None
+    if tokens(keys) != toks:
+        return None
+    named, at = set(), 0
+    for t in toks:
+        if len(t) > 1:
+            named.add((at, at + len(t)))
+        at += len(t)
+    if any(m.span() not in named for m in _ANY_BRACKET.finditer(keys)):
+        return None
+    return keys
 
 
 # --- Census --------------------------------------------------------------------------------------------
@@ -178,8 +199,8 @@ Evaluator = Callable[[list[dict]], list["Diffs | None"]]
 
 
 def interesting(diffs: Diffs | None, sig: tuple[str, ...]) -> bool:
-    """Whether a candidate still shows the divergence being minimised: the same differing fields, so a
-    minimisation never slips onto another divergence."""
+    """Whether a candidate still shows the divergence being minimised. Only a candidate that differs on the same
+    fields is kept; triage checks the cause."""
     return bool(diffs) and gs.signature(diffs) == sig
 
 
@@ -189,19 +210,34 @@ def bucket(fx: dict, diffs: Diffs) -> str:
     return " + ".join(gs.signature(diffs)) + " | " + last
 
 
+class ReplayFailed(Exception):
+    """A ruse replay that hung (`kind` "timeout") or exited non-zero ("crash"); `detail` is its output's tail."""
+
+    def __init__(self, kind: str, detail: str):
+        super().__init__(f"{kind}: {detail}")
+        self.kind, self.detail = kind, detail
+
+
+def build_jobs(jobs: int) -> int:
+    """Cargo's build jobs for `--jobs`: at most half the CPUs (AGENTS.md)."""
+    return max(1, min(jobs, (os.cpu_count() or 2) // 2))
+
+
 class RuseReplay:
     """Replays a corpus through ruse's key path by running the parity test binary directly (no cargo per
     batch). The binary is `--ruse-bin`, or the one `cargo test --no-run` builds."""
 
-    def __init__(self, binary: str | None = None, threads: int = 6):
+    def __init__(self, binary: str | None = None, threads: int = 6, per_session_s: float = PER_SESSION_S,
+                 margin_s: float = REPLAY_MARGIN_S):
         # Absolute: the replay runs from apps/tui, as cargo runs the package's tests.
-        self.binary = str(Path(binary).resolve()) if binary else self.build()
+        self.binary = str(Path(binary).resolve()) if binary else self.build(threads)
         self.threads = threads
+        self.per_session_s, self.margin_s = per_session_s, margin_s
 
     @staticmethod
-    def build() -> str:
+    def build(jobs: int = 6) -> str:
         env = {**os.environ}
-        env.setdefault("CARGO_BUILD_JOBS", "6")
+        env.setdefault("CARGO_BUILD_JOBS", str(build_jobs(jobs)))
         proc = subprocess.run(
             ["cargo", "test", "-q", "-p", "ruse-tui", "--test", "vim", "--no-run", "--message-format=json"],
             cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=BUILD_TIMEOUT_S)
@@ -217,15 +253,50 @@ class RuseReplay:
                 return msg["executable"]
         raise SystemExit("cargo built no `vim` test executable")
 
-    def run(self, corpus: Path, report: Path) -> dict[str, Diffs]:
+    def timeout_s(self, sessions: int) -> float:
+        return self.per_session_s * -(-sessions // max(1, self.threads)) + self.margin_s
+
+    def run(self, corpus: Path, report: Path, sessions: int) -> dict[str, Diffs]:
+        """The diffs of each session of `corpus` (`sessions` of them). Raises `ReplayFailed` when the binary
+        hangs past `timeout_s` or exits non-zero, with the scratch directory's path cut from the message."""
         env = {**os.environ, "RUSE_PARITY_CORPUS": str(corpus), "RUSE_PARITY_REPORT": str(report),
                "RUST_TEST_THREADS": str(self.threads)}
-        proc = subprocess.run(
-            [self.binary, "--ignored", "--exact", REPLAY_TEST, "--nocapture"],
-            cwd=REPO_ROOT / "apps" / "tui", env=env, capture_output=True, text=True, timeout=REPLAY_TIMEOUT_S)
+        scrub = lambda text: (text or "").replace(str(corpus.parent), "<scratch>")[-2000:]  # noqa: E731
+        try:
+            proc = subprocess.run(
+                [self.binary, "--ignored", "--exact", REPLAY_TEST, "--nocapture"],
+                cwd=REPO_ROOT / "apps" / "tui", env=env, capture_output=True, text=True,
+                timeout=self.timeout_s(sessions))
+        except subprocess.TimeoutExpired as exc:
+            raise ReplayFailed("timeout", f"no answer in {exc.timeout:.0f}s") from exc
         if proc.returncode != 0:
-            raise SystemExit(f"ruse replay failed:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
-        return {row["name"]: row["diffs"] for row in json.loads(report.read_text(encoding="utf-8"))}
+            raise ReplayFailed("crash", f"exit {proc.returncode}: {scrub(proc.stdout)}\n{scrub(proc.stderr)}")
+        try:
+            rows = json.loads(report.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ReplayFailed("crash", f"no readable report: {type(exc).__name__}") from exc
+        return {row["name"]: row["diffs"] for row in rows}
+
+
+def replay_rows(replay: RuseReplay, fixtures: list[dict], path: Callable[[str], Path], stats: dict
+                ) -> dict[str, Diffs]:
+    """The ruse diffs of every captured fixture. A batch whose replay fails is bisected, so the sessions that
+    replay are compared and the one that hangs or crashes alone is reported as a `timeout` or `crash` divergence."""
+    if not fixtures:
+        return {}
+    tag = f"{len(stats.setdefault('replays', []))}"
+    corpus, report = path(f"replay{tag}.json"), path(f"replay{tag}-report.json")
+    stats["replays"].append(len(fixtures))
+    gs.write_corpus(corpus, fixtures)
+    try:
+        return replay.run(corpus, report, len(fixtures))
+    except ReplayFailed as exc:
+        if len(fixtures) == 1:
+            stats.setdefault("replay_failures", []).append(f"{fixtures[0]['name']}: {exc}")
+            return {fixtures[0]["name"]: [exc.kind]}
+        half = len(fixtures) // 2
+        return {**replay_rows(replay, fixtures[:half], path, stats),
+                **replay_rows(replay, fixtures[half:], path, stats)}
 
 
 def real_evaluator(replay: RuseReplay, jobs: int, work: Path, stats: dict) -> Evaluator:
@@ -241,9 +312,7 @@ def real_evaluator(replay: RuseReplay, jobs: int, work: Path, stats: dict) -> Ev
         t0 = time.monotonic()
         got = gs.capture(named, jobs)
         t1 = time.monotonic()
-        corpus, report = work / f"batch{counter[0]}.json", work / f"batch{counter[0]}-report.json"
-        gs.write_corpus(corpus, got)
-        rows = replay.run(corpus, report) if any("expect" in c for c in got) else {}
+        rows = replay_rows(replay, [c for c in got if "expect" in c], lambda name: work / name, stats)
         stats["nvim_s"] = stats.get("nvim_s", 0.0) + (t1 - t0)
         stats["ruse_s"] = stats.get("ruse_s", 0.0) + (time.monotonic() - t1)
         stats["evaluated"] = stats.get("evaluated", 0) + len(batch)
@@ -258,7 +327,12 @@ def real_evaluator(replay: RuseReplay, jobs: int, work: Path, stats: dict) -> Ev
                 fx["feed"] = "typed"
             else:
                 fx.pop("feed", None)
-            out.append(gs.normalize(rows.get(c["name"], ["missing"]), fx["lines"]))
+            if c["name"] not in rows:
+                # The replay answered without this session: nothing was compared.
+                stats["missing_rows"] = stats.get("missing_rows", 0) + 1
+                out.append(None)
+                continue
+            out.append(gs.normalize(rows[c["name"]], fx["lines"]))
         return out
 
     return evaluate
@@ -267,7 +341,6 @@ def real_evaluator(replay: RuseReplay, jobs: int, work: Path, stats: dict) -> Ev
 # --- Delta debugging -----------------------------------------------------------------------------------
 
 DD = Generator[list[list], list[bool], list]
-
 
 
 def _chunks(items: list, n: int) -> list[list]:
@@ -339,7 +412,8 @@ def _stage_keys() -> tuple:
         keys = join_keys(toks + ["<Esc>"])
         if keys is None:
             return None
-        return {**fx, "keys": keys, "units": [[keys[: -len("<Esc>")], fx["units"][-1][1] if fx["units"] else "-"]]}
+        kind = fx["units"][-1][1] if fx["units"] else "-"
+        return {**fx, "keys": keys, "units": [[keys[: -len("<Esc>")], kind]]}
     return ("keys", get, put, False)
 
 
@@ -465,8 +539,10 @@ def fuzz(seed: int, count: int, budget_s: float, evaluate: Evaluator, observe: t
     for f in found:
         classes.setdefault(f["bucket"], []).append(f)
     # The smallest session of each class, core classes first, largest classes first.
-    order = sorted(classes.items(), key=lambda kv: (not any(x in gs.CORE for x in kv[0].split(" | ")[0].split(" + ")),
-                                                     -len(kv[1])))
+    def rank(item: tuple[str, list[dict]]) -> tuple[bool, int]:
+        fields = item[0].split(" | ")[0].split(" + ")
+        return (not any(f in gs.CORE for f in fields), -len(item[1]))
+    order = sorted(classes.items(), key=rank)
     chosen = {key: min(members, key=lambda f: gs.size(f["fixture"])) for key, members in order[:max_minimise]}
     jobs = {}
     for key, f in chosen.items():
@@ -512,7 +588,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--cases", type=int, default=200)
     p.add_argument("--budget-s", type=float, default=60.0)
     p.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 2)),
-                   help="nvim processes at once")
+                   help="nvim processes and ruse replay threads at once; cargo builds with at most ncpu/2")
     p.add_argument("--batch", type=int, default=48, help="cases per comparison batch")
     p.add_argument("--max-minimise", type=int, default=8, help="divergence classes to minimise")
     p.add_argument("--observe", default=",".join(DEFAULT_OBSERVE),
@@ -525,6 +601,8 @@ def main(argv: list[str]) -> int:
         p.error(f"--observe: unknown {', '.join(bad)}")
     if conflicts := census_conflicts():
         raise SystemExit("the grammar types keys the census marks unsupported: " + "; ".join(conflicts))
+    if args.ruse_bin and not (os.path.isfile(args.ruse_bin) and os.access(args.ruse_bin, os.X_OK)):
+        p.error(f"--ruse-bin {args.ruse_bin}: not an executable file")
     seed = args.seed if args.seed is not None else int(time.time()) % 100_000
     print(f"seed {seed}")
     replay = RuseReplay(args.ruse_bin, threads=args.jobs)
@@ -536,6 +614,8 @@ def main(argv: list[str]) -> int:
     print_report(rec)
     print(f"\nnvim {rec['stats'].get('nvim_s')}s, ruse {rec['stats'].get('ruse_s')}s over "
           f"{rec['stats'].get('evaluated')} evaluations ({rec['stats'].get('oracle_errors')} oracle errors)")
+    for failure in rec["stats"].get("replay_failures", []):
+        print(f"replay failed: {failure}")
     if args.json:
         Path(args.json).write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return 0

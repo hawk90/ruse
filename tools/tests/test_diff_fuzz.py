@@ -3,12 +3,15 @@ minimiser reduces a planted divergence to its cause, never slipping to another. 
 differ here; the smoke test runs a few real cases when the pinned nvim is present."""
 import glob
 import importlib.util
+import json
 import os
+import stat
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from . import _support  # noqa: F401
 
@@ -75,6 +78,20 @@ class GeneratorTest(unittest.TestCase):
         # Dropping keys must not make a new key out of the rest.
         self.assertIsNone(df.join_keys(["<", "C", "-", "v", ">"]))
 
+    def test_lt_is_one_key(self):
+        self.assertEqual(df.tokens("a<lt>b"), ["a", "<lt>", "b"])
+        self.assertEqual(df.join_keys(["a", "<lt>", "b"]), "a<lt>b")
+        self.assertIsNone(df.join_keys(["<", "l", "t", ">"]))
+
+    def test_a_join_never_makes_a_key_nvim_reads_as_one(self):
+        # Names `tokens` does not know, but nvim does: each would type one key, not its letters.
+        for name in ("<Undo>", "<F1>", "<D-x>", "<kPlus>", "<Cmd>", "<LF>"):
+            self.assertIsNone(df.join_keys(list(name)), name)
+            self.assertIsNone(df.join_keys(["i"] + list(name) + ["<Esc>"]), name)
+        # A bracketed token kept whole is fine; a `<` and `>` around a blank are no name.
+        self.assertEqual(df.join_keys(["<C-v>", "j"]), "<C-v>j")
+        self.assertEqual(df.join_keys(["<", " ", ">"]), "< >")
+
 
 class DdminTest(unittest.TestCase):
     def test_finds_the_failure_inducing_pair(self):
@@ -126,6 +143,13 @@ class MinimiserTest(unittest.TestCase):
         self.assertTrue(got["partial"])
         self.assertEqual(got["fixture"]["keys"], self.FX["keys"])
 
+    def test_a_fixture_line_refuses_what_the_oracle_refuses(self):
+        fx = df.make_fixture("t", ["a"], [["x", "simple:x"]], ())
+        with self.assertRaisesRegex(ValueError, "raw"):
+            df.fixture_line({**fx, "keys": "x\x1b"}, "i1_x")
+        with self.assertRaisesRegex(ValueError, "plain file name"):
+            df.fixture_line({**fx, "disk": "a/b"}, "i1_x")
+
     def test_the_fixture_line_is_the_oracle_encoding(self):
         got = self.run_one(self.FX)
         line = df.fixture_line({**got["fixture"], "feed": "typed"}, "i1_x")
@@ -133,7 +157,48 @@ class MinimiserTest(unittest.TestCase):
                                                "setup": df.SETUP, "observe": ["regs"], "feed": "typed"})
 
 
+class Clock:
+    """A fake `time.monotonic` that moves only when the evaluator runs."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
 class FuzzTest(unittest.TestCase):
+    def test_comparison_stops_at_half_the_budget(self):
+        clock = Clock()
+
+        def slow(batch):
+            clock.now += 1.0
+            return [[] for _ in batch]
+
+        with mock.patch.object(df.time, "monotonic", clock):
+            rec = df.fuzz(3, 100, 10, slow, (), batch=1, max_minimise=0, log=lambda _: None)
+        self.assertEqual(rec["cases"], 5)
+
+    def test_each_class_minimises_its_smallest_session(self):
+        always = lambda batch: [["text a != b"] for _ in batch]  # noqa: E731
+        seen = []
+        real = df.minimise
+
+        def spy(fx, sig, diffs, state=None):
+            seen.append(fx)
+            return real(fx, sig, diffs, state)
+
+        with mock.patch.object(df, "minimise", spy):
+            df.fuzz(5, 80, 30, always, (), batch=20, max_minimise=50, log=lambda _: None)
+        classes = {}
+        for fx in df.cases(5, 80, ()):
+            classes.setdefault(df.bucket(fx, ["text a != b"]), []).append(fx)
+        self.assertTrue(any(len(m) > 1 for m in classes.values()))
+        self.assertEqual(len(seen), len(classes))
+        for fx in seen:
+            members = classes[df.bucket(fx, ["text a != b"])]
+            self.assertEqual(df.gs.size(fx), min(df.gs.size(m) for m in members))
+
     def test_a_run_reports_minimised_classes(self):
         logs = []
         rec = df.fuzz(3, 60, 30, fake_evaluate, (), batch=16, max_minimise=4, log=logs.append)
@@ -144,6 +209,82 @@ class FuzzTest(unittest.TestCase):
             self.assertTrue(planted({"keys": f["keys"], "lines": f["lines"]}))
             self.assertLessEqual(len(f["keys"]), len(f["original"]["keys"]))
             df.json.loads(f["fixture"])
+
+
+def _fake_bin(directory, body):
+    """An executable `vim` test binary stand-in running the Python `body` (it reads RUSE_PARITY_CORPUS)."""
+    path = os.path.join(directory, "fake-vim")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(f"#!{sys.executable}\nimport json, os, sys, time\n{body}\n")
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+    return path
+
+
+# Answers every session with no diffs, except: a session whose keys hold `HANG` sleeps, one with `BOOM` exits 1.
+_FAKE = """
+fx = json.load(open(os.environ["RUSE_PARITY_CORPUS"]))["fixtures"]
+if any("HANG" in f["keys"] for f in fx):
+    time.sleep(30)
+if any("BOOM" in f["keys"] for f in fx):
+    print("panicked reading", os.environ["RUSE_PARITY_CORPUS"], file=sys.stderr)
+    sys.exit(1)
+json.dump([{"name": f["name"], "diffs": []} for f in fx], open(os.environ["RUSE_PARITY_REPORT"], "w"))
+"""
+
+
+def _captured(specs, jobs):
+    """`gen_sessions.capture` without nvim: every session observed, none typed (a recapture drops an old
+    `feed`, as `capture_one` does)."""
+    return [{**{k: v for k, v in s.items() if k != "feed"}, "expect": {"text": s["lines"]}} for s in specs]
+
+
+class ReplayFailureTest(unittest.TestCase):
+    def evaluate(self, keys, extra=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            replay = df.RuseReplay(_fake_bin(tmp, _FAKE), threads=2, per_session_s=0.2, margin_s=0.3)
+            stats = {}
+            ev = df.real_evaluator(replay, 1, Path(tmp), stats)
+            batch = [{**df.make_fixture(f"c{i}", ["a"], [[k, "x"]], ()), **(extra or {})}
+                     for i, k in enumerate(keys)]
+            with mock.patch.object(df.gs, "capture", _captured):
+                t0 = time.monotonic()
+                got = ev(batch)
+            return got, stats, batch, time.monotonic() - t0
+
+    def test_a_hang_is_bisected_to_its_session_and_the_rest_compared(self):
+        got, stats, _, took = self.evaluate(["x", "HANG", "y", "z"])
+        self.assertEqual(got, [[], ["timeout"], [], []])
+        self.assertLess(took, 15)
+        self.assertEqual(len(stats["replay_failures"]), 1)
+
+    def test_a_crash_is_bisected_to_its_session(self):
+        got, stats, _, _ = self.evaluate(["x", "y", "BOOM"])
+        self.assertEqual(got, [[], [], ["crash"]])
+        # The scratch directory is gone after the run: the message names it as `<scratch>`.
+        self.assertIn("panicked reading <scratch>/", stats["replay_failures"][0])
+
+    def test_a_missing_report_row_is_not_compared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            replay = df.RuseReplay(_fake_bin(tmp, _FAKE), threads=2)
+            ev = df.real_evaluator(replay, 1, Path(tmp), {})
+            with mock.patch.object(replay, "run", lambda corpus, report, n: {}), \
+                    mock.patch.object(df.gs, "capture", _captured):
+                self.assertEqual(ev([df.make_fixture("c", ["a"], [["x", "x"]], ())]), [None])
+
+    def test_a_recapture_drops_a_stale_typed_feed(self):
+        got, _, batch, _ = self.evaluate(["x"], extra={"feed": "typed"})
+        self.assertEqual(got, [[]])
+        self.assertNotIn("feed", batch[0])
+
+    def test_the_timeout_scales_with_the_batch(self):
+        replay = df.RuseReplay("/bin/true", threads=3)
+        self.assertEqual(replay.timeout_s(1), df.PER_SESSION_S + df.REPLAY_MARGIN_S)
+        self.assertEqual(replay.timeout_s(7), 3 * df.PER_SESSION_S + df.REPLAY_MARGIN_S)
+
+    def test_build_jobs_are_capped_at_half_the_cpus(self):
+        with mock.patch.object(df.os, "cpu_count", lambda: 8):
+            self.assertEqual(df.build_jobs(6), 4)
+            self.assertEqual(df.build_jobs(2), 2)
 
 
 def _pinned_nvim():
