@@ -208,7 +208,7 @@ The `P1 behaviour` rows go with RFC-0054 slice 4 (#2829), the `P7` rows with #28
 | `apps/tui/src/input/ex/cmd/tests/mod.rs` | P1 behaviour | 3 | #2829 |
 | `apps/tui/src/input/ex/mod.rs` | P1 behaviour | 19 | #2829 |
 | `apps/tui/src/input/feed/normal/mod.rs` | P1 behaviour | 7 | #2829 |
-| `apps/tui/src/input/mod.rs` | P1 behaviour | 37 | #2829 |
+| `apps/tui/src/input/mod.rs` | P1 behaviour | 38 | #2829 |
 | `apps/tui/src/input/options/set/mod.rs` | P1 behaviour | 17 | #2829 |
 | `apps/tui/src/input/options/set/tests/mod.rs` | P1 behaviour | 6 | #2829 |
 | `apps/tui/src/input/tests/mod.rs` | P1 behaviour | 6 | #2829 |
@@ -231,7 +231,7 @@ The `P1 behaviour` rows go with RFC-0054 slice 4 (#2829), the `P7` rows with #28
 | `apps/tui/src/platform/pty/mod.rs` | P1 behaviour | 44 | #2829 |
 | `apps/tui/src/platform/pty/tests/mod.rs` | P1 behaviour | 20 | #2829 |
 | `apps/tui/src/platform/shell/mod.rs` | P1 behaviour | 27 | #2829 |
-| `apps/tui/src/platform/terminal/caps/mod.rs` | P1 behaviour | 3 | #2829 |
+| `apps/tui/src/platform/terminal/caps/mod.rs` | P1 behaviour | 5 | #2829 |
 | `apps/tui/src/platform/terminal/decode/mod.rs` | P1 behaviour | 36 | #2829 |
 | `apps/tui/src/platform/terminal/decode/tests/mod.rs` | P1 behaviour | 16 | #2829 |
 | `apps/tui/src/platform/terminal/reader/mod.rs` | P1 behaviour | 23 | #2829 |
