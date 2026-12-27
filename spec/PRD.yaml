@@ -446,7 +446,8 @@ features:
     # 'wildmode', 'wildchar' and 'wildcharm' (`:set wim=<Tab>`, after a `,`/`:`, `+=`/`-=`). Oracle fixtures
     # i613.jsonl (`wim_613_*`, `wc_613_*`), PTY tests for the `list` listing. Census items
     # nvim.key.cmdline.{Tab,S-Tab,c_I,c_A,c_D,c_L,c_N,c_P,other,x27wildcharx27}, nvim.opt.{wildmode,
-    # wildmenu,wildchar,wildcharm} and VIM-B-EX-4 stay unclassified (whole-surface lock). Not yet: nvim
+    # wildmenu,wildchar,wildcharm} and VIM-B-EX-4 stay unclassified (the keys: whole-surface lock; the options:
+    # their classification is #2840). Not yet: nvim
     # 0.12's c_CTRL-Z (always completes), 'wildoptions' and the status-line bar (slice 2), the file options
     # (slice 3).
     # #614: the full :set grammar (input/set_cmd.rs, app/set_exec.rs) at nvim v0.12.6: many options per
@@ -981,8 +982,8 @@ features:
       # (apps/tui/src/platform/terminal/) with a session timer. 'ttimeout'/'ttimeoutlen' are the Vim and Native
       # profiles' keys (input.ttimeout, input.ttimeoutlen); the Emacs profile reads emacs.read_key_delay (Emacs
       # read-key-delay) and ruse's own emacs.escape_sequence_timeout (TUX-002). Census items nvim.opt.ttimeout
-      # and nvim.opt.ttimeoutlen stay unclassified (the option surface's whole-surface lock, as #613's
-      # nvim.opt.wild*), so they are cited here, not in trace.parity (RFC-0030 R8 proposed the latter).
+      # and nvim.opt.ttimeoutlen stay unclassified (their classification is #2840, as #613's nvim.opt.wild*),
+      # so they are cited here, not in trace.parity (RFC-0030 R8 proposed the latter).
       design: [../docs/architecture/architecture.md#6, ../docs/rfc/accepted/RFC-0030-own-tty-input-reader.md]
       verify: [../apps/tui/src/platform/terminal/caps/ledger.rs, ../apps/tui/src/platform/terminal/caps/probe.rs, ../apps/tui/tests/terminal/caps_probe.rs,
                ../apps/tui/tests/lifecycle/suspend_pty.rs, ../apps/tui/tests/lifecycle/suspend.rs,
