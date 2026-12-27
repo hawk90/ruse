@@ -1467,6 +1467,7 @@ s/zzz/y/e
 s/ß/\u&/
 s/漢字abc<C-w>/Z/
 s/나/X/
+sav {}
 sav! n.txt
 saveas
 sc
@@ -1490,6 +1491,7 @@ set bkc=yes,breakhardlink
 set bkc={bad}
 set bkc?
 set bogus
+set bomb
 set bomb?
 set bri
 set bsk?
@@ -1728,6 +1730,7 @@ set scr=8
 set scr=9
 set scr?
 set scroll?
+set scrolloff=5
 set sh?
 set shcf?
 set shell&
@@ -2192,6 +2195,7 @@ te echo  a | echo b
 term   
 terminal
 terminal echo a|cat
+terminal {seq} 100
 terminal!
 terminal! make -j4
 terminalx
@@ -2201,6 +2205,7 @@ trace save|d
 trust
 trust ++remove
 untrust
+up
 v//d
 v/a/d
 v/a/normal Az
@@ -2228,6 +2233,7 @@ w ++enc=latin1
 w ++enc=latin1 ++bad=keep
 w ++enc=utf-16le {}
 w ++ff=foo a
+w >> {}
 w a b
 w!
 w! a|q
