@@ -89,7 +89,7 @@ pub fn seed_env(ledger: &mut Ledger, term: &str, _colorterm: &str, term_program:
 
 /// The keyboard ladder's middle rung (RFC-0030 R6, #1118; INV-CAP-DEGRADE): a probe fenced with no kitty reply
 /// asks for xterm's modifyOtherKeys, as nvim does (`tui.c:2585-2595`; the request goes out on the DA1 reply,
-/// `tui.c:313-330`). Not when the fence never came, nor on a kitty `$TERM` (nvim), nor VTE below 5400
+/// `tui.c:313-330`). Not when the fence never came, nor on an `xterm-kitty` family `$TERM` (nvim), nor VTE below 5400
 /// (`$VTE_VERSION`, nvim), nor on `TERM=dumb` (ruse's own: a dumb terminal prints the bytes), nor when the loop
 /// reads with crossterm (`ruse_reader` false: `RUSE_INPUT=crossterm`), whose parser drops `CSI 27 ; m ; c ~`.
 /// No confirmation is asked (tmux 3.8 answers no XTQMODKEYS): a terminal that ignores the request sends the
@@ -105,7 +105,7 @@ pub fn fall_back_to_modify_other_keys(
     if !fenced
         || !ruse_reader
         || ledger.key_encoding() != KeyEncoding::Legacy
-        || term.contains("kitty")
+        || term_family(term, "xterm-kitty")
         || term == "dumb"
         || old_vte
     {
@@ -119,6 +119,12 @@ pub fn fall_back_to_modify_other_keys(
             confidence: Confidence::Assumed,
         },
     );
+}
+
+/// nvim's `terminfo_is_term_family` (`tui/terminfo.c:31-45`): `term` is `family`, or `family` then `-` or `.`.
+fn term_family(term: &str, family: &str) -> bool {
+    term.strip_prefix(family)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '.']))
 }
 
 /// Whether an override flag such as `$RUSE_NO_PASTE` is set (`1`/`true`/`yes`/`on`): see

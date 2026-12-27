@@ -201,6 +201,25 @@ fn modify_other_keys_is_requested_where_nvim_requests_it() {
     }
 }
 
+/// RFC-0030 R6: a reader that fails to open (a debug build's `RUSE_DEBUG_READER_FAIL`) leaves crossterm's, so
+/// modifyOtherKeys is not requested and the legacy keys still work (`C-u` clears the command line).
+#[test]
+fn a_reader_that_fails_to_open_asks_for_no_modify_other_keys() {
+    if !cfg!(debug_assertions) {
+        eprintln!("skipped: RUSE_DEBUG_READER_FAIL is a debug build's hook");
+        return;
+    }
+    let dir = Scratch::new();
+    let file = dir.file("f.txt", b"x\n");
+    let env = &["TERM=xterm-256color", "RUSE_DEBUG_READER_FAIL=1"];
+    let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], env);
+    ed.raw_chunks(&[b":abc", b"\x15s/x/y/\r", b":wq\r"]);
+    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(std::fs::read(&file).unwrap(), b"y\n");
+    let shown = ed.wait_for("\u{1b}[?1049l");
+    assert!(!shown.contains("\u{1b}[>4;"), "{shown:?}");
+}
+
 /// #1118: under modifyOtherKeys the keys a legacy terminal cannot send arrive, each split across reads: in
 /// Insert mode `C-i` is a Tab, `C-m` a new line and `C-[` leaves Insert (nvim's `i_CTRL-I`, `i_CTRL-M`,
 /// `i_CTRL-[`), and Shift on a letter is the uppercase letter (`S-a` is nvim's `A`, append at the end).
@@ -242,6 +261,9 @@ fn modify_other_keys_keys_decode_split_across_reads() {
         vim_joined(b"xy\n", &[b"\x1b[97;2", b"uZ", b"\x1b"]),
         b"xyZ\n"
     );
+    // Shift on a key that is no ASCII letter is kept, as nvim keeps it (`<S-:>`), and it still runs as `:`.
+    assert_eq!(vim_joined(b"x\n", &[b"\x1b[27;2;58~s/x/y/\r"]), b"y\n");
+    assert_eq!(vim_joined(b"x\n", &[b"\x1b[58;2us/x/y/\r"]), b"y\n");
 }
 
 /// #1118: Emacs 31.1's `C-S-<backspace>` (kill-whole-line), which only an extended encoding can send:

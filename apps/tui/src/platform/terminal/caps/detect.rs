@@ -13,6 +13,7 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
     let mut typed = Vec::new();
     let ledger = build_ledger(
         |name| std::env::var(name).unwrap_or_default(),
+        crate::platform::terminal::events::ruse_reads(),
         |ledger| {
             #[cfg(unix)]
             {
@@ -38,9 +39,10 @@ pub(crate) fn detect_capabilities() -> (caps::ledger::Ledger, Vec<u8>) {
 /// The detection order, pure in its inputs so the TERM/COLORTERM matrix unit-tests without a process
 /// environment or a tty (#896): `env` reads a variable (empty when unset), and `probe` folds the
 /// terminal's replies into the ledger between the env seed and the user overrides, and says whether the DA1
-/// fence replied.
+/// fence replied. `ruse_reader`: the loop reads with ruse's reader, which decodes modifyOtherKeys.
 fn build_ledger(
     env: impl Fn(&str) -> String,
+    ruse_reader: bool,
     probe: impl FnOnce(&mut caps::ledger::Ledger) -> bool,
 ) -> caps::ledger::Ledger {
     let mut ledger = caps::ledger::Ledger::with_defaults();
@@ -56,7 +58,7 @@ fn build_ledger(
         fenced,
         &env("TERM"),
         &env("VTE_VERSION"),
-        crate::platform::terminal::events::ruse_decodes(&env("RUSE_INPUT")),
+        ruse_reader,
     );
     // User overrides win over everything the probe found (architecture §6.3).
     caps::apply_overrides(
@@ -265,20 +267,24 @@ mod tests {
 
     /// Detection with no tty reply: the env seed and the overrides only.
     fn no_reply(vars: &[(&str, &str)]) -> Ledger {
-        build_ledger(env_of(vars), |_| false)
+        build_ledger(env_of(vars), true, |_| false)
     }
 
     /// Detection whose probe receives `chunks`, one read each. Returns whether the DA1 fence arrived.
     fn with_reply(vars: &[(&str, &str)], chunks: &[&[u8]]) -> (Ledger, bool) {
         let mut fenced = false;
-        let ledger = build_ledger(env_of(vars), |l| {
-            let mut parser = ProbeParser::new();
-            for c in chunks {
-                parser.feed(c, l);
-            }
-            fenced = parser.is_fenced();
-            fenced
-        });
+        let ledger = build_ledger(
+            env_of(vars),
+            !vars.contains(&("RUSE_INPUT", "crossterm")),
+            |l| {
+                let mut parser = ProbeParser::new();
+                for c in chunks {
+                    parser.feed(c, l);
+                }
+                fenced = parser.is_fenced();
+                fenced
+            },
+        );
         (ledger, fenced)
     }
 

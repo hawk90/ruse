@@ -74,6 +74,8 @@ impl TermGuard {
         // terminal, so no read of it blocks the loop (#2525), and the shell's open is never changed.
         #[cfg(unix)]
         crate::platform::terminal::tty::open_private();
+        // Before the probe: the modifyOtherKeys request follows the reader that is open (RFC-0030 R6).
+        crate::platform::terminal::events::open_reader();
         let paste_early = !caps::override_set(&std::env::var("RUSE_NO_PASTE").unwrap_or_default());
         let ledger = enter_with(&mut LiveTerminal, paste_early)?;
         Ok(TermGuard { ledger })

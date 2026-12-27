@@ -114,3 +114,19 @@ fn env_hint_never_beats_a_user_override() {
     seed_env(&mut l, "xterm-kitty", "", "kitty");
     assert_eq!(l.key_encoding(), KeyEncoding::Legacy); // override held
 }
+
+/// RFC-0030 R6: the kitty `$TERM` exclusion is nvim's `terminfo_is_term_family(term, "xterm-kitty")`.
+#[test]
+fn modify_other_keys_skips_the_xterm_kitty_family_only() {
+    for (term, asked) in [
+        ("xterm-kitty", false),
+        ("xterm-kitty-direct", false),
+        ("xterm-kitty.tmux", false),
+        ("xterm-kittyish", true),
+        ("xterm", true),
+    ] {
+        let mut l = Ledger::with_defaults();
+        fall_back_to_modify_other_keys(&mut l, true, term, "", true);
+        assert_eq!(l.key_encoding() == KeyEncoding::Xterm, asked, "{term}");
+    }
+}

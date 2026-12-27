@@ -52,12 +52,26 @@ impl Drop for Tmux {
     }
 }
 
-fn tmux_installed() -> bool {
-    Command::new("tmux")
+/// `tmux -V`'s version as (major, minor), or `None` when tmux is not installed or the version does not parse
+/// (`tmux 3.8a`, `tmux next-3.9`).
+fn tmux_version() -> Option<(u32, u32)> {
+    let out = Command::new("tmux")
         .arg("-V")
         .stdin(Stdio::null())
         .output()
-        .is_ok_and(|o| o.status.success())
+        .ok()
+        .filter(|o| o.status.success())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let v = text.split_whitespace().nth(1)?;
+    let v = v.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = v.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor: String = parts
+        .next()?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    Some((major, minor.parse().ok()?))
 }
 
 /// Wait for `cond`, within the hang guard.
@@ -102,6 +116,10 @@ fn edit(env: &str, format: &str, start: &[u8], keys: &[&str], quit: &[&str]) -> 
         file = file.display(),
     );
     tmux.run(&["new-session", "-d", "-x", "80", "-y", "24", &script]);
+    if format != "off" {
+        let set = tmux.run(&["show", "-gv", "extended-keys-format"]);
+        assert_eq!(set.trim(), format, "tmux took extended-keys-format");
+    }
     let first = String::from_utf8_lossy(start)
         .lines()
         .next()
@@ -119,9 +137,13 @@ fn edit(env: &str, format: &str, start: &[u8], keys: &[&str], quit: &[&str]) -> 
 
 #[test]
 fn modify_other_keys_keys_arrive_through_tmux_in_both_formats() {
-    if !tmux_installed() {
-        eprintln!("skipped: tmux is not installed (RFC-0030 slice 3's real-tmux test)");
-        return;
+    // `extended-keys-format` came in tmux 3.5.
+    match tmux_version() {
+        Some(v) if v >= (3, 5) => {}
+        v => {
+            eprintln!("skipped: needs tmux 3.5 or later for extended-keys-format, found {v:?}");
+            return;
+        }
     }
     let wq = [":", "w", "q", "Enter"];
     // C-S-a is C-a (nvim: an unmapped <C-S-A> increments), M-x is Esc then x, S-a is A, then C-i, C-m and C-[
