@@ -194,7 +194,8 @@ class RuseReplay:
     batch). The binary is `--ruse-bin`, or the one `cargo test --no-run` builds."""
 
     def __init__(self, binary: str | None = None, threads: int = 6):
-        self.binary = binary or self.build()
+        # Absolute: the replay runs from apps/tui, as cargo runs the package's tests.
+        self.binary = str(Path(binary).resolve()) if binary else self.build()
         self.threads = threads
 
     @staticmethod

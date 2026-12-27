@@ -157,8 +157,10 @@ def _pinned_nvim():
 def _ruse_test_binary():
     """The newest built `vim` parity test binary, if any (never built here: a test does not run cargo)."""
     target = os.environ.get("CARGO_TARGET_DIR") or os.path.join(df.REPO_ROOT, "target")
-    bins = [p for p in glob.glob(os.path.join(target, "debug", "deps", "vim-*"))
-            if os.access(p, os.X_OK) and not os.path.splitext(p)[1]]
+    # `deps/` in cargo's classic layout; `build/<pkg>/<hash>/out/` in the per-package build-dir layout.
+    found = glob.glob(os.path.join(target, "debug", "deps", "vim-*")) + \
+        glob.glob(os.path.join(target, "debug", "build", "ruse-tui", "*", "out", "vim-*"))
+    bins = [p for p in found if os.path.isfile(p) and os.access(p, os.X_OK) and not os.path.splitext(p)[1]]
     return max(bins, key=os.path.getmtime) if bins else None
 
 

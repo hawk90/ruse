@@ -493,11 +493,13 @@ generalize to any oracle:
 **Differential session fuzzing (#904).** Every fixture above is a hand-chosen case. `tools/parity/diff_fuzz.py` generates sessions instead, runs each
 in the pinned nvim and in ruse, and minimises each divergence to a fixture line. It is a finder, not a gate:
 nothing it does changes the corpus or fails a build.
+`diff_fuzz.py` is the bounded entry point (find and minimise in one run); `gen_sessions.py` is the
+step-by-step corpus and bucket report of the #2505 spike, for runs of thousands of sessions.
 
 ```sh
 python3 tools/parity/diff_fuzz.py --seed 904 --cases 200 --budget-s 60   # about a minute; --seed omitted = from the clock
 python3 tools/parity/diff_fuzz.py --seed 904 --observe regs,marks,visual   # also compare marks and the Visual area
-python3 tools/parity/diff_fuzz.py --ruse-bin target/debug/deps/vim-<hash>  # skip cargo; --json FILE keeps the record
+python3 tools/parity/diff_fuzz.py --ruse-bin <the built vim test binary>    # skip cargo; --json FILE keeps the record
 ```
 
 - **Cases.** Case *i* of a seed is the *i*-th session of `random.Random(seed)` over the `gen_sessions.py`
