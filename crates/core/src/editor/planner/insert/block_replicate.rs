@@ -5,7 +5,7 @@ use super::{edit, motion, nop, BytePos, Edit, GroupHint, Mode, Plan};
 use crate::editor::planner::block_insert_point;
 use crate::editor::{line_cells, range, BlockInsert, MarkAt, MarkCol, OpMarks};
 use crate::motion::{line_end, line_start};
-use crate::undo_cursor::UndoEntry;
+use crate::text::undo_cursor::UndoEntry;
 use crate::{CellRules, EditList};
 
 /// The change marks of a block insert or change whose `<Esc>` copies the typed text down the block, as
@@ -27,10 +27,10 @@ fn replicate_marks(
     }
     let at = |p: usize| {
         let ls = line_start(b, p);
-        MarkAt::new(crate::pos::raw::line_of(b, ls), MarkCol::Byte(p - ls))
+        MarkAt::new(crate::text::pos::raw::line_of(b, ls), MarkCol::Byte(p - ls))
     };
     let s = entry_start.unwrap_or(cur);
-    let top = crate::pos::raw::line_of(b, session.top_line_start);
+    let top = crate::text::pos::raw::line_of(b, session.top_line_start);
     Some(OpMarks {
         start: at(s.min(cur)),
         end: bottom.unwrap_or_else(|| at(s.max(cur))),
@@ -137,7 +137,7 @@ pub(super) fn block_replicate(
         let mut mark_end = |col: usize| {
             if i + 1 == session.rows_below && !session.change {
                 bottom = Some(MarkAt::new(
-                    crate::pos::raw::line_of(b, rs),
+                    crate::text::pos::raw::line_of(b, rs),
                     MarkCol::Byte(col),
                 ));
             }

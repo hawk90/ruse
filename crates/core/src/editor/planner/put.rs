@@ -9,7 +9,7 @@ use crate::editor::{
     MarkAt, MarkCol, OpMarks, RegWrite, MAXCOL,
 };
 use crate::motion::{self, line_end, line_start, next_boundary, next_grapheme, prev_boundary};
-use crate::undo_cursor::UndoEntry;
+use crate::text::undo_cursor::UndoEntry;
 use crate::{
     BytePos, CaretGravity, Command, Edit, EditList, EditorState, GroupHint, IndentStyle, Mode,
     Plan, RegKind, Register, SelectKind, Tabs,
@@ -208,7 +208,7 @@ pub(super) fn plan_paste_selection(
         let at = |p: usize| {
             let p = p.min(b2.len());
             MarkAt::new(
-                crate::pos::raw::line_of(&b2, p),
+                crate::text::pos::raw::line_of(&b2, p),
                 MarkCol::Byte(p - line_start(&b2, p)),
             )
         };
@@ -279,7 +279,7 @@ fn delete_selection(
     kind: SelectKind,
     anchor: usize,
     cur: usize,
-    ts: crate::cells::CellRules,
+    ts: crate::chars::cells::CellRules,
     to_eol: bool,
 ) -> SelectionDelete {
     match kind {
@@ -287,7 +287,7 @@ fn delete_selection(
             let block = block_geom(b, anchor, cur, ts, to_eol);
             if let [row] = block.rows[..] {
                 if row.ls == line_end(b, row.ls) {
-                    let line = crate::pos::raw::line_of(b, row.ls);
+                    let line = crate::text::pos::raw::line_of(b, row.ls);
                     return SelectionDelete {
                         block_lines: Some((line, line)),
                         ..SelectionDelete::nothing(row.ls, true)
@@ -302,7 +302,7 @@ fn delete_selection(
                 .collect();
             let reg = Register::blockwise_width(block.yank_text(b), block.width());
             let top = block.rows[0];
-            let first = crate::pos::raw::line_of(b, top.ls);
+            let first = crate::text::pos::raw::line_of(b, top.ls);
             SelectionDelete {
                 edits: dels,
                 deleted: Some(reg),
@@ -368,7 +368,7 @@ struct SelectionPut<'a> {
     caret: CaretGravity,
     /// `gp`/`gP`: the cursor rests just after the put text.
     move_after: bool,
-    ts: crate::cells::CellRules,
+    ts: crate::chars::cells::CellRules,
 }
 
 /// What a [`SelectionPut`] leaves: the text after the put, the cursor, and the put's change marks `'[`
@@ -397,7 +397,7 @@ impl SelectionPut<'_> {
             (SelectKind::Charwise, RegKind::Linewise) => self.lines_into_line(reg),
             (SelectKind::Blockwise, RegKind::Linewise) if after => {
                 let (_, last) = block_lines.expect("a block selection records its lines");
-                let at = crate::pos::raw::nth_line_start(b2, last).min(b2.len());
+                let at = crate::text::pos::raw::nth_line_start(b2, last).min(b2.len());
                 self.put(reg, at, true)
             }
             (SelectKind::Blockwise, RegKind::Charwise) if !reg.text().contains(&b'\n') => {
@@ -413,7 +413,7 @@ impl SelectionPut<'_> {
     fn put(&self, reg: &Register, at: usize, after: bool) -> Placed {
         let p = paste(
             self.b2,
-            (at, crate::pos::raw::line_of(self.b2, at)),
+            (at, crate::text::pos::raw::line_of(self.b2, at)),
             Mode::Normal,
             reg,
             after,
@@ -453,7 +453,7 @@ impl SelectionPut<'_> {
         // `gp`/`gP` rest at the start of the line after the put lines: the line's second half.
         let after_put = out.len();
         out.extend_from_slice(&b2[sp..]);
-        let first = crate::pos::raw::line_of(&out, sp + 1);
+        let first = crate::text::pos::raw::line_of(&out, sp + 1);
         let last = first + reps * reg.text().iter().filter(|&&c| c == b'\n').count().max(1) - 1;
         let marks = Some(OpMarks {
             start: MarkAt::new(first, MarkCol::Byte(0)),
@@ -489,7 +489,7 @@ impl SelectionPut<'_> {
         let mut first_put = None;
         let mut put_rows = None;
         for line in first..=last {
-            let ls = crate::pos::raw::nth_line_start(b2, line);
+            let ls = crate::text::pos::raw::nth_line_start(b2, line);
             if ls > b2.len() || line_cells(b2, ls, ts) < vcol {
                 continue;
             }
@@ -541,7 +541,10 @@ fn span_marks(out: &[u8], edits: &EditList) -> Option<OpMarks> {
     };
     let at = |p: usize| {
         let ls = line_start(out, p);
-        MarkAt::new(crate::pos::raw::line_of(out, ls), MarkCol::Byte(p - ls))
+        MarkAt::new(
+            crate::text::pos::raw::line_of(out, ls),
+            MarkCol::Byte(p - ls),
+        )
     };
     Some(OpMarks {
         start: at(s),
@@ -621,7 +624,7 @@ fn paste_block(
     count: usize,
     pad: bool,
     move_after: bool,
-    ts: crate::cells::CellRules,
+    ts: crate::chars::cells::CellRules,
 ) -> Plan {
     let units: Vec<&[u8]> = reg.text().split(|&c| c == b'\n').collect();
     let block_width = reg.block_width();
@@ -725,9 +728,9 @@ fn paste_block(
     let list = EditList::new(edits).expect("block paste edits are disjoint (one per line)");
     if move_after {
         let out = list.apply_to(b);
-        let ls = crate::pos::raw::nth_line_start(
+        let ls = crate::text::pos::raw::nth_line_start(
             &out,
-            crate::pos::raw::line_of(b, cls) + units.len() - 1,
+            crate::text::pos::raw::line_of(b, cls) + units.len() - 1,
         );
         let le = line_end(&out, ls);
         cursor = (ls + end_col).min(le);
@@ -756,7 +759,7 @@ pub(super) fn paste(
     gravity: CaretGravity,
     move_after: bool,
     pad_block: bool,
-    ts: crate::cells::CellRules,
+    ts: crate::chars::cells::CellRules,
 ) -> Plan {
     let nop = nop(cur, mode);
     if reg.is_empty() {
@@ -898,7 +901,7 @@ pub(super) fn paste(
 
 /// The offset of the start of `text`'s last line (just after its last newline; 0 without one).
 fn last_line_start(text: &[u8]) -> usize {
-    crate::pos::raw::line_start(text, text.len())
+    crate::text::pos::raw::line_start(text, text.len())
 }
 
 /// Re-indent a linewise register's bytes for `]p`/`[p`: the first line takes `target_cols` of indent and
@@ -911,7 +914,7 @@ fn reindent_register(
     style: IndentStyle,
 ) -> Vec<u8> {
     let tw = tab_width;
-    let first_end = crate::pos::raw::line_end(text, 0);
+    let first_end = crate::text::pos::raw::line_end(text, 0);
     let (first_cols, _) = indent_cols(&text[..first_end], tw);
     let delta = target_cols as isize - first_cols as isize;
     let build = |cols: usize| -> Vec<u8> {

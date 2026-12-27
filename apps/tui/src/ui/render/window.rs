@@ -30,15 +30,15 @@ pub(crate) struct PaneInput<'a> {
     pub cursor_line: usize,
     /// Virtual blocks (image placeholders) below lines (F-031 slice 3a).
     pub virt: &'a [highlight::VirtLine],
-    pub folds: &'a [crate::folds::Fold],
+    pub folds: &'a [crate::ui::window::folds::Fold],
     /// The same folds indexed for the per-line questions (#841).
-    pub fold_index: &'a crate::folds::FoldIndex,
+    pub fold_index: &'a crate::ui::window::folds::FoldIndex,
     /// `(line, sign text, colour)` for the sign column (#616): the diagnostics' `E`/`W`/`I`/`H`.
     pub signs: &'a [(usize, char, crossterm::style::Color)],
     /// The window is in Visual mode: `'cursorline'` leaves the text alone then (nvim).
     pub visual: bool,
     pub graphics_on: bool,
-    pub image_info: &'a std::collections::HashMap<String, crate::image_files::ImageProbe>,
+    pub image_info: &'a std::collections::HashMap<String, crate::ui::image::files::ImageProbe>,
     /// An overlay virtual text over the start of a line: a terminal's exit notice in Terminal-Normal
     /// (#1834).
     pub overlay: Option<(usize, &'a str)>,
@@ -332,14 +332,16 @@ fn paint_fold_row(
     rect: Rect,
     p: &PaneInput<'_>,
     g: &WinGeom<'_>,
-    fold: &crate::folds::Fold,
+    fold: &crate::ui::window::folds::Fold,
     ln: &LineAt<'_>,
 ) {
     use unicode_segmentation::UnicodeSegmentation;
     let (srow, x1) = (ln.srow, g.x1);
     paint_gutter(cur, rect, srow, ln.line, 0, p);
     let mut c = g.tx;
-    for gph in crate::folds::summary(fold, &String::from_utf8_lossy(ln.text)).graphemes(true) {
+    for gph in
+        crate::ui::window::folds::summary(fold, &String::from_utf8_lossy(ln.text)).graphemes(true)
+    {
         if c >= x1 {
             break;
         }
@@ -382,7 +384,7 @@ fn paint_text_line(
     at: &mut RowCursor,
     ln: &LineAt<'_>,
 ) -> Step {
-    use crate::ui::window_view::LastLine;
+    use crate::ui::window::view::LastLine;
     let win = p.win;
     let (srow, ls, skip, text, tw) = (ln.srow, ln.ls, ln.skip, ln.text, g.tw);
     // F-031 conceal: hidden on every line but the caret's, which is revealed so its markup stays
@@ -643,7 +645,7 @@ fn paint_gutter(
     let end = rect.x + rect.w;
     if win.fold_w > 0 {
         // 'foldcolumn' (#616): on every row of the line, as nvim draws it.
-        for ch in crate::ui::window_view::fold_column(p.folds, line, win.fold_w, &win.fill) {
+        for ch in crate::ui::window::view::fold_column(p.folds, line, win.fold_w, &win.fill) {
             if x >= end {
                 return;
             }
@@ -737,13 +739,13 @@ pub(crate) fn paint_pane(
     virt: &[highlight::VirtLine],
     out_images: &mut Vec<graphics::ImageBlock>,
     graphics_on: bool,
-    image_info: &std::collections::HashMap<String, crate::image_files::ImageProbe>,
-    folds: &[crate::folds::Fold],
+    image_info: &std::collections::HashMap<String, crate::ui::image::files::ImageProbe>,
+    folds: &[crate::ui::window::folds::Fold],
     tab: u16,
 ) {
-    let idx = crate::line_index::LineIndex::of_text(bytes);
+    let idx = crate::ui::window::line_index::LineIndex::of_text(bytes);
     let win = WinView::plain(usize::from(rect.w), usize::from(tab));
-    let fold_index = crate::folds::FoldIndex::new(folds);
+    let fold_index = crate::ui::window::folds::FoldIndex::new(folds);
     let byte_style = FaceMap::from_bytes(byte_style);
     let p = PaneInput {
         text: PaneText { bytes, idx: &idx },
@@ -785,14 +787,15 @@ pub(super) struct Focused<'a> {
     pub(super) wins: &'a [WinView],
     pub(super) terminals: &'a TermViews<'a>,
     pub(super) graphics_on: bool,
-    pub(super) image_info: &'a std::collections::HashMap<String, crate::image_files::ImageProbe>,
+    pub(super) image_info:
+        &'a std::collections::HashMap<String, crate::ui::image::files::ImageProbe>,
 }
 
 /// What one buffer on screen paints, built once for all the panes showing it (#1003): its line index, its
 /// faces over the ranges its panes show, its conceal ranges, image blocks, signs and diagnostic underline.
 pub(super) struct DocPaint<'a> {
-    idx: Option<&'a crate::line_index::LineIndex>,
-    own_idx: crate::line_index::LineIndex,
+    idx: Option<&'a crate::ui::window::line_index::LineIndex>,
+    own_idx: crate::ui::window::line_index::LineIndex,
     pub(super) faces: FaceMap,
     pub(super) conceal: Vec<(usize, usize, Option<&'static str>)>,
     pub(super) virt_lines: &'a [highlight::VirtLine],
@@ -809,13 +812,13 @@ impl<'a> DocPaint<'a> {
     pub(super) fn new(
         d: &super::DocDecor<'a>,
         shown: Option<&ruse_core::Document>,
-        idx: Option<&'a crate::line_index::LineIndex>,
+        idx: Option<&'a crate::ui::window::line_index::LineIndex>,
         conceal_on: bool,
     ) -> Self {
         let bytes = shown.map_or(&[][..], ruse_core::Document::bytes);
         let own_idx = match (idx, shown) {
-            (None, Some(doc)) => crate::line_index::LineIndex::of(doc),
-            _ => crate::line_index::LineIndex::default(),
+            (None, Some(doc)) => crate::ui::window::line_index::LineIndex::of(doc),
+            _ => crate::ui::window::line_index::LineIndex::default(),
         };
         let signs = diagnostic_signs(d.diagnostics, idx.unwrap_or(&own_idx), bytes.len());
         DocPaint {
@@ -831,7 +834,7 @@ impl<'a> DocPaint<'a> {
         }
     }
 
-    pub(super) fn idx(&self) -> &crate::line_index::LineIndex {
+    pub(super) fn idx(&self) -> &crate::ui::window::line_index::LineIndex {
         self.idx.unwrap_or(&self.own_idx)
     }
 }
@@ -940,7 +943,7 @@ pub(crate) fn concealed(
 /// #616: a buffer's diagnostics as signs, the most severe one on each line.
 pub(super) fn diagnostic_signs(
     diagnostics: &[crate::lsp::Diag],
-    line_idx: &crate::line_index::LineIndex,
+    line_idx: &crate::ui::window::line_index::LineIndex,
     len: usize,
 ) -> Vec<(usize, char, crossterm::style::Color)> {
     use crate::lsp::model::Severity;
@@ -1027,16 +1030,16 @@ pub(super) fn paint_windows(
         // scroll counted their rows (#820, #1003).
         let pane_virt: &[highlight::VirtLine] = doc.map_or(&[], |d| d.virt_lines);
         // Folds are per View: every pane collapses its own (RFC-0037 slice 2; F-007 carve-out).
-        let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = match decor {
+        let (pane_folds, pane_fold_index): (&[crate::ui::window::folds::Fold], _) = match decor {
             Some(d) => (d.folds, d.fold_index),
-            None => (&[], crate::folds::FoldIndex::empty()),
+            None => (&[], crate::ui::window::folds::FoldIndex::empty()),
         };
         let empty = FaceMap::default();
         let own_idx;
         let idx = match doc {
             Some(d) => d.idx(),
             None => {
-                own_idx = crate::line_index::LineIndex::of(p.doc);
+                own_idx = crate::ui::window::line_index::LineIndex::of(p.doc);
                 &own_idx
             }
         };
@@ -1049,7 +1052,7 @@ pub(super) fn paint_windows(
                 debug_assert!(f.wins.is_empty(), "window {i} has no WinView");
                 fallback = WinView::resolve(
                     p.view,
-                    &crate::ui::window_view::DisplayGlobals::default(),
+                    &crate::ui::window::view::DisplayGlobals::default(),
                     usize::from(rect.w),
                     usize::from(rect.h),
                     1,

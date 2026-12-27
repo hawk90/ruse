@@ -50,10 +50,10 @@ pub(crate) enum Shown {
     More(Vec<String>),
 }
 
-/// The cells `s` takes on one row: the core's width model ([`ruse_core::cells::str_cells`], INV-WIDTH), a
+/// The cells `s` takes on one row: the core's width model ([`ruse_core::chars::cells::str_cells`], INV-WIDTH), a
 /// control char as the `^X` the [`crate::screen::Screen`] paints it as.
 pub(crate) fn width(s: &str) -> usize {
-    ruse_core::cells::str_cells(s, false)
+    ruse_core::chars::cells::str_cells(s, false)
 }
 
 /// How `message` is shown after a bar prefix `prefix_cells` wide on a screen `cols` wide. `cut` says which

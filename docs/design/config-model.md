@@ -227,7 +227,7 @@ re-confirms (for example `:trust` again), which records the new hash. Content bi
 layer; the D-058 language-server gate stays root-bound. Full rationale:
 [RFC-0021](../rfc/accepted/RFC-0021-workspace-config-boundary.md).
 
-The loader (#614, `apps/tui/src/trust.rs`, `apps/tui/src/config.rs`) settles the details:
+The loader (#614, `apps/tui/src/config/trust.rs`, `apps/tui/src/config/mod.rs`) settles the details:
 
 - **Hash** — SHA-256 (DEP-CRYPTO-HASH, RustCrypto `sha2`), recorded as `sha256:<hex>`.
 - **File set** — every entry under `<root>/.ruse/`, walked recursively and sorted by relative path
@@ -475,7 +475,7 @@ is older:
 
 Migration never blocks startup: an unmigratable key degrades to inert + warning (safe-mode-compatible).
 
-As built (#1152, `apps/tui/src/config.rs` `MIGRATIONS`, mirrored by `migrations:` in the schema): a layer file
+As built (#1152, `apps/tui/src/config/mod.rs` `MIGRATIONS`, mirrored by `migrations:` in the schema): a layer file
 names the version it was written for with a top-level `version = N`, and a file without one is read as the
 current version, so a file never needs the key until a step exists. Each step lists `Rename` (auto-conversion)
 and `Manual` (manual-warning) changes; renames chain across steps, and a key under an old table name is still

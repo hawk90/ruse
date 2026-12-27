@@ -47,7 +47,7 @@ pub(super) enum Place {
 impl LspCoordinator {
     /// `:trust` — the user trusts this workspace for the session: language servers may start (the next
     /// `sync_and_poll` spawns the focused buffer's server). Not persisted (D-058). One of the two places a
-    /// [`crate::trust::Trusted`] is built (INV-TRUST-1, #2477).
+    /// [`crate::config::trust::Trusted`] is built (INV-TRUST-1, #2477).
     #[expect(
         clippy::disallowed_methods,
         reason = "INV-TRUST-1: `:trust`, the user's grant"
@@ -56,7 +56,7 @@ impl LspCoordinator {
         status.info(if self.trusted.is_some() {
             "workspace already trusted".to_string()
         } else {
-            self.trusted = Some(crate::trust::Trusted::by_command());
+            self.trusted = Some(crate::config::trust::Trusted::by_command());
             self.file_trust.clear();
             self.doc_roots.clear();
             format!(
@@ -214,7 +214,7 @@ impl LspCoordinator {
             Place::Library
         } else if self.protected.holds(path) {
             Place::Outside
-        } else if crate::trust::file_in_roots(path, roots) {
+        } else if crate::config::trust::file_in_roots(path, roots) {
             Place::Root
         } else {
             Place::Outside

@@ -1,0 +1,4 @@
+# RFC-0054 R4.1 (accepted): highlight/ at the top level; grammars.rs to syntax/ (the chosen interim).
+apps/tui/src/syntax/highlight.rs	apps/tui/src/highlight.rs
+apps/tui/src/syntax/highlight	apps/tui/src/highlight
+apps/tui/src/syntax/highlight/grammars.rs	apps/tui/src/syntax/grammars.rs

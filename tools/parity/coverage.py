@@ -149,7 +149,7 @@ def build(ups_doc: dict, inventories: dict) -> dict:
         "note": "Differential fixtures live at tests/parity/vim/fixtures/ against the nvim oracle "
                 "(tools/parity/oracle.py; `--selftest` gates the corpus — three prior harnesses corrupted "
                 "their own first observation). verified/divergent is reported by "
-                "apps/tui/tests/parity_compare.rs, NOT counted here (it needs the running engine). "
+                "apps/tui/tests/vim/parity.rs, NOT counted here (it needs the running engine). "
                 "Fixtures are ATOMIC (single op) AND COMPOSITE (multi-step sessions); composite coverage "
                 "finds interaction bugs (dot-repeat/registers/paste) atomic fixtures cannot — required, "
                 "not optional. See docs/operations/testing-and-benchmarks.md #1.3.",

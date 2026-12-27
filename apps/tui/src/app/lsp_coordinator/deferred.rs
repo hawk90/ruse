@@ -126,7 +126,7 @@ impl LspCoordinator {
                             status.give(Msg::coded(
                                 Kind::Warning,
                                 REFUSED_FORMAT,
-                                crate::codes::LSP_EDIT_REFUSED,
+                                crate::ui::codes::LSP_EDIT_REFUSED,
                             ));
                         }
                     }
@@ -135,7 +135,7 @@ impl LspCoordinator {
                     None => status.give(Msg::coded(
                         Kind::Warning,
                         MALFORMED_FORMAT,
-                        crate::codes::LSP_EDIT_REFUSED,
+                        crate::ui::codes::LSP_EDIT_REFUSED,
                     )),
                 }
             } else {
@@ -208,7 +208,7 @@ impl LspCoordinator {
                     status.give(Msg::coded(
                         Kind::Warning,
                         STALE_SERVER_EDIT,
-                        crate::codes::LSP_EDIT_STALE,
+                        crate::ui::codes::LSP_EDIT_STALE,
                     ));
                     server_edit_reply(Err(STALE_REASON))
                 }

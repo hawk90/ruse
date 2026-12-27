@@ -44,7 +44,7 @@ fn lsp_stop_stops_the_server_until_a_load() {
     );
     assert!(hover.is_some());
     let pid = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
-    let lines = crate::log::tests::Capture::run(|| {
+    let lines = crate::observe::log::tests::Capture::run(|| {
         let shown = run(&mut r, LspSub::Stop, &[]);
         assert_eq!(shown.text(), "");
     });
@@ -52,14 +52,17 @@ fn lsp_stop_stops_the_server_until_a_load() {
     // RFC-0050: the stop runs on; its lanes close once it is done.
     r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty());
-    assert!(crate::child::reap::peek(pid).is_err(), "ended and reaped");
-    assert!(crate::log::tests::line(&lines, "lsp.request_failed").contains("lsp.hover"));
+    assert!(
+        crate::platform::child::reap::peek(pid).is_err(),
+        "ended and reaped"
+    );
+    assert!(crate::observe::log::tests::line(&lines, "lsp.request_failed").contains("lsp.hover"));
     assert_eq!(r.c.supervised[RA].state, ServerState::Stopped);
     r.pass_at(Instant::now() + Duration::from_secs(3600));
     assert_eq!(r.spawns(), 1, "not started by the clock");
     let shown = run(&mut r, LspSub::Stop, &[]);
     assert_eq!(shown.text(), NO_CLIENT_HERE);
-    assert_eq!(shown.code(), Some(crate::codes::E5805));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5805));
     let shown = run(&mut r, LspSub::Stop, &[RA, "gopls"]);
     assert_eq!(
         shown.text(),
@@ -186,7 +189,7 @@ fn lsp_disable_and_enable_by_name() {
         shown.text(),
         "E5801: No client config named: nope\nE5801: No client config named: x*"
     );
-    assert_eq!(shown.code(), Some(crate::codes::E5801));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5801));
     assert_eq!(r.c.supervised["gopls"].state, ServerState::Disabled);
     let complete = r.c.completion_names();
     let of = |sub: &str| complete.iter().find(|(s, _)| *s == sub).unwrap().1.clone();
@@ -208,7 +211,7 @@ fn lsp_errors_by_the_focused_buffer() {
     let mut r = Rig::new("lsp-errors");
     let shown = run(&mut r, LspSub::Enable, &[]);
     assert_eq!(shown.text(), "E5802: Current buffer has no filetype");
-    assert_eq!(shown.code(), Some(crate::codes::E5802));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5802));
     let txt = r.ws.add_buffer(&b"x\n"[..], None);
     r.files.insert(
         txt,
@@ -225,13 +228,13 @@ fn lsp_errors_by_the_focused_buffer() {
     r.ws.focus_buffer(txt);
     let shown = run(&mut r, LspSub::Enable, &[]);
     assert_eq!(shown.text(), "E5803: No configs for filetype: txt");
-    assert_eq!(shown.code(), Some(crate::codes::E5803));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5803));
     let shown = run(&mut r, LspSub::Disable, &[]);
     assert_eq!(
         shown.text(),
         "E5804: No configs with clients attached to current buffer"
     );
-    assert_eq!(shown.code(), Some(crate::codes::E5804));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5804));
     assert_eq!(run(&mut r, LspSub::Restart, &[]).text(), NO_CLIENT_HERE);
 }
 
@@ -247,7 +250,7 @@ fn lsp_untrusted_gives_nvims_no_client_errors() {
     r.c.settle_stops(&mut r.sched);
     let shown = run(&mut r, LspSub::Stop, &[]);
     assert_eq!(shown.text(), NO_CLIENT_HERE);
-    assert_eq!(shown.code(), Some(crate::codes::E5805));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5805));
     let shown = run(&mut r, LspSub::Stop, &[RA]);
     assert_eq!(
         shown.text(),
@@ -256,7 +259,7 @@ fn lsp_untrusted_gives_nvims_no_client_errors() {
     let notice = crate::app::lsp_coordinator::UNTRUSTED_NOTICE;
     let shown = run(&mut r, LspSub::Restart, &[]);
     assert_eq!(shown.text(), format!("{notice}\n{NO_CLIENT_HERE}"));
-    assert_eq!(shown.code(), Some(crate::codes::E5805));
+    assert_eq!(shown.code(), Some(crate::ui::codes::E5805));
     let shown = run(&mut r, LspSub::Restart, &[RA]);
     assert_eq!(
         shown.text(),

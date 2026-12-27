@@ -39,7 +39,7 @@ impl Rig {
         let a = ws.focused_buffer();
         let mut files = Files::new();
         opened_file(&mut files, a, &cwd.join("a.rs").display().to_string());
-        let c = LspCoordinator::new(cwd.clone(), crate::trust::Trusted::test(true));
+        let c = LspCoordinator::new(cwd.clone(), crate::config::trust::Trusted::test(true));
         Rig {
             _dir: dir,
             cwd,
@@ -212,7 +212,7 @@ fn a_readonly_buffer_takes_the_edit_and_warns_once() {
     let mut status = Status::default();
     report_workspace_edit("renamed", &done, &mut status);
     assert_eq!(status.text(), W10, "W10 is what the status shows");
-    assert_eq!(status.code(), Some(crate::codes::W10));
+    assert_eq!(status.code(), Some(crate::ui::codes::W10));
 
     // b.rs is modified now: no second W10 (nvim's `b_did_warn` and `curbufIsChanged`).
     let done = r.apply(edit(&r), &mut ro);
@@ -292,7 +292,7 @@ fn a_format_reply_into_a_readonly_buffer_applies_with_w10() {
     let status = format(&mut r, &mut ro);
     assert_eq!(r.texts(), ["Fa\n"]);
     assert_eq!(status.text(), W10, "W10 is what the status shows");
-    assert_eq!(status.code(), Some(crate::codes::W10));
+    assert_eq!(status.code(), Some(crate::ui::codes::W10));
     // The buffer is modified now: the next format warns no more (nvim's `b_did_warn`).
     let status = format(&mut r, &mut ro);
     assert_eq!(r.texts(), ["FFa\n"]);
@@ -416,7 +416,7 @@ fn a_malformed_text_edit_declines_the_server_edit_whole() {
         status.text(),
         "declined a server edit: change 1 (edit b.rs) is not a well-formed text edit"
     );
-    assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+    assert_eq!(status.code(), Some(crate::ui::codes::LSP_EDIT_REFUSED));
     assert_eq!(r.texts(), ["a\n"], "nothing applied, b.rs not opened");
     let lsp::protocol::WorkspaceEdit::Malformed { index, uri } = edit else {
         panic!("{edit:?}");

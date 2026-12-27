@@ -9,13 +9,13 @@
 //!
 //! [`Command`]: crate::command::Command
 
-use crate::cells::VarStops;
+use crate::chars::cells::VarStops;
 
 use super::{EditorOption, GlobalCmd, SortOptions, SubFlags, SubOutcome};
 use crate::pattern::RegexError;
-use crate::pos::BytePos;
 use crate::register::Register;
-use crate::transaction::TransactionOrigin;
+use crate::text::pos::BytePos;
+use crate::text::transaction::TransactionOrigin;
 // Named only by doc links, now that `apply_ex` and the codec live in child modules.
 #[cfg(doc)]
 use super::EditorState;
@@ -25,9 +25,9 @@ use crate::register::RegisterStore;
 mod apply;
 mod codec;
 #[cfg(test)]
-mod samples;
+mod tests;
 #[cfg(test)]
-pub(crate) use samples::samples;
+pub(crate) use tests::samples::samples;
 
 /// The most indent levels one `:>`/`:<` applies (`:>>>` is 3). The Ex parser counts repeated verb chars, so
 /// a typed command never comes near it; the bound keeps a hostile trace line from shifting for minutes.

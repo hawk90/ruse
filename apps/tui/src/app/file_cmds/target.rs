@@ -99,7 +99,7 @@ pub(super) fn write_own(
                 }
                 persist::journal::clear(Some(path)); // saved bytes are durable — nothing to recover
             }
-            crate::log::save(path, disk.len());
+            crate::observe::log::save(path, disk.len());
             Ok(
                 write_report(&path.display().to_string(), false, enc, false, fmt, shm)
                     + &written.note(),
@@ -107,7 +107,7 @@ pub(super) fn write_own(
         }
         Err(e) => {
             // Expected external failure (§7): surface it in the status bar, log once, keep the buffer.
-            crate::log::save_failed(path, &e);
+            crate::observe::log::save_failed(path, &e);
             Err(FileError::Write(e))
         }
     }

@@ -1,7 +1,7 @@
 use super::super::{ExCmd, ExOutcome};
 use crate::command::{Command, SelectKind};
 use crate::editor::{apply_command, EditorState, GlobalCmd, SubAnswer, SubFlags};
-use crate::pos::BytePos;
+use crate::text::pos::BytePos;
 
 #[test]
 fn a_resolved_substitute_runs_on_its_lines_with_its_answers() {

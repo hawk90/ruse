@@ -16,8 +16,8 @@
 //! Plain data: no threads, no IO (D-039). The rule reads only a document's revision, which only grows,
 //! also across a reload (#687), so a `base` above the current revision is an invariant violation.
 
-use crate::document::DocumentId;
-use crate::pos::Revision;
+use crate::text::document::DocumentId;
+use crate::text::pos::Revision;
 use crate::workspace::Workspace;
 
 /// An async result and the document state it was computed against: the buffer, its revision, and the

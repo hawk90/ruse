@@ -200,7 +200,7 @@ impl Workspace {
         &mut self,
         range: SubRange,
         bang: bool,
-        new_tabstop: Option<crate::cells::VarStops>,
+        new_tabstop: Option<crate::chars::cells::VarStops>,
     ) -> bool {
         self.with_focused(|st| st.retab(range, bang, new_tabstop))
     }

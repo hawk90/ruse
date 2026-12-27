@@ -3,9 +3,9 @@
 //! which feeds that filter's stdin.
 
 use super::{buffer_lines, join_buffer_lines, line_start_of};
-use crate::edit::{Edit, EditList};
 use crate::editor::{line_spans, resolve_line_range, EditorState, LineAddr, Mark, SubRange};
 use crate::motion::{self, line_end, line_start};
+use crate::text::edit::{Edit, EditList};
 
 impl EditorState {
     /// `:[line]put [reg]` — put a register's text LINEWISE as new whole line(s) after the addressed line,
@@ -84,7 +84,7 @@ impl EditorState {
         let nlines = buf_lines.len();
         // Destination as a 0-based insert index in `0..=nlines` (Vim `:r N` = "after line N", `:0r` = top;
         // a bare `:r` = after the cursor's line).
-        let cursor_line = crate::pos::raw::line_of(buf, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(buf, self.view.cursor);
         let Some(ins) = addr.insert_index(cursor_line, nlines) else {
             return 0; // a relative address off the buffer inserts nothing
         };
@@ -123,7 +123,7 @@ impl EditorState {
             return None;
         }
         let spans = line_spans(bytes);
-        let cursor_line = crate::pos::raw::line_of(bytes, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(bytes, self.view.cursor);
         let (first, last) = resolve_line_range(range, &spans, cursor_line);
         let mut out = Vec::new();
         for &(s, e) in &spans[first..=last] {
@@ -150,7 +150,7 @@ impl EditorState {
             return 0;
         }
         let spans = line_spans(hay);
-        let cursor_line = crate::pos::raw::line_of(buf, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(buf, self.view.cursor);
         let (first, last) = resolve_line_range(range, &spans, cursor_line);
         let last = last.min(nlines - 1);
         let first = first.min(last);

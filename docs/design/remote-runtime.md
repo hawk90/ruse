@@ -74,7 +74,7 @@ before "remote."
   client never hangs on a password prompt; the host follows `--` and a host that is empty or starts with `-`
   is rejected, so user input can never be parsed as an ssh option such as `-oProxyCommand=`). `AgentClient` was already transport-agnostic (it takes a
   `Command`), so only the launch differs; the command *assembly* is deterministically unit-tested and the live
-  wire is an env-gated ignored smoke (`apps/tui/tests/agent_ssh.rs`). **Limitation:** without agent bootstrap yet, a
+  wire is an env-gated ignored smoke (`apps/tui/tests/remote/live_ssh.rs`). **Limitation:** without agent bootstrap yet, a
   remote host must already have `ruse` on its `PATH` (the remote command is `ruse agent`, not yet the
   versioned `$HOME` install below).
 - **Slice 2b — remote filesystem service set (F-017, #317): SHIPPED.** The agent grows from one service to

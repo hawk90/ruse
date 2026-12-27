@@ -1,0 +1,505 @@
+//! Synchronous shell-out helpers for the `:r !{cmd}` read, the `:{range}!{cmd}` filter, the `:w !{cmd}` pipe
+//! and the `:!{cmd}` run. These ex commands BLOCK in Vim too, so the editor thread waits for the shell (spawn
+//! `'shell' 'shellcmdflag' "cmd"`, optionally feed stdin, capture output). LOCAL process only: no network, no
+//! long-lived task. [`Shell`] holds the shell options (#628, #1815) and builds the argv, for the `:terminal`
+//! PTY too.
+//!
+//! With `'noshelltemp'` (nvim's default) stdout and stderr share one pipe, so a failing command's message
+//! reaches the buffer or status line instead of vanishing (#861); nvim reads both streams there too and
+//! ignores `'shellredir'`. With `'shelltemp'` the `:r !` read and the filters send their output to a temp
+//! file through `'shellredir'`, and a filter and `:w !` read their input from one (nvim's
+//! `make_filter_cmd`, #1815); what the command still writes to the pipe is shown, not read.
+//!
+//! The wait can be cancelled (#855, scheduler.md §8): while the shell runs, the editor thread polls the
+//! user-interrupt checkpoint ([`ruse_core::interrupt::breakcheck`], CTRL-C in the TUI). On an interrupt the
+//! shell's whole process group (it runs in its own session, so its own group with no controlling terminal:
+//! a read of `/dev/tty` fails at once, as in nvim, #1837) gets `SIGTERM`, then `SIGKILL` if it is still there
+//! after 2 s, as in nvim (#1748), and is reaped ([`crate::platform::child::SHELL`]). Unlike nvim, a group member
+//! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
+//! cancel waiting for it (`ChildHandle::end_group`, #1787). A cancelled filter or `:r !` read keeps what
+//! the command wrote before it was stopped, as nvim's `do_filter` does (#1747): through a pipe, exactly the
+//! bytes in it once the shell is gone (plus one reap poll of at most 2 ms), taken at once, whatever the
+//! reader thread has got to, and nothing a surviving group member writes after that (#2507), as nvim: what
+//! such a member writes before the shell exits (up to the 2 s grace if the shell traps `SIGTERM`) is
+//! kept; under `'shelltemp'`, the output file as it is then. A filter's lines are replaced by that
+//! partial output (removed when there was none), one undo step brings them back, and the interrupt is
+//! taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
+//! `:!` and `:w !` return [`ShellError::Interrupted`] and leave the interrupt raised. The captured
+//! output is bounded too: past [`MAX_OUTPUT`] the command is killed and its output kept up to the cap,
+//! reported as truncated; a filter, whose output replaces lines, refuses a truncated result instead.
+//!
+//! Unix-only for now. On other platforms the helpers return an error so the caller can surface
+//! it on the status line rather than silently doing nothing (Windows `cmd /C` is a documented follow-up).
+
+use std::fmt;
+
+use run::{run, Partial};
+use temp::through_temp;
+
+#[cfg(all(test, unix))]
+use pump::{CHUNK_SENT, COUNTED, HOLD_CHUNKS, READER_GATE};
+#[cfg(all(test, unix))]
+use run::STOP_ESCALATION;
+#[cfg(all(test, unix))]
+use temp::{write_new, TempDir};
+
+#[cfg(unix)]
+mod pump;
+mod run;
+mod temp;
+
+/// The most output a shell command may hand back to `:!`, `:r !` or `:w !`: past it the command is killed
+/// and what it wrote up to the cap is kept, marked [`ShellOutput::truncated`].
+pub const MAX_OUTPUT: usize = 4 << 20;
+
+/// A filter may write this many times its input (when that is more than [`MAX_OUTPUT`]): its output
+/// replaces the lines, so a large buffer through `sort` or `xxd` must still fit.
+const FILTER_GROWTH: usize = 8;
+
+/// Why a shell-out failed (D-041: a typed error, never `Result<_, String>`). Its [`fmt::Display`] renders the
+/// status-line message the ex commands show (Vim's `E485` for a spawn failure).
+#[derive(Debug)]
+pub enum ShellError {
+    /// The shell (`sh`) process could not be spawned.
+    Spawn(std::io::Error),
+    /// Waiting for the shell to finish / capturing its output failed.
+    Wait(std::io::Error),
+    /// The user interrupted a `:!` or `:w !` command (CTRL-C); it was killed.
+    Interrupted,
+    /// A filter wrote more than its output limit (bytes); it was killed and the lines were left alone.
+    TooLarge(usize),
+    /// Shell commands are not supported on this (non-unix) platform yet.
+    Unsupported,
+    /// `'shell'` is empty (nvim's E91), so there is no program to run.
+    NoShell,
+    /// `'shelltemp'`: the temp directory or the input file could not be made (nvim's E482).
+    TempFile(std::io::Error),
+    /// `'shelltemp'`: the command left no output file to read (nvim's E485, e.g. a `'shellredir'` that
+    /// does not write to it); nothing was changed.
+    NoOutputFile(std::path::PathBuf),
+}
+
+impl fmt::Display for ShellError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ShellError::Spawn(e) => write!(f, "E485: cannot run shell: {e}"),
+            ShellError::Wait(e) => write!(f, "E485: shell wait failed: {e}"),
+            ShellError::Interrupted => f.write_str("Interrupted"),
+            ShellError::TooLarge(limit) => write!(
+                f,
+                "E485: filter output over {} MiB, buffer unchanged",
+                limit >> 20
+            ),
+            ShellError::Unsupported => {
+                write!(f, "shell commands are not supported on this platform")
+            }
+            ShellError::NoShell => f.write_str("E91: 'shell' option is empty"),
+            ShellError::TempFile(e) => write!(f, "E482: Can't create temp file: {e}"),
+            ShellError::NoOutputFile(p) => write!(f, "E485: Can't read file {}", p.display()),
+        }
+    }
+}
+
+impl std::error::Error for ShellError {}
+
+/// `'shellcmdflag'`'s default (nvim's on Unix).
+pub const DEFAULT_CMDFLAG: &str = "-c";
+
+/// The shell options (#628, #1815): `'shell'`, the program every shell-out and `:terminal` runs, and
+/// `'shellcmdflag'`, the flag that hands it a command, both split into words the way nvim's
+/// `shell_build_argv` splits them (so `'shell'` may carry arguments, `:set shell=bash\ -l`); the quoting
+/// that wraps the command (`'shellquote'`, `'shellxquote'`, `'shellxescape'`); and whether the `:r !` read,
+/// `:w !` and the filters go through temp files (`'shelltemp'`), the output one written through
+/// `'shellredir'`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shell {
+    /// `'shell'` as set.
+    pub program: String,
+    /// `'shellcmdflag'` as set.
+    pub cmdflag: String,
+    /// `'shellquote'`: put on both sides of an Ex shell-out's command, inside the temp-file redirection.
+    pub quote: String,
+    /// `'shellxquote'`: put around the whole command line every argv hands the shell, the redirection and
+    /// `:terminal {cmd}` included; `(` closes with `)`, `"(` with `)"`.
+    pub xquote: String,
+    /// `'shellxescape'`: with `'shellxquote'` `(`, each of these characters gets a `^` before it.
+    pub xescape: String,
+    /// `'shellredir'`: how the output reaches the temp file under `'shelltemp'` (`%s` is the file name).
+    pub redir: String,
+    /// What `:set srr&` restores: the value `'shellredir'` was given from `'shell'` at startup.
+    pub redir_default: String,
+    /// `'shelltemp'`: temp files instead of pipes for the `:r !` read, `:w !` and the filters.
+    pub temp: bool,
+}
+
+impl Default for Shell {
+    /// nvim's defaults: `$SHELL`, or `sh` when it is unset or empty, and `-c`, with `'shellredir'`
+    /// following from that `'shell'`.
+    fn default() -> Shell {
+        Shell::new(default_program(), DEFAULT_CMDFLAG)
+    }
+}
+
+/// `'shell'`'s default: `$SHELL`, or `sh` when it is unset or empty (nvim).
+#[must_use]
+pub fn default_program() -> String {
+    std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "sh".to_string())
+}
+
+/// The shell's name as nvim's `invocation_path_tail` reads it from `'shell'`: up to the first space, after
+/// the last `/`.
+fn shell_name(program: &str) -> &str {
+    let word = program.split(' ').next().unwrap_or_default();
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+/// Whether the shell name `name` is `want`, compared as nvim's `path_fnamecmp` compares file names:
+/// without case on macOS and Windows, where `'fileignorecase'` is on by default.
+fn names_match(name: &str, want: &str) -> bool {
+    if cfg!(any(target_os = "macos", windows)) {
+        name.eq_ignore_ascii_case(want)
+    } else {
+        name == want
+    }
+}
+
+/// `'shellredir'`'s default for `'shell'` `program`, as nvim gives it at startup (probed with v0.12.6):
+/// `>&` for csh and tcsh, `>%s 2>&1` (stderr too) for the Bourne-like shells and fish, else `>`.
+#[must_use]
+pub fn default_redir(program: &str) -> &'static str {
+    const BOURNE: [&str; 10] = [
+        "sh", "ksh", "mksh", "pdksh", "zsh", "zsh-beta", "bash", "fish", "ash", "dash",
+    ];
+    let name = shell_name(program);
+    if ["csh", "tcsh"].iter().any(|n| names_match(name, n)) {
+        ">&"
+    } else if BOURNE.iter().any(|n| names_match(name, n)) {
+        ">%s 2>&1"
+    } else {
+        ">"
+    }
+}
+
+/// The redirection nvim's `append_redir` appends for the output file `file`, after a space: `'shellredir'`
+/// as a format, `%s` the file name and `%%` a `%`, when it holds `%s`; else `'shellredir'`, a space and
+/// the name.
+fn redirect(redir: &str, file: &str) -> String {
+    let mut out = String::from(" ");
+    let mut has_item = false;
+    let mut chars = redir.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('%', Some('s')) => {
+                chars.next();
+                out.push_str(file);
+                has_item = true;
+            }
+            ('%', Some('%')) => {
+                chars.next();
+                out.push('%');
+            }
+            _ => out.push(c),
+        }
+    }
+    if has_item {
+        out
+    } else {
+        format!(" {redir} {file}")
+    }
+}
+
+impl Shell {
+    /// `program` and `cmdflag`, with the other options at nvim's defaults for that `'shell'`.
+    #[must_use]
+    pub fn new(program: impl Into<String>, cmdflag: impl Into<String>) -> Shell {
+        let program = program.into();
+        let redir = default_redir(&program).to_string();
+        Shell {
+            program,
+            cmdflag: cmdflag.into(),
+            quote: String::new(),
+            xquote: String::new(),
+            xescape: String::new(),
+            redir_default: redir.clone(),
+            redir,
+            temp: false,
+        }
+    }
+
+    /// Give `'shellredir'`, and what `:set srr&` restores, the default of the current `'shell'`, as nvim
+    /// does once its startup files have run (unless they set `'shellredir'` themselves).
+    pub fn derive_redir(&mut self) {
+        let redir = default_redir(&self.program);
+        redir.clone_into(&mut self.redir_default);
+        redir.clone_into(&mut self.redir);
+    }
+
+    /// The argv that runs `cmd`, as nvim's `shell_build_argv`: the words of `'shell'`, then, with a
+    /// command, the words of `'shellcmdflag'` and the command as ONE argument, in `'shellxquote'`
+    /// ([`Shell::xquoted`]). `None` runs the shell alone (`:terminal` with no command).
+    ///
+    /// # Errors
+    /// [`ShellError::NoShell`] when `'shell'` holds no word (nvim's E91).
+    pub fn argv(&self, cmd: Option<&str>) -> Result<Vec<String>, ShellError> {
+        let mut argv = split_words(&self.program);
+        if argv.is_empty() {
+            return Err(ShellError::NoShell);
+        }
+        if let Some(cmd) = cmd {
+            argv.extend(split_words(&self.cmdflag));
+            argv.push(self.xquoted(cmd));
+        }
+        Ok(argv)
+    }
+
+    /// `line` in `'shellxquote'`, as nvim's `shell_xescape_xquote`: `(` puts `(` `)` around it and a `^`
+    /// before each character of `'shellxescape'`; `"(` puts `"(` `)"` around it; any other value goes on
+    /// both sides as it is.
+    fn xquoted(&self, line: &str) -> String {
+        match self.xquote.as_str() {
+            "" => line.to_string(),
+            "(" => {
+                let mut out = String::with_capacity(line.len() + 2);
+                out.push('(');
+                for c in line.chars() {
+                    if self.xescape.contains(c) {
+                        out.push('^');
+                    }
+                    out.push(c);
+                }
+                out.push(')');
+                out
+            }
+            "\"(" => format!("\"({line})\""),
+            q => format!("{q}{line}{q}"),
+        }
+    }
+
+    /// The command an Ex shell-out (`:!`, `:r !`, `:w !`, a filter) hands [`Shell::argv`]: `cmd` in
+    /// `'shellquote'`, and when it reads the temp file `input` or writes the temp file `output`
+    /// (`'shelltemp'`), nvim's `make_filter_cmd`: the quoted command in `(` `)` (fish: `begin; ` `; end`),
+    /// then ` < {input}` and the `'shellredir'` redirection to `output`.
+    #[must_use]
+    pub fn ex_line(&self, cmd: &str, input: Option<&str>, output: Option<&str>) -> String {
+        let quoted = format!("{q}{cmd}{q}", q = self.quote);
+        if input.is_none() && output.is_none() {
+            return quoted;
+        }
+        let mut line = if names_match(shell_name(&self.program), "fish") {
+            format!("begin; {quoted}; end")
+        } else {
+            format!("({quoted})")
+        };
+        if let Some(input) = input {
+            line.push_str(" < ");
+            line.push_str(input);
+        }
+        if let Some(output) = output {
+            line.push_str(&redirect(&self.redir, output));
+        }
+        line
+    }
+}
+
+/// Split an option value into words as nvim's `tokenize` does: words end at a space or tab outside
+/// double quotes; the quotes themselves are dropped, and inside them a backslash escapes `\` or `"`.
+fn split_words(value: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut chars = value.chars().peekable();
+    loop {
+        while chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
+        if chars.peek().is_none() {
+            return words;
+        }
+        let mut word = String::new();
+        let mut quoted = false;
+        while let Some(c) = chars.next_if(|c| quoted || !matches!(c, ' ' | '\t')) {
+            match c {
+                '"' => quoted = !quoted,
+                '\\' if quoted => match chars.next_if(|n| matches!(n, '\\' | '"')) {
+                    Some(n) => word.push(n),
+                    None => word.push(c),
+                },
+                c => word.push(c),
+            }
+        }
+        words.push(word);
+    }
+}
+
+/// What a finished shell command produced: its output, and how it exited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellOutput {
+    /// The output, lossily decoded as UTF-8: stdout and stderr interleaved in the order the command wrote
+    /// them, or under `'shelltemp'` for the `:r !` read and a filter, what `'shellredir'` put in the temp
+    /// file.
+    pub text: String,
+    /// The same output as it came, byte for byte: what a filter puts back into the buffer.
+    pub raw: Vec<u8>,
+    /// Under `'shelltemp'`, what a `:r !` read or a filter wrote to the pipe instead of the temp file (its
+    /// stderr, with `'shellredir'` `>`): nvim shows it and does not read it. Empty otherwise.
+    pub shown: String,
+    /// The exit code; `None` when the shell was killed by a signal.
+    pub code: Option<i32>,
+    /// The command wrote more than its output limit: it was killed, and `text` / `raw` hold what it wrote
+    /// up to the limit.
+    pub truncated: bool,
+    /// The user interrupted the command (CTRL-C): it was killed, and `text` / `raw` hold what it wrote
+    /// before that (#1747). `code` is then `None`.
+    pub interrupted: bool,
+}
+
+impl ShellOutput {
+    /// Vim's `shell returned {n}` message for a failed command, or the note that the output was cut off at
+    /// [`MAX_OUTPUT`]; `None` when it exited 0, or when it was interrupted: nvim's `shell returned -2` then
+    /// goes to the screen only, overdrawn at once, and is not kept in `:messages` (#1747).
+    #[must_use]
+    pub fn failure(&self) -> Option<String> {
+        if self.interrupted {
+            return None;
+        }
+        if self.truncated {
+            return Some(format!(
+                "output truncated at {} MiB, shell killed",
+                MAX_OUTPUT >> 20
+            ));
+        }
+        match self.code {
+            Some(0) => None,
+            Some(n) => Some(format!("shell returned {n}")),
+            None => Some("shell killed by a signal".to_string()),
+        }
+    }
+
+    /// The rows `:!{cmd}` and `:w !{cmd}` show below the typed command line, as nvim v0.12.6 shows them
+    /// (RFC-0027 §3, probed at 80x24): one per output line, a trailing newline leaving one blank row and no
+    /// output one blank row (`:!true`); then [`ShellOutput::failure`] on a row of its own (`:!false` is a
+    /// blank row and `shell returned 1`).
+    #[must_use]
+    pub fn rows(&self) -> Vec<String> {
+        let mut rows: Vec<String> = self.text.split('\n').map(str::to_string).collect();
+        rows.extend(self.failure());
+        rows
+    }
+
+    /// [`ShellOutput::shown`] on one status line (lines joined with ` | `); `None` when there is none.
+    #[must_use]
+    pub fn shown_line(&self) -> Option<String> {
+        let joined = self.shown.trim_end_matches('\n').replace('\n', " | ");
+        (!joined.is_empty()).then_some(joined)
+    }
+}
+
+/// Run `cmd` through `sh` and CAPTURE its output for display (`:!{cmd}`). stdin is `/dev/null`. nvim runs
+/// `:!` through pipes whatever `'shelltemp'` says.
+///
+/// # Errors
+/// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
+/// platform.
+pub fn capture(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
+    refuse_interrupted(run(
+        sh,
+        &sh.ex_line(cmd, None, None),
+        None,
+        MAX_OUTPUT,
+        Partial::Discard,
+    )?)
+}
+
+/// `:!` and `:w !`: an interrupted command is an error the caller reports, with the interrupt left raised.
+fn refuse_interrupted(out: ShellOutput) -> Result<ShellOutput, ShellError> {
+    if out.interrupted {
+        return Err(ShellError::Interrupted);
+    }
+    Ok(out)
+}
+
+/// A filter or `:r !` read: an interrupted command's partial output is kept, and the interrupt taken, as
+/// nvim's `do_filter` resets `got_int` after the shell (#1747): what runs the filter (a macro, `:g`) goes
+/// on, as in nvim.
+fn keep_interrupted(out: ShellOutput) -> ShellOutput {
+    if out.interrupted {
+        ruse_core::interrupt::take();
+    }
+    out
+}
+
+/// Run `cmd` through `sh` and READ its output into the buffer (`:r !{cmd}`): as [`capture`], or under
+/// `'shelltemp'` the output `'shellredir'` writes to a temp file. Output past [`MAX_OUTPUT`] is cut off
+/// and marked truncated. Interrupted, it returns what the command wrote so far, marked
+/// [`ShellOutput::interrupted`], and takes the interrupt (#1747).
+///
+/// # Errors
+/// As [`capture`] (but not [`ShellError::Interrupted`]), and under `'shelltemp'` [`ShellError::TempFile`]
+/// or [`ShellError::NoOutputFile`].
+pub fn read(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
+    let out = if sh.temp {
+        through_temp(sh, cmd, None, true, MAX_OUTPUT)?
+    } else {
+        run(
+            sh,
+            &sh.ex_line(cmd, None, None),
+            None,
+            MAX_OUTPUT,
+            Partial::Keep,
+        )?
+    };
+    Ok(keep_interrupted(out))
+}
+
+/// Run `cmd` through `sh`, feeding `input` on stdin (under `'shelltemp'`, from a temp file), and CAPTURE
+/// its output for display (`:w !{cmd}`): as with [`capture`], output past [`MAX_OUTPUT`] is cut off and
+/// marked truncated.
+///
+/// # Errors
+/// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
+/// platform, and under `'shelltemp'` [`ShellError::TempFile`].
+pub fn pipe(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
+    refuse_interrupted(if sh.temp {
+        through_temp(sh, cmd, Some(input), false, MAX_OUTPUT)?
+    } else {
+        run(
+            sh,
+            &sh.ex_line(cmd, None, None),
+            Some(input),
+            MAX_OUTPUT,
+            Partial::Discard,
+        )?
+    })
+}
+
+/// Run `cmd` through `sh`, feeding `input` on stdin and CAPTURING its output (`:{range}!{cmd}` filter),
+/// both through temp files under `'shelltemp'`. As in Vim the returned text REPLACES the piped lines
+/// whatever the exit status (#861), and when the command was interrupted too: then it is what the
+/// command wrote before CTRL-C, marked [`ShellOutput::interrupted`], and the interrupt is taken (nvim's
+/// `do_filter`, #1747).
+///
+/// # Errors
+/// Returns [`ShellError`] when the shell cannot be spawned/awaited, writes more than
+/// [`MAX_OUTPUT`] and [`FILTER_GROWTH`] times its input ([`ShellError::TooLarge`]: replacing the lines
+/// with a cut-off output would lose text), or on a non-unix platform; under `'shelltemp'` also
+/// [`ShellError::TempFile`] or [`ShellError::NoOutputFile`].
+pub fn filter(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
+    let limit = MAX_OUTPUT.max(input.len().saturating_mul(FILTER_GROWTH));
+    let out = if sh.temp {
+        through_temp(sh, cmd, Some(input), true, limit)?
+    } else {
+        keep_interrupted(run(
+            sh,
+            &sh.ex_line(cmd, None, None),
+            Some(input),
+            limit,
+            Partial::Keep,
+        )?)
+    };
+    if out.truncated {
+        return Err(ShellError::TooLarge(limit));
+    }
+    Ok(keep_interrupted(out))
+}
+
+#[cfg(all(test, unix))]
+mod tests;

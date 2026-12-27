@@ -11,14 +11,14 @@ impl Workspace {
         let vid = self.windows[self.focus].view;
         let did = self.focused_buffer();
         let b = self.docs.get(did).expect("focused doc live").bytes();
-        let lines = crate::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
+        let lines = crate::text::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
         let view = self.views.get_mut(vid).expect("focused view live");
         let line = match range {
-            SubRange::CurrentLine => crate::pos::raw::line_of(b, view.cursor().0),
+            SubRange::CurrentLine => crate::text::pos::raw::line_of(b, view.cursor().0),
             SubRange::WholeFile => lines.saturating_sub(1),
             SubRange::Lines(_, last) => last.clamp(1, lines.max(1)) - 1,
         };
-        view.set_named_mark(name, crate::pos::raw::nth_line_start(b, line));
+        view.set_named_mark(name, crate::text::pos::raw::nth_line_start(b, line));
     }
 
     /// Place the FOCUSED view's cursor at byte offset `pos` (an LSP location, the `:s///c` loop's start, a

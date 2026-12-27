@@ -28,10 +28,10 @@ pub(crate) fn run(
     // Open the loop's input source now (ruse's tty reader, or crossterm's under `RUSE_INPUT=crossterm`), so
     // its doorbell exists before a fatal signal can ring it: the signal handler ends a blocked read through it
     // (#857). Installed before the recovery prompt, so a signal there also unwinds through the guard (#897).
-    crate::terminal::events::open();
+    crate::platform::terminal::events::open();
     #[cfg(unix)]
-    crate::terminal::events::set_modes(guard.input_modes());
-    crate::signals::install();
+    crate::platform::terminal::events::set_modes(guard.input_modes());
+    crate::platform::signals::install();
 
     let Some(opening) = ask_recovery(&mut out, offer, path.as_deref(), &disk, fmt)? else {
         // The journal stays for the next start.
@@ -117,7 +117,7 @@ struct StartArgs {
 struct Started {
     s: Session,
     /// The OSC 52 sequence a clipboard write leaves for the terminal (#625), when the clipboard has one.
-    osc52: Option<crate::clipboard::Osc52Out>,
+    osc52: Option<crate::platform::clipboard::Osc52Out>,
     painter: Painter,
     /// The config boot record, cleared once the first frame is drawn (`config::boot`).
     boot_armed: Option<crate::config::boot::BootRecord>,
@@ -197,11 +197,11 @@ fn start_session(guard: &TermGuard, args: StartArgs) -> Started {
     // still works — `"+p` just pastes nothing.
     // With no tool, or over SSH, a write also goes to the terminal as OSC 52 (#625): its sequence waits in
     // `osc52` and is written between frames below.
-    let clipboard = crate::clipboard::SystemClipboard::detect();
+    let clipboard = crate::platform::clipboard::SystemClipboard::detect();
     let osc52 = clipboard.osc52();
     s.ed.ws.set_clipboard(Box::new(clipboard));
     // CTRL-C (`C-g` in Emacs) interrupts a long command: the core's checkpoints poll the terminal (#898).
-    crate::breakcheck::install(profile == "emacs");
+    crate::platform::terminal::breakcheck::install(profile == "emacs");
 
     let painter = Painter::new(guard);
     s.image_rows = painter.image_rows;
@@ -226,19 +226,19 @@ fn run_frames(
     out: &mut io::Stdout,
     guard: &TermGuard,
     painter: &mut Painter,
-    osc52: Option<&crate::clipboard::Osc52Out>,
+    osc52: Option<&crate::platform::clipboard::Osc52Out>,
     mut boot_armed: Option<crate::config::boot::BootRecord>,
 ) -> io::Result<()> {
-    s.arm_scheduler(crate::breakcheck::tty_ready);
+    s.arm_scheduler(crate::platform::terminal::breakcheck::tty_ready);
     while !s.ed.quit {
         // SIGTERM / SIGHUP (#857): end the session.
-        if crate::signals::pending().is_some() {
+        if crate::platform::signals::pending().is_some() {
             break;
         }
         // `:suspend`, CTRL-Z, Emacs `C-z` (#988), or an external SIGTSTP (#1793, Vim 9.1's `:stop!`: no
         // `'autowrite'`, not even under `'autowriteall'`, #1908; its handler wakes the loop with a resize event; `|` takes both): stopped until the
         // shell's `fg`, then a full repaint at the current size. As in nvim, files are not checked on resume.
-        if std::mem::take(&mut s.suspend) | crate::signals::take_stop_request() {
+        if std::mem::take(&mut s.suspend) | crate::platform::signals::take_stop_request() {
             painter.suspend(out, guard)?;
             // nvim's resume redraws an empty message line; an error stays.
             if !s.ed.status.is_error() {
@@ -251,7 +251,7 @@ fn run_frames(
         }
         let (cols, term_rows) = ct_terminal::size().unwrap_or((80, 24));
         // D-079 timers step; RFC-0030 R3.
-        crate::terminal::events::expire_due();
+        crate::platform::terminal::events::expire_due();
         s.idle_disk_check();
         s.idle_auto_save_visited();
         s.expire_message();
@@ -261,7 +261,7 @@ fn run_frames(
             painter.painted,
             now.saturating_duration_since(painter.last_paint),
             typeahead_paint(),
-            crate::breakcheck::tty_ready,
+            crate::platform::terminal::breakcheck::tty_ready,
         );
         let paints = painter.due(hold, now);
         // A pass held for typeahead lays the windows out as a painted one does (image blocks and conceal
@@ -291,9 +291,9 @@ fn run_frames(
             Repaint::Settled => true,
         };
         #[cfg(debug_assertions)]
-        crate::log::debug_panic_if_requested();
+        crate::observe::log::debug_panic_if_requested();
         #[cfg(debug_assertions)]
-        crate::log::debug_count_pass();
+        crate::observe::log::debug_count_pass();
         let Some((raw_key, from_replay)) = next_key(s, &frame, may_block)? else {
             continue;
         };
@@ -418,11 +418,11 @@ struct Startup {
     /// The start-up status line, with the config notice.
     status: String,
     profile: &'static str,
-    trusted: Option<crate::trust::Trusted>,
+    trusted: Option<crate::config::trust::Trusted>,
 }
 
 /// Load the config layers and decide safe mode, the profile and workspace trust. `status` is the start-up
-/// status line so far. One of the two places a [`crate::trust::Trusted`] is built (INV-TRUST-1, #2477).
+/// status line so far. One of the two places a [`crate::config::trust::Trusted`] is built (INV-TRUST-1, #2477).
 #[expect(
     clippy::disallowed_methods,
     reason = "INV-TRUST-1: the startup trust decision"
@@ -444,7 +444,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
     let (config_stamp, config) = crate::config::stamp_and_load(&config_paths, safe);
     // Safe mode is a degrade: the user and workspace layers are not read (#966).
     if let Some(mode) = safe {
-        crate::log::degrade(
+        crate::observe::log::degrade(
             "config",
             match mode {
                 crate::config::SafeMode::Asked => "safe_mode_asked",
@@ -459,7 +459,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
         crate::config::reads_user_layers(&config),
     );
     for d in &config.diagnostics {
-        crate::log::config_diagnostic(d.code);
+        crate::observe::log::config_diagnostic(d.code);
     }
     let status = match crate::config::startup_notice(&config) {
         Some(note) if status == STARTUP_LINE => note,
@@ -470,7 +470,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
     // INV-TRUST-1 / D-058: language servers execute workspace code (build scripts, proc-macros), so they
     // start only once the user trusts the workspace: the user config's `workspace.trusted_roots` or
     // `RUSE_TRUSTED_WORKSPACES` at startup, or `:trust`.
-    let trusted = crate::trust::Trusted::at_startup(&cwd, configured_roots(&config));
+    let trusted = crate::config::trust::Trusted::at_startup(&cwd, configured_roots(&config));
     Startup {
         cwd,
         config,
@@ -502,7 +502,7 @@ pub(super) fn startup_profile(env: Option<String>, config: &crate::config::Confi
 /// decision (`RUSE_TRUSTED_WORKSPACES`, `workspace.trusted_roots`): a buffer's file must lie in a trusted
 /// root before a language server is given it (#1933).
 fn user_trusted_roots(config: &crate::config::Config) -> Vec<PathBuf> {
-    let mut roots = crate::trust::env_trusted_roots();
+    let mut roots = crate::config::trust::env_trusted_roots();
     roots.extend(configured_roots(config));
     roots
 }
@@ -511,7 +511,7 @@ fn user_trusted_roots(config: &crate::config::Config) -> Vec<PathBuf> {
 /// machine config set either key (a workspace value for these locked keys never loads).
 pub(super) fn lsp_env_policy(
     config: &crate::config::Config,
-) -> (crate::child::env::EnvPolicy, bool) {
+) -> (crate::platform::child::env::EnvPolicy, bool) {
     let list = |key: &str| match config.get(key) {
         Some(crate::config::Effective {
             value: crate::config::Value::List(items),
@@ -521,7 +521,7 @@ pub(super) fn lsp_env_policy(
     };
     let (drop, pass) = (list("lsp.env.drop"), list("lsp.env.pass"));
     let acknowledged = drop.is_some() || pass.is_some();
-    let policy = crate::child::env::EnvPolicy {
+    let policy = crate::platform::child::env::EnvPolicy {
         drop: drop.unwrap_or_default(),
         pass: pass.unwrap_or_default(),
     };
@@ -562,7 +562,7 @@ struct Painter {
     /// The images transmitted to the terminal, freed past a cap once off screen (#838, #2101).
     resident: graphics::Resident,
     /// The image files read so far, cached per path while unchanged (#1920).
-    image_files: crate::image_files::ImageFiles,
+    image_files: crate::ui::image::files::ImageFiles,
     last_paint: std::time::Instant,
     /// What the last painted frame laid out, for [`hold_for`]: `None` before the first paint.
     painted: Option<Painted>,
@@ -581,7 +581,8 @@ struct Painted {
 
 impl Painter {
     fn new(guard: &TermGuard) -> Painter {
-        let has_graphics = guard.graphics() == crate::caps::ledger::GraphicsProtocol::Kitty;
+        let has_graphics =
+            guard.graphics() == crate::platform::terminal::caps::ledger::GraphicsProtocol::Kitty;
         Painter {
             cached_search: highlight::CachedSearch::default(),
             doc_search: HashMap::new(),
@@ -592,7 +593,7 @@ impl Painter {
             image_rows: if has_graphics { 12 } else { 2 },
             in_tmux: std::env::var_os("TMUX").is_some(),
             resident: graphics::Resident::default(),
-            image_files: crate::image_files::ImageFiles::default(),
+            image_files: crate::ui::image::files::ImageFiles::default(),
             last_paint: std::time::Instant::now(),
             painted: None,
         }
@@ -662,9 +663,9 @@ impl Painter {
 
     /// The stats of the caches the painter keeps (RFC-0039 R3): the search spans of the focused pane and
     /// of each other shown buffer (C2), and the image files (C5).
-    fn cache_report(&self) -> crate::cache::Report {
+    fn cache_report(&self) -> crate::observe::cache::Report {
         let mut search = self.cached_search.stats();
-        search.add(crate::cache::CacheStats::sum(
+        search.add(crate::observe::cache::CacheStats::sum(
             self.doc_search.values().map(highlight::CachedSearch::stats),
         ));
         vec![
@@ -770,7 +771,7 @@ fn next_key(
     // reply wakes it), until the accept is done.
     if s.lsp.accept_held() {
         if let Some(ev) = wait_event(s, may_block)?.filter(|ev| !matches!(ev, Event::Resize(..))) {
-            crate::breakcheck::push(ev);
+            crate::platform::terminal::breakcheck::push(ev);
         }
         return Ok(None);
     }
@@ -779,7 +780,7 @@ fn next_key(
         None => {
             // Input read ahead while a long command polled for CTRL-C, or while an accept waited for its
             // item's resolve (#1018), comes first, in order.
-            let ev = if let Some(ev) = crate::breakcheck::pop() {
+            let ev = if let Some(ev) = crate::platform::terminal::breakcheck::pop() {
                 ev
             } else {
                 match wait_event(s, may_block)? {
@@ -818,7 +819,7 @@ fn next_key(
 /// out (a timer fell due, or lane output is queued). Unless `may_block`, it does not wait.
 fn wait_event(s: &mut Session, may_block: bool) -> io::Result<Option<Event>> {
     #[cfg(unix)]
-    crate::terminal::events::set_profile(s.input_profile());
+    crate::platform::terminal::events::set_profile(s.input_profile());
     // A scheduler wake signals only while the loop waits here (RFC-0038 § Waking, #2220); with lane
     // output already pending the wait is zero.
     let wait = if may_block { s.poll_ms() } else { Some(0) };
@@ -831,7 +832,7 @@ fn wait_event(s: &mut Session, may_block: bool) -> io::Result<Option<Event>> {
     if wait != Some(0) {
         debug_collide(s);
     }
-    let ev = crate::terminal::events::next(wait.map(std::time::Duration::from_millis));
+    let ev = crate::platform::terminal::events::next(wait.map(std::time::Duration::from_millis));
     s.sched.woke();
     ev
 }
@@ -891,7 +892,7 @@ const TYPEAHEAD_PAINT: std::time::Duration = crate::sched::BUDGET;
 /// end-to-end test counts the frames a burst paints free of how long its keys take on a loaded machine.
 /// Not in a release build.
 fn typeahead_paint() -> std::time::Duration {
-    crate::debug_env::duration("RUSE_DEBUG_TYPEAHEAD_PAINT_MS", TYPEAHEAD_PAINT)
+    crate::observe::debug_env::duration("RUSE_DEBUG_TYPEAHEAD_PAINT_MS", TYPEAHEAD_PAINT)
 }
 
 /// [`Painter::due`] with the time of the last paint (`last_paint`, moved to `now` when this pass paints) and
@@ -947,7 +948,10 @@ fn hold_for(
         return Hold::Replay;
     }
     let current = painted.is_some_and(|p| p.serial == s.ed.status.serial() && !p.prompt);
-    if since < hold && current && (s.meta_tail.is_some() || crate::breakcheck::input_ready(tty)) {
+    if since < hold
+        && current
+        && (s.meta_tail.is_some() || crate::platform::terminal::breakcheck::input_ready(tty))
+    {
         Hold::Typeahead
     } else {
         Hold::None
@@ -1039,7 +1043,7 @@ mod tests {
             "the replay that started cleared the typed `a`'s mark, and a replayed key sets none"
         );
 
-        crate::breakcheck::push(Event::Paste("pasted".into()));
+        crate::platform::terminal::breakcheck::push(Event::Paste("pasted".into()));
         assert!(
             next_key(&mut s, &frame, true).unwrap().is_none(),
             "a paste is no key"
@@ -1060,13 +1064,13 @@ mod tests {
         type_key(&mut s, '@');
         type_key(&mut s, 'a');
         assert!(s.replaying(), "the replay is queued");
-        crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
+        crate::platform::terminal::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
         assert_eq!(
             s.take_cut(),
             Cut::default(),
             "the replay's pass: no cut but the budget"
         );
-        assert!(crate::breakcheck::pop().is_some());
+        assert!(crate::platform::terminal::breakcheck::pop().is_some());
     }
 
     /// #2237, wired end to end: the session's own ingest pass (`ingest_pass`), on a terminal lane holding
@@ -1075,13 +1079,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_session_ingest_feeds_one_step_after_a_typed_key_and_stops_on_ready_input() {
-        use crate::term_buffer::DRAIN_SLICE;
+        use crate::vterm::buffer::DRAIN_SLICE;
         const CHUNK: usize = 1 << 20;
         let dir = crate::TestDir::new("typed-ingest");
         let mut s = session(&dir);
         s.sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let pump = s.sched.pump();
-        let Ok(mut term) = crate::term_buffer::Terminal::spawn(&["/bin/cat"], 24, 80, pump.clone())
+        let Ok(mut term) =
+            crate::vterm::buffer::Terminal::spawn(&["/bin/cat"], 24, 80, pump.clone())
         else {
             return; // no PTY available (sandbox) — nothing to assert
         };
@@ -1107,14 +1112,14 @@ mod tests {
         // ends. The first check comes 250 µs into the pass (real time here), so a descheduled first step may
         // already be past it: at least one step, not more than one. The 250 µs spacing is pinned with an
         // injected clock in `sched/tests.rs`.
-        crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
+        crate::platform::terminal::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
         s.ingest_pass(&frame.doc, &[]);
         let cut = fed(&s);
         assert!(
             (DRAIN_SLICE..CHUNK).contains(&cut),
             "ready input cut the pass at {cut}"
         );
-        assert!(crate::breakcheck::pop().is_some());
+        assert!(crate::platform::terminal::breakcheck::pop().is_some());
 
         // No input and no typed key: the pass feeds the rest.
         s.ingest_pass(&frame.doc, &[]);
@@ -1200,7 +1205,7 @@ mod tests {
     fn a_pass_holds_for_waiting_typed_keys_while_the_painted_frame_stands() {
         let dir = crate::TestDir::new("typeahead-hold");
         let mut s = session(&dir);
-        while crate::breakcheck::pop().is_some() {}
+        while crate::platform::terminal::breakcheck::pop().is_some() {}
         let ready: fn() -> bool = || true;
         let idle: fn() -> bool = || false;
         // A tty that must not be asked: past the hold the pass paints anyway.
@@ -1235,9 +1240,9 @@ mod tests {
         s.meta_tail = Some(key('x', KeyEventKind::Press));
         assert_eq!(hold_for(&s, shown, soon, hold, idle), Hold::Typeahead);
         s.meta_tail = None;
-        crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
+        crate::platform::terminal::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
         assert_eq!(hold_for(&s, shown, soon, hold, idle), Hold::Typeahead);
-        assert!(crate::breakcheck::pop().is_some());
+        assert!(crate::platform::terminal::breakcheck::pop().is_some());
 
         // A new message paints first: its prompt, if it needs one, is what the next key answers.
         s.ed.status.info("new");

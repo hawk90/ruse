@@ -86,7 +86,7 @@ pub(super) fn stamp_then<T>(paths: &ConfigPaths, read: impl FnOnce() -> T) -> (S
 /// directory (a link there is quarantined; its listing is compared).
 fn layer_files(paths: &ConfigPaths) -> Vec<(Option<PathBuf>, Probe)> {
     let record = paths.workspace_root.as_ref().and_then(|root| {
-        Some(crate::trust::TrustStore::new(paths.trust_dir.clone()?).record_path(root))
+        Some(crate::config::trust::TrustStore::new(paths.trust_dir.clone()?).record_path(root))
     });
     vec![
         (paths.machine.clone(), Probe::File),

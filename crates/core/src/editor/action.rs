@@ -180,7 +180,7 @@ pub struct Plan {
     /// How the plan's edits map onto Vim undo entries — one per edit, or one over all the lines a blockwise
     /// operator touches (nvim's `op_shift`/`op_delete`/`op_tilde`/`op_replace` `u_save` the block's lines at
     /// once): where `u`/`CTRL-R` put the cursor and the `'.` mark (#1612).
-    pub(super) undo_entry: crate::undo_cursor::UndoEntry,
+    pub(super) undo_entry: crate::text::undo_cursor::UndoEntry,
     /// The command ran as an operator and changed no text ([`Unchanged`]); `None` for every other plan.
     pub(super) unchanged: Option<Unchanged>,
     /// The change saves no line for `U`: nvim's `op_reindent` (`=`) saves its lines with `u_savecommon`,
@@ -195,13 +195,13 @@ pub struct Plan {
 /// they ran; and they set `'.` only through `changed_lines`, which `op_shift` calls even when no line moved
 /// and the others only when one did. Built by `planner::unchanged`, the only constructor, and applied by
 /// `commit::leave_unchanged`: the step is an empty transaction of shape [`UndoEntry::Unchanged`]
-/// (`crate::undo_cursor`), so `u` lands on these lines and the modified state stays as it was.
+/// (`crate::text::undo_cursor`), so `u` lands on these lines and the modified state stays as it was.
 ///
 /// A yank changes nothing either but is no change: it makes no step (its empty register and marks ride in
 /// [`RegWrite::Yank`]). A command that fails before its operator runs (a failed motion, `J` on the last
 /// line, `~` or `r` on an empty line) makes none either and stays a `nop` or `beep`.
 ///
-/// [`UndoEntry::Unchanged`]: crate::undo_cursor::UndoEntry::Unchanged
+/// [`UndoEntry::Unchanged`]: crate::text::undo_cursor::UndoEntry::Unchanged
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Unchanged {
     /// The first 0-based line the operator saved for undo.

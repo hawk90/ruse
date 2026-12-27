@@ -641,7 +641,7 @@
 #     command is classified as a Normal command, and text typed after the return starts a FRESH `i`
 #     change (Vim's stop_arrow resets the redo buffer to `1i`); the entry count is dropped.
 {"name": "dot_ctrl_o_motion_then_text", "lines": ["x", "y"], "keys": "iab<C-o>0cd<Esc>j."}
-# (`iab<C-o>ucd<Esc>j.` is pinned in apps/tui/tests/dot_repeat.rs: set_lines is not an undo boundary.)
+# (`iab<C-o>ucd<Esc>j.` is pinned in apps/tui/tests/vim/dot_repeat.rs: set_lines is not an undo boundary.)
 {"name": "dot_ctrl_o_count_dropped", "lines": ["x"], "keys": "3iab<C-o>hcd<Esc>"}
 {"name": "dot_ctrl_o_no_text_keeps_insert", "lines": ["x", "y"], "keys": "iab<C-o>0<Esc>j."}
 {"name": "dot_ctrl_o_append_then_text", "lines": ["abc", "def"], "keys": "Aab<C-o>0cd<Esc>j."}

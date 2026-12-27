@@ -1,0 +1,24 @@
+# target	old test	new test (4559 before and after)
+unittests src/lib.rs	app::ex::more::tests::cd_targets	app::session::ex_line::dirs::tests::cd_targets
+unittests src/lib.rs	app::ex::more::tests::line_starts	app::session::ex_line::put::tests::line_starts
+unittests src/lib.rs	app::ex::more::tests::put_above_is_after_the_line_before	app::session::ex_line::put::tests::put_above_is_after_the_line_before
+unittests src/lib.rs	app::ex::print::tests::lines_count_cells_like_nvim_msg_prt_line	app::session::ex_line::print::tests::lines_count_cells_like_nvim_msg_prt_line
+unittests src/lib.rs	app::ex::print::tests::lines_render_like_nvim_print_line	app::session::ex_line::print::tests::lines_render_like_nvim_print_line
+unittests src/lib.rs	app::ex::print::tests::z_windows_match_ex_z	app::session::ex_line::print::tests::z_windows_match_ex_z
+unittests src/lib.rs	app::ex::range::tests::a_count_after_the_command_is_a_range	app::session::ex_line::range::tests::a_count_after_the_command_is_a_range
+unittests src/lib.rs	app::ex::range::tests::a_digit_is_a_count_and_a_quote_a_comment	app::session::ex_line::range::tests::a_digit_is_a_count_and_a_quote_a_comment
+unittests src/lib.rs	app::ex::range::tests::a_move_destination_is_an_address	app::session::ex_line::range::tests::a_move_destination_is_an_address
+unittests src/lib.rs	app::ex::range::tests::a_range_takes_closed_folds_whole	app::session::ex_line::range::tests::a_range_takes_closed_folds_whole
+unittests src/lib.rs	app::ex::range::tests::a_tab_is_a_blank_anywhere_in_a_range	app::session::ex_line::range::tests::a_tab_is_a_blank_anywhere_in_a_range
+unittests src/lib.rs	app::ex::range::tests::ex_ranges_resolve_and_refuse_past_the_end	app::session::ex_line::range::tests::ex_ranges_resolve_and_refuse_past_the_end
+unittests src/lib.rs	app::ex::range::tests::mark_and_pattern_addresses_resolve	app::session::ex_line::range::tests::mark_and_pattern_addresses_resolve
+unittests src/lib.rs	app::ex::range::tests::nowrapscan_pattern_addresses_stop_at_the_edge	app::session::ex_line::range::tests::nowrapscan_pattern_addresses_stop_at_the_edge
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_clean_exit_closes_a_plain_terminal_and_shows_the_alternate	app::session::ex_line::exec::shell::terminal_close_tests::a_clean_exit_closes_a_plain_terminal_and_shows_the_alternate
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_clean_exit_closes_the_terminals_split	app::session::ex_line::exec::shell::terminal_close_tests::a_clean_exit_closes_the_terminals_split
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_failed_shell_keeps_its_terminal	app::session::ex_line::exec::shell::terminal_close_tests::a_failed_shell_keeps_its_terminal
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_plain_terminal_is_named_by_the_resolved_program_alone	app::session::ex_line::exec::shell::terminal_close_tests::a_plain_terminal_is_named_by_the_resolved_program_alone
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_shell_named_without_its_path_keeps_its_terminal	app::session::ex_line::exec::shell::terminal_close_tests::a_shell_named_without_its_path_keeps_its_terminal
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_terminal_buffer_is_of_kind_terminal	app::session::ex_line::exec::shell::terminal_close_tests::a_terminal_buffer_is_of_kind_terminal
+unittests src/lib.rs	app::session::ex::exec::shell::terminal_close_tests::a_terminal_with_a_command_stays_after_a_clean_exit	app::session::ex_line::exec::shell::terminal_close_tests::a_terminal_with_a_command_stays_after_a_clean_exit
+tests/term_grid_osc_bound.rs -> tests/vterm_osc_bound.rs	(binary renamed; test names unchanged)	
+tests/term_grid_scrollback_heap.rs -> tests/vterm_scrollback_heap.rs	(binary renamed; test names unchanged)	

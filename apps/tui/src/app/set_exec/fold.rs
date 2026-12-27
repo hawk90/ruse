@@ -6,7 +6,7 @@ use ruse_core::OptionLevel;
 
 use super::values::set_window_value;
 use super::OptionHost;
-use crate::input::set_cmd::{Opt, OptVal};
+use crate::input::options::set::{Opt, OptVal};
 use crate::input::FoldMethod;
 
 impl OptionHost<'_> {
@@ -25,7 +25,7 @@ impl OptionHost<'_> {
                 // Folds an indent method made stay as manual ones, at their depths.
                 if self.fold_method() == FoldMethod::Manual {
                     if let Some(fv) = self.folds.get_mut(&vid) {
-                        crate::folds::renest(fv);
+                        crate::ui::window::folds::renest(fv);
                     }
                 }
                 // This View recomputes under the new method when it is next reconciled.
@@ -38,7 +38,7 @@ impl OptionHost<'_> {
     }
 
     fn fold_method(&self) -> FoldMethod {
-        crate::folds::method(self.ws.focused().view.window_options())
+        crate::ui::window::folds::method(self.ws.focused().view.window_options())
     }
 
     /// Close the focused View's folds deeper than its 'foldlevel' (all of them open with
@@ -48,9 +48,9 @@ impl OptionHost<'_> {
         if self.fold_method() != FoldMethod::Indent && !level_changed {
             return;
         }
-        let close = crate::folds::close_level(self.ws.focused().view.window_options());
+        let close = crate::ui::window::folds::close_level(self.ws.focused().view.window_options());
         if let Some(fv) = self.folds.get_mut(&self.ws.focused_view()) {
-            crate::folds::apply_foldlevel(fv, close);
+            crate::ui::window::folds::apply_foldlevel(fv, close);
         }
     }
 }

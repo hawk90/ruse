@@ -175,7 +175,7 @@ fn search_close_fwd(b: &[u8], from: usize, name: &[u8]) -> Option<usize> {
 /// `/>`) or an end tag (`end_tag == true`). Returns the tag's `<`. The `<` is looked for on the
 /// cursor's line, stopping at a `>` before the cursor.
 fn in_html_tag(b: &[u8], cur: usize, end_tag: bool) -> Option<usize> {
-    let line = crate::pos::raw::line_start(b, cur);
+    let line = crate::text::pos::raw::line_start(b, cur);
     let mut p = cur;
     while p > line {
         if b.get(p) == Some(&b'<') {
@@ -228,7 +228,7 @@ pub(crate) fn tag_visual(
         old_end = cursor;
         pos = cursor;
         // "ignore indent": step off leading blanks, stopping at the line's end.
-        let line = crate::pos::raw::line_start(b, pos);
+        let line = crate::text::pos::raw::line_start(b, pos);
         while pos < b.len()
             && matches!(b[pos], b' ' | b'\t')
             && b[line..pos].iter().all(|&c| matches!(c, b' ' | b'\t'))

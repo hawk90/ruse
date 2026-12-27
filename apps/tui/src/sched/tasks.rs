@@ -171,7 +171,7 @@ impl Tasks {
         for id in &gone {
             if let Some(r) = self.live.remove(id) {
                 r.cancel.cancel();
-                crate::log::sched_task_cancelled(&r.kind.label(), reason);
+                crate::observe::log::sched_task_cancelled(&r.kind.label(), reason);
             }
         }
         self.cancelled += gone.len() as u64;

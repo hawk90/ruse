@@ -187,7 +187,7 @@ pub(crate) struct Files {
     /// The session's write options: `'backup'` and the rest, or the Emacs profile's variables.
     pub(crate) write: crate::app::write_opts::WriteOptions,
     /// `'shell'` and `'shellcmdflag'` (#628): what `:!`, `:r !`, `:w !`, the filters and `:terminal` run.
-    pub(crate) shell: crate::shell::Shell,
+    pub(crate) shell: crate::platform::shell::Shell,
     /// `'scrollback'` (#1847): the global value a new `:terminal` takes, and other buffers' own.
     pub(crate) scrollback: crate::app::set_exec::Scrollback,
     /// `'shortmess'` (RFC-0027 §2): how the file messages are worded and whether they are given.

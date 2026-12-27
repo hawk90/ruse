@@ -51,7 +51,7 @@ custom operators are unreachable. This is the V-1 NO-GO for Vim L2.
 
 `r{char}` replaces the character under the cursor (via the input engine's `Awaiting::ReplaceChar` state — the
 key after `r` is the replacement; ctrl-r stays redo), leaving the cursor on it; it is a no-op at end-of-line
-or over a newline. `~` toggles the case of the char by nvim's own one-to-one case tables (`ß` → `ẞ`; `crates/core/src/casemap.rs`, #732) and moves right (a non-letter just moves). `J` joins
+or over a newline. `~` toggles the case of the char by nvim's own one-to-one case tables (`ß` → `ẞ`; `crates/core/src/chars/casemap.rs`, #732) and moves right (a non-letter just moves). `J` joins
 the current line with the next on a single space, dropping the next line's leading indent, with no space before
 `)` and existing trailing space kept (no-op on the last line; empty next line, #718). `r` and `~` take a count.
 
@@ -60,10 +60,10 @@ the current line with the next on a single space, dropping the next line's leadi
 Beyond `i`/`a`, the common insert entries ship as their own semantic commands (so a trace records the intent):
 `o`/`O` open a new line below/above and enter Insert (an edit — insert `\n` at the line end / start), `A`
 appends at the line end, `I` inserts before the first non-blank. The frontend supplies tree-aware indent
-(`apps/tui/src/indent.rs`), and Visual `o` / block `I`/`A` swap ends and block-insert. Without a syntax tree
+(`apps/tui/src/syntax/indent/mod.rs`), and Visual `o` / block `I`/`A` swap ends and block-insert. Without a syntax tree
 the core applies nvim's `'autoindent'` / `'smartindent'` / `'copyindent'` rules to the opened line, and
 `'softtabstop'` / `'smarttab'` to an Insert `<Tab>` and `<BS>` (`crates/core/src/editor/indent.rs`, #617).
-Text formatting follows nvim's `textformat.c` (`crates/core/src/editor/format.rs`, #618): typing past
+Text formatting follows nvim's `textformat.c` (`crates/core/src/editor/format/mod.rs`, #618): typing past
 `'textwidth'` (or the `'wrapmargin'` width) breaks the line at a blank, the new line keeping the indent and,
 under `'formatoptions'` `c`, the `'comments'` leader; `fo` `r`/`o` continue a comment leader on `<CR>`/`o`/`O`;
 `gq`/`gw` join and re-break each paragraph (comment-aware under `q`, `2`/`n` second-line and list indent),
@@ -86,7 +86,7 @@ per pair type, so `([)]` matches `(`↔`)` exactly as Vim), and the match may be
 initial "which bracket" scan is line-local: if the cursor is not on a bracket, the first bracket forward on
 the current line is matched). As an operator target it is **charwise-inclusive** — `d%` deletes both brackets
 and everything between. `count%` jumps to that percentage of the file (`Motion::GotoPercent`). Matching follows nvim's
-`findmatchlimit` (#1163, `crates/core/src/findmatch.rs`) under the default `'cpoptions'` (no `%`): brackets
+`findmatchlimit` (#1163, `crates/core/src/motion/findmatch/mod.rs`) under the default `'cpoptions'` (no `%`): brackets
 in quotes and character literals, escaped brackets, `/* */` comments, `#if`/`#else`/`#endif` chains and the
 `'lisp'` rules; `("(")` matches its last `)` (#760). Deferred: configurable `matchpairs` and `'cpoptions'`.
 

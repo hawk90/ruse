@@ -56,7 +56,7 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
             // indent and leaves only blanks after its end goes linewise (`daw` on an empty line, `das` on
             // a whole-line `dat` tag block, `2d$` over whole lines, #747). Visual deletes never take it.
             let sp = delete_quirk(b, op_span_full(b, cur, *m, *count), is_text_object(*m));
-            if sp.s >= sp.e && crate::textobj::owns(*m) {
+            if sp.s >= sp.e && crate::motion::textobj::owns(*m) {
                 // An object that selects nothing (`di(` on `(\n)`) still leaves the cursor at its start.
                 return nop(sp.s, st.view.mode);
             }
@@ -188,7 +188,7 @@ fn plan_line_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
             // `==` ends on the last line's first non-blank, a blank line's last blank (`BL_WHITE | BL_FIX`).
             let landing = match *motion {
                 Motion::Line => {
-                    motion::first_non_blank_fix(b, crate::pos::raw::nth_line_start(b, last))
+                    motion::first_non_blank_fix(b, crate::text::pos::raw::nth_line_start(b, last))
                 }
                 // A vertical motion onto a shorter line rests on its last char, the raw column nvim's
                 // `oap->start` keeps (as for a delete, #1615).
@@ -290,12 +290,12 @@ fn view_landing(
 /// line operator over an empty motion still acts on (nvim's `oap->line_count` is 1, #2515).
 fn touched_lines(b: &[u8], s: usize, e: usize, cur: usize) -> (usize, usize) {
     if s >= e {
-        let line = crate::pos::raw::line_of(b, cur);
+        let line = crate::text::pos::raw::line_of(b, cur);
         return (line, line);
     }
     (
-        crate::pos::raw::line_of(b, s),
-        crate::pos::raw::line_of(b, e - 1),
+        crate::text::pos::raw::line_of(b, s),
+        crate::text::pos::raw::line_of(b, e - 1),
     )
 }
 
@@ -310,7 +310,7 @@ fn plan_move(
 ) -> Plan {
     // A text object issued in a selection mode (`viw`, `vi(`) sets BOTH ends: anchor at the object's
     // start, cursor on its last char (inclusive selection). A bare motion only moves the cursor.
-    if st.view.mode.selection().is_some() && crate::textobj::owns(*m) {
+    if st.view.mode.selection().is_some() && crate::motion::textobj::owns(*m) {
         return plan_visual_owned_object(st, b, cur, *count, m);
     }
     if let (Some(_), Motion::Tag { around }) = (st.view.mode.selection(), m) {
@@ -404,7 +404,7 @@ fn plan_visual_owned_object(
     // they select the object, on a wider one they EXTEND it (`viwiw`, `va(a(`, `visis`). They
     // turn a linewise selection charwise; bracket and sentence objects any selection.
     let anchor = st.view.anchor.unwrap_or(cur);
-    let Some((a, c)) = crate::textobj::visual(b, anchor, cur, *m, count) else {
+    let Some((a, c)) = crate::motion::textobj::visual(b, anchor, cur, *m, count) else {
         return nop(cur, st.view.mode);
     };
     let to_charwise = st.view.mode.selection() == Some(SelectKind::Linewise)

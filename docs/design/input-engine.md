@@ -335,7 +335,7 @@ over random key/mode sequences, no partial command ever leaks past a completed/i
 `TextObjectChar` never holds without an operator. A second property pins `feed` determinism.
 
 **That ladder in the model above (D-045).** Each Vim namespace is a layer in `VimProfile` (`input/vim.rs`) that
-declares its `unmatched_key` (`crates/core/src/keymap.rs`, [vim-style.yaml](../../spec/parity/contracts/vim-style.yaml)
+declares its `unmatched_key` (`crates/core/src/command/keymap.rs`, [vim-style.yaml](../../spec/parity/contracts/vim-style.yaml)
 VS-OBL-1), so a miss in an `open` namespace is not funnelled into one `Feed::Ignored`. The pending state and
 key-expectation tiers are still engine code ahead of the layer lookup; §Priority resolution above is the target.
 

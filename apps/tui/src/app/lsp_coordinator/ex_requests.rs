@@ -179,7 +179,7 @@ impl LspCoordinator {
         // in `FreshnessCounts`: with no stamp there is no freshness to file it under, and its reply was
         // already counted once, when its origin was admitted.
         let Some(origin) = self.actions_origin.take() else {
-            crate::log::query_stale_dropped(LspKind::CodeAction.consumer(), "no_origin");
+            crate::observe::log::query_stale_dropped(LspKind::CodeAction.consumer(), "no_origin");
             status.warn(UNJUDGED_CODE_ACTION);
             return;
         };

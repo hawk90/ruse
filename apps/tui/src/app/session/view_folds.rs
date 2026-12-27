@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use ruse_core::{DocumentId, SplitDir, ViewId, Workspace};
 
 use crate::app::dispatch::Files;
-use crate::folds::{Anchored, Fold};
+use crate::ui::window::folds::{Anchored, Fold};
 
 /// A split that leaves a window no row or column (nvim's message; #837).
 pub(super) const E36: &str = "E36: Not enough room";
@@ -26,7 +26,7 @@ pub(super) enum Replace {
 pub(super) struct ViewFolds<'a> {
     pub(super) folds: &'a mut HashMap<ViewId, Vec<Fold>>,
     pub(super) anchors: &'a mut HashMap<ViewId, (DocumentId, Anchored)>,
-    pub(super) rev: &'a mut HashMap<ViewId, crate::folds::IndentKey>,
+    pub(super) rev: &'a mut HashMap<ViewId, crate::ui::window::folds::IndentKey>,
 }
 
 impl ViewFolds<'_> {
@@ -63,7 +63,7 @@ impl ViewFolds<'_> {
         let Some(mut document) = ws.document_mut(doc) else {
             return;
         };
-        let idx = crate::line_index::LineIndex::of(&document);
+        let idx = crate::ui::window::line_index::LineIndex::of(&document);
         let mut fv = fv;
         if let Some((_, a)) = self.anchors.get_mut(&from) {
             a.follow(&document, &mut fv, |o| idx.line_of(o));
@@ -164,7 +164,7 @@ impl ViewFolds<'_> {
         let Some(mut document) = ws.document_mut(doc) else {
             return;
         };
-        let idx = crate::line_index::LineIndex::of(&document);
+        let idx = crate::ui::window::line_index::LineIndex::of(&document);
         for v in views {
             if let (Some(fv), Some((_, a))) = (self.folds.get_mut(&v), self.anchors.get_mut(&v)) {
                 a.follow(&document, fv, |o| idx.line_of(o));
@@ -213,8 +213,9 @@ impl ViewFolds<'_> {
                 f.end -= dropped;
                 true
             });
-            crate::folds::renest(fv);
-            let idx = idx.get_or_insert_with(|| crate::line_index::LineIndex::of(&document));
+            crate::ui::window::folds::renest(fv);
+            let idx =
+                idx.get_or_insert_with(|| crate::ui::window::line_index::LineIndex::of(&document));
             let mut a = Anchored::default();
             a.anchor(&mut document, fv, |l| idx.nth_line_start(l));
             self.anchors.insert(v, (doc, a));

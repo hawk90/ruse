@@ -22,10 +22,10 @@ fn recase_bytes_with(bytes: &[u8], case: WordCase, rules: fn(&str, WordCase) -> 
 }
 
 /// Recase `text` for a Vim case operator (`gU` `gu` `g~` `~` `g?`): nvim's tables, one character to one
-/// (`ß` → `ẞ`), composing characters kept ([`crate::casemap::vim_recase`]). `Capitalize` is not a Vim
+/// (`ß` → `ẞ`), composing characters kept ([`crate::chars::casemap::vim_recase`]). `Capitalize` is not a Vim
 /// operator; it takes the Emacs rules.
 pub(super) fn recase(text: &str, case: WordCase) -> String {
-    use crate::casemap::{vim_recase, VimCase};
+    use crate::chars::casemap::{vim_recase, VimCase};
     match case {
         WordCase::Upcase => vim_recase(text, VimCase::Upper),
         WordCase::Downcase => vim_recase(text, VimCase::Lower),
@@ -37,9 +37,9 @@ pub(super) fn recase(text: &str, case: WordCase) -> String {
 
 /// Recase `text` for an Emacs case command (`M-u` `M-l` `M-c`, the region commands): Emacs 31.1's
 /// casefiddle rules, special casing (`ß` → `SS`) and final sigma included
-/// ([`crate::casemap::emacs_recase`]). `Toggle` / `Rot13` are not Emacs commands; they take the Vim rules.
+/// ([`crate::chars::casemap::emacs_recase`]). `Toggle` / `Rot13` are not Emacs commands; they take the Vim rules.
 pub(super) fn recase_emacs(text: &str, case: WordCase) -> String {
-    use crate::casemap::{emacs_recase, EmacsCase};
+    use crate::chars::casemap::{emacs_recase, EmacsCase};
     match case {
         WordCase::Upcase => emacs_recase(text, EmacsCase::Up),
         WordCase::Downcase => emacs_recase(text, EmacsCase::Down),

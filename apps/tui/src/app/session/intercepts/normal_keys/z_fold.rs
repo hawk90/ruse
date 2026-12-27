@@ -7,7 +7,7 @@ use ruse_core::{BytePos, OptionLevel, Workspace};
 
 use crate::app::dispatch::place_cursor;
 use crate::app::session::{FrameCtx, Prefix, Session, Step, E350};
-use crate::folds::Fold;
+use crate::ui::window::folds::Fold;
 
 impl Session {
     /// `z` + a fold verb, or another `z` command (a no-op, or a beep where nvim beeps too).
@@ -21,7 +21,7 @@ impl Session {
         } = self;
         let snapshot = frame.doc.bytes();
         // Fold verbs (manual folds; F-007 carve-out). `zf` folds the Visual selection; the rest act on the fold at the cursor.
-        let indent = crate::folds::method(ed.ws.focused().view.window_options())
+        let indent = crate::ui::window::folds::method(ed.ws.focused().view.window_options())
             == crate::input::FoldMethod::Indent;
         let cur_line = line_idx.line_of(ed.ws.focused().view.cursor().0);
         let fv = folds.entry(ed.ws.focused_view()).or_default();
@@ -41,7 +41,7 @@ impl Session {
                     let (a, b) = (line_idx.line_of(s), line_idx.line_of(e.saturating_sub(1)));
                     let (start, end) = (a.min(b), a.max(b));
                     ed.step(Step::Normal);
-                    crate::folds::insert_closed_fold(fv, start, end);
+                    crate::ui::window::folds::insert_closed_fold(fv, start, end);
                     place_cursor(&mut ed.ws, &mut ed.recorded, line_idx.nth_line_start(start));
                     ed.status.echo(format!("folded {} lines", end - start + 1));
                 } else {
@@ -80,7 +80,7 @@ impl Session {
             // `zv` — view cursor line: open just enough folds to reveal the cursor line. Keeps the
             // folds, unlike `zd`.
             KeyCode::Char('v') => {
-                crate::folds::open_cursor_fold(fv, cur_line);
+                crate::ui::window::folds::open_cursor_fold(fv, cur_line);
             }
             // A `z` command nvim has but ruse lacks (`zh`, `zs`, `zx`, spelling, …) stays a no-op; one
             // nvim lacks too beeps there (`nv_zet` → `clearopbeep`), stopping a macro or `:normal`
@@ -104,17 +104,21 @@ impl Session {
 /// closed fold (nvim; #819).
 fn open_close(fv: &mut [Fold], cur_line: usize, c: char, count: u32) -> bool {
     let n = count.max(1);
-    let closed = crate::folds::is_closed_at(fv, cur_line);
+    let closed = crate::ui::window::folds::is_closed_at(fv, cur_line);
     let open = match c {
         'o' | 'O' => true,
         'c' | 'C' => false,
         _ => closed,
     };
     let found = match (open, c.is_ascii_uppercase()) {
-        (true, true) => crate::folds::open_rec(fv, cur_line),
-        (false, true) => crate::folds::close_rec(fv, cur_line),
-        (true, false) => (0..n).fold(None, |f, _| f.or(crate::folds::open_one(fv, cur_line))),
-        (false, false) => (0..n).fold(None, |f, _| f.or(crate::folds::close_one(fv, cur_line))),
+        (true, true) => crate::ui::window::folds::open_rec(fv, cur_line),
+        (false, true) => crate::ui::window::folds::close_rec(fv, cur_line),
+        (true, false) => (0..n).fold(None, |f, _| {
+            f.or(crate::ui::window::folds::open_one(fv, cur_line))
+        }),
+        (false, false) => (0..n).fold(None, |f, _| {
+            f.or(crate::ui::window::folds::close_one(fv, cur_line))
+        }),
     };
     found.is_some()
 }
@@ -130,9 +134,9 @@ fn fold_jump(fv: &[Fold], cur_line: usize, down: bool, count: u32) -> Option<usi
     let mut moved = false;
     for _ in 0..n {
         let next = if down {
-            crate::folds::next_fold_start(fv, line)
+            crate::ui::window::folds::next_fold_start(fv, line)
         } else {
-            crate::folds::prev_fold_end(fv, line)
+            crate::ui::window::folds::prev_fold_end(fv, line)
         };
         match next {
             Some(l) => {
@@ -151,7 +155,7 @@ fn fold_jump(fv: &[Fold], cur_line: usize, down: bool, count: u32) -> Option<usi
 /// line, as `zv`. The level written is the current window's own (nvim writes the local copy only:
 /// the next buffer the window opens takes the global one; RFC-0037 T1).
 fn set_foldlevel(fv: &mut [Fold], ws: &mut Workspace, c: char, count: u32, cur_line: usize) {
-    let maxl = crate::folds::max_level(fv);
+    let maxl = crate::ui::window::folds::max_level(fv);
     let cur = usize::try_from(ws.focused().view.window_options().foldlevel).unwrap_or(0);
     let n = count.max(1) as usize;
     let new = match c {
@@ -164,12 +168,12 @@ fn set_foldlevel(fv: &mut [Fold], ws: &mut Workspace, c: char, count: u32, cur_l
     ws.update_window_options(OptionLevel::Local, |o| {
         o.foldlevel = i64::try_from(new).unwrap_or(i64::MAX);
     });
-    crate::folds::apply_foldlevel(
+    crate::ui::window::folds::apply_foldlevel(
         fv,
-        crate::folds::close_level(ws.focused().view.window_options()),
+        crate::ui::window::folds::close_level(ws.focused().view.window_options()),
     );
     if c == 'x' {
-        crate::folds::open_cursor_fold(fv, cur_line);
+        crate::ui::window::folds::open_cursor_fold(fv, cur_line);
     }
 }
 
@@ -189,9 +193,9 @@ fn delete_folds(
             "E351: Cannot delete fold with current 'foldmethod'"
         })
     } else if c == 'E' {
-        crate::folds::eliminate_all(fv);
+        crate::ui::window::folds::eliminate_all(fv);
         None
-    } else if !crate::folds::delete_at(fv, cur_line, c == 'D') {
+    } else if !crate::ui::window::folds::delete_at(fv, cur_line, c == 'D') {
         Some("E490: No fold found")
     } else {
         None

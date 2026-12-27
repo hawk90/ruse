@@ -28,10 +28,9 @@ forbidden_module_edges:
     to: view
     reason: "Document must not know View (INV-DOC-VIEW)"
     scan:
-      # The document layer: text, edits, transactions, undo, anchors and snapshots.
-      paths: [crates/core/src/document.rs, crates/core/src/anchor.rs, crates/core/src/edit.rs,
-              crates/core/src/transaction.rs, crates/core/src/undo.rs, crates/core/src/undo_cursor.rs,
-              crates/core/src/line_undo.rs, crates/core/src/snapshot.rs, crates/core/src/pos.rs]
+      # The document layer, `src/text/` (RFC-0054 R4.4): text, edits, transactions, undo, anchors, snapshots
+      # and revision records. A new file there is scanned without being listed.
+      paths: ["crates/core/src/text/**/*.rs"]
       forbid: ['crate::editor\b', 'crate::workspace\b', '\bViewId\b', '\bView\b', '\bWorkspace\b',
                '\bEditorState\b', '\bMode\b']
   - from: kernel
@@ -53,8 +52,8 @@ forbidden_module_edges:
     reason: "A key intercept returns a decision and runs no command; route_key's finishing point runs it (INV-KEY-ROUTE, RFC-0049 slice 5b)"
     scan:
       # The owners offered a key before the engine. clippy cannot ban a method by caller module (RFC-0049 R3).
-      paths: ["apps/tui/src/app/session/intercepts/**/*.rs", apps/tui/src/app/session/intercepts.rs,
-              apps/tui/src/app/session/emacs_files/view_mode.rs, apps/tui/src/app/session/snippet_keys.rs]
+      paths: ["apps/tui/src/app/session/intercepts/**/*.rs", apps/tui/src/app/session/intercepts/mod.rs,
+              apps/tui/src/app/session/emacs_files/view_mode.rs, apps/tui/src/app/session/keys/snippet.rs]
       forbid: ['\.run\(', '\.run_reported\(', '\bdispatch_resolved\(', '\bdispatch_repeat\(',
                '\brun_resolved_cmd\(', '\bfinish_owned\(', '\bfeed_engine\(']
   # Renderer/plugin edges return with the deferred render-model / plugin-protocol boundaries (D-039).
@@ -66,7 +65,7 @@ forbidden_module_edges:
 # which skips `Transaction::new` and its defaults. (`-> Transaction {` in `document.rs` is a return type.)
 txn_only_mutation:
   paths: ["crates/*/src/**/*.rs", "apps/*/src/**/*.rs"]
-  allow: [crates/core/src/document.rs, crates/core/src/transaction.rs]
+  allow: [crates/core/src/text/document/mod.rs, crates/core/src/text/transaction.rs]
   forbid: ['\bTransaction\s*\{']
 
 # What `ruse arch deps` enforces.

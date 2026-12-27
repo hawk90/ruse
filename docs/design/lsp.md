@@ -58,7 +58,7 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   resolve, a code action's command arguments) is an `Opaque`, and an error reply is a typed `RpcError`. The
   type boundary is held by visibility: `Opaque`'s field is `pub(in crate::lsp)`, and so is every `lsp/`
   function that takes or returns a raw `Value` (the `lsp_dispatch` bench's two hidden entry points and the
-  fuzz harness's `codec::read_frame` excepted). `apps/tui/tests/lsp_raw_boundary.rs` is a name-based gate on
+  fuzz harness's `codec::read_frame` excepted). `apps/tui/tests/guards/lsp_boundary.rs` is a name-based gate on
   top: it fails when production code outside `lsp/` names `serde_json` (the remote agent's three files and
   the trust store, which are not LSP, excepted file by file).
 - **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing; the coordinator
@@ -192,7 +192,7 @@ operation (for example "Create module" on an unresolved `mod m;`) with JSON-RPC 
 Language servers execute workspace code (rust-analyzer runs `build.rs` + proc-macros), so the coordinator
 spawns **nothing** until the workspace (the working directory) is trusted — INV-TRUST-1. Trust is user-owned:
 `RUSE_TRUSTED_WORKSPACES` (an OS path list of absolute roots — the runtime stand-in for the user-scope
-`workspace.trusted_roots` key; `apps/tui/src/trust.rs`) decides at startup, and `:trust` grants it for the
+`workspace.trusted_roots` key; `apps/tui/src/config/trust.rs`) decides at startup, and `:trust` grants it for the
 session. Untrusted: focusing a code buffer shows a one-time status notice, LSP commands (`:fmt`, `:rename`,
 …) report the untrusted state, and no `spawn`/`didOpen` happens. The spawn itself needs the decision as a
 value (#2477): `child::Spec::spawn_workspace` takes a `trust::Trusted`, which only `trust.rs` builds, at the
@@ -404,7 +404,7 @@ the user's files. OS sandboxing is researched in #2042
 
 ## Session integration + render
 
-`LspCoordinator` (`apps/tui/src/app/lsp_coordinator.rs`) keeps the clients by server key, the per-document
+`LspCoordinator` (`apps/tui/src/app/lsp_coordinator/mod.rs`) keeps the clients by server key, the per-document
 entry (uri, version, the revision last synced, the server key and client instance it was opened to, and the
 text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame it syncs the **focused** file
 buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):

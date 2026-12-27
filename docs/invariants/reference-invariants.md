@@ -67,23 +67,23 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `ruse arch deps`; its planted-violation case is `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`, #2467).
   *Guards:* CORE-4, UI-6/7/8.
 - **INV-NO-GLOBAL-STATE** — *(NOT YET ENFORCED — rung N: the rule holds today by review, and nothing stops a
-  new global. The process-level statics hold process state (signal flags in `apps/tui/src/signals.rs`, the log
+  new global. The process-level statics hold process state (signal flags in `apps/tui/src/platform/signals.rs`, the log
   sink in `log.rs`, the reaper in `child/reap.rs`, the exit status in `app/dispatch/quit.rs`), and the thread-locals
   that carry editor state do so for one command or as a queue: the `'lisp'` scope of `%`
-  (`crates/core/src/findmatch.rs:22`), the typeahead queue and the profile flag of the break check
-  (`apps/tui/src/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
+  (`crates/core/src/motion/findmatch/mod.rs:22`), the typeahead queue and the profile flag of the break check
+  (`apps/tui/src/platform/terminal/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
   mutable editor state; components own their state and communicate by messages/handles, never by shared
   `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — rung T for the ids, C for keeping them out of persisted and protocol
-  code (planted case at `apps/tui/tests/no_process_ids.rs:243`), N for windows. `DocumentId`
-  (`crates/core/src/document.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
+  code (planted case at `apps/tui/tests/guards/process_ids.rs:243`), N for windows. `DocumentId`
+  (`crates/core/src/text/document/mod.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
   reused, with private fields and declared scopes (D-081 slice 4, #973): a retired one resolves to `None` (the
   arenas hold live entries only, slice 5, #2186), and a typed buffer number becomes an id only through
-  `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its generations
+  `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/text/anchor.rs`), and its generations
   survive `Document::replacing` (slice 1, #2198) and `:e!`'s undoable re-read (`Document::reread_undoable`,
   #2187), so an id from before `:e!` or a terminal snapshot never resolves after it. The `no_process_ids` scan
-  (`apps/tui/tests/no_process_ids.rs`) keeps these ids out of the journal, trace, LSP and remote code
+  (`apps/tui/tests/guards/process_ids.rs`) keeps these ids out of the journal, trace, LSP and remote code
   (ID-003). Not yet: windows are addressed by their index in the window list, which shifts on a close, and no
   state is keyed by window (RFC-0040 R1); `WindowId` comes with its first consumer (#2079).)* Long-lived
   references are stable IDs / typed handles, either never reused in their scope or generation-checked (D-081),
@@ -96,13 +96,13 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-POS-TYPED** — Positions that cross the core's public API are typed by unit (byte / char / grapheme /
   UTF-16 column / screen cell); inside a function a position may be unwrapped for arithmetic. Line and column
   indices are named indices, not untyped coordinates (D-063, RFC-0022). Gate (C):
-  `crates/core/tests/no_usize_coords.rs` scans the core's `pub` API with an empty allowlist; planted-violation
+  `crates/core/tests/guards/usize_coords.rs` scans the core's `pub` API with an empty allowlist; planted-violation
   case at `:282`. *Guards:* TEXT-1/2.
 - **INV-WIDTH** — *(PARTLY ENFORCED — rung C for the width table (RFC-0049 slice 8, #2503): `clippy.toml`,
   which every crate of the workspace reads, bans `UnicodeWidthChar::width`/`width_cjk` and
-  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/cells.rs`'s `char_cells` and `zero_width` carry the
+  `UnicodeWidthStr::width`/`width_cjk`; `crates/core/src/chars/cells/mod.rs`'s `char_cells` and `zero_width` carry the
   only `#[expect(clippy::disallowed_methods, reason = "INV-WIDTH: …")]`, and one canary per banned path
-  (`crates/core/src/cells/canary.rs`) is the planted violation. `apps/tui` also has no `unicode-width`
+  (`crates/core/src/chars/cells/canary.rs`) is the planted violation. `apps/tui` also has no `unicode-width`
   dependency, so a call there does not compile until the dependency is added back, and the ban then flags
   it; DEP-UNICODE-WIDTH's `allowed_layers: [core]` records the rule but no tool checks it. The core's
   virtual columns (`editor/range.rs` `cluster_cells`), the screen (`screen.rs` `cluster_width`,
@@ -123,7 +123,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   outside the put's module, so a write anywhere else does not compile. Planted in `term_grid.rs`: a write to
   `self.cells.rows[..]` and an in-place push onto a cell's text fail with E0616, a `GridCell { … }` literal
   with E0603 (the type is private), and an `IndexMut` handing out a `Row` with E0446.
-  - The terminal grid's store is `apps/tui/src/term_grid/cells.rs`. `Cells::put` measures a glyph from its
+  - The terminal grid's store is `apps/tui/src/vterm/grid/cells.rs`. `Cells::put` measures a glyph from its
     text (`Glyph`; the caller never passes a width), blanks the partner of each half it overwrites, writes a
     wide glyph with its continuation and refuses one with no room at the last column. Erase, ICH and DCH blank
     a span after cutting the pairs at its edges. Scrolls, the alternate screen and the scrollback's departing
@@ -136,7 +136,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
     `set_bg`/`set_bold`, which change only a style.
   - What the compiler cannot see (what a store's own module hands out or calls, such as a `&mut String` into
     a cell's text, a wrapper or alias holding one, interior mutability, or a call out to a parent fn) is held
-    by an allowlist, `apps/tui/tests/term_grid_cell_store.rs`, on both store files. It refuses a store that
+    by an allowlist, `apps/tui/tests/guards/cell_store.rs`, on both store files. It refuses a store that
     hands out mutation or reaches outward; the pair properties are the behavioural backstop. Each store
     declares exactly its pinned non-private API (parameter names aside), and each `&mut self` operation
     returns an owned value and is called (`cells.name(`) by the `apply` of its pair property; its `use` items
@@ -158,7 +158,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
     after arbitrary output and resizes.
   *Guards:* TERMOUT-3/4/5, TERM-WIDTH-1 (#782, #1734, #1785, #2054, #2609).
 - **INV-ANCHOR** — *(PARTLY ENFORCED — rung T and X for the store: `AnchorStore`
-  (`crates/core/src/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
+  (`crates/core/src/text/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
   `Document` carries every anchor through each change (`apply_change`, `:575`);
   `AnchorStore::assert_invariants` (`:477`) runs only under tests (see INV-UNDO). Rung E for the rest: a
   View's cursor and marks are `Tracked` byte positions (`anchor.rs:734`) that `EditorState::with_tracked`
@@ -169,10 +169,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   update cost is not O(anchors × edits).
   *Guards:* TEXT-4/5/6, PERF-6.
 - **INV-TEXT-TERMINATED** — *(PARTLY ENFORCED — rung E and X. `Document::apply` keeps the final newline
-  (`Document::keep_final_newline`, `crates/core/src/document.rs`) only while its flag is on; the flag is off
+  (`Document::keep_final_newline`, `crates/core/src/text/document/mod.rs`) only while its flag is on; the flag is off
   by default and `EditorState::with_tracked` (`crates/core/src/editor/mod.rs`) turns it on for one change from
   a caret-on-char view, so nothing proves every Vim change takes that path. The property test
-  `vim_commands_keep_the_text_line_terminated` (`crates/core/tests/properties.rs`) checks the outcome. No
+  `vim_commands_keep_the_text_line_terminated` (`crates/core/tests/properties/invariants.rs`) checks the outcome. No
   assertion: the missing rung is a debug assertion in `Document::apply` for transactions run with the flag on
   (RFC-0049, a later slice, not yet filed). Scope reworded to RFC-0024 §4 by D-091 Q2.)* A file's text as read
   (open, `:e`, a reload, a recovery) is empty or ends in `\n`: the file's final newline is the buffer's
@@ -194,7 +194,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `reload_tracked`, `reread_undoable` and `replacing` are in `clippy.toml`'s `disallowed-methods`, with
   `Document::new`, `Transaction::new` and `DocumentMut::unguarded`. Rung T for replacing a live buffer's
   document whole (#2588): `Workspace::document_mut`, `Workspace::focused_doc_mut` and
-  `EditorState::doc_mut` lend it as a `DocumentMut` (`crates/core/src/document/guard.rs`), which derefs to
+  `EditorState::doc_mut` lend it as a `DocumentMut` (`crates/core/src/text/document/guard.rs`), which derefs to
   `&Document`, has no `DerefMut` and forwards only the mutators that change no text, and `EditorState`'s
   `doc` field is private (`EditorState::doc` reads it). An assignment, `mem::swap` or `mem::replace` through
   any of them, and `EditorState::new(..).doc`, do not compile (compile_fail doctests in `guard.rs`); the
@@ -207,15 +207,15 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `crates/core/src/workspace/buffers.rs` the new buffer (`add_buffer_of`) and the whole-text re-reads
   (sanctioned exceptions, INV-BUFFER-KIND, D-081). Unit tests are exempt
   at the crate roots, and the test and bench files that drive a bare `Document` carry a file-level `allow`.
-  One canary per banned path (`crates/core/src/document/canary.rs`) is the planted violation and fails the
+  One canary per banned path (`crates/core/src/text/document/canary.rs`) is the planted violation and fails the
   build if a path stops resolving. The `txn_only_mutation` scan (`spec/architecture.yaml`) keeps only the
   `Transaction { … }` literal, which clippy cannot see. Rung T and A for each
-  application: the text is private (`crates/core/src/document.rs:100`), and a stale base is refused
+  application: the text is private (`crates/core/src/text/document/mod.rs:100`), and a stale base is refused
   (`StaleBaseRevision`, `:526`). Rung C for the revision (RFC-0051, D-094): `RevisionLog`
-  (`crates/core/src/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
+  (`crates/core/src/text/revision_log.rs`) holds it in private fields, and its `advance` is the only way it moves:
   it bumps by one (a `debug_assert!` that it grows) and keeps the edit list that bump applied; no constructor
   takes an arbitrary revision, and the type is neither `Clone` nor `Default`. The source-scan test
-  `crates/core/tests/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
+  `crates/core/tests/guards/revision_log_sites.rs` allows a new log only in `Document::new` and a successor only in
   `Document::replacing`; it flags `&mut <expr>.log`, an assignment to a `.log` field, a moved `.log`, a
   `log` field in a second `Document` literal or pattern, a `Clone`/`Copy`/`Default` on the type, an
   alias or a second inherent impl of it, `#[path`, a `path =` inside `cfg_attr(` and `include!(` (source
@@ -232,14 +232,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   at `base` gives the current text; it answers `None`, never a wrong list, below its floor (the start, a
   `replacing`, a `reread_undoable`, or past the bound of 256 lists / 1 MiB of payload). The property tests
   `edits_since_composes_and_agrees_with_the_store` and `edits_since_composes_through_editor_commands`
-  (`crates/core/tests/properties.rs`) and `a_lowered_bound_still_composes` (`document.rs`, the bound
+  (`crates/core/tests/properties/invariants.rs`) and `a_lowered_bound_still_composes` (`document.rs`, the bound
   lowered) check it. *Guards:* TEXT-9/10; assert in [stability
   §1](../design/stability-and-observability.md).
 - **INV-UNDO** — *(PARTLY ENFORCED — rung X, and A only under tests. `UndoHistory::assert_invariants`
-  (`crates/core/src/undo.rs`) checks the history's shape, but it is reached only from unit tests, the
+  (`crates/core/src/text/undo.rs`) checks the history's shape, but it is reached only from unit tests, the
   `document_ops` and `key_session` fuzz targets and the headless test driver (`Headless::assert_invariants`,
   `apps/tui/src/headless.rs`, through `Workspace::assert_invariants`); no editor path runs it. Property tests
-  (`crates/core/tests/properties.rs`) check undo round trips. The missing rung is that history check after each
+  (`crates/core/tests/properties/invariants.rs`) check undo round trips. The missing rung is that history check after each
   closed group in debug builds, its cost measured first (RFC-0049, a later slice, not yet filed).)* Every
   Transaction on an editable Document is undoable while it is within the undo bound (`'undolevels'` + 1 groups
   and the undo payload budget, D-067); the newest change always is, unless `'undolevels'` is negative (no undo,
@@ -249,7 +249,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   *Guards:* TEXT-12/13.
 - **INV-BUFFER-KIND** — *(PARTLY ENFORCED — rung T for the kinds that exist, N for the rest. the kind is a
   field of the Document (`BufferKind`, nvim `'buftype'` names: `Normal`, `NoFile`, `Terminal`;
-  `crates/core/src/document.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
+  `crates/core/src/text/document/mod.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
   (`Workspace::replace_snapshot`), and the journal, the LSP coordinator and `:wa` / save-some-buffers read the
   kind. Streaming, generated and read-only kinds, and the large-file mode as a kind, are not built.)*
   **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output, and large-file/degraded
@@ -262,13 +262,13 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 - **INV-ORIGIN** — Every mutation has an explicit origin (UserInput | Macro | Plugin | Lsp | AiAgent |
   RemotePeer | Reload).
   *Choke point and gate (rung T, #2476):* `Transaction::new` takes a `TransactionOrigin`, and neither type
-  has a `Default` (`crates/core/src/transaction.rs`). Every record of a change carries one by type:
+  has a `Default` (`crates/core/src/text/transaction.rs`). Every record of a change carries one by type:
   `ChangeMeta.origin` is a `TransactionOrigin`, not an `Option`, built in one place (`Document::note_change`);
   `Document::replacing` takes the origin of the replace (`Reload` for `:e!` and a terminal snapshot); an undo
-  node's edits and origin are one `Option<NodeChange>` (`crates/core/src/undo.rs`), so every undo, redo,
+  node's edits and origin are one `Option<NodeChange>` (`crates/core/src/text/undo.rs`), so every undo, redo,
   `g-`/`g+` and retract step records the origin of the change it replays, in `ChangeMeta` and the journal's
   `ChangeEntry` alike. Planted violations: the `compile_fail` doctests on `ChangeMeta`
-  (`crates/core/src/cause.rs`).
+  (`crates/core/src/text/cause.rs`).
   *Guards:* observability, AI-review (SEC-15).
 
 ## Command & Input
@@ -277,22 +277,22 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (`crates/core/src/command/mod.rs:250`) and `ExCmd` (`crates/core/src/editor/ex_cmd/mod.rs:58`); rung C for
   decoupling from keys: the `input` → `frontend` edge of `forbidden_module_edges` (`spec/architecture.yaml`),
   its planted-violation case in `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`, #2467). Rung E for stable ids: the registry
-  (`crates/core/src/registry.rs:129`) names only no-argument commands (`:10-12`), 28 ids against 146 `Command`
+  (`crates/core/src/command/registry.rs:129`) names only no-argument commands (`:10-12`), 28 ids against 146 `Command`
   variants and the Ex commands, with uniqueness tested (`:299`); nothing requires a command to have an id.)* A
   Command is semantic: it has a stable, namespaced ID, typed arguments, and is decoupled from any keybinding
   or command-line string. Keymaps resolve *onto* commands.
   *Guards:* CMD-1/6/7/8.
 - **INV-PROFILE-ISOLATION** — *(PARTLY ENFORCED — rung X. The static conflict check
-  `LayerStack::conflicts` (`crates/core/src/keymap.rs`) runs only as a unit test,
-  `apps/tui/src/input/keymap_check.rs`, over the Vim namespace tables, the Emacs layer stack and its `C-x`
+  `LayerStack::conflicts` (`crates/core/src/command/keymap.rs`) runs only as a unit test,
+  `apps/tui/src/input/tests/keymap_check.rs`, over the Vim namespace tables, the Emacs layer stack and its `C-x`
   map, and the Native leader menu. The Vim Normal, Visual and operator-pending keys are a grammar in code, not
-  a table, so the check does not cover them (`chord_tests.rs` pins them per key instead). No gate is planned
+  a table, so the check does not cover them (`input/tests/chord.rs` pins them per key instead). No gate is planned
   (RFC-0049 § Inventory).)* Bindings from different input profiles never share a key space; a real
   conflict requires same profile + same sequence + overlapping context + same priority, and is detected
   statically. *Guards:* PROFILE-1/4/5.
 - **INV-PRIORITY** — *(PARTLY ENFORCED — rung T and X for the scope axis (`LayerStack::push` keeps the stack
-  sorted by rank and refuses a duplicate rank or id, `crates/core/src/keymap.rs:249-268`), N for provenance.
-  the scope axis is the layer stack in `crates/core/src/keymap.rs`; the provenance axis has nothing to order
+  sorted by rank and refuses a duplicate rank or id, `crates/core/src/command/keymap.rs:249-268`), N for provenance.
+  the scope axis is the layer stack in `crates/core/src/command/keymap.rs`; the provenance axis has nothing to order
   yet: only built-in bindings exist, and the `keymap.*` config tables other than `keymap.lang` are read but
   not installed (`spec/config-schema.yaml`).)* Key resolution follows two ordered axes, never one flat tier
   list (D-046). **Scope** (decided, D-045): the key is offered to the active keymap **layers** by descending
@@ -340,7 +340,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   An intercept chooses its `Via` by review, not by type: `Act::Run(undo, Via::Plain)` compiles and stays on
   the path (the registers step) but skips 'foldopen'.
   *Choke point and gate (rung C, RFC-0049 slices 5a-5b, #2479 #2480):* the owners live in
-  `apps/tui/src/app/session/intercepts.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
+  `apps/tui/src/app/session/intercepts/mod.rs` and `intercepts/`, beside `emacs_files/view_mode.rs` and
   `snippet_keys.rs`; the `key-intercepts` → `command-path` edge of `forbidden_module_edges`
   (`spec/architecture.yaml`, `ruse arch deps`) forbids them a call of `.run(`, `.run_reported(`,
   `dispatch_resolved(`, `dispatch_repeat(`, `run_resolved_cmd(`, `finish_owned(` or `feed_engine(`
@@ -366,16 +366,16 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 ## Capability, Remote, Terminal
 
 - **INV-CAP-DEGRADE** — *(PARTLY ENFORCED — rung T for the ledger's shape: each row carries its value,
-  `Source` and `Confidence` (`apps/tui/src/caps/ledger.rs:87-121`), and a user override outranks a probe by
+  `Source` and `Confidence` (`apps/tui/src/platform/terminal/caps/ledger.rs:87-121`), and a user override outranks a probe by
   `Source`'s order. Rung E and X for its use: the ledger is built once (`detect_capabilities`,
-  `apps/tui/src/terminal/capabilities.rs:12`) with `TERM` only as a low-confidence hint (`:46`), tested in
+  `apps/tui/src/platform/terminal/caps/detect.rs:12`) with `TERM` only as a low-confidence hint (`:46`), tested in
   `capabilities.rs:313-401`; nothing proves that a feature reads the ledger rather than the environment, and
   each feature's fallback is its own code (`log::degrade`, `log.rs:552`). No gate is planned (RFC-0049 §
   Inventory).)* An unsupported capability degrades (lower quality / fewer features), it does not disappear;
   capability is a confidence ledger with user override, never a bare bool, and never inferred from `TERM`
   alone. *Guards:* TERMOUT-11/15/17, TERMIN-1.
 - **INV-TERM-RESTORE** — *(PARTLY ENFORCED — rung T for the restore: the terminal guard
-  (`apps/tui/src/terminal/guard.rs`) arms one precomputed record (the pushed modes popped, the alternate screen
+  (`apps/tui/src/platform/terminal/guard.rs`) arms one precomputed record (the pushed modes popped, the alternate screen
   left, the cursor shown, and the cooked termios it read before raw mode), and every exit path takes it by one
   atomic swap, so it runs exactly once: the guard's drop, a suspend, a failed enter, the panic hook
   (`recover.rs`), the signal watchdog (`signals.rs`) and the crash-signal handler (`signals::on_crash`: SIGABRT,
@@ -419,7 +419,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   at ownership boundaries. *Guards:* stability §1–§4; SEC.
 - **INV-FAIL-BOUNDED** — *(PARTLY ENFORCED — rung C for not hiding a panic: clippy bans
   `std::panic::catch_unwind` (`clippy.toml`) and `gov rust_discipline` rejects `panic = "abort"` (D-041). Rung
-  E and X for the core-failure path: one panic hook (`apps/tui/src/recover.rs:132-150`) writes every modified
+  E and X for the core-failure path: one panic hook (`apps/tui/src/persist/recover.rs:132-150`) writes every modified
   buffer to its recovery journal and restores the terminal before the previous hook runs, tested in
   `recover.rs`. Rung N for external failure as one rule: each reader and lane bounds itself, and some
   whole-file reads have no bound (`read_to_end` in `persist/journal.rs:333` and
@@ -429,7 +429,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   and safe shutdown; external failure degrades only.
   *Guards:* stability §6/§7.
 - **INV-STATUS** — *(NOT YET ENFORCED — rung P: the multi-component Health Registry is deferred by D-040; no
-  per-component status state machine exists. `:checkhealth` (`apps/tui/src/health.rs`) is a pure report built
+  per-component status state machine exists. `:checkhealth` (`apps/tui/src/app/health.rs`) is a pure report built
   from a snapshot, not a subscribed registry.)* Status is a per-component state machine with restricted
   transitions; overall health is an aggregate; the UI (status bar) only renders a subscribed Health Registry
   and never owns the state.
@@ -462,14 +462,14 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 ## Protocol & Evolution
 
 - **INV-CONTRACT-FIRST** — *(PARTLY ENFORCED — rung X: of the three contracts in `spec/contracts/`, only
-  `CONTRACT-PERSISTENCE` is `active`, with conformance tests (`apps/tui/tests/journal_roundtrip.rs`,
+  `CONTRACT-PERSISTENCE` is `active`, with conformance tests (`apps/tui/tests/persist/journal_roundtrip.rs`,
   `journal_torn_write.rs`); `gov contracts` (`tools/rusekit/gov/contracts.py`) checks each contract file's
   integrity, not that a change to an internal type leaves a contract alone. That is review. No gate is planned
   (RFC-0049 § Inventory).)* Contracts are defined independently of implementation types; changing an internal
   Rust type is not, by itself, an API change. *Guards:* SPEC, ECO-1/17.
 - **INV-ADDITIVE** — *(PARTLY ENFORCED — rung X for the one versioned format: the RJ01 journal reader skips
   fields and record kinds of a newer minor version and stops at an unknown major
-  (`apps/tui/src/persist/rj01.rs:1095`, `:1111`), and the legacy RJS0 journal is still read
+  (`apps/tui/src/persist/rj01/mod.rs:1095`, `:1111`), and the legacy RJS0 journal is still read
   (`persist/rjs0.rs`). Plugin and remote protocols are declared contracts only (`spec/contracts/`). Review
   otherwise; no gate is planned (RFC-0049 § Inventory).)* Compatible evolution is additive; readers handle
   unknown variants/fields/capabilities gracefully; breaking changes require a major bump. *Guards:* ECO-2/3,
@@ -481,12 +481,12 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 ## Render
 
 - **INV-RENDER-IR** — *(NOT YET ENFORCED — rung P: D-014 is deferred by D-039; there is no Render Tree. The
-  TUI paints a cell grid and diffs it to escape sequences (`apps/tui/src/screen.rs`); the semantic Render-Tree
+  TUI paints a cell grid and diffs it to escape sequences (`apps/tui/src/screen/mod.rs`); the semantic Render-Tree
   IR is post-MVP (`spec/PRD.yaml` F-006 notes).)* All output is produced by lowering a single semantic Render
   Tree; no view or plugin emits backend-specific bytes (escape sequences, GPU calls) directly. *Guards:*
   TERMOUT-10, PLUGIN-8/9, RIR-*.
 - **INV-RENDER-PROFILE** — *(PARTLY ENFORCED — rung T for the pinned ledger with one client: it is a private
-  field of `TermGuard` (`apps/tui/src/terminal/guard.rs:14-16`), probed once when the terminal is entered
+  field of `TermGuard` (`apps/tui/src/platform/terminal/guard.rs:14-16`), probed once when the terminal is entered
   (`:170`), and the paint reads it once (`app/session/event_loop.rs:509`). Rung X: a suspend does not probe
   again (`:56`), asserted by `a_suspend_restores_stops_and_enters_again` (`guard.rs:347-361`). Rung E for
   "nothing else probes": `detect_capabilities` is `pub(crate)` (`terminal/capabilities.rs:12`) and only
@@ -495,9 +495,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   (RFC-0049 § Inventory).)* A render profile (compatibility | enhanced) is pinned per **client-view** and not
   switched mid-session on probe noise; with multiple clients, each client-view lowers the shared Render Tree
   at its own tier. *Guards:* RENDER-1/3.
-- **INV-QUERY-SNAPSHOT** — *(PARTLY ENFORCED — rung T for `DocumentSnapshot` (`crates/core/src/snapshot.rs`,
-  from `Document::snapshot`, `crates/core/src/document.rs:1155`): only `&self` readers and no owned inner
-  buffer, tested in `crates/core/tests/properties.rs:872` and `vertical_slice.rs:384`. Not a boundary:
+- **INV-QUERY-SNAPSHOT** — *(PARTLY ENFORCED — rung T for `DocumentSnapshot` (`crates/core/src/text/snapshot.rs`,
+  from `Document::snapshot`, `crates/core/src/text/document/mod.rs:1155`): only `&self` readers and no owned inner
+  buffer, tested in `crates/core/tests/properties/invariants.rs:872` and `vertical_slice.rs:384`. Not a boundary:
   in-process code reads the live `Document` by shared borrow (`Workspace::document`), and no decoration
   provider exists to bound. No gate is planned (RFC-0049 § Inventory).)* Queries return immutable
   snapshots/DTOs, never live mutable core objects; any per-redraw decoration provider is bounded to a
@@ -520,10 +520,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   no-op (`term_buffer.rs:412`, tested by `a_resize_to_the_same_size_is_a_no_op`, `:728`); a shorter window
   on it shows the grid rows that keep the cursor in view, as nvim's `adjust_topline_cursor` does
   (`grid_top`, `ui/render.rs:87`; `a_shorter_window_on_a_terminal_keeps_its_prompt_in_view`,
-  `apps/tui/tests/pty_terminal_keys.rs:464`, which also pins the largest size). Rung X:
-  `apps/tui/tests/pty_repaint.rs` (a server edit declined, the references picker, a hover, a sign column and
+  `apps/tui/tests/vterm/keys.rs:464`, which also pins the largest size). Rung X:
+  `apps/tui/tests/screen/repaint.rs` (a server edit declined, the references picker, a hover, a sign column and
   Terminal-Normal output, each painted with no further key within `wake_paint_bound`),
-  `an_idle_terminal_in_two_windows_makes_no_passes` (`apps/tui/tests/pty_sched.rs:149`: at most one pass a
+  `an_idle_terminal_in_two_windows_makes_no_passes` (`apps/tui/tests/lifecycle/sched_wakeup.rs:149`: at most one pass a
   second and no `SIGWINCH` while idle), and the unit tests
   `a_picker_opened_after_the_paint_asks_for_another_pass` (`app/session.rs:786`), the gate for the picker
   step, which its PTY case does not hold alone (another wake can paint the picker), and
@@ -538,9 +538,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(PARTLY ENFORCED — rung C for threads (`apps/tui/tests/no_unregistered_threads.rs`,
+- **INV-SCHED-1** — *(PARTLY ENFORCED — rung C for threads (`apps/tui/tests/guards/threads.rs`,
   planted case at `:163`), T and X for the lanes and the pool, N for parse coalescing. D-079's `sched` module
-  (`apps/tui/src/sched.rs`, RFC-0038 slices 1-3) owns each `:terminal`'s PTY reader and writer and each
+  (`apps/tui/src/sched/mod.rs`, RFC-0038 slices 1-3) owns each `:terminal`'s PTY reader and writer and each
   language server's reader and writer as lanes with a bound, an overflow policy and a cancel token (a
   terminal's tripped by its buffer's wipe), wakes the loop instead of a tick on Unix, and feeds their output
   within one per-pass ingest budget; the LSP requests in flight are task records, cancelled when their buffer
@@ -551,9 +551,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   coalesces or cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER). v0
   scope (D-079): "background work" is work the session starts that outlives the command that started it. Out
   of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped helpers joined or
-  abandoned before their command returns (the shell filter's feeder and reader in `apps/tui/src/shell/`, the
+  abandoned before their command returns (the shell filter's feeder and reader in `apps/tui/src/platform/shell/`, the
   non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread" is gated by
-  `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder` outside `sched/`
+  `apps/tui/tests/guards/threads.rs` (#2204): a `thread::spawn` or `thread::Builder` outside `sched/`
   fails unless its file is on the test's allowlist, which names each site and why; the journal hash left it
   with slice 3, and the LSP reader and writer with #2221, which starts them through `sched::Pump::spawn` on
   the lane's pump.)* All background work is owned by a central scheduler; user input and screen refresh always
@@ -562,10 +562,10 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 - **INV-WAKE** — *(PARTLY ENFORCED — rung X for the wake flags: `Waker::wake` and `Scheduler::sleep`
-  (`apps/tui/src/sched.rs:145`, `:705`) store one flag then load the other (`SeqCst`), so a pump's wake is
+  (`apps/tui/src/sched/mod.rs:145`, `:705`) store one flag then load the other (`SeqCst`), so a pump's wake is
   either seen by the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
   (`apps/tui/src/sched/tests.rs:283`) races them. Rung C for the entry: every terminal event is asked for
-  through `apps/tui/src/terminal/events.rs` (`next` `:160`, `read` `:120`, `open` `:70`; `input_waiting`
+  through `apps/tui/src/platform/terminal/events.rs` (`next` `:160`, `read` `:120`, `open` `:70`; `input_waiting`
   `:317`, asked by the ingest's input check and the typeahead paint hold, reads `FIONREAD`, then ruse's
   decoder's queue, or asks crossterm only after a read may have left decoded events), and `clippy.toml:70-71`
   bans `crossterm::event::{poll, read}` everywhere else, with a canary each (`events.rs:370`); the entry never
@@ -579,7 +579,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   `RUSE_INPUT=crossterm` (the rollback switch) the wake is a self-sent `SIGWINCH`, reported by crossterm's
   level-triggered Unix source (`use-dev-tty`, `apps/tui/Cargo.toml:65`); the edge-triggered mio source dropped
   the tty behind a signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read`
-  (`apps/tui/tests/pty_sched.rs:624`) forces a wake and a key into one wait through a debug-build hook
+  (`apps/tui/tests/lifecycle/sched_wakeup.rs:624`) forces a wake and a key into one wait through a debug-build hook
   (`RUSE_DEBUG_COLLIDE_DIR`, `app/session/event_loop.rs:862`) and fails on the mio source;
   `a_key_right_behind_a_sigwinch_is_read` (`:578`) does it with real signals under load. No static check sees
   the Cargo feature; the test is the gate RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is
@@ -587,11 +587,11 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   consumed. Before raw mode the guard puts a private `O_NONBLOCK` open of the terminal device on fd 0
   (`terminal::tty::open_private`, libuv's `uv_tty_init` rule, RFC-0030 slice 0, #2525), so a read returns
   `EAGAIN` and the reader goes back to its wait; `a_partial_escape_sequence_does_not_block_a_resize`
-  (`apps/tui/tests/pty_tty_reopen.rs`) fails without it. Rung X for a partial: a partial escape sequence holds
+  (`apps/tui/tests/terminal/reopen.rs`) fails without it. Rung X for a partial: a partial escape sequence holds
   neither the loop nor its key. The session's escape timer (RFC-0030 R3: `terminal/input/deadline.rs`, the
   reader's `escape_wake`, `Session::poll_ms`, the timers step's `events::expire_due`) resolves it after the
   profile's deadline from its last byte, and the key after it is read (#2627,
-  `the_key_typed_after_a_lone_partial_is_never_lost`, `apps/tui/tests/pty_tty_reader.rs`); only the Emacs
+  `the_key_typed_after_a_lone_partial_is_never_lost`, `apps/tui/tests/terminal/reader.rs`); only the Emacs
   editing keymap's nil (`emacs.escape_sequence_timeout`, the default) waits for the next byte, by design, as
   Emacs does. A hang-up (EOF, `EIO`, `ENXIO`) ends the session through the normal exit path, never a spin
   (`a_hang_up_without_sighup_ends_the_session`). Rung C for the reader against `std::io::stdin` only:
@@ -618,7 +618,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   execlp, kill, killpg, waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe,
   fexecve, sigqueue, daemon}` and the macOS-only `libc::execvP` (`clippy.toml:17-59`; denied at
   `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`). `CommandExt::exec` is not banned: it replaces this
-  process and makes no child. The whole policy has one owner, `apps/tui/src/child/`: a child starts only
+  process and makes no child. The whole policy has one owner, `apps/tui/src/platform/child/`: a child starts only
   through `child::Spec::spawn(ChildClass)` (`:!` shells, clipboard tools and their `PATH` probe, the remote
   agent), `Spec::spawn_workspace` (language servers) or `child::pty::spawn` (the `:terminal` fork), each of
   which applies its class's signal reset, own session or group, environment and stdio (`child/spec.rs`, its
@@ -639,7 +639,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   reader takes a pipe byte instead), the own-group stop (`signals.rs:485`) and the journal owner's liveness
   probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
   (`apps/tui/src/lib.rs:21-27`), and eleven integration-test and bench files by a file-level `allow`. One canary
-  per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path
+  per banned path (`apps/tui/src/platform/child/canary.rs`) is the planted violation and fails the build when a path
   stops resolving. The live process groups suspend and the watchdog signal (`child::groups`, #2472) hold the
   `Workspace` class; a leader leaves them under their lock before any reap (`reap::try_reap`), and a pass
   holds the lock across its check and its kill. Not proven: the `cfg(not(unix))` branches of `ChildHandle`
@@ -663,7 +663,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 - **INV-TRUST-1** — *(PARTLY ENFORCED — rung T for the workspace's children (#2477): a language server, the
   only child run on the workspace's behalf, starts only through `child::Spec::spawn_workspace`, which takes a
-  `trust::Trusted`. Its field is private to `apps/tui/src/trust.rs`, it is neither `Clone` nor `Copy`, and its
+  `trust::Trusted`. Its field is private to `apps/tui/src/config/trust.rs`, it is neither `Clone` nor `Copy`, and its
   two constructors are the user's decisions, each banned by clippy (`clippy.toml`) outside its one site:
   `Trusted::at_startup` (`RUSE_TRUSTED_WORKSPACES`, `workspace.trusted_roots`; `load_startup`,
   `app/session/event_loop.rs`) and `Trusted::by_command` (`:trust`, `grant_trust`,

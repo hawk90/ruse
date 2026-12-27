@@ -263,7 +263,7 @@ pub fn make(policy: &Policy, target: &Path, in_place: bool) -> Result<Made, Back
     if policy.patch_wanted(target) {
         // Best effort, as nvim's (a failure there is only E205 after the write): the write goes on.
         if let Err(e) = preserve(target, &patch_path(target, &policy.patchmode), in_place) {
-            crate::log::backup_failed(target, &e);
+            crate::observe::log::backup_failed(target, &e);
         }
     }
     if policy.keep || (policy.write && in_place) {

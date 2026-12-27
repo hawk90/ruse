@@ -31,11 +31,12 @@ pub(crate) fn open(ctx: &ruse_core::Context, engine: &InputEngine) -> Picker<rus
 }
 
 /// One palette row: the title in 28 cells, the binding right-aligned in 7, then the category. The columns are
-/// screen cells ([`ruse_core::cells::str_cells`], INV-WIDTH), not chars as `format!`'s width counts them, so a
+/// screen cells ([`ruse_core::chars::cells::str_cells`], INV-WIDTH), not chars as `format!`'s width counts them, so a
 /// wide or zero-width char in a title or a key does not shift the columns after it (#2503).
 fn row(title: &str, binding: &str, category: ruse_core::Category) -> String {
-    let pad =
-        |s: &str, w: usize| " ".repeat(w.saturating_sub(ruse_core::cells::str_cells(s, false)));
+    let pad = |s: &str, w: usize| {
+        " ".repeat(w.saturating_sub(ruse_core::chars::cells::str_cells(s, false)))
+    };
     format!(
         "{title}{} {}{binding}   {category:?}",
         pad(title, 28),

@@ -99,7 +99,7 @@ class TestPaths(unittest.TestCase):
             put("crates/core/src/a.rs", big)
             put("crates/core/src/a_tests.rs", big)
             put("crates/core/tests/it.rs", big)
-            put("crates/core/src/case_tables.rs", big)
+            put("crates/core/src/chars/case_tables.rs", big)
             put("apps/tui/src/input/emacs.rs", "impl EmacsProfile {\n" + fn("new", 160, "    ") + "}\n")
             put("apps/tui/src/b.rs", "\n" * 1001)
             r = ss.scan(root)

@@ -10,7 +10,7 @@
 //! back into bytes. A real U+10FF80-U+10FFFF char in the text is taken for the byte it spells.
 
 use super::Match;
-use crate::pos::BytePos;
+use crate::text::pos::BytePos;
 
 /// The first escape char's code point minus 0x80: byte `b` is spelled U+10FF00 + `b`.
 pub(super) const ESCAPE_BASE: u32 = 0x10_FF00;

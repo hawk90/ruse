@@ -17,7 +17,7 @@ use crate::editor::{
     Action, Block, BlockInsert, MarkAt, MarkCol, OpMarks, RegWrite, MAXCOL,
 };
 use crate::motion::{self, at_col, col_of, line_end, line_start, prev_grapheme};
-use crate::undo_cursor::UndoEntry;
+use crate::text::undo_cursor::UndoEntry;
 use crate::{
     BlockInsertKind, BytePos, CaretGravity, Command, Edit, EditList, EditorState, GroupHint,
     IndentStyle, Mode, OpKind, Plan, Register, SelectKind, VisualOp,
@@ -394,8 +394,8 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
     };
     let (lo, hi) = (anchor.min(cur), anchor.max(cur));
     let (first, last) = (
-        crate::pos::raw::line_of(b, lo),
-        crate::pos::raw::line_of(b, hi),
+        crate::text::pos::raw::line_of(b, lo),
+        crate::text::pos::raw::line_of(b, hi),
     );
     let lines = (last - first + 1) as u32;
     // The shared line planners keep the mode they were called in; a Visual operator ends the selection.
@@ -544,7 +544,7 @@ fn recase_selection(
     let mark = |p: usize| {
         let p = p.min(b.len());
         MarkAt::new(
-            crate::pos::raw::line_of(b, p),
+            crate::text::pos::raw::line_of(b, p),
             MarkCol::Byte(p - line_start(b, p)),
         )
     };
@@ -575,9 +575,9 @@ fn recase_selection(
     }
     let last = prev_grapheme(b, e);
     let (start, end) = if line {
-        let last_line = crate::pos::raw::line_of(b, last);
+        let last_line = crate::text::pos::raw::line_of(b, last);
         (
-            MarkAt::new(crate::pos::raw::line_of(b, s), MarkCol::Byte(0)),
+            MarkAt::new(crate::text::pos::raw::line_of(b, s), MarkCol::Byte(0)),
             MarkAt::new(last_line, MarkCol::LastChar),
         )
     } else {
@@ -625,7 +625,7 @@ fn selection_block(st: &EditorState, b: &[u8], cur: usize) -> Option<Block> {
 /// (`changed_lines(start.lnum, start.col, ..)`).
 fn block_replace(b: &[u8], block: &Block, c: char, hint: GroupHint) -> Plan {
     // nvim's `char2cells`: a regional indicator or `🏳` is two cells (#830).
-    let cw = crate::cells::char_cells(c).max(1);
+    let cw = crate::chars::cells::char_cells(c).max(1);
     let mut buf = [0u8; 4];
     let cb = c.encode_utf8(&mut buf).as_bytes();
     let edits: Vec<Edit> = block
@@ -792,7 +792,7 @@ fn plan_block_shift(
 /// byte of the bottom line after it, and `'.` column 0 of the top line (`changed_lines(start, 0, ..)`).
 /// Rows the shift skips (short, empty) and rows it leaves as they were count the same.
 fn block_shift_marks(b: &[u8], block: &Block, col: usize) -> OpMarks {
-    let line = |ls: usize| crate::pos::raw::line_of(b, ls);
+    let line = |ls: usize| crate::text::pos::raw::line_of(b, ls);
     let top = line(block.rows[0].ls);
     let bottom = line(block.rows[block.rows.len() - 1].ls);
     OpMarks {

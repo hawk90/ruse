@@ -306,7 +306,7 @@ pub enum Command {
     InsertRegister(char),
     /// `i_CTRL-R=` — insert the RESULT of evaluating an expression at the caret, staying in Insert (Vim's
     /// expression register; `:help i_CTRL-R`). The frontend collects the expression string via a prompt and
-    /// passes it here; the editor evaluates it with [`crate::expr::eval`] (a MINIMAL-HONEST
+    /// passes it here; the editor evaluates it with [`crate::register::expr::eval`] (a MINIMAL-HONEST
     /// arithmetic/string calculator, NOT full Vimscript) and inserts the formatted result. A malformed or
     /// unsupported expression inserts nothing and shows nvim's error (`E15`, …; #1570). The dot-repeat
     /// recorder does not capture the expression string, so `.` does not replay the insert (a documented
@@ -487,16 +487,16 @@ pub enum Command {
     InsertAtLastInsert,
     /// `ga` / `:ascii` / `:as` — print the numeric value of the character under the cursor to the status
     /// line (no buffer mutation). Frontend-resolved (the engine has no buffer): the frontend reads the
-    /// focused buffer's bytes + cursor and formats via [`crate::info::ascii_info`].
+    /// focused buffer's bytes + cursor and formats via [`crate::editor::info::ascii_info`].
     AsciiInfo,
     /// `g8` — print the UTF-8 bytes of the character under the cursor in hex, composing characters after a
-    /// `+` ([`crate::info::utf8_info`]). Frontend-resolved like [`Command::AsciiInfo`].
+    /// `+` ([`crate::editor::info::utf8_info`]). Frontend-resolved like [`Command::AsciiInfo`].
     Utf8Info,
     /// `CTRL-G` (Normal) — print file info (name, modified flag, line count, cursor percentage) to the
-    /// status line. Frontend-resolved via [`crate::info::file_info`]; no buffer mutation.
+    /// status line. Frontend-resolved via [`crate::editor::info::file_info`]; no buffer mutation.
     FileInfo,
     /// `g CTRL-G` — print cursor position and buffer counts (column/line/word/char/byte) to the status
-    /// line. Frontend-resolved via [`crate::info::cursor_pos_info`]; no buffer mutation.
+    /// line. Frontend-resolved via [`crate::editor::info::cursor_pos_info`]; no buffer mutation.
     CursorInfo,
     /// `m{a-z}` — set the named mark `char` at the cursor (Vim). Per-buffer; the cursor does not move.
     SetNamedMark(char),
@@ -641,7 +641,7 @@ pub enum Command {
     SetRegister(Option<char>),
     /// `"=<expr><CR>` — set the expression register `"=` for the FOLLOWING paste (`:help quote=`). The
     /// frontend collects the expression string via a prompt and passes it here; the editor evaluates it with
-    /// [`crate::expr::eval`] (a MINIMAL-HONEST arithmetic/string calculator, NOT full Vimscript),
+    /// [`crate::register::expr::eval`] (a MINIMAL-HONEST arithmetic/string calculator, NOT full Vimscript),
     /// stores the formatted result in the `"=` slot, and arms `=` as the pending register so the next `p`/`P`
     /// pastes it. A malformed/unsupported expression stores an EMPTY result, so that paste does nothing,
     /// and shows nvim's error (#1570). Like `SetRegister` it makes no edit and is not a dot-repeatable change.
@@ -734,7 +734,7 @@ pub enum Command {
     /// FRONTEND resolves the keyword and scans the lines (like [`SearchWordUnder`]/[`GotoDeclaration`])
     /// and never plans it. The `#include`-following forms (`:checkpath`, searching included files) are
     /// OUT (cross-file); ruse has no `iskeyword`, so word boundaries follow Vim's character classes with
-    /// the default `iskeyword` (`crate::charclass`, #745). Formats verified against nvim v0.12.4.
+    /// the default `iskeyword` (`crate::chars::charclass`, #745). Formats verified against nvim v0.12.4.
     ShowKeywordLines {
         above: bool,
         list: bool,
@@ -891,7 +891,10 @@ pub enum WordCase {
     Rot13,
 }
 
+pub mod effect;
+pub mod keymap;
 mod line_form;
+pub mod registry;
 pub(crate) use line_form::hex_lower;
 pub use line_form::CommandParseError;
 

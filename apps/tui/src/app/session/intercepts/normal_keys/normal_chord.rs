@@ -66,7 +66,7 @@ impl Session {
     /// `[z` / `]z` — the engine holds `[`/`]` as a `BracketPrefix`; only the fold-nav second key `z` is a
     /// frontend view move, everything else (`]p`, `[M`, …) stays the engine's. `[z` → the current open
     /// fold's START, `]z` → its END, or the fold around it when the cursor is already there
-    /// ([`crate::folds::open_fold_edge`]). No open fold at the cursor → no-op (Vim beeps). Count is ignored
+    /// ([`crate::ui::window::folds::open_fold_edge`]). No open fold at the cursor → no-op (Vim beeps). Count is ignored
     /// (Vim: `[z`/`]z` take none), so consume it via `take_count`, which also resets the engine's
     /// `BracketPrefix`.
     fn bracket_fold_owns(&mut self, key: KeyEvent, at: KeyCtx) -> bool {
@@ -86,7 +86,7 @@ impl Session {
         engine.take_count();
         let cur_line = line_idx.line_of(ws.focused().view.cursor().0);
         if let Some(fv) = folds.get(&ws.focused_view()) {
-            if let Some(target) = crate::folds::open_fold_edge(fv, cur_line, open) {
+            if let Some(target) = crate::ui::window::folds::open_fold_edge(fv, cur_line, open) {
                 place_cursor(ws, recorded, line_idx.nth_line_start(target));
             }
         }

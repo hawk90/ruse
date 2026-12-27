@@ -5,7 +5,7 @@ use super::{
     auto_indents, edit, motion, next_grapheme, nop, one, prev_boundary, prev_grapheme, BytePos,
     Command, Edit, EditorState, GroupHint, Mode, Plan,
 };
-use crate::cells::CellRules;
+use crate::chars::cells::CellRules;
 use crate::editor::planner::MAX_PUT_BYTES;
 use crate::editor::{cluster_cells, Action};
 use crate::motion::{line_end, line_start};

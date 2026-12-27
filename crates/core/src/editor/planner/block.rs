@@ -8,7 +8,7 @@ use crate::editor::{
     Unchanged, MAXCOL,
 };
 use crate::motion::{line_end, prev_grapheme};
-use crate::undo_cursor::UndoEntry;
+use crate::text::undo_cursor::UndoEntry;
 use crate::{
     BytePos, CellRules, Edit, EditList, GroupHint, Mode, OpKind, Plan, Register, WordCase,
 };
@@ -60,7 +60,7 @@ pub(super) fn block_recase(b: &[u8], block: &Block, case: WordCase, hint: GroupH
 /// bottom line of a `$` block. The end is the last BYTE of a multibyte char (`mb_adjust_opend`), the raw
 /// column `']` keeps (#1613).
 pub(super) fn block_corners(b: &[u8], block: &Block) -> (MarkAt, MarkAt) {
-    let line = |r: &BlockRow| crate::pos::raw::line_of(b, r.ls);
+    let line = |r: &BlockRow| crate::text::pos::raw::line_of(b, r.ls);
     let (top, bottom) = (&block.rows[0], &block.rows[block.rows.len() - 1]);
     let end_col = if block.hi != MAXCOL && bottom.cells > block.hi {
         bottom.de - 1 - bottom.ls
@@ -233,7 +233,7 @@ pub(super) fn arm_block_change(
         };
     }
     let u = Unchanged {
-        top: crate::pos::raw::line_of(b, block.rows[0].ls),
+        top: crate::text::pos::raw::line_of(b, block.rows[0].ls),
         size: block.rows.len(),
         marks: None,
         dot: None,

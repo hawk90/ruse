@@ -16,7 +16,7 @@ disallowed-methods = [
     { path = "std::panic::catch_unwind", reason = "swallows panics + hides corruption; use the recovery hook (STAB-6, D-041)" },
     # INV-CHILD (RFC-0049 R3, slice 1a #2468): spawning, signalling and reaping a child. Each sanctioned site
     # carries `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` on its function; one canary per
-    # path (`apps/tui/src/child/canary.rs`) fails the build if a path stops resolving. `libc::vfork`,
+    # path (`apps/tui/src/platform/child/canary.rs`) fails the build if a path stops resolving. `libc::vfork`,
     # `clone`, `execvpe`, `fexecve`, `sigqueue` and `daemon` resolve on Linux only, and `libc::execvP` on
     # macOS only: `allow-invalid` keeps the other OS from warning, and each canary is cfg'd to its OS, where a
     # path that stops resolving still fails the build.
@@ -57,14 +57,14 @@ disallowed-methods = [
     { path = "libc::sigqueue", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::daemon", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::execvP", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
-    # INV-WIDTH (RFC-0049 slice 8, #2503): cell width has one model, `crates/core/src/cells.rs`, the only code
+    # INV-WIDTH (RFC-0049 slice 8, #2503): cell width has one model, `crates/core/src/chars/cells/mod.rs`, the only code
     # that asks `unicode-width`; `char_cells` and `zero_width` carry its `#[expect]`s, and one canary per path
-    # (`crates/core/src/cells/canary.rs`) fails the build if a path stops resolving. Only ruse-core depends on
+    # (`crates/core/src/chars/cells/canary.rs`) fails the build if a path stops resolving. Only ruse-core depends on
     # `unicode-width` (DEP-UNICODE-WIDTH, `allowed_layers: [core]`).
-    { path = "unicode_width::UnicodeWidthChar::width", reason = "INV-WIDTH: measure display width only through ruse_core::cells, the one width model (RFC-0049, D-091)" },
-    { path = "unicode_width::UnicodeWidthChar::width_cjk", reason = "INV-WIDTH: measure display width only through ruse_core::cells, the one width model (RFC-0049, D-091)" },
-    { path = "unicode_width::UnicodeWidthStr::width", reason = "INV-WIDTH: measure display width only through ruse_core::cells, the one width model (RFC-0049, D-091)" },
-    { path = "unicode_width::UnicodeWidthStr::width_cjk", reason = "INV-WIDTH: measure display width only through ruse_core::cells, the one width model (RFC-0049, D-091)" },
+    { path = "unicode_width::UnicodeWidthChar::width", reason = "INV-WIDTH: measure display width only through ruse_core::chars::cells, the one width model (RFC-0049, D-091)" },
+    { path = "unicode_width::UnicodeWidthChar::width_cjk", reason = "INV-WIDTH: measure display width only through ruse_core::chars::cells, the one width model (RFC-0049, D-091)" },
+    { path = "unicode_width::UnicodeWidthStr::width", reason = "INV-WIDTH: measure display width only through ruse_core::chars::cells, the one width model (RFC-0049, D-091)" },
+    { path = "unicode_width::UnicodeWidthStr::width_cjk", reason = "INV-WIDTH: measure display width only through ruse_core::chars::cells, the one width model (RFC-0049, D-091)" },
     # INV-WAKE (RFC-0049 slice 3, #2288): every terminal event goes through `terminal::events`, which never asks
     # crossterm's level-triggered source with a zero timeout (that source then looks at nothing).
     { path = "crossterm::event::poll", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
@@ -74,7 +74,7 @@ disallowed-methods = [
     # sites that only ask `is_terminal` or serve `ruse agent` over stdio carry the `#[expect]`; one canary in
     # `terminal/tty.rs`.
     { path = "std::io::stdin", reason = "INV-WAKE: the terminal is read only through tty::fd() (#2525, #2633)" },
-    # INV-TERM-RESTORE (#2527): the terminal guard (`apps/tui/src/terminal/guard.rs`) is the one owner of raw mode
+    # INV-TERM-RESTORE (#2527): the terminal guard (`apps/tui/src/platform/terminal/guard.rs`) is the one owner of raw mode
     # and the alternate screen, so the restore it arms covers every mode it set, on every exit path. One canary
     # per path in `guard.rs`.
     { path = "crossterm::terminal::enable_raw_mode", reason = "INV-TERM-RESTORE: enter and leave raw mode only through terminal::guard, the one owner of the restore (#2527)" },
@@ -83,35 +83,35 @@ disallowed-methods = [
     # constructors that start one (a Document, a Transaction). Edits go through
     # `EditorState::apply_txn` and its siblings, undo moves through `UndoStep::take`, and whole-text re-reads
     # through `workspace/buffers.rs`; each sanctioned site carries `#[expect(clippy::disallowed_methods,
-    # reason = "INV-TXN: …")]` on its function. One canary per path (`crates/core/src/document/canary.rs`).
-    { path = "ruse_core::document::Document::apply", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::apply_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::undo", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::redo", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::undo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::redo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::chronological_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::undo_chronological", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::undo_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::redo_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::chronological_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::line_undo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::retract_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::reload_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::reread_undoable", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::document::Document::replacing", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    # reason = "INV-TXN: …")]` on its function. One canary per path (`crates/core/src/text/document/canary.rs`).
+    { path = "ruse_core::text::document::Document::apply", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::apply_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::undo", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::redo", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::undo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::redo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::chronological_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::undo_chronological", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::undo_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::redo_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::chronological_from", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::line_undo_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::retract_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::reload_tracked", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::reread_undoable", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::replacing", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
     # A new Document replaces a buffer's text with no transaction when it is put over a live one through
     # `Workspace::document_mut` (review round 1); a Transaction is built only on the transaction path.
-    { path = "ruse_core::document::Document::new", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
-    { path = "ruse_core::transaction::Transaction::new", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::Document::new", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::transaction::Transaction::new", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
     # A live buffer's document is lent as a `DocumentMut` (no `DerefMut`, #2588); its way back to the
     # `&mut Document`, which could be replaced whole, is for tests that drive a document directly.
-    { path = "ruse_core::document::DocumentMut::unguarded", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
+    { path = "ruse_core::text::document::DocumentMut::unguarded", reason = "INV-TXN: change a document's text only through the transaction path (EditorState, Workspace; RFC-0049, D-091)" },
     # INV-TRUST-1 (RFC-0049 slice 1f, #2477): a `Trusted` token, which every workspace child needs
     # (`child::Spec::spawn_workspace`), is built only at the user's two decisions: the startup check
-    # (`load_startup`) and `:trust` (`grant_trust`). Canaries in `apps/tui/src/trust.rs`.
-    { path = "ruse_tui::trust::Trusted::at_startup", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
-    { path = "ruse_tui::trust::Trusted::by_command", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
+    # (`load_startup`) and `:trust` (`grant_trust`). Canaries in `apps/tui/src/config/trust.rs`.
+    { path = "ruse_tui::config::trust::Trusted::at_startup", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
+    { path = "ruse_tui::config::trust::Trusted::by_command", reason = "INV-TRUST-1: a Trusted token comes only from the user's trust decision (load_startup, :trust; RFC-0049, D-091)" },
     # INV-CMD-PATH (RFC-0049 slice 7, #2502): a resolved `Command` reaches the editor only through the command
     # path in `app/session/commands.rs` (`Session::dispatch_resolved`, `dispatch_repeat`, `Editing::step`),
     # whose private `Editing::run` calls these executors. Each sanctioned site carries

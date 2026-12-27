@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate `apps/tui/src/input/ex_table.rs` — nvim's Ex command table — from the census inventory
+"""Generate `apps/tui/src/input/ex/table.rs` — nvim's Ex command table — from the census inventory
 (RFC-0033 R1, D-074).
 
 The inventory (`spec/parity/inventory/neovim/ex_command.yaml`, written by `extract_neovim.py` from the pinned
 `ex_cmds.lua`) is the single source: every command with its table `order`, `flags`, `addr_type` and
 `min_abbrev`. This script turns it into a Rust array in table order, which the Ex resolver
-(`input/ex_resolve.rs`) walks with nvim's `find_ex_command` rule. Facts only (names, flag names, address
+(`input/ex/resolve.rs`) walks with nvim's `find_ex_command` rule. Facts only (names, flag names, address
 types, minimum lengths): no nvim code is copied (upstreams.yaml).
 
   python3 tools/parity/gen_ex_table.py           # rewrite the Rust table
@@ -26,9 +26,9 @@ import yaml  # noqa: E402
 from rusekit import render, repo  # noqa: E402
 
 INVENTORY = "spec/parity/inventory/neovim/ex_command.yaml"
-TABLE = "apps/tui/src/input/ex_table.rs"
+TABLE = "apps/tui/src/input/ex/table.rs"
 
-# nvim's address types → the `Addr` variants in `input/ex_resolve.rs`.
+# nvim's address types → the `Addr` variants in `input/ex/resolve.rs`.
 ADDR = {
     "ADDR_LINES": "Lines",
     "ADDR_WINDOWS": "Windows",
@@ -62,8 +62,8 @@ def render_table(doc: dict) -> str:
         f"//! (nvim {doc.get('version_label', '?')}, revision {doc.get('revision', '?')}).",
         "//! Regenerate instead of editing by hand: `ruse gov ex_table_sync` fails when this file is stale.",
         "",
-        "use super::ex_resolve::flag::*;",
-        "use super::ex_resolve::{Addr, ExDef};",
+        "use super::resolve::flag::*;",
+        "use super::resolve::{Addr, ExDef};",
         "",
         "/// Every nvim Ex command: name, shortest abbreviation (`fullcommand()`), address type and flags.",
         "#[rustfmt::skip]",

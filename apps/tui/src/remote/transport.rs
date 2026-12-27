@@ -6,7 +6,7 @@
 //! **stdout is protocol-only** (RFC-0006): the agent writes nothing but frames to stdout, and SSH banners /
 //! motd / the agent's own logs travel on stderr, never stdout — so the frame reader never desyncs.
 
-use crate::child::Spec;
+use crate::platform::child::Spec;
 use std::ffi::OsStr;
 use std::io;
 

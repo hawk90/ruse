@@ -1,0 +1,537 @@
+//! The two ends of `Session::route_key` (#1354): the macro layer before the intercepts (`intercepts`), and
+//! the input engine after them, with the finishing of what it fed back; and the terminal buffer's steps
+//! after every key. Each borrows the `Session` fields it uses.
+pub(super) mod route;
+pub(super) mod snippet;
+
+use super::intercepts::focused_folds;
+use super::{
+    no_previous_pattern, note_word_search, record_register_writes, resolve_screen_motion, run_ex,
+    search_misses, sync_special_registers, viewport_line, BytePos, Editing, ExCmd, ExCompletion,
+    Feed, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode, Pending, Prefix, Session, Step, Via,
+    E35,
+};
+
+/// `:rename`'s prompt answered after focus or the cursor left the symbol it was opened on (#1019).
+const RENAME_MOVED: &str = "rename cancelled: the cursor moved while the name was asked";
+
+impl Session {
+    /// The macro layer's turn at a key: under the Vim profile an Alt key is first split into `<Esc>` and
+    /// the key; then the macro state machine records, stops or replays. `Some` is the key that goes on to
+    /// the other owners; `None` when the macro layer took it.
+    pub(super) fn macro_key(&mut self, raw_key: KeyEvent, from_replay: bool) -> Option<KeyEvent> {
+        let overlay_open = self.overlay_open();
+        let Session {
+            ed:
+                Editing {
+                    ws,
+                    recorded,
+                    status,
+                    ..
+                },
+            emacs_profile,
+            engine,
+            prefix,
+            macros,
+            last_ex_line,
+            profile_name,
+            meta_tail,
+            ..
+        } = self;
+        // An Alt/Meta key under the Vim profile is `<Esc>` then the key, as in nvim v0.12.6 for an unmapped
+        // `<M-x>` (ruse has no Alt mappings in Vim). Typing `<Esc>x` fast, or over a slow link, delivers both
+        // bytes in one read, which the terminal decoder reports as Alt-x (#896).
+        let raw_key = if !from_replay
+            && *profile_name == "vim"
+            && raw_key.modifiers.contains(KeyModifiers::ALT)
+        {
+            let mut tail = raw_key;
+            tail.modifiers -= KeyModifiers::ALT;
+            *meta_tail = Some(tail);
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        } else {
+            raw_key
+        };
+        // Run the key through the macro state machine (capture / stop / `q`|`@` prefixes). Only a
+        // `Dispatch` falls through to the normal engine + intercepts; the rest are handled here. `q`, `@`
+        // and `Q` are commands only at a command boundary (#679, #680, #851): not while an overlay or a
+        // session prefix (`C-w`, `z`, …) owns the key, not in Insert or on the command line, and not while
+        // the engine waits for one (`fq`, `"q`, `gq`, `dq`, a Native leader key), where the `q` or `@` is
+        // that key. `q`, `@` and `Q` also work from Visual (nvim 0.12.6, #1068), but not from Select.
+        let boundary =
+            !overlay_open && matches!(prefix, Prefix::None) && engine.pending() == Pending::Base;
+        let mode = ws.focused().view.mode();
+        // Not under the modeless Emacs profile, whose `q` and `@` self-insert (#1156).
+        let macro_cmd =
+            boundary && !*emacs_profile && matches!(mode, Mode::Normal | Mode::Visual { .. });
+        let step = macros.step_gated(raw_key, from_replay, macro_cmd, macro_cmd);
+        // A count typed before `q` (record or stop), `Q` with nothing recorded, or an aborted register name
+        // is discarded, as in nvim (`3qaxq` deletes one char); only an armed `@` keeps it for its replay.
+        if matches!(
+            step,
+            crate::input::keys::Step::Consumed
+                | crate::input::keys::Step::Store(..)
+                | crate::input::keys::Step::OpenCmdWin(_)
+        ) && !macros.awaits_replay_register()
+        {
+            engine.take_count();
+        }
+        let key = match step {
+            crate::input::keys::Step::Dispatch(k) => k,
+            crate::input::keys::Step::Consumed => return None,
+            crate::input::keys::Step::NoPreviousRegister => {
+                engine.take_count();
+                status.error("E748: No previously used register");
+                return None;
+            }
+            // `q:` / `q/` / `q?` — open the command-line window (`:help cmdwin`) over that history ring.
+            crate::input::keys::Step::OpenCmdWin(kind) => {
+                engine.open_cmdwin(kind);
+                return None;
+            }
+            crate::input::keys::Step::Store(reg, bytes) => {
+                let n = bytes.len();
+                // Recorded as the slots it changed (RFC-0020 R6): no recorded command wrote them.
+                record_register_writes(ws, recorded, |ws| ws.set_register_raw(Some(reg), bytes));
+                status.echo(format!("recorded @{reg} ({n} keys)"));
+                return None;
+            }
+            crate::input::keys::Step::Replay(reg) => {
+                // `{count}@{reg}` repeats the macro `count` times; the count was accumulated by the engine
+                // from the digits typed before `@`, so consume it here. The recursion budget is shared
+                // across all copies, so `999@a` of a big macro still terminates.
+                let n = engine.take_count().max(1);
+                let bytes = ws.register_bytes(Some(reg));
+                // In linewise Visual nvim runs the register on each selected line instead (`v_@-default`:
+                // `:'<,'>normal! @{reg}`), ignoring the count: leave Visual, then one run per line.
+                if mode
+                    == (Mode::Visual {
+                        kind: ruse_core::SelectKind::Linewise,
+                    })
+                {
+                    let pane = ws.focused();
+                    let b = pane.doc.bytes();
+                    if let Some((BytePos(s), BytePos(e))) = pane.view.selection_span(b) {
+                        let first = ruse_core::text::pos::line_of(b, ruse_core::BytePos(s));
+                        let last = ruse_core::text::pos::line_of(
+                            b,
+                            ruse_core::BytePos(e.saturating_sub(1).max(s)),
+                        );
+                        macros.replay(b"\x1b");
+                        macros.replay_lines(first, last, bytes);
+                    }
+                    return None;
+                }
+                // An empty register replays nothing however large the count (#685).
+                if crate::input::keys::decode(&bytes).is_empty() {
+                    return None;
+                }
+                for _ in 0..n {
+                    if !macros.replay(&bytes) {
+                        status.warn("macro replay aborted (key limit)");
+                        break;
+                    }
+                }
+                return None;
+            }
+            // `[count]@:` — repeat the last-executed Ex command-line (`:help @:`). We re-enqueue the stored
+            // `":`-register line as `:` + text + `<CR>` into the SAME macro-replay queue `@{reg}` uses, so
+            // the keys re-drive the whole Ex pipeline (`engine.feed` → `Feed::ExecuteEx` below) exactly as
+            // if re-typed — no second Ex executor. `[count]` enqueues that many copies. No prior Ex line is
+            // Vim's E30 (a no-op edit-wise); verified vs nvim v0.12.4.
+            crate::input::keys::Step::RepeatEx => {
+                let n = engine.take_count().max(1);
+                match &last_ex_line {
+                    Some(line) => {
+                        let mut bytes = Vec::with_capacity(line.len() + 2);
+                        bytes.push(b':');
+                        bytes.extend_from_slice(line.as_bytes());
+                        bytes.push(b'\r');
+                        for _ in 0..n {
+                            if !macros.replay(&bytes) {
+                                status.warn("macro replay aborted (key limit)");
+                                break;
+                            }
+                        }
+                    }
+                    None => status.error("E30: No previous command line"),
+                }
+                return None;
+            }
+        };
+        Some(key)
+    }
+
+    /// After a key, a terminal buffer left in Normal mode (a selection's `<Esc>` or `CTRL-C`) is in
+    /// Terminal-Normal, as nvim 0.12.6 shows `nt` there, so `i` resumes Terminal mode (#1831).
+    #[cfg(unix)]
+    pub(super) fn keep_terminal_normal(&mut self) {
+        if self.ed.ws.focused().view.mode() == Mode::Normal
+            && self.terminals.contains_key(&self.ed.ws.focused_buffer())
+        {
+            self.ed.step(Step::TerminalNormal);
+        }
+    }
+
+    /// After a key, finish a `t_CTRL-\_CTRL-O` one-shot (#1733) whose command is complete: nvim returns
+    /// to Terminal mode once the Normal command ends — after `yy`, `3yk`, `"ayy`, `<Esc>`, a `:` line's
+    /// `<CR>`, or a `v` selection's `<Esc>` (verified against nvim 0.12.6). A count, register, operator,
+    /// open command line, session prefix or live selection keeps it waiting. `armed` is whether the
+    /// one-shot was in flight before the key, so the `CTRL-O` that armed it does not finish it.
+    #[cfg(unix)]
+    pub(super) fn settle_terminal_one_shot(&mut self, armed: bool) {
+        if !armed || !self.engine.in_terminal_one_shot() {
+            return;
+        }
+        if !self.terminals.contains_key(&self.ed.ws.focused_buffer()) {
+            // Focus left the terminal (`CTRL-W w`): there is no Terminal mode to resume here.
+            self.engine.finish_terminal_one_shot();
+            return;
+        }
+        let idle = self.engine.at_clean_boundary()
+            && matches!(self.prefix, Prefix::None)
+            && !self.overlay_open();
+        match self.ed.ws.focused().view.mode() {
+            Mode::Terminal => self.engine.finish_terminal_one_shot(),
+            Mode::TerminalNormal if idle => {
+                self.engine.finish_terminal_one_shot();
+                self.ed.step(Step::Terminal);
+            }
+            _ => {}
+        }
+    }
+
+    /// The input engine's turn: every key no owner took, command-line keys included, and what its `Feed`
+    /// asks the session to do.
+    pub(super) fn feed_engine(&mut self, key: KeyEvent, frame: &FrameCtx) {
+        match self.engine_feed(key, frame) {
+            // A finished `:`-line (F-026): parse + run it. `submit_search` already folded a `/`-line
+            // into `Feed::Cmd` inside the engine, so the frontend only sees the ex case here.
+            Feed::ExecuteEx(text) => self.execute_ex(text, frame),
+            // `<CR>` at `:rename`'s `New Name: ` prompt (#1019): rename to the answer, as `:rename {new}`
+            // does. An empty answer renames nothing, as in nvim. The symbol is the one the prompt was
+            // opened on: if focus or the cursor moved meanwhile, nothing is renamed.
+            Feed::InputDone(crate::input::InputTarget::LspRename { doc, cursor }, name) => {
+                let Session {
+                    ed:
+                        Editing {
+                            ws, files, status, ..
+                        },
+                    lsp,
+                    ..
+                } = self;
+                let moved = (ws.focused_buffer(), ws.focused().view.cursor().0) != (doc, cursor);
+                if !name.is_empty() && moved {
+                    status.warn(RENAME_MOVED);
+                } else if !name.is_empty() {
+                    let ex = crate::input::Ex::Rename(name);
+                    lsp.on_ex(&ex, ws, files, frame.doc.bytes(), status);
+                }
+            }
+            Feed::EmacsAction(a) => self.emacs_action(a, frame),
+            // `g<` (RFC-0027 §4.2): nothing to show beeps in nvim; ruse shows nothing.
+            Feed::LastOutput => {
+                self.ed.status.show_last();
+            }
+            fed @ (Feed::CmdlineInsertUnder { .. }
+            | Feed::CmdlineInsertLine
+            | Feed::CmdlineComplete(_)
+            | Feed::CmdlineInsertRegister(_)
+            | Feed::CmdlineInsertExpr(_)) => self.cmdline_splice(fed),
+            fed @ (Feed::FilterMotion { .. } | Feed::FilterSpan(_) | Feed::CountCmdline { .. }) => {
+                self.seeded_cmdline(fed);
+            }
+            // Resolved in `engine_feed`.
+            Feed::Pending | Feed::Ignored | Feed::ScreenMotion { .. } => {}
+            fed @ (Feed::Beep { .. } | Feed::Cmd(_) | Feed::KeepJumps(_)) => {
+                self.run_fed(fed, frame)
+            }
+            fed @ (Feed::Replay(_) | Feed::Repeat(_)) => self.repeat_fed(fed),
+        }
+    }
+
+    /// Feed `key` to the input engine and report its error; a screen-line motion (#615) is finished here,
+    /// where the window's screen rows are known.
+    fn engine_feed(&mut self, key: KeyEvent, frame: &FrameCtx) -> Feed {
+        let focused_h = self.focused_height(frame);
+        let Session {
+            ed: Editing { ws, status, .. },
+            line_idx,
+            engine,
+            folds,
+            screen_want,
+            ..
+        } = self;
+        // Every other key — command-line included — goes through the engine (F-026): the command-line
+        // namespace owns its buffer, so the frontend no longer special-cases `:`/`/` typing.
+        let fed = engine.feed(key, ws.focused().view.mode());
+        if let Some(e) = engine.take_error() {
+            status.error(e.to_string());
+        }
+        // A screen-line motion (#615) lands where the window's screen rows say; the engine finishes it.
+        let fed = match fed {
+            // `.` of a change over `H` / `M` / `L` resolves the line in the window as it is now (#1577);
+            // the repeat runs as an operator's, so 'scrolloff' does not apply.
+            Feed::ScreenMotion { motion, count } if motion.is_viewport() => {
+                let fv = focused_folds(folds, ws);
+                let row = viewport_line(motion, count, 0, ws, frame, line_idx, fv, focused_h);
+                engine.screen_op(motion, count, u32::try_from(row + 1).unwrap_or(u32::MAX))
+            }
+            Feed::ScreenMotion { motion, count } => {
+                let fv = focused_folds(folds, ws);
+                resolve_screen_motion(motion, count, ws, engine, frame, line_idx, fv, screen_want)
+            }
+            fed => fed,
+        };
+        fed
+    }
+
+    /// The command-line splices: the word or line under the cursor, a register, a completion (F-026, #613).
+    fn cmdline_splice(&mut self, fed: Feed) {
+        let Session {
+            ed:
+                Editing {
+                    ws,
+                    files,
+                    recorded,
+                    status,
+                    ..
+                },
+            engine,
+            alt_file,
+            buffer_used,
+            lsp,
+            ..
+        } = self;
+        match fed {
+            // `c_CTRL-R_CTRL-W` / `c_CTRL-R_CTRL-A`: splice the `<cword>` / `<cWORD>` under the BUFFER
+            // cursor into the open command line. The engine owns the cmdline buffer but has no document, so
+            // resolve the word here and hand it back. No string under the cursor → nothing spliced (nvim
+            // inserts nothing and stays on the line). An incsearch preview refreshes on the next redraw,
+            // which reads the updated `engine.cmdline()`.
+            Feed::CmdlineInsertUnder { big } => {
+                let word = if big {
+                    ws.cbig_word_under_cursor()
+                } else {
+                    ws.cword_under_cursor()
+                };
+                if let Some(w) = word {
+                    engine.cmdline_splice(&w);
+                }
+            }
+            // `c_CTRL-R_CTRL-L`: the buffer line under the cursor, without its newline.
+            Feed::CmdlineInsertLine => {
+                let b = ws.focused().doc.bytes();
+                let line = ruse_core::text::pos::line_of(b, ws.focused().view.cursor());
+                let start = ruse_core::text::pos::nth_line_start(b, line).0.min(b.len());
+                let end = ruse_core::text::pos::line_end(b, ruse_core::BytePos(start)).0;
+                let text = ruse_core::pattern::as_typed(&b[start..end]).into_owned();
+                engine.cmdline_splice(&text);
+            }
+            // `<Tab>`, `<S-Tab>`, `c_CTRL-D`/`CTRL-L`/`CTRL-A` (#613): complete with what the workspace knows
+            // (buffer names, `%`/`#`, option values); the engine owns the line and the wildmenu.
+            Feed::CmdlineComplete(key) => {
+                let wild = engine.wild_options().clone();
+                let ctx = ExCompletion {
+                    ws,
+                    files,
+                    alt_file,
+                    buffer_used,
+                    wild: &wild,
+                    lsp_servers: lsp.completion_names(),
+                };
+                engine.cmdline_complete(key, &ctx);
+            }
+            // `c_CTRL-R {reg}`: the register's text at the caret. The read-only `"/ ": ". "%` registers are
+            // refreshed first, as before any dispatch. An unknown or empty register splices nothing.
+            Feed::CmdlineInsertRegister(name) => {
+                sync_special_registers(
+                    ws,
+                    recorded,
+                    engine,
+                    &self.last_ex_line,
+                    files,
+                    &self.alt_file,
+                );
+                let name = name.to_ascii_lowercase();
+                let linewise = ws
+                    .register_snapshot()
+                    .iter()
+                    .any(|(n, kind, _)| *n == name && *kind == ruse_core::RegKind::Linewise);
+                let bytes = ws.register_bytes(Some(name));
+                engine.cmdline_splice_register(&String::from_utf8_lossy(&bytes), linewise);
+            }
+            // `c_CTRL-R_=` (#1593): the expression's result at the caret, as typed (nvim's
+            // `cmdline_paste_str`: a newline in it stays a newline, not the `^M` a register's gives). One
+            // that does not evaluate inserts nothing and shows the error `"=` shows (#1570); an empty one,
+            // with none typed before, says nothing.
+            Feed::CmdlineInsertExpr(expr) => match ruse_core::eval_expr(&expr) {
+                Ok(bytes) => engine.cmdline_splice(&String::from_utf8_lossy(&bytes)),
+                Err(e) => {
+                    if let Some(msg) = e.message() {
+                        status.error(msg);
+                    }
+                }
+            },
+            _ => unreachable!("routed by feed_engine"),
+        }
+    }
+
+    /// The `:` lines the engine opens pre-seeded with a range: `!{motion}`, `!` over a search or mark, and
+    /// `{count}:`.
+    fn seeded_cmdline(&mut self, fed: Feed) {
+        let Session {
+            ed:
+                Editing {
+                    ws,
+                    status,
+                    recorded,
+                    files,
+                    ..
+                },
+            engine,
+            search_hl,
+            last_ex_line,
+            alt_file,
+            ..
+        } = self;
+        match fed {
+            // `!{motion}` / `!!` (the filter operator): the engine resolved a linewise motion but has no
+            // document to number it. Resolve the op-span's first/last line here, then open the `:` cmdline
+            // pre-seeded with `{first},{last}!` (Vim's `:.,.+N!`). Typing the command and `<CR>` runs it
+            // through the SAME `:{range}!{cmd}` ex-filter path (parse_ex → Ex::Filter → shell.rs). An empty
+            // span (nothing to filter) opens nothing, matching Vim leaving Normal untouched.
+            Feed::FilterMotion { count, motion } => {
+                if let Some((first, last)) = ws.reindent_range(motion, count) {
+                    // `reindent_range` yields 0-based inclusive lines; the ex range is 1-based.
+                    engine.open_filter_cmdline(&format!("{},{}!", first + 1, last + 1));
+                }
+            }
+            // `!` over a search, `n`/`N`, `*`/`#`, `gn` or a mark (#800): the planner measures the span the
+            // command's operator would cover; no target (no match, unset mark) opens nothing, as in nvim.
+            Feed::FilterSpan(cmd) => {
+                if !note_word_search(&cmd, ws, engine, search_hl, status) {
+                    return;
+                }
+                // A search (`/pat`, `?pat`, `n`, `N`, bare, under an operator or `!`) whose pattern matches
+                // nowhere fails with E486 and nothing runs (#901); with no previous pattern, E35 (#1173).
+                if search_misses(&cmd, ws, status) {
+                    // `"/` holds the pattern that failed, as nvim's (#2176).
+                    sync_special_registers(ws, recorded, engine, last_ex_line, files, alt_file);
+                    return;
+                }
+                if no_previous_pattern(&cmd) {
+                    status.error(E35);
+                    return;
+                }
+                if let Some((first, last)) = ws.span_lines(&cmd) {
+                    engine.open_filter_cmdline(&format!("{},{}!", first + 1, last + 1));
+                }
+            }
+            // `{count}:` — the line opens on the cursor's line and the `count - 1` below it, numbered here.
+            // nvim seeds `:.,.+{count-1}` (`:.` for 1); the lines are the same, and a range past the last line
+            // is E16 when it runs, as there.
+            Feed::CountCmdline { count } => {
+                let first = ruse_core::text::pos::line_of(
+                    ws.focused().doc.bytes(),
+                    ws.focused().view.cursor(),
+                ) + 1;
+                let last = first + count as usize - 1;
+                engine.open_filter_cmdline(&if count == 1 {
+                    format!("{first}")
+                } else {
+                    format!("{first},{last}")
+                });
+            }
+            _ => unreachable!("routed by feed_engine"),
+        }
+    }
+
+    /// A command the engine finished: a beep, a command, or one under `keepjumps`.
+    fn run_fed(&mut self, fed: Feed, frame: &FrameCtx) {
+        let Session { ed, .. } = self;
+        match fed {
+            // An unknown key (#1111): record the failure, so a macro or `:normal` stops here.
+            Feed::Beep { clear_register } => {
+                if clear_register {
+                    ed.step(Step::Register(None));
+                }
+                ed.ws.beep();
+            }
+            // A change that fails before nvim saves its redo (`d/zzz<CR>`, `dfz`, `d'a` unset) is no change
+            // for `.`: the engine recorded it before the core could tell (#1179). The beep is kept for the
+            // macro and `:normal` abort read after the key.
+            Feed::Cmd(cmd) => {
+                let beeped_before = self.ed.ws.take_beep();
+                self.ed.ws.take_refused();
+                self.run_resolved_cmd(cmd.clone(), frame);
+                let beeped = self.ed.ws.take_beep();
+                // A refused register beeps after nvim saved the redo; a failed motion before (#1184).
+                let refused = self.ed.ws.take_refused();
+                if beeped {
+                    self.engine.change_failed(&cmd, refused);
+                }
+                if beeped_before || beeped {
+                    self.ed.ws.beep();
+                }
+            }
+            // `` g`a `` / `g'a` (#1175): the jump runs under `keepjumps`, switched through the trace (RFC-0020
+            // R6) as `:keepjumps` is, so a replay skips the jumplist entry too. Already on (`:keepjumps normal
+            // g`a`), it stays on.
+            Feed::KeepJumps(cmd) => {
+                let kept = self.ed.ws.keep_jumps();
+                if !kept {
+                    run_ex(
+                        ExCmd::KeepJumps(true),
+                        &mut self.ed.ws,
+                        &mut self.ed.recorded,
+                    );
+                }
+                self.run_resolved_cmd(cmd, frame);
+                if !kept {
+                    run_ex(
+                        ExCmd::KeepJumps(false),
+                        &mut self.ed.ws,
+                        &mut self.ed.recorded,
+                    );
+                }
+            }
+            _ => unreachable!("routed by feed_engine"),
+        }
+    }
+
+    /// `.` and the other repeats: each replayed command goes through the command path (INV-CMD-PATH,
+    /// [`Via::Repeat`]), so the trace (F-022) captures the resolved edit, not the key.
+    /// The commands go in as typeahead (#1650): nvim stuffs a `.` (and a count's repeats, `i_CTRL-A`) into
+    /// the input, so a run of their chars leaves `'.` on its first. They are a redo (#2168): what a `<C-r>`
+    /// inserted is re-typed as text, in the run of the chars around it.
+    fn repeat_fed(&mut self, fed: Feed) {
+        let typeahead = self.ed.ws.typeahead();
+        let redo = self.ed.ws.redo();
+        self.ed.ws.set_typeahead(true);
+        self.ed.ws.set_redo(true);
+        match fed {
+            // `.` over a closed fold acts on it as the typed command did (#819): its first command meets the
+            // buffer as it is now; the rest follow from where that one leaves it. A first that fails there
+            // runs nothing more, nor does anything after a command that fails in Normal mode (#2518,
+            // `ends_replay`).
+            Feed::Replay(cmds) => {
+                for (i, cmd) in cmds.into_iter().enumerate() {
+                    let beeped_before = self.ed.ws.take_beep();
+                    let went = self.dispatch_resolved(cmd, Via::Repeat { first: i == 0 });
+                    let beeped = self.ed.ws.take_beep();
+                    if beeped_before || beeped {
+                        self.ed.ws.beep();
+                    }
+                    if !went || crate::app::dispatch::ends_replay(beeped, &self.ed.ws) {
+                        break;
+                    }
+                }
+            }
+            Feed::Repeat(r) => self.dispatch_repeat(r),
+            _ => unreachable!("routed by feed_engine"),
+        }
+        self.ed.ws.set_redo(redo);
+        self.ed.ws.set_typeahead(typeahead);
+    }
+}

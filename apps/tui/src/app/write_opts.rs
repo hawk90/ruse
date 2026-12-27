@@ -599,7 +599,7 @@ mod tests {
 
     #[test]
     fn backupcopy_values_are_checked_as_nvim_does() {
-        use crate::input::set_cmd::backupcopy_valid;
+        use crate::input::options::set::backupcopy_valid;
         assert!(backupcopy_valid("auto"));
         assert!(backupcopy_valid("yes,breakhardlink"));
         assert!(!backupcopy_valid("foo"));

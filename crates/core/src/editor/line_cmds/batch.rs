@@ -1,10 +1,10 @@
 //! The provenance-agnostic batch edit ([`EditorState::apply_edits`]) that the LSP frontend (and any
 //! snippet/macro/AI batch) applies as one undo group under its own origin.
 
-use crate::edit::{Edit, EditList};
 use crate::editor::{EditorState, MAX_APPLY_EDITS, MAX_APPLY_EDIT_BYTES};
-use crate::pos::BytePos;
-use crate::transaction::TransactionOrigin;
+use crate::text::edit::{Edit, EditList};
+use crate::text::pos::BytePos;
+use crate::text::transaction::TransactionOrigin;
 
 impl EditorState {
     /// Apply a set of DISJOINT byte-range replacements as ONE undo group, tagged with the caller-supplied
@@ -35,10 +35,10 @@ impl EditorState {
             return false;
         };
         // The cursor follows the edits as given: it stays before the newline added below.
-        let cursor = crate::anchor::map_byte(
+        let cursor = crate::text::anchor::map_byte(
             &given,
             BytePos(self.view.cursor),
-            crate::anchor::Bias::After,
+            crate::text::anchor::Bias::After,
         )
         .0;
         // The edits address the bytes, so the emptied buffer's text is the empty text they were made

@@ -166,7 +166,7 @@ impl Workspace {
         let b = doc.bytes();
         let line = line.min(line_count(b).saturating_sub(1));
         let start = doc.nth_line_start(line).0;
-        let end = crate::pos::raw::line_end(b, start);
+        let end = crate::text::pos::raw::line_end(b, start);
         let pos = (start + col).min(end.saturating_sub(1).max(start));
         let vid = self.windows[self.focus].view;
         if let Some(v) = self.views.get_mut(vid) {
@@ -233,7 +233,7 @@ impl Workspace {
             } else {
                 doc.nth_line_start(line).0
             };
-            let end = crate::pos::raw::line_end(new_b, start);
+            let end = crate::text::pos::raw::line_end(new_b, start);
             // On the line's text, the last char at most (Normal mode); an empty line keeps its start.
             let pos = (start + col).min(end.saturating_sub(1).max(start));
             v.set_cursor(BytePos(pos));
@@ -397,7 +397,9 @@ impl Workspace {
         } else {
             self.views.values().find(|v| v.doc() == id)
         };
-        view.map_or(0, |v| crate::pos::line_of(doc.bytes(), v.cursor()) + 1)
+        view.map_or(0, |v| {
+            crate::text::pos::line_of(doc.bytes(), v.cursor()) + 1
+        })
     }
 
     /// Switch the focused window to the next (`:bnext`) or previous (`:bprevious`) live buffer in `:ls`

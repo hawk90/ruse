@@ -6,7 +6,7 @@
 //! A line's indent depends only on the lines above it, so the callers pass those lines.
 
 use super::range::cluster_cells;
-use crate::cells::Tabs;
+use crate::chars::cells::Tabs;
 
 /// `'lispwords'` at its nvim default.
 pub const DEFAULT_LISPWORDS: &str = "defun,define,defmacro,set!,lambda,if,case,let,flet,let*,\
@@ -276,7 +276,7 @@ fn width(line: &[u8], i: usize, v: usize, ts: Tabs) -> (usize, usize) {
         i,
         line.len(),
         v,
-        crate::cells::CellRules::new(ts, false),
+        crate::chars::cells::CellRules::new(ts, false),
     )
 }
 

@@ -31,7 +31,7 @@ enum WriteFailure {
     /// `E212`: the `:w >>` append failed.
     Append(io::Error),
     /// The `:w !cmd` command could not be run.
-    Shell(crate::shell::ShellError),
+    Shell(crate::platform::shell::ShellError),
     /// The target check or the durable write failed.
     File(FileError),
     /// `E513`: the text holds a character the encoding cannot write (RFC-0025 §4.1).
@@ -187,12 +187,12 @@ pub(crate) fn ex_write(
 /// that reaches the last line ends as the file does (nvim: `:w !od -c` of `a\nb` without `'eol'` sends three
 /// bytes, RFC-0024 §3).
 fn write_command(
-    sh: &crate::shell::Shell,
+    sh: &crate::platform::shell::Shell,
     cmd: &str,
     src: &WriteSource,
     w: &WriteOptions,
 ) -> Result<Vec<String>, WriteFailure> {
-    match crate::shell::pipe(
+    match crate::platform::shell::pipe(
         sh,
         cmd,
         if src.to_end {

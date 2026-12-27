@@ -1,12 +1,12 @@
 //! The Emacs profile's definitions (F-012 / D-045 / D-049): the nine-tier keymap table, the prefix-
 //! argument and key data types, the `M-x` command registry, and the pure count-folding helpers. Split
 //! out of `input/mod.rs` as self-contained definitions; the `InputEngine` dispatch methods
-//! (`feed_emacs`, `feed_emacs_prefix` in [`super::feed_emacs`], `open_minibuffer` in
-//! [`super::feed_cmdline`]) reach these
+//! (`feed_emacs`, `feed_emacs_prefix` in [`crate::input::feed::emacs`], `open_minibuffer` in
+//! [`crate::input::feed::cmdline`]) reach these
 //! through `pub(crate)` types / accessors.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ruse_core::keymap::{Layer, LayerStack, UnmatchedKey};
+use ruse_core::command::keymap::{Layer, LayerStack, UnmatchedKey};
 use ruse_core::{Command, Motion, WordCase};
 
 use super::Feed;
@@ -533,7 +533,7 @@ pub(crate) fn emacs_repeat(cmd: Command, count: u32) -> Feed {
 /// dynamic discovery are deferred). An unknown name returns `None` (Emacs "[No match]").
 ///
 /// `pub` because it is the shared vocabulary between the M-x path and the Emacs parity comparator
-/// (apps/tui/tests/emacs_parity_compare.rs): a fixture speaks Emacs command names, the oracle runs them in
+/// (apps/tui/tests/emacs/parity.rs): a fixture speaks Emacs command names, the oracle runs them in
 /// Emacs, and ruse runs the SAME names through this registry — so one fixture drives both editors.
 #[must_use]
 pub fn emacs_command_by_name(name: &str) -> Option<Command> {

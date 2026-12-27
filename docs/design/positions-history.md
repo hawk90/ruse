@@ -131,7 +131,7 @@ offset: Emacs keeps markers through an in-place replacement (casing), which the 
 `C-POSHIST` containers. The single range is on the D-027 trajectory: growing to multi-selection changes *how
 many* selections exist, not the selection's type. Implementation: `Mode::Visual` + `selection_span` in
 `crates/core/src/editor/mod.rs`, keys in `apps/tui/src/input/mod.rs`, reverse-video paint in
-`apps/tui/src/ui/render.rs`.
+`apps/tui/src/ui/render/mod.rs`.
 
 ## Terminology
 
@@ -419,7 +419,7 @@ is the flag `View::dot_past_end`, set when that entry is the line past the buffe
 Document carries `past` with them. Undo does not restore `'[` `']`: the undo step sets them itself (below).
 Every commit snaps `at` into the buffer.
 
-**How a command names them.** `commit` (`crates/core/src/editor/commit.rs`) takes one of two paths:
+**How a command names them.** `commit` (`crates/core/src/editor/commit/mod.rs`) takes one of two paths:
 
 - *Default* (`set_change_marks`, used when the plan has no `op_marks`):
   - A Normal-mode edit: `'[` is the start of the edit span and `']` the first byte of the span's last
@@ -445,7 +445,7 @@ Every commit snaps `at` into the buffer.
       every one but Markdown (and Org) does. `'lisp'` does not change it.
     - The run ends with its batch. Turning the typeahead off closes it, and only a char that is itself
       typeahead continues it. So a key typed after a `CTRL-A`, a `:normal` from `i_CTRL-O`, or a macro
-      that ends in Insert starts afresh (`apps/tui/tests/typeahead_marks.rs`). Any other command ends the
+      that ends in Insert starts afresh (`apps/tui/tests/vim/typeahead.rs`). Any other command ends the
       run too.
     - A count's repetitions (`3ixy<Esc>`, `3.`) are stuffed one at a time after an `<Esc>` of their own,
       so each is a batch. `run_repeat` splices the earlier ones as one paste and runs the last one key by
@@ -547,7 +547,7 @@ line. A transaction's `UndoEntry` says how its edits map onto Vim undo entries:
   `E19: Mark has invalid line number`, and the cursor stays. This applies to `` `. ``, `'.`, `g;`/`g,` onto
   the newest entry, and an operator to `` `. ``.
 - An unset `'[`, `']`, context mark (`''`) or named mark, as a jump or an operator target, gives
-  `E20: Mark not set` (`apps/tui/src/app/dispatch.rs` `mark_error`).
+  `E20: Mark not set` (`apps/tui/src/app/dispatch/mod.rs` `mark_error`).
 - An operator to `[`, `]`, `.` or the context mark (`` d`[ ``, `y']`, `` c`. ``, `d''`; #1645, `i1645_*`)
   reads the mark as the jump does. `` ` `` is exclusive charwise to the clamped mark, `'` is linewise. The
   operator sets the context mark where it starts, as `nv_cursormark` calls `setpcmark`.
@@ -573,8 +573,8 @@ line. A transaction's `UndoEntry` says how its edits map onto Vim undo entries:
 | `` `. `` past a shortened line rests on the newline | `sc_mark_last_change_exact` | #728 (closed; the entry remains) |
 | not a divergence: the oracle feeds `xyz` as one batch, so nvim puts `'.` on the run's first char, as it does for typeahead; keys typed one by one put it on the last (checked over RPC, one key per event-loop turn) | `cm_insert_typed_run` | #1622 |
 
-Unit tests: `crates/core/src/editor/tests/op_marks_tests.rs`, `typeahead_tests.rs`; undo-entry shapes are tested in
-`crates/core/src/undo_cursor.rs`.
+Unit tests: `crates/core/src/editor/tests/op_marks.rs`, `typeahead.rs`; undo-entry shapes are tested in
+`crates/core/src/text/undo_cursor.rs`.
 
 #### 4.4 Emacs mark ring + global ring (EMACS-REGION-2)
 

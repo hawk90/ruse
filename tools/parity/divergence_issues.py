@@ -3,7 +3,7 @@
 
 Each entry in tests/parity/<editor>/known-divergence*.txt, and in the render goldens' list
 tests/terminal-matrix/golden/known-divergences.txt (#2103), is `name # #<issue>: reason`. The Rust tests
-(apps/tui/tests/parity_ratchet/mod.rs, render_goldens.rs) check offline that the cite is there; this checker asks GitHub,
+(apps/tui/tests/support/parity_ratchet.rs, render_goldens.rs) check offline that the cite is there; this checker asks GitHub,
 through `gh`, that each cited issue is still open, so an entry does not outlive the issue that tracks it.
 
 It needs `gh` and the network. Without them it prints SKIP and exits 0: a missing tool is not a failing

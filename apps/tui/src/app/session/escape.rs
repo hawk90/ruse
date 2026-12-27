@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::terminal::input::deadline::Profile;
+use crate::platform::terminal::deadline::Profile;
 
 impl super::Session {
     pub(super) fn input_profile(&self) -> Profile {
@@ -122,7 +122,7 @@ mod tests {
         h.keys("<C-g>");
         assert_eq!(h.session().input_profile(), editing);
         h.session_mut().overlay = Some(crate::ui::overlay::Overlay::Digraphs(
-            crate::ui::digraph_picker::open(),
+            crate::ui::picker::digraph::open(),
         ));
         assert_eq!(h.session().input_profile(), other, "a picker");
         h.session_mut().overlay = None;

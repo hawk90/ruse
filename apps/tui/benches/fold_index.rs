@@ -10,7 +10,7 @@
 //! fold slice (`folds::hidden` + `folds::closed_starting_at` per line), the cost before #841.
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use ruse_tui::folds::{self, FoldIndex};
+use ruse_tui::ui::window::folds::{self, FoldIndex};
 
 const BLOCKS: usize = 2_500;
 

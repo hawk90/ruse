@@ -2,9 +2,9 @@
 //! the block it moves or copies, and the whole-text line-model rewrite ([`relocated_by_lines`]) for the
 //! one shape that does not split that way.
 
-use crate::edit::{Edit, EditList};
 use crate::editor::{line_count, line_span, resolve_lines, EditorState, LineAddr, SubRange};
-use crate::pos::BytePos;
+use crate::text::edit::{Edit, EditList};
+use crate::text::pos::BytePos;
 
 impl EditorState {
     /// `:[range]m {addr}` — move the range's lines to after the destination line, as one undo group.

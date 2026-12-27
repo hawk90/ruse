@@ -1,0 +1,78 @@
+//! A language server that stops reading its stdin (#1930), through the real binary on a PTY: editing a
+//! file far larger than the pipe buffer and `:q!` still work, and the editor exits promptly.
+
+#![cfg(unix)]
+
+use crate::support;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use support::fake_lsp::FakeServer;
+use support::{gone_within, wait_until, Editor, Scratch, HANG_GUARD};
+
+/// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request) once it
+/// read it, then never reads stdin again, and ends only when the editor ends it or the test is gone
+/// (`FakeServer::outlive_parent`: it was `sleep 300`, which a killed run left behind, #2552).
+fn fake_server() -> String {
+    support::fake_lsp::file(
+        &FakeServer::logging("in.log")
+            .run("echo $$ > server.pid")
+            .after("initialize")
+            .stop_reading()
+            .reply(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#)
+            .outlive_parent(),
+    )
+}
+
+#[test]
+fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
+    let dir = Scratch::new();
+    std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
+    let server = dir.file("bin/rust-analyzer", fake_server().as_bytes());
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    // 2 MiB: every didOpen/didChange is far larger than a pipe buffer.
+    let line = "// the quick brown fox jumps over the lazy dog\n";
+    dir.file(
+        "main.rs",
+        line.repeat(2 * 1024 * 1024 / line.len()).as_bytes(),
+    );
+
+    let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
+    let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", dir.path("").display());
+    let mut ed = Editor::start_env(&dir, &[Path::new("main.rs")], &[&path, &trusted]);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("server.pid").exists()),
+        "the fake server started"
+    );
+    ed.keys("ihello\u{1b}");
+    ed.keys("oworld\u{1b}");
+    ed.keys("xu");
+    // Every key is handled and the session still runs: the reply to a later `:set ts?` shows (an ordered
+    // event, not a quiet period; #2297). No key needs another byte behind it to be read (INV-WAKE, #2288).
+    ed.keys(":set ts?\r");
+    assert!(
+        wait_until(HANG_GUARD, || ed
+            .rows()
+            .iter()
+            .any(|r| r.contains("tabstop="))),
+        "the keys are handled while the server stops reading"
+    );
+    ed.keys(":q!\r");
+    // A writer blocked on the full pipe would hang the editor for good, so a hang guard is the check. How
+    // fast it gets there is not this test's contract: under load each key's full 2 MiB didChange (#1020)
+    // made the exit 0.6-16 s late without ever hanging (#2070).
+    assert_eq!(
+        ed.exit_within(HANG_GUARD),
+        Some(0),
+        ":q! exits (no hang behind the server)"
+    );
+
+    let pid: libc::pid_t = std::fs::read_to_string(dir.path("server.pid"))
+        .expect("server.pid")
+        .trim()
+        .parse()
+        .expect("a pid");
+    // The server waits while the test runs, so it is gone only if the editor ended it.
+    let gone = gone_within(pid, HANG_GUARD);
+    assert!(gone, "the server was ended with the editor");
+}

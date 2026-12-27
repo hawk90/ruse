@@ -287,7 +287,7 @@ protocol contract). Bias/policy are exposed to decoration APIs as the extmark-st
 ## Observability
 
 Each anchor carries its owner as a **namespace** (`AnchorNs(u16)`, RFC-0040 R5, D-081; correlation,
-ENG-OBS-001), as an nvim extmark does. The frontend allocates the namespaces (`apps/tui/src/anchor_ns.rs`);
+ENG-OBS-001), as an nvim extmark does. The frontend allocates the namespaces (`apps/tui/src/ui/window/anchor_ns.rs`);
 the core never learns what a fold or a diagnostic is, and an anchor made without one is in namespace 0
 (unowned). The namespace sits in the slot's padding beside the generation, so a slot stays 24 bytes. The
 store keeps a count per namespace (`count(ns)`, `O(1)`) and clears one in a call (`clear(ns)`,

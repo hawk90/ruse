@@ -27,7 +27,7 @@ What is captured, and from where:
     * which characters have word syntax in the standard syntax table (casefiddle.c's `inword`).
 
 Usage:
-    python3 tools/parity/case_tables.py            # regenerate crates/core/src/case_tables.rs
+    python3 tools/parity/case_tables.py            # regenerate crates/core/src/chars/case_tables.rs
     python3 tools/parity/case_tables.py --check    # fail if the committed file is stale
 """
 

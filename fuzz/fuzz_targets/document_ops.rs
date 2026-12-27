@@ -1,6 +1,6 @@
 //! The document kernel under arbitrary operations, coverage-guided (#920): transactions, undo, redo,
 //! chronological steps, saves, anchors and snapshots, with the invariant walker (#906) after each. The
-//! byte-exact reference model is `crates/core/tests/reference_model.rs`; this target looks for states the
+//! byte-exact reference model is `crates/core/tests/properties/reference_model.rs`; this target looks for states the
 //! walker rejects or a panic, over far longer and stranger sequences than the proptest generates.
 
 #![no_main]

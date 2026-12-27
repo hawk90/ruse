@@ -55,7 +55,7 @@ all now would be exactly the "pattern names first" over-design warned against ab
   no longer deferred; v0 keeps the typed enums and adds the codes slice by slice.
 - **§6/§8 recovery on a core-invariant break + panic policy.** A core panic *is* an invariant violation
   (§8). The TUI installs a panic hook that first writes every modified buffer's exact text to its recovery
-  journal in `$XDG_STATE_HOME/ruse/journal/` (§6, `apps/tui/src/recover.rs`, #856, RFC-0023), logs `event="panic"` with the panic's
+  journal in `$XDG_STATE_HOME/ruse/journal/` (§6, `apps/tui/src/persist/recover.rs`, #856, RFC-0023), logs `event="panic"` with the panic's
   location and its message's length and hash (never the text, #1928), restores the terminal so the panic message prints on the main screen and stays visible (#866), and
   then lets the panic unwind — it does
   **not** `catch_unwind`-swallow (anti-pattern **STAB-6 [P1]**) nor blanket `panic=abort` (**STAB-5 [P1]**).
@@ -69,7 +69,7 @@ all now would be exactly the "pattern names first" over-design warned against ab
   the TUI logs errors / panics / recoveries as structured events when `RUSE_LOG` is set. The diagnostic log
   is kept **separate from the replay `Trace`** (anti-pattern **TRACE-1 [P2]**): the `Trace` is a domain
   record/replay artifact, not the debug log.
-  Every event goes through one facade, `apps/tui/src/log.rs` (#966): a fixed `event` name, field set and
+  Every event goes through one facade, `apps/tui/src/observe/log.rs` (#966): a fixed `event` name, field set and
   level per event. The v0 events: `message` (an error or warning shown to the user, at the `Status` setter),
   `panic` (`severity="fatal"`), `recover.found` / `recover.chosen` / `recover.failed` / `recover.written` /
   `recover.unreplayable`, `journal.failed`, `open.failed`, `save` / `save.failed` /
@@ -212,7 +212,7 @@ The scheme is D-082 ([RFC-0041](../rfc/accepted/RFC-0041-error-codes-and-reports
 `Warning` on the message line carries an `ErrorCode`. It is the Vim number where nvim v0.12.7 gives one for the
 condition, else a dotted ruse name `<area>.<name>`; plugin codes take their D-006 reverse-DNS namespace when
 the table is exported. Ruse names are not printed in the message text. The type and the core's codes are
-`ruse_core::code`, the TUI's are `apps/tui/src/codes.rs`; a message's code is decided once, when it is made
+`ruse_core::code`, the TUI's are `apps/tui/src/ui/codes.rs`; a message's code is decided once, when it is made
 (`Msg::new`, slice 1, #964).
 
 ```
@@ -317,7 +317,7 @@ So "why was this character deleted?" is answerable by back-tracing.
 type exists; the sketch below is the target. The transaction id is `(DocumentId, result Revision)`: revisions
 strictly increase per document, across a reload too. The session numbers each input it handles (a key, a paste,
 one event-loop pass, the idle disk look) with a `Cause(NonZeroU64)` and sets it on the workspace, which stamps it
-on every buffer's changes. Three `debug` events in `apps/tui/src/log.rs` carry the chain:
+on every buffer's changes. Three `debug` events in `apps/tui/src/observe/log.rs` carry the chain:
 
 ```
 event="input"  cause=42 kind="key"                                  (never the key)
@@ -542,7 +542,7 @@ Health Registry** and only renders it. (Guards UI managing state directly; see [
 
 ## 12. Observability Modules (target)
 
-This is the target layout. The two-crate v0 has `apps/tui/src/log.rs` and `health.rs`.
+This is the target layout. The two-crate v0 has `apps/tui/src/observe/log.rs` and `health.rs`.
 
 ```
 observability/

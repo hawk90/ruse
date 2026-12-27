@@ -26,7 +26,7 @@ class TestDoneTracePaths(unittest.TestCase):
         self.assertIn("trace.verify does not resolve", errs[0])
 
     def test_a_missing_contract_path_of_a_done_feature_fails(self):
-        feats = {"F-1": {"status": "done", "trace": {"verify": ["../crates/core/tests/properties.rs"],
+        feats = {"F-1": {"status": "done", "trace": {"verify": ["../crates/core/tests/properties/invariants.rs"],
                                                     "contract": ["../spec/contracts/nope.yaml"]}}}
         self.assertEqual(len(done_trace_errors(feats, SPEC)), 1)
 
@@ -39,7 +39,7 @@ class TestDoneTracePaths(unittest.TestCase):
 
     def test_real_paths_with_a_fragment_pass(self):
         feats = {"F-1": {"status": "done",
-                         "trace": {"verify": ["../crates/core/tests/properties.rs#undo",
+                         "trace": {"verify": ["../crates/core/tests/properties/invariants.rs#undo",
                                               "../tests/parity/vim/fixtures/corpus.yaml"]}}}
         self.assertEqual(done_trace_errors(feats, SPEC), [])
 

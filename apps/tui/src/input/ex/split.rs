@@ -5,10 +5,10 @@
 //! takes the first command of a line with [`next_command`], runs it, and only then parses the rest, so each
 //! nesting level (`:normal`, `:g`) keeps the rest of its own line. Split from `ex.rs` (#1385).
 //!
-//! [`EX_TABLE`]: super::super::ex_table::EX_TABLE
+//! [`EX_TABLE`]: crate::input::ex::table::EX_TABLE
 
-use super::super::ex_resolve::{self, flag};
 use super::blank::{is_blank, Blanks};
+use crate::input::ex::resolve::{self as ex_resolve, flag};
 
 /// The first command of the `:`-line `line` and the text after the `|` that ends it, if one does:
 /// - leading blanks and `:` are skipped: ASCII blanks only, as nvim's `skipwhite`, so a NO-BREAK SPACE or

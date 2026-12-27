@@ -340,12 +340,12 @@ impl SearchSpan {
     fn lines(self, b: &[u8], cur: usize) -> (usize, usize) {
         match self {
             SearchSpan::Empty => {
-                let l = crate::pos::raw::line_of(b, cur);
+                let l = crate::text::pos::raw::line_of(b, cur);
                 (l, l)
             }
             SearchSpan::Chars { lo, hi, .. } => (
-                crate::pos::raw::line_of(b, lo),
-                crate::pos::raw::line_of(b, hi - 1),
+                crate::text::pos::raw::line_of(b, lo),
+                crate::text::pos::raw::line_of(b, hi - 1),
             ),
             SearchSpan::Lines { first, last } => (first, last),
         }
@@ -464,8 +464,8 @@ fn search_char_span(
     let adjusted = linewise || hi2 != hi;
     if linewise {
         let (first, last) = (
-            crate::pos::raw::line_of(b, lo2),
-            crate::pos::raw::line_of(b, hi2 - 1),
+            crate::text::pos::raw::line_of(b, lo2),
+            crate::text::pos::raw::line_of(b, hi2 - 1),
         );
         return (SearchSpan::Lines { first, last }, adjusted);
     }
@@ -560,8 +560,8 @@ fn search_line_target(
         }
     };
     let pos = walk_count(cur, count, step)?;
-    let last_line = crate::pos::raw::line_of(b, b.len());
-    let match_line = crate::pos::raw::line_of(b, pos);
+    let last_line = crate::text::pos::raw::line_of(b, b.len());
+    let match_line = crate::text::pos::raw::line_of(b, pos);
     Some((match_line as i64 + i64::from(n)).clamp(0, last_line as i64) as usize)
 }
 
@@ -584,8 +584,8 @@ pub(crate) fn span_lines(st: &EditorState, cmd: &Command) -> Option<(usize, usiz
                 search_bwd(b, pat, cur, opts, wrap)
             }?;
             let (l, c) = (
-                crate::pos::raw::line_of(b, m),
-                crate::pos::raw::line_of(b, cur),
+                crate::text::pos::raw::line_of(b, m),
+                crate::text::pos::raw::line_of(b, cur),
             );
             Some((l.min(c), l.max(c)))
         }
@@ -597,7 +597,7 @@ pub(crate) fn span_lines(st: &EditorState, cmd: &Command) -> Option<(usize, usiz
             ..
         } => {
             let target = search_line_target(st, b, cur, *count, pattern, *backward, *n)?;
-            let cur_line = crate::pos::raw::line_of(b, cur);
+            let cur_line = crate::text::pos::raw::line_of(b, cur);
             Some((cur_line.min(target), cur_line.max(target)))
         }
         Command::Search {
@@ -640,8 +640,8 @@ pub(crate) fn span_lines(st: &EditorState, cmd: &Command) -> Option<(usize, usiz
         } => {
             let (s, e) = search_object_match(st, b, cur, *count, pattern, *backward, None)?;
             Some((
-                crate::pos::raw::line_of(b, s),
-                crate::pos::raw::line_of(b, prev_boundary(b, e)),
+                crate::text::pos::raw::line_of(b, s),
+                crate::text::pos::raw::line_of(b, prev_boundary(b, e)),
             ))
         }
         Command::OpToMark { name, linewise, .. } => {
@@ -649,8 +649,8 @@ pub(crate) fn span_lines(st: &EditorState, cmd: &Command) -> Option<(usize, usiz
             let (lo, hi) = (cur.min(mark), cur.max(mark));
             let lines = if *linewise {
                 (
-                    crate::pos::raw::line_of(b, lo),
-                    crate::pos::raw::line_of(b, hi),
+                    crate::text::pos::raw::line_of(b, lo),
+                    crate::text::pos::raw::line_of(b, hi),
                 )
             } else if lo >= hi {
                 SearchSpan::Empty.lines(b, cur)
@@ -691,14 +691,14 @@ fn plan_search_line(
     if matches!(op, SearchOp::Move) {
         // Column 0 of the target line (snapped/clamped in `commit`).
         return nop(
-            crate::pos::raw::nth_line_start(b, target_line),
+            crate::text::pos::raw::nth_line_start(b, target_line),
             st.view.mode,
         );
     }
     // Linewise over the cursor's line .. target line (inclusive), regardless of search direction.
-    let cur_line = crate::pos::raw::line_of(b, cur);
+    let cur_line = crate::text::pos::raw::line_of(b, cur);
     let (first, last) = (cur_line.min(target_line), cur_line.max(target_line));
-    let landing = crate::pos::raw::nth_line_start(b, target_line);
+    let landing = crate::text::pos::raw::nth_line_start(b, target_line);
     plan_search_lines(st, b, cur, op, first, last, false, landing, hint)
 }
 
@@ -718,8 +718,8 @@ fn plan_search_lines(
     landing: usize,
     hint: GroupHint,
 ) -> Plan {
-    let first_ls = crate::pos::raw::nth_line_start(b, first);
-    let last_ls = crate::pos::raw::nth_line_start(b, last);
+    let first_ls = crate::text::pos::raw::nth_line_start(b, first);
+    let last_ls = crate::text::pos::raw::nth_line_start(b, last);
     if let Some(span_op) = op.span_op() {
         return plan_op_over_span(
             st,
@@ -1181,7 +1181,7 @@ mod landing_tests {
                 old_char(&b, pat, cur, count, back, wrap)
             );
             let line = old_line(&b, pat, cur, count, back, wrap)
-                .map(|pos| crate::pos::raw::line_of(&b, pos));
+                .map(|pos| crate::text::pos::raw::line_of(&b, pos));
             prop_assert_eq!(search_line_target(&st, &b, cur, count, pat, back, 0), line);
             let visual = match visual {
                 0 => None,

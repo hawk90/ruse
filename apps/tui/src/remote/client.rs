@@ -8,7 +8,7 @@
 //! when the peer stays silent (or only sends frames that are not the reply) past the deadline. After a
 //! timeout, an EOF or a framing error the connection is unusable and later calls fail at once.
 
-use crate::child::{ChildClass, ChildHandle, Io, Spec};
+use crate::platform::child::{ChildClass, ChildHandle, Io, Spec};
 use std::io::{self, BufReader, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread;
@@ -492,8 +492,8 @@ mod tests {
 
     /// What the reap trace holds for `pid` since `since` (INV-CHILD's events, not time).
     #[cfg(unix)]
-    fn trace(pid: libc::pid_t, since: Instant) -> Vec<crate::child::reap::trace::Event> {
-        let (_, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
+    fn trace(pid: libc::pid_t, since: Instant) -> Vec<crate::platform::child::reap::trace::Event> {
+        let (_, events) = crate::platform::child::reap::trace::wait_end(pid, since, Duration::ZERO);
         events.into_iter().map(|(_, e)| e).collect()
     }
 
@@ -503,7 +503,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn dropping_the_client_ends_the_agent_with_sigterm_then_sigkill_and_reaps_it() {
-        use crate::child::reap::trace::Event;
+        use crate::platform::child::reap::trace::Event;
         let (c, pid, _) = agent(&format!(
             "trap '' TERM; echo ready; {}",
             crate::UNTIL_ORPHANED
@@ -536,7 +536,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_agent_that_exits_on_the_shutdown_has_its_group_ended() {
-        use crate::child::reap::trace::Event;
+        use crate::platform::child::reap::trace::Event;
         let dir = crate::TestDir::new("agent-group");
         let fifo = dir.path("member");
         let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();

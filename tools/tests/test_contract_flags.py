@@ -57,13 +57,13 @@ class TestEditFlags(unittest.TestCase):
 
 class TestClassifyFlagHits(unittest.TestCase):
     def test_format_paths_suggest_the_flag(self):
-        files = ["spec/contracts/persistence-format.yaml", "apps/tui/src/persist/rj01.rs",
-                 "apps/tui/src/persist/journal.rs"]
+        files = ["spec/contracts/persistence-format.yaml", "apps/tui/src/persist/rj01/mod.rs",
+                 "apps/tui/src/persist/journal/mod.rs"]
         cl = classify_changeset(files, "implementation")
         self.assertEqual([(f, flag) for f, flag, _ in cl.flag_hits],
                          [("spec/contracts/persistence-format.yaml", "persistent_format"),
-                          ("apps/tui/src/persist/rj01.rs", "persistent_format"),
-                          ("apps/tui/src/persist/journal.rs", "persistent_format")])
+                          ("apps/tui/src/persist/rj01/mod.rs", "persistent_format"),
+                          ("apps/tui/src/persist/journal/mod.rs", "persistent_format")])
 
     def test_the_remote_wire_protocol_suggests_the_protocol_flag(self):
         # #884: the versioned wire format is a stability boundary; a refactor of it is not, so a flag hint.
@@ -98,7 +98,7 @@ def _check(body, files):
 
 
 class TestPrCheckHonoursFlags(unittest.TestCase):
-    FILES = ["apps/tui/src/persist/rj01.rs"]
+    FILES = ["apps/tui/src/persist/rj01/mod.rs"]
 
     def test_a_format_change_declared_as_implementation_fails(self):
         code, out = _check(_gate("implementation", {"persistent_format": True},

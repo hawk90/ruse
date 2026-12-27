@@ -238,7 +238,7 @@ impl Session {
 /// debug build reads `RUSE_DEBUG_DISK_IDLE_MS` instead when it is set, so an end-to-end test can move the
 /// check out of the way and tell a wake's paint from the idle check's (#2289). Not in a release build.
 fn disk_idle() -> std::time::Duration {
-    crate::debug_env::duration("RUSE_DEBUG_DISK_IDLE_MS", persist::journal::IDLE)
+    crate::observe::debug_env::duration("RUSE_DEBUG_DISK_IDLE_MS", persist::journal::IDLE)
 }
 
 /// The journal part of `:checkhealth` (RFC-0023 §8): the journal directory and each file buffer's journal,
@@ -343,7 +343,7 @@ pub(super) fn apply_completions(
             continue;
         }
         if hash.is_some() {
-            crate::log::sched_completion_stale("superseded");
+            crate::observe::log::sched_completion_stale("superseded");
         } else {
             rest.push(c);
         }
@@ -368,7 +368,7 @@ pub(super) fn journal_outcome(
         }
         Err(e) => {
             if failed.insert(id) {
-                crate::log::journal_failed(path, &e);
+                crate::observe::log::journal_failed(path, &e);
                 status.error(format!(
                     "E303: unable to write the recovery journal for \"{}\": {e} ({})",
                     path.display(),

@@ -45,7 +45,7 @@ pub(crate) fn first_match(
     let top = if re.multiline() {
         0
     } else {
-        crate::pos::raw::line_start(b, from)
+        crate::text::pos::raw::line_start(b, from)
     };
     let mut seen = None;
     let mut found = None;
@@ -115,7 +115,7 @@ pub(crate) fn last_match(
 
 /// Where the line holding `pos` ends, past its `\n` (the buffer's end on the last line).
 fn line_after(b: &[u8], pos: usize) -> usize {
-    let le = crate::pos::raw::line_end(b, pos);
+    let le = crate::text::pos::raw::line_end(b, pos);
     (le + 1).min(b.len())
 }
 
@@ -195,7 +195,7 @@ fn chunk_end(b: &[u8], cs: usize) -> usize {
 /// The start of the chunk of whole lines that ends at `ce` (a line start, or the buffer's end): the start
 /// of the line holding `ce - CHUNK`, or 0.
 fn chunk_start(b: &[u8], ce: usize) -> usize {
-    crate::pos::raw::line_start(b, ce.saturating_sub(CHUNK))
+    crate::text::pos::raw::line_start(b, ce.saturating_sub(CHUNK))
 }
 
 /// Run `found` on each match of the lines in `[cs, ce)` as buffer offsets, in document order, until it

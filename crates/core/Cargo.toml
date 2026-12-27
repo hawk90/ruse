@@ -11,6 +11,10 @@ rust-version.workspace = true
 [lib]
 bench = false
 
+# RFC-0054 M1: a module with children is `foo/mod.rs` (the second guard beside docs check P1).
+[lints.clippy]
+self_named_module_files = "warn"
+
 [dependencies]
 # F-002: cursor/coordinate resolution over user-perceived characters. `unicode-segmentation` gives
 # UAX#29 extended grapheme clusters (so the cursor never lands mid-emoji/ZWJ/combining sequence);

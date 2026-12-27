@@ -33,16 +33,16 @@
 
 use std::num::NonZeroU64;
 
-use crate::anchor::{LineGravity, Tracked};
-use crate::clipboard::{Clipboard, NoClipboard};
+use crate::command::effect::Effect;
 use crate::command::Command;
-use crate::document::{Document, DocumentId};
 use crate::editor::{apply_command, EditorState, View, ViewOptions};
-use crate::effect::Effect;
-use crate::pos::BytePos;
+use crate::register::clipboard::{Clipboard, NoClipboard};
 use crate::register::RegisterStore;
-use crate::transaction::TransactionOrigin;
-use crate::undo::UndoLimits;
+use crate::text::anchor::{LineGravity, Tracked};
+use crate::text::document::{Document, DocumentId};
+use crate::text::pos::BytePos;
+use crate::text::transaction::TransactionOrigin;
+use crate::text::undo::UndoLimits;
 
 /// A handle to a [`View`] in the workspace arena (INV-HANDLE, D-081). Distinct from [`DocumentId`] (a
 /// buffer) so the type system keeps Buffer ≠ View (F-007 acceptance #4). **Scope: session.** Ids count
@@ -156,7 +156,7 @@ pub struct Workspace {
     /// The injected OS-clipboard provider behind the `"+`/`"*` registers (`:help quoteplus`). Defaults to
     /// [`NoClipboard`] (a no-op) so core stays pure and CI — which has no clipboard — is deterministic; the
     /// frontend installs a real shell-out provider at startup via [`Workspace::set_clipboard`], and unit
-    /// tests inject [`MemClipboard`](crate::clipboard::MemClipboard).
+    /// tests inject [`MemClipboard`](crate::register::clipboard::MemClipboard).
     clipboard: Box<dyn Clipboard>,
     /// A command applied since the last [`Workspace::take_beep`] failed ([`Effect::Beep`], #1085).
     beeped: bool,

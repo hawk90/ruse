@@ -1,8 +1,8 @@
 //! Vertical moves and line positions: `j` / `k`, first and last non-blank, line jumps, the phantom
 //! slot after a final newline.
 
-use crate::cells::CellRules;
-use crate::pos::raw::{line_end, line_start};
+use crate::chars::cells::CellRules;
+use crate::text::pos::raw::{line_end, line_start};
 
 use super::boundary::{at_bol, at_col, col_of, next_boundary, next_grapheme, prev_grapheme, snap};
 use super::Motion;
@@ -35,8 +35,8 @@ pub(crate) fn content_end(b: &[u8]) -> usize {
 /// empty), where Vim leaves it. Any other position, and every position of an unterminated buffer, is
 /// returned unchanged.
 #[must_use]
-pub fn off_phantom(b: &[u8], pos: crate::pos::BytePos) -> crate::pos::BytePos {
-    crate::pos::BytePos(off_phantom_at(b, pos.0))
+pub fn off_phantom(b: &[u8], pos: crate::text::pos::BytePos) -> crate::text::pos::BytePos {
+    crate::text::pos::BytePos(off_phantom_at(b, pos.0))
 }
 
 /// [`off_phantom`] over a bare offset, for the core's own motions.
@@ -138,10 +138,10 @@ pub(super) fn last_non_blank(b: &[u8], pos: usize) -> usize {
 }
 
 /// Byte start of the `n`-th line (1-based), clamped to the last line. Through the vectorised, metered
-/// [`crate::pos::raw::nth_line_start`] rather than a walk one line at a time (#2335); the planner resolves a
+/// [`crate::text::pos::raw::nth_line_start`] rather than a walk one line at a time (#2335); the planner resolves a
 /// bare `{count}G` / `{count}%` through the document's line index instead ([`line_jump_line`]).
 pub(crate) fn nth_line_start(b: &[u8], n: u32) -> usize {
-    let s = crate::pos::raw::nth_line_start(b, (n.max(1) - 1) as usize);
+    let s = crate::text::pos::raw::nth_line_start(b, (n.max(1) - 1) as usize);
     if s >= b.len() && s > 0 {
         // Past the last line, or on the trailing phantom after a final `\n`: the last real line.
         last_line_start(b)
@@ -201,7 +201,7 @@ pub(super) fn line_jump_target(b: &[u8], m: Motion, count: u32, n: u32) -> usize
         // `{count}%`: the count is a PERCENTAGE — go to line `(count*line_count + 99)/100` (Vim), first
         // non-blank. `line_count` follows the terminator model (a trailing `\n` is not a new line).
         Motion::GotoPercent => {
-            let nl = crate::pos::count_newlines(b);
+            let nl = crate::text::pos::count_newlines(b);
             let line_count = nl + 1 - usize::from(b.last() == Some(&b'\n'));
             let line = line_jump_line(m, n, line_count) as u32;
             first_non_blank(b, nth_line_start(b, line))

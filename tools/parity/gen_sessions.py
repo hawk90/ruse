@@ -5,7 +5,7 @@ Every parity check in `tools/parity/fixtures/nvim/` is a hand-chosen case. This 
 sessions from a grammar of commands ruse implements, captures their expectations with the oracle
 (`oracle.run_neovim`, the pinned nvim; each under the feed a user's typing gives, #2558, see `capture_one`),
 replays them through ruse's real key path (the ignored
-`parity_generated_corpus_report` test in `apps/tui/tests/parity_compare.rs`), shrinks every divergent session
+`parity_generated_corpus_report` test in `apps/tui/tests/vim/parity.rs`), shrinks every divergent session
 to a minimal one and buckets the results by signature. Nothing here touches the committed corpus.
 
     python3 tools/parity/gen_sessions.py gen     --seed S --count N --out DIR/sessions.jsonl
@@ -366,8 +366,8 @@ def replay(corpus: Path, report: Path) -> list[dict]:
     env.setdefault("CARGO_BUILD_JOBS", "6")
     env.setdefault("RUST_TEST_THREADS", "6")
     proc = subprocess.run(
-        ["cargo", "test", "-q", "-p", "ruse-tui", "--test", "parity_compare", "--",
-         "--ignored", "--exact", "parity_generated_corpus_report", "--nocapture"],
+        ["cargo", "test", "-q", "-p", "ruse-tui", "--test", "vim", "--",
+         "--ignored", "--exact", "vim::parity::parity_generated_corpus_report", "--nocapture"],
         cwd=REPO_ROOT, env=env, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit(f"replay failed:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")

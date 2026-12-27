@@ -5,12 +5,12 @@ use super::word::cluster_class;
 
 /// The keyword span under (or, failing that, forward on the current line from) the cursor — Vim `*`/`#`/
 /// `gd` (nvim's `find_ident_at_pos`). A keyword is a run of characters of one Vim class of 2 or more
-/// ([`crate::charclass::vim_class`]), so "API를" holds two keywords, "API" and "를", as for nvim (#745).
+/// ([`crate::chars::charclass::vim_class`]), so "API를" holds two keywords, "API" and "를", as for nvim (#745).
 /// The text is walked by grapheme cluster, each of the class of its base char (nvim's `mb_get_class` on a
 /// char with its composing chars, #2494): a combining mark after `.` is punctuation with it, not a keyword
 /// of its own. Returns `None` when the current line has no keyword at or after the cursor.
 pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> {
-    use crate::charclass::WORD;
+    use crate::chars::charclass::WORD;
     if b.is_empty() {
         return None;
     }
@@ -42,7 +42,7 @@ pub(crate) fn word_under_cursor(b: &[u8], cur: usize) -> Option<(usize, usize)> 
 /// Vim's command-line `c_CTRL-R_CTRL-W` / `c_CTRL-R_CTRL-A` splice at the cmdline caret, and `:rename`'s
 /// default (`:help c_CTRL-R_CTRL-W`, `:help expand()` `<cword>`/`<cWORD>`): nvim's `find_ident_at_pos`
 /// with `FIND_IDENT|FIND_STRING` and with `FIND_STRING`. A cell's class is Vim's class of its base char
-/// ([`crate::charclass::vim_class`], a byte that is not UTF-8 its Latin-1 char's), the one rule `*` reads
+/// ([`crate::chars::charclass::vim_class`], a byte that is not UTF-8 its Latin-1 char's), the one rule `*` reads
 /// (#2494): "API를" holds the keywords "API" and "를".
 ///
 /// `<cword>`: the keyword under or forward on the line from the cursor ([`word_under_cursor`], Vim `*`);
@@ -107,7 +107,7 @@ pub fn cword_span(
 /// completion (`i_CTRL-N` / `i_CTRL-P`) matches against. Returns `(start, base)`: `start` is the byte
 /// offset where the run begins, `base` its text (empty, with `start == cur`, when the char before the
 /// caret is not keyword-class or the caret is at a line/buffer start). A keyword is a run of grapheme
-/// clusters of one Vim class of 2 or more ([`crate::charclass::vim_class`]), as nvim's
+/// clusters of one Vim class of 2 or more ([`crate::chars::charclass::vim_class`]), as nvim's
 /// `get_normal_compl_info` reads it, so the base of "API를" is "를" (#1136).
 pub(crate) fn keyword_before_cursor(b: &[u8], cur: usize) -> (usize, &[u8]) {
     let cur = cur.min(b.len());
@@ -117,7 +117,7 @@ pub(crate) fn keyword_before_cursor(b: &[u8], cur: usize) -> (usize, &[u8]) {
     while !at_bol(b, start) {
         let p = steps.prev(start);
         let k = cluster_class(b, p);
-        if k < crate::charclass::WORD || class.is_some_and(|c| c != k) {
+        if k < crate::chars::charclass::WORD || class.is_some_and(|c| c != k) {
             break;
         }
         class = Some(k);
@@ -128,7 +128,7 @@ pub(crate) fn keyword_before_cursor(b: &[u8], cur: usize) -> (usize, &[u8]) {
 
 /// Where the run of keyword chars ending AT the caret starts: nvim's `match(line_to_cursor, '\k*$')`, the
 /// word boundary `vim.lsp.completion` filters and replaces by when an item has no `textEdit` (#2338). A
-/// keyword char is one of Vim class 2 or more ([`crate::charclass::vim_class`]), read per grapheme
+/// keyword char is one of Vim class 2 or more ([`crate::chars::charclass::vim_class`]), read per grapheme
 /// cluster (a composing char goes with its base) and, for a byte that is not UTF-8, by its Latin-1 char
 /// (#1243). Unlike [`keyword_before_cursor`] (`i_CTRL-N`'s base) the run does not stop where the class
 /// changes: `\k` matches the whole of "API를". `cur` when the char before the caret is not a keyword
@@ -140,7 +140,7 @@ pub fn keyword_run_start(b: &[u8], cur: crate::BytePos) -> crate::BytePos {
     let mut start = cur;
     while !at_bol(b, start) {
         let p = steps.prev(start);
-        if cluster_class(b, p) < crate::charclass::WORD {
+        if cluster_class(b, p) < crate::chars::charclass::WORD {
             break;
         }
         start = p;

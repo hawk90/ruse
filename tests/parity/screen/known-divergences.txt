@@ -1,5 +1,5 @@
 # Screen fixtures where ruse's window rows or caret differ from pinned nvim's (#2103, D-095). The corpus is
-# tests/parity/screen/fixtures/corpus.yaml (tools/parity/screen_oracle.py); apps/tui/tests/screen_parity.rs is
+# tests/parity/screen/fixtures/corpus.yaml (tools/parity/screen_oracle.py); apps/tui/tests/screen/parity.rs is
 # the ratchet: it fails on an unlisted divergence and on a listed fixture that now matches.
 # One fixture name per line, then `# #<issue>: what differs`, citing the OPEN issue that will fix it;
 # `python3 tools/parity/divergence_issues.py` checks it is open. Never a feed artifact (#1622).

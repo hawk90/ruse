@@ -18,7 +18,7 @@ So `\\<한` matches in "abc한글" (Latin class 2 next to Hangul class 0xAC00) a
 The generated Rust file holds the runs of code points whose class is not 2, with their class.
 
 Usage:
-    python3 tools/parity/char_classes.py            # regenerate crates/core/src/char_class_table.rs
+    python3 tools/parity/char_classes.py            # regenerate crates/core/src/chars/char_class_table.rs
     python3 tools/parity/char_classes.py --check    # fail if the committed file is stale
 """
 

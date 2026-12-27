@@ -34,7 +34,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
                         └──────────────────────┘ replies   └──────────────────────────────┘
 ```
 
-- **PTY** (`apps/tui/src/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
+- **PTY** (`apps/tui/src/platform/pty/mod.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
   built in the parent so nothing between fork and exec allocates (async-signal-safety; the editor may already
   be multi-threaded). Before `execve` the child puts every signal back to its default action and empties
   its signal mask (#1796), as libuv does for an nvim job: an ignored signal and the mask survive exec, and
@@ -45,7 +45,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   The shell-outs and the filters also start in a new session (`ChildClass::Shell`, `setsid`,
   #1837), so they have no controlling terminal: a read of `/dev/tty` fails at once instead of stopping on
   `SIGTTIN`, as nvim's `:!` does, and the shell leads the process group a CTRL-C cancel signals.
-  Both paths share `apps/tui/src/child/signals.rs`; the PTY fork itself is `child::pty::spawn`, and every
+  Both paths share `apps/tui/src/platform/child/signals.rs`; the PTY fork itself is `child::pty::spawn`, and every
   other child starts through `child::Spec::spawn` (INV-CHILD, #2471).
   A dedicated reader thread reads the master in chunks of at most `pty::READ_CHUNK` (4 KiB) and sends
   them over a bounded `sync_channel` of `pty::CHANNEL_CHUNKS` (64) chunks, so a flooding child queues at
@@ -54,7 +54,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   disconnects on EOF (child exit). `Drop` closes the outgoing queue and the wake pipe, which wakes the
   reader's and the writer's `poll` even while another process still holds the slave open, joins both
   threads, closes the master, hangs up the child's process group (`SIGHUP`), and hands it to one
-  process-wide reaper thread (`apps/tui/src/child/reap.rs`, shared with the shell-outs and
+  process-wide reaper thread (`apps/tui/src/platform/child/reap.rs`, shared with the shell-outs and
   the clipboard tools, #1774), so closing a terminal (`:bd!`) never waits on the child (#1775). As in nvim (`proc_stop`, `children_kill_cb`, `KILL_TIMEOUT_MS`), the reaper sends `SIGTERM` to a child still there after 2 s and `SIGKILL` after 2 s more (#1788), reaps it (`waitpid`), and gives up after 2 s
   more (an unkillable zombie leaks rather than holding the reaper). At exit the editor waits for the reaper
   (`pty::finish_reaping`) so no child outlives it.
@@ -87,7 +87,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
   `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
-- **Child environment** (`apps/tui/src/child/env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
+- **Child environment** (`apps/tui/src/platform/child/env/mod.rs`, `ChildClass::Terminal`; #1804, #1934): the child
   talks to the grid, not to the terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
   nvim 0.12.6 does for `:terminal` (`create_environment`, `eval/funcs.c`), it gets `TERM=xterm-256color`:
   the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color
@@ -107,9 +107,9 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   variables a language server should receive is still open (#1934). The one part of `xterm-256color` the
   grid does not implement yet is mouse reporting (`kmous`); `indn`/`rin`, `smir`/`rmir`, `rep`, `flash` and
   `dim`/`blink`/`invis` are covered (#1844, below). The environment, `KEY=VALUE` strings
-  (`apps/tui/src/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
+  (`apps/tui/src/platform/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
   would.
-- **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
+- **Terminal state** (`apps/tui/src/vterm/buffer/mod.rs`): a session-side `Terminal` owns the PTY, the receiver,
   a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `feed_slice()` feeds one 256-byte slice of
   pending output through the `ChunkParser` (which drives `vte`, which drives the grid; a partly fed chunk is
   kept for the next slice), then writes the grid's queued replies to the child (#770, #1759, #1780). A
@@ -138,7 +138,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   else a new empty one, and removes the buffer. A non-zero exit or a terminal started with `{cmd}` keeps
   the buffer and its notice (#1818). nvim draws the notice as overlay virtual text (an extmark); ruse
   writes it into the grid after the last output.
-- **Loop multiplex** (`apps/tui/src/sched.rs`, D-079, RFC-0038 slice 1; the event loop in
+- **Loop multiplex** (`apps/tui/src/sched/mod.rs`, D-079, RFC-0038 slice 1; the event loop in
   `apps/tui/src/app/session/event_loop.rs`, the poll timeout in `session/frame.rs`): each terminal's PTY
   reader and writer are scheduler lanes owned by its buffer. On Unix the reader, after it queues a chunk,
   wakes the loop (a shared flag, then a self-sent `SIGWINCH` that crossterm reports as a resize, at most
@@ -160,7 +160,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 ## VT grid model (slice 2)
 
-Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
+Terminal output lands in a **VT screen grid** (`apps/tui/src/vterm/grid/mod.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
 `vte::Perform`; `Terminal::drain` feeds raw PTY bytes to it through `ChunkParser` (`term_grid/chunk.rs`, #1765),
 which never ends a `vte` call inside a UTF-8 sequence (vte 0.15 loses bytes there), marks a lone 0x80..0x9F
 byte so the grid prints U+FFFD for it (#1750), and bounds an OSC (below), so a stream split anywhere gives
@@ -216,7 +216,7 @@ DECRQSS and the kitty keyboard query (the grid speaks no kitty key protocol). Th
 bounded at 4 KiB (a reply that does not fit is dropped whole); `Terminal::drain` writes it to the PTY after
 each drain tick.
 
-**Conformance evidence.** `apps/tui/tests/term_grid_conformance.rs` holds per-control fixtures and the
+**Conformance evidence.** `apps/tui/tests/vterm/conformance.rs` holds per-control fixtures and the
 chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vttest.rs` replays a recorded
 vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
 screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
@@ -352,7 +352,7 @@ pen (`term_grid/scrollback.rs`, `ScrollRow`), and `RowView` pads it back to the 
 blanks, so every reader sees the full row. A `GridCell` is 40 bytes (a compile-time assert), a written
 cell's text is one heap allocation (16-32 bytes as the allocator rounds it), and a row's handle is 32
 bytes. So a row costs its text, not the screen's width: 10000 rows of 10-cell lines hold 4.7 MB counted
-(`tests/term_grid_scrollback_heap.rs`) at 80 or 200 columns, where they held 32.6 MB and 80.7 MB with full
+(`tests/vterm_scrollback_heap.rs`) at 80 or 200 columns, where they held 32.6 MB and 80.7 MB with full
 rows. At the 1000000 maximum, short lines take about 0.5 GB; a row written to its last column at 80
 columns takes 4.5-5.8 KB, so the worst case is 4.5-5.8 GB at 80 columns and 2.5 times that at 200. Rows
 are allocated only as output scrolls them off, so that bound is reached only by that much output.

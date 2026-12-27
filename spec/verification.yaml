@@ -15,7 +15,7 @@
 # locally; CI never uses it. The key hashes the whole worktree, so these fields only narrow it:
 #   cache_exclude: repo-relative globs the step cannot depend on (`*` stays in one segment, `**` spans).
 #     A path left out means a rerun, never a skip. A `.rs` file is never excluded, whatever the glob says:
-#     apps/tui/tests/no_stray_scratch_dirs.rs reads every `.rs` file under the root. tools/tests/test_verify_cache.py
+#     apps/tui/tests/guards/scratch_dirs.rs reads every `.rs` file under the root. tools/tests/test_verify_cache.py
 #     fails when an exclusion names no file extension, when it matches a file a Rust directory walk reads
 #     (its table of walkers must list every Rust file that calls `read_dir` beside CARGO_MANIFEST_DIR), or
 #     when a Rust string literal, a `.join("…")` chain or a bare top-level file name resolves to an excluded

@@ -2,7 +2,7 @@
 //! layer that was consulted. Moved out of `input/mod.rs` as an `impl InputEngine` block (#1493).
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ruse_core::keymap::{Resolved, UnmatchedKey};
+use ruse_core::command::keymap::{Resolved, UnmatchedKey};
 use ruse_core::Command;
 
 use super::{is_chord, Feed, InputEngine, Ns};

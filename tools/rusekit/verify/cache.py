@@ -89,7 +89,7 @@ def _ls(root: str, *args: str) -> list[str] | None:
 
 
 def ignored_rust_files(root: str, known: set[str]) -> list[str]:
-    """`.rs` files outside `known` that apps/tui/tests/no_stray_scratch_dirs.rs reads: its walk starts at
+    """`.rs` files outside `known` that apps/tui/tests/guards/scratch_dirs.rs reads: its walk starts at
     the root, skips every directory named `target` or starting with `.`, follows no link and reads every
     regular `.rs` file, ignored ones (dist/, diagnostic-bundle/) included."""
     out = []

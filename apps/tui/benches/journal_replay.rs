@@ -14,7 +14,7 @@ use hygiene::TestDir;
 use std::path::{Path, PathBuf};
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use ruse_core::undo::MonotonicSeq;
+use ruse_core::text::undo::MonotonicSeq;
 use ruse_core::{
     BytePos, ChangeEntry, ChangeKind, Edit, EditList, GroupHint, Revision, TransactionOrigin,
 };

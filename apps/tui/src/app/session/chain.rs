@@ -9,7 +9,7 @@
 //! only before its first change, and a frame is logged only when a change was logged since the last
 //! one, so an idle or streaming loop (`RUSE_SCHED=tick`, a terminal's output) adds nothing.
 //!
-//! The records are on only while the log wants `debug` events ([`crate::log::chain_enabled`]), so a
+//! The records are on only while the log wants `debug` events ([`crate::observe::log::chain_enabled`]), so a
 //! session with no `RUSE_LOG` pays a counter increment per input and one branch per change. The causes are
 //! session-local: logged, never persisted (the journal does not write them) and never sent.
 
@@ -33,12 +33,12 @@ pub(super) struct Chain {
 }
 
 impl Session {
-    /// Begin one input of `kind` (a fixed word, [`crate::log::input`]): number it, log it, and stamp the
+    /// Begin one input of `kind` (a fixed word, [`crate::observe::log::input`]): number it, log it, and stamp the
     /// changes the workspace makes from now on with it.
     pub(super) fn begin_input(&mut self, kind: &'static str) {
         let cause = self.chain.causes.next_cause();
         self.ed.ws.set_cause(cause);
-        crate::log::input(cause, kind);
+        crate::observe::log::input(cause, kind);
     }
 
     /// Begin one event-loop pass as an input (`pass`): like [`Session::begin_input`], but its `input`
@@ -55,7 +55,7 @@ impl Session {
     /// pass before the frame is laid out and again before it is painted, so every change is logged before
     /// the frame that shows it.
     pub(super) fn log_changes(&mut self) {
-        let on = crate::log::chain_enabled();
+        let on = crate::observe::log::chain_enabled();
         if on != self.ed.ws.is_recording_change_meta() {
             self.ed.ws.record_change_meta(on);
         }
@@ -73,13 +73,13 @@ impl Session {
             let path = files.get(&id).map(|bf| bf.path.as_path());
             for m in metas {
                 if let Some(pass) = pending_pass.filter(|p| m.cause == Some(*p)) {
-                    crate::log::input(pass, "pass");
+                    crate::observe::log::input(pass, "pass");
                     *pending_pass = None;
                 }
-                crate::log::change(m, path);
+                crate::observe::log::change(m, path);
             }
             if dropped > 0 {
-                crate::log::change_dropped(path, dropped);
+                crate::observe::log::change_dropped(path, dropped);
             }
             *changed = true;
         });
@@ -89,7 +89,7 @@ impl Session {
     /// change was logged since the last frame logged.
     pub(super) fn log_frame(&mut self) {
         self.chain.frames += 1;
-        if !std::mem::take(&mut self.chain.changed) || !crate::log::chain_enabled() {
+        if !std::mem::take(&mut self.chain.changed) || !crate::observe::log::chain_enabled() {
             return;
         }
         let ws = &self.ed.ws;
@@ -104,14 +104,14 @@ impl Session {
             .iter()
             .map(|(id, rev)| (self.ed.files.get(id).map(|bf| bf.path.as_path()), *rev))
             .collect();
-        crate::log::frame(self.chain.frames, ws.cause(), &named);
+        crate::observe::log::frame(self.chain.frames, ws.cause(), &named);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::headless::Headless;
-    use crate::log::tests::Capture;
+    use crate::observe::log::tests::Capture;
 
     /// The value of `field=` in a logged line (quotes dropped).
     fn field<'a>(line: &'a str, name: &str) -> &'a str {
@@ -152,7 +152,7 @@ mod tests {
         let cause = field(changes[0], "cause");
         assert_eq!(field(changes[1], "cause"), cause, "one cause on both");
         // Logged buffer by buffer, in id order: the file buffer (1) first, then the unnamed one.
-        let file = crate::log::path_id(std::path::Path::new("/nonexistent/chain-949.txt"));
+        let file = crate::observe::log::path_id(std::path::Path::new("/nonexistent/chain-949.txt"));
         assert_eq!(field(changes[0], "doc"), file);
         assert_eq!(field(changes[1], "doc"), "unnamed");
         for c in &changes {

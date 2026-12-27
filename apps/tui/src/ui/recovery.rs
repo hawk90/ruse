@@ -237,7 +237,7 @@ pub(crate) enum Resolved {
 
 /// Show the prompt `rec` needs (none for [`Recovery::None`] or [`Recovery::Unreplayable`]) and act on the
 /// answer. `name` is the file as the user named it, `doc` its path (`None` for the unnamed start buffer),
-/// `disk` its decoded text and `fmt` its format. A fatal signal (`crate::signals`) answers quit, so the
+/// `disk` its decoded text and `fmt` its format. A fatal signal (`crate::platform::signals`) answers quit, so the
 /// caller unwinds through the terminal guard instead of dying in raw mode (#897).
 pub(crate) fn resolve(
     out: &mut io::Stdout,
@@ -258,7 +258,7 @@ pub(crate) fn resolve(
     match rec {
         Recovery::None => Ok(open(None, false, None)),
         Recovery::Unreplayable { reason } => {
-            crate::log::recover_unreplayable(doc);
+            crate::observe::log::recover_unreplayable(doc);
             Ok(open(None, false, Some(reason)))
         }
         Recovery::InUse {
@@ -305,12 +305,12 @@ fn resolve_in_use(
     note: Option<&String>,
     p: &Prompt,
 ) -> io::Result<Resolved> {
-    crate::log::recover_found("in_use", p.doc, &journal, crashed.is_some());
+    crate::observe::log::recover_found("in_use", p.doc, &journal, crashed.is_some());
     let lines = in_use_lines(p.name, owner, crashed.as_deref(), p.quit);
     let also = format!("also open in {}", who(owner));
     let has_crashed = crashed.is_some();
     let pick = ask(out, &lines, |k| in_use_choice(k, has_crashed))?;
-    crate::log::recover_chosen(in_use_label(pick), p.doc);
+    crate::observe::log::recover_chosen(in_use_label(pick), p.doc);
     Ok(match pick {
         Some(InUseChoice::ReadOnly) => {
             open(None, true, with_note(note, format!("[readonly]: {also}")))
@@ -368,11 +368,11 @@ fn recover_crashed(
 
 /// [`Recovery::Available`]: ask the recovery prompt until an answer other than `d`, and act on it.
 fn resolve_available(out: &mut io::Stdout, a: &Available, p: &Prompt) -> io::Result<Resolved> {
-    crate::log::recover_found("available", p.doc, &a.journal, false);
+    crate::observe::log::recover_found("available", p.doc, &a.journal, false);
     let lines = lines(p.name, a, p.quit);
     loop {
         let pick = ask(out, &lines, choice)?;
-        crate::log::recover_chosen(choice_label(pick), p.doc);
+        crate::observe::log::recover_chosen(choice_label(pick), p.doc);
         let Some(j) = journal::current() else {
             return Ok(Resolved::Quit {
                 journal: a.journal.clone(),
@@ -415,7 +415,7 @@ fn recover(j: &journal::Journals, a: &Available, p: &Prompt) -> Resolved {
     let note = match j.adopt(a, p.doc, format) {
         Ok(_) => "recovered unsaved changes (:w to save)".to_string(),
         Err(e) => {
-            crate::log::recover_failed("adopt", p.doc, Some(&a.journal), &e);
+            crate::observe::log::recover_failed("adopt", p.doc, Some(&a.journal), &e);
             format!(
                 "recovered unsaved changes (:w to save); the journal was not taken \
                  over ({e}): {}",
@@ -441,7 +441,7 @@ fn archive(j: &journal::Journals, a: &Available, doc: Option<&Path>, c: Choice) 
     let note = match j.archive(&a.journal) {
         Ok(p) => format!("{what}; journal archived as {}", p.display()),
         Err(e) => {
-            crate::log::recover_failed("archive", doc, Some(&a.journal), &e);
+            crate::observe::log::recover_failed("archive", doc, Some(&a.journal), &e);
             format!(
                 "{what}; the journal could not be archived ({e}) and stays: {}",
                 a.journal.display()
@@ -455,12 +455,12 @@ fn archive(j: &journal::Journals, a: &Available, doc: Option<&Path>, c: Choice) 
 /// when a fatal signal is pending.
 fn next_key() -> io::Result<Option<Option<KeyEvent>>> {
     // The signal handler rings the loop's doorbell, which ends a blocked read, so this check runs.
-    if crate::signals::pending().is_some() {
+    if crate::platform::signals::pending().is_some() {
         return Ok(None);
     }
-    let ev = match crate::breakcheck::pop() {
+    let ev = match crate::platform::terminal::breakcheck::pop() {
         Some(ev) => ev,
-        None => match crate::terminal::events::read()? {
+        None => match crate::platform::terminal::events::read()? {
             Some(ev) => ev,
             None => return Ok(None),
         },
@@ -515,7 +515,7 @@ pub(crate) fn wrap(s: &str, cols: usize) -> Vec<String> {
         let mut end = rest.len();
         let mut last_space = None;
         for (i, g) in rest.grapheme_indices(true) {
-            w += ruse_core::cells::str_cells(g, false);
+            w += ruse_core::chars::cells::str_cells(g, false);
             if w > cols {
                 end = i;
                 break;
@@ -545,7 +545,7 @@ fn clip(s: &str, cols: usize) -> String {
     let mut w = 0;
     s.graphemes(true)
         .take_while(|g| {
-            w += ruse_core::cells::str_cells(g, false);
+            w += ruse_core::chars::cells::str_cells(g, false);
             w <= cols
         })
         .collect()

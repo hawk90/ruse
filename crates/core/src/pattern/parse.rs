@@ -726,14 +726,14 @@ impl Parser<'_> {
 }
 
 /// A literal character, under 'ignorecase' (`ci`) as the class of every character nvim's `utf_fold`
-/// makes equal to it ([`crate::casemap::vim_fold_class`]).
+/// makes equal to it ([`crate::chars::casemap::vim_fold_class`]).
 ///
 /// With `bytes`, a char of that class in U+0080-U+00FF also takes the escape char of the byte of its
 /// value that is not UTF-8 ([`escape_char`](super::bytes::escape_char)): nvim's NFA engine decodes such
 /// a byte as the char of its value, so `/oÿ` finds `o` and byte 0xFF (#1642). The pattern's start char
 /// is the exception ([`Lowered::byte_start`]).
 fn literal(c: char, ci: bool, bytes: bool) -> String {
-    let class = crate::casemap::vim_fold_class(c).filter(|_| ci);
+    let class = crate::chars::casemap::vim_fold_class(c).filter(|_| ci);
     let own = [u32::from(c)];
     let chars = class.unwrap_or(&own);
     let escapes: String = chars
@@ -762,7 +762,7 @@ fn latin1(c: u32) -> Option<u8> {
 /// Whether [`literal`] makes `c` take a byte that is not UTF-8.
 fn takes_bytes(c: char, ci: bool) -> bool {
     let own = [u32::from(c)];
-    let class = crate::casemap::vim_fold_class(c).filter(|_| ci);
+    let class = crate::chars::casemap::vim_fold_class(c).filter(|_| ci);
     class.unwrap_or(&own).iter().any(|&m| latin1(m).is_some())
 }
 

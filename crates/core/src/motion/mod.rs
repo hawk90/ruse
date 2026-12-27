@@ -3,7 +3,7 @@
 //! shared char-boundary / line helpers used across the editor.
 //!
 //! Word motions come in two flavors: small-word (`w`/`b`/`e`) split where Vim's character class changes
-//! (blank / punctuation / word / emoji / one class per script, [`crate::charclass::vim_class`], #1136), and
+//! (blank / punctuation / word / emoji / one class per script, [`crate::chars::charclass::vim_class`], #1136), and
 //! WORD (`W`/`B`/`E`) split on blanks only. They step one grapheme cluster at a time, as nvim's `inc()` /
 //! `dec()` do, and a cluster takes the class of its first char. All positions land on char boundaries.
 
@@ -12,9 +12,11 @@ mod bracket;
 mod completion;
 mod cursor_word;
 mod find_char;
+pub(super) mod findmatch;
 mod line;
 mod paragraph;
 mod tag;
+pub(super) mod textobj;
 mod word;
 
 // The helpers the rest of the crate reaches as `crate::motion::*` (and `ruse_core::motion::off_phantom`).
@@ -237,9 +239,9 @@ pub enum Motion {
     MethodEndBack,
 }
 
-// Line boundaries are the one implementation in `crate::pos`; re-exported here so motion call sites
+// Line boundaries are the one implementation in `crate::text::pos`; re-exported here so motion call sites
 // (`line_start`/`line_end`) read unchanged.
-pub(crate) use crate::pos::raw::{line_end, line_start};
+pub(crate) use crate::text::pos::raw::{line_end, line_start};
 
 /// Whether motion `m` FAILS from `cursor` (Vim's `clearopbeep`: the command is cancelled, the cursor stays
 /// and the typeahead is flushed, #1085). `op` is an operator waiting for the motion; `visual` is a Visual
@@ -318,7 +320,7 @@ pub(crate) fn fails_with(
             paragraph_landing(b, cur, m == Motion::ParagraphFwd, n).is_none()
         }
         Motion::SentenceFwd | Motion::SentenceBack => {
-            crate::textobj::sentence_motion_fails(b, cur, m == Motion::SentenceFwd, n)
+            crate::motion::textobj::sentence_motion_fails(b, cur, m == Motion::SentenceFwd, n)
         }
         Motion::MatchBracket => match_bracket(b, cur).is_none(),
         Motion::InnerParagraph | Motion::AParagraph => {
@@ -431,7 +433,7 @@ pub(crate) fn target(b: &[u8], cursor: usize, m: Motion, count: u32) -> usize {
         // `)` / `(`: Vim's `findsent`, ported in `textobj` for `is`/`as`, where an empty line is a sentence of
         // its own (`)` from `foo bar` stops on the blank line below it).
         Motion::SentenceFwd | Motion::SentenceBack => {
-            crate::textobj::sentence_motion(b, cur0, m == Motion::SentenceFwd, n)
+            crate::motion::textobj::sentence_motion(b, cur0, m == Motion::SentenceFwd, n)
         }
         // `}` / `{`: a count that runs out of paragraphs fails as a whole (see `paragraph_target`).
         Motion::ParagraphFwd | Motion::ParagraphBack => {
@@ -791,7 +793,7 @@ fn char_span_raw(b: &[u8], cursor: usize, m: Motion, count: u32) -> (usize, usiz
         | Motion::ASentence
         | Motion::Pair { .. }
         | Motion::Quote { .. } => {
-            let (s, e, _) = crate::textobj::op_range(b, cur, m, n);
+            let (s, e, _) = crate::motion::textobj::op_range(b, cur, m, n);
             (s, e)
         }
         Motion::InnerParagraph => paragraph_span(b, cur, n, false),
@@ -1154,7 +1156,7 @@ mod line_pass_tests {
                 paragraph_landing(b, cur, m == Motion::ParagraphFwd, n).is_none()
             }
             Motion::SentenceFwd | Motion::SentenceBack => {
-                crate::textobj::sentence_motion_fails(b, cur, m == Motion::SentenceFwd, n)
+                crate::motion::textobj::sentence_motion_fails(b, cur, m == Motion::SentenceFwd, n)
             }
             Motion::MatchBracket => match_bracket(b, cur).is_none(),
             Motion::InnerParagraph | Motion::AParagraph => {

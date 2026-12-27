@@ -8,7 +8,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::process::ExitStatus;
 
-use crate::child::{ChildHandle, Io, Spec};
+use crate::platform::child::{ChildHandle, Io, Spec};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -128,11 +128,11 @@ impl LspClient {
         root_uri: &str,
         bound: usize,
     ) -> Option<LspClient> {
-        let policy = crate::child::env::EnvPolicy::default();
+        let policy = crate::platform::child::env::EnvPolicy::default();
         let pump = Pump::detached();
         let roots = (root_uri, None);
         let spec = Spec::from(command);
-        let trusted = crate::trust::Trusted::test(true).expect("a test token");
+        let trusted = crate::config::trust::Trusted::test(true).expect("a test token");
         let env = (&policy, std::env::vars_os());
         Self::spawn_lane(spec, &trusted, roots, env, pump, bound).0
     }
@@ -145,12 +145,12 @@ impl LspClient {
     /// with the user's trust in the workspace (`trusted`, INV-TRUST-1).
     pub fn spawn_with(
         command: Spec,
-        trusted: &crate::trust::Trusted,
+        trusted: &crate::config::trust::Trusted,
         roots: (&str, Option<Vec<Folder>>),
-        policy: &crate::child::env::EnvPolicy,
+        policy: &crate::platform::child::env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         pump: Pump,
-    ) -> (Option<LspClient>, crate::child::env::EnvReport) {
+    ) -> (Option<LspClient>, crate::platform::child::env::EnvReport) {
         let bound = crate::sched::LSP_IN_BYTES;
         Self::spawn_lane(command, trusted, roots, (policy, outer), pump, bound)
     }
@@ -158,15 +158,15 @@ impl LspClient {
     /// [`LspClient::spawn_with`] with an ingest lane of `bound` bytes.
     fn spawn_lane(
         mut command: Spec,
-        trusted: &crate::trust::Trusted,
+        trusted: &crate::config::trust::Trusted,
         roots: (&str, Option<Vec<Folder>>),
         (policy, outer): (
-            &crate::child::env::EnvPolicy,
+            &crate::platform::child::env::EnvPolicy,
             impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         ),
         pump: Pump,
         bound: usize,
-    ) -> (Option<LspClient>, crate::child::env::EnvReport) {
+    ) -> (Option<LspClient>, crate::platform::child::env::EnvReport) {
         command.stdin(Io::Piped).stdout(Io::Piped);
         let server = Path::new(command.get_program())
             .file_name()
@@ -175,7 +175,7 @@ impl LspClient {
         // group (#1923), the environment the user's policy builds, the group registry, and a null stderr
         // (the class's, #2474).
         let (spawned, report) = command.spawn_workspace(trusted, policy, outer);
-        crate::log::lsp_env(&server, report.received.len(), report.held_back.len());
+        crate::observe::log::lsp_env(&server, report.received.len(), report.held_back.len());
         (Self::start(spawned, server, roots, pump, bound), report)
     }
 
@@ -191,11 +191,11 @@ impl LspClient {
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
-                crate::log::lsp_spawn_failed(&server, &e);
+                crate::observe::log::lsp_spawn_failed(&server, &e);
                 return None;
             }
         };
-        crate::log::lsp_spawned(&server, child.id());
+        crate::observe::log::lsp_spawned(&server, child.id());
         let stdin = child.take_stdin()?;
         let stdout = child.take_stdout()?;
         let egress = pump.clone();
@@ -274,7 +274,7 @@ impl LspClient {
             Sent::Queued => true,
             Sent::Full => {
                 self.degraded = true;
-                crate::log::degrade("lsp", "write_queue_full", "");
+                crate::observe::log::degrade("lsp", "write_queue_full", "");
                 false
             }
             Sent::Closed => false,
@@ -499,7 +499,7 @@ impl LspClient {
     fn refused(&mut self, sent: Sent) {
         if sent == Sent::Full {
             self.degraded = true;
-            crate::log::degrade("lsp", "write_queue_full", "");
+            crate::observe::log::degrade("lsp", "write_queue_full", "");
         }
     }
 
@@ -1132,7 +1132,7 @@ fn shutdown_grace() -> Duration {
     if let Some(grace) = SHUTDOWN_WAIT.with(std::cell::Cell::get) {
         return grace;
     }
-    crate::debug_env::duration("RUSE_DEBUG_SHUTDOWN_GRACE_MS", SHUTDOWN_GRACE)
+    crate::observe::debug_env::duration("RUSE_DEBUG_SHUTDOWN_GRACE_MS", SHUTDOWN_GRACE)
 }
 
 /// Start stopping the `(kind, client)` pairs together at `now` with the shutdown grace (debug-raised by
@@ -1264,7 +1264,7 @@ struct Stopping<C> {
     report: bool,
     /// The reaper's job that ends its process.
     #[cfg(unix)]
-    job: crate::child::ServerJob,
+    job: crate::platform::child::ServerJob,
     /// The process was killed (off Unix, in `Ending`).
     #[cfg(not(unix))]
     killed: bool,
@@ -1510,7 +1510,7 @@ impl<C: BorrowMut<LspClient>> ServerStop<C> {
         for s in &mut self.stops {
             let c = s.client.borrow_mut();
             if s.report {
-                crate::log::lsp_stopped(&c.server);
+                crate::observe::log::lsp_stopped(&c.server);
             }
             // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the
             // server does not end it: close the lane, so its send fails and it returns (RFC-0038 B4).
@@ -1539,7 +1539,7 @@ fn schedule(now: Instant, grace: Duration, flush: Duration) -> (Instant, Instant
     #[cfg(unix)]
     {
         let watch = now + grace + flush + super::process::EXIT_GRACE;
-        let end = watch + super::process::TERM_GRACE + crate::child::KILL_GRACE;
+        let end = watch + super::process::TERM_GRACE + crate::platform::child::KILL_GRACE;
         (watch, end + READER_GRACE)
     }
     #[cfg(not(unix))]
@@ -1820,7 +1820,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_server_gets_its_environment_from_the_policy() {
-        use crate::child::env::EnvPolicy;
+        use crate::platform::child::env::EnvPolicy;
         let dir = crate::TestDir::new("lsp-env");
         let sh = std::env::var_os("PATH").unwrap_or_default();
         let outer = || {
@@ -1846,7 +1846,7 @@ mod tests {
             .arg(&out);
             let (client, report) = LspClient::spawn_with(
                 cmd.into(),
-                &crate::trust::Trusted::test(true).expect("a test token"),
+                &crate::config::trust::Trusted::test(true).expect("a test token"),
                 ("file:///", None),
                 policy,
                 outer(),
@@ -1986,10 +1986,10 @@ mod tests {
             .args(["--method-log", "methods"])
             .args(extra)
             .current_dir(dir);
-        let policy = crate::child::env::EnvPolicy::default();
+        let policy = crate::platform::child::env::EnvPolicy::default();
         let (c, _) = LspClient::spawn_with(
             cmd.into(),
-            &crate::trust::Trusted::test(true).expect("a test token"),
+            &crate::config::trust::Trusted::test(true).expect("a test token"),
             ("file:///", None),
             &policy,
             std::env::vars_os(),
@@ -2229,7 +2229,7 @@ mod tests {
             + flush
             + super::super::process::EXIT_GRACE
             + super::super::process::TERM_GRACE
-            + crate::child::reap::KILL_GRACE
+            + crate::platform::child::reap::KILL_GRACE
             + READER_GRACE;
         assert_eq!(stop.phase(), Phase::Ending { look });
         assert_eq!(stop.next_deadline(), Some(look));
@@ -2266,11 +2266,14 @@ mod tests {
             stop.phase()
         );
         // No more steps: the reaper alone ends the server.
-        let (end, events) = crate::child::reap::trace::wait_end(pid, since, HANG_GUARD);
+        let (end, events) = crate::platform::child::reap::trace::wait_end(pid, since, HANG_GUARD);
         assert!(
             matches!(
                 end,
-                Some((_, crate::child::reap::trace::Event::Reaped(Some(_))))
+                Some((
+                    _,
+                    crate::platform::child::reap::trace::Event::Reaped(Some(_))
+                ))
             ),
             "the server outlived the cut watch: {events:?}"
         );
@@ -2295,11 +2298,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(matches!(stop.phase(), Phase::Asking { .. }));
-        let (_, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
+        let (_, events) = crate::platform::child::reap::trace::wait_end(pid, since, Duration::ZERO);
         assert!(
             !events
                 .iter()
-                .any(|&(_, e)| matches!(e, crate::child::reap::trace::Event::Peeked)),
+                .any(|&(_, e)| matches!(e, crate::platform::child::reap::trace::Event::Peeked)),
             "the loop peeked a stopping server's pid: {events:?}"
         );
         stop.stops[0].job.hurry(Instant::now());
@@ -2308,7 +2311,7 @@ mod tests {
     /// Whether `c`'s server was reaped (it is no longer our child).
     #[cfg(unix)]
     fn stop_is_reaped(c: &LspClient) -> bool {
-        crate::child::reap::peek(server_pid(&c.child)).is_err()
+        crate::platform::child::reap::peek(server_pid(&c.child)).is_err()
     }
 
     /// RFC-0050 T14: a stop dropped mid-flight (`Asking`) is finished by its drop: when the drop returns the
@@ -2324,9 +2327,13 @@ mod tests {
         let stop = ServerStop::begin([&mut c], HANG_GUARD, since, None);
         assert!(matches!(stop.phase(), Phase::Asking { .. }));
         drop(stop);
-        let (end, events) = crate::child::reap::trace::wait_end(pid, since, Duration::ZERO);
+        let (end, events) =
+            crate::platform::child::reap::trace::wait_end(pid, since, Duration::ZERO);
         assert!(
-            matches!(end, Some((_, crate::child::reap::trace::Event::Reaped(_)))),
+            matches!(
+                end,
+                Some((_, crate::platform::child::reap::trace::Event::Reaped(_)))
+            ),
             "the drop returned before the reap: {events:?}"
         );
         let got = methods(&dir);
@@ -2421,7 +2428,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn suspend_and_resume_reach_the_server_group() {
-        use crate::child::groups::{is_live, signal_members as signal_each};
+        use crate::platform::child::groups::{is_live, signal_members as signal_each};
         let dir = crate::TestDir::new("lsp-group-stop");
         let (c, helper, _tether) = server_with_helper(&dir);
         let server = server_pid(&c.child);
@@ -2688,7 +2695,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn spawn_failure_exit_and_stop_are_logged() {
-        let lines = crate::log::tests::Capture::run(|| {
+        let lines = crate::observe::log::tests::Capture::run(|| {
             assert!(
                 LspClient::spawn(Command::new("/nonexistent/ruse-no-such-server"), "file:///")
                     .is_none()
@@ -2708,7 +2715,7 @@ mod tests {
             stays.args(["-c", &crate::FakeServer::new().idle()]);
             drop(LspClient::spawn(stays, "file:///").expect("sh starts"));
         });
-        let failed = crate::log::tests::line(&lines, "lsp.spawn_failed");
+        let failed = crate::observe::log::tests::line(&lines, "lsp.spawn_failed");
         assert!(
             failed.contains("server=\"ruse-no-such-server\"") && !failed.contains("/nonexistent")
         );

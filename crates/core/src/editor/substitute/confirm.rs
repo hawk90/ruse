@@ -65,7 +65,7 @@ impl EditorState {
             return none;
         };
         let bytes = self.doc.bytes();
-        let cursor_line = crate::pos::raw::line_of(bytes, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(bytes, self.view.cursor);
         let (first, mut last) = resolve_line_range(range, &line_spans(bytes), cursor_line);
         if answer == SubAnswer::Last {
             last = subs[stop].line;

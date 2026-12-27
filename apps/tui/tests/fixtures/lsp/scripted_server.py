@@ -15,7 +15,7 @@ References and rename work on the word `foo` (#1019): the references to it are e
 document was opened with, then the first `foo` in `b.rs` beside it (a file the editor has not opened);
 a rename replaces each `foo` in the opened text with the new name.
 
-For the framing tests (apps/tui/tests/pty_lsp_frames.rs, #911):
+For the framing tests (apps/tui/tests/lsp/frames.rs, #911):
 
 - `--ready-file NAME` creates the file NAME in the working directory on `textDocument/didOpen`, which the
   client sends only after it read the `initialize` reply;
@@ -75,7 +75,7 @@ pty_lsp_roots.rs, pty_lsp_diagnostics.rs, pty_lsp_command_edits.rs):
   that inserts `// fixed` above the first line of the document the action was asked for, then answer the
   command (the client's answer to `s1` goes to `--message-log`).
 
-For the repaint test (apps/tui/tests/pty_repaint.rs, INV-REPAINT, #2469):
+For the repaint test (apps/tui/tests/screen/repaint.rs, INV-REPAINT, #2469):
 
 - `--push-edit-on NAME`: once a document is open and the file NAME exists in the working directory (looked
   for every 20 ms on a thread of its own), send one unsolicited `workspace/applyEdit` (id `p1`, no command

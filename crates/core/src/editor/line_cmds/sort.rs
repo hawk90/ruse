@@ -3,11 +3,11 @@
 //! ([`first_float`], a `strtod` prefix reader).
 
 use super::{buffer_lines, line_start_of};
-use crate::edit::{Edit, EditList};
 use crate::editor::{line_spans, resolve_line_range, EditorState, SortKind, SortOptions, SubRange};
 use crate::motion;
 use crate::pattern::{Regex, RegexError};
-use crate::pos::BytePos;
+use crate::text::edit::{Edit, EditList};
+use crate::text::pos::BytePos;
 
 impl EditorState {
     /// `:[range]sort[!] [i][n][r][u] [/pattern/]` — sort the range's lines (whole file when the caller
@@ -33,7 +33,7 @@ impl EditorState {
             return Ok(0);
         }
         let spans = line_spans(hay);
-        let cursor_line = crate::pos::raw::line_of(hay, self.view.cursor);
+        let cursor_line = crate::text::pos::raw::line_of(hay, self.view.cursor);
         let (first, last) = resolve_line_range(range, &spans, cursor_line);
         let last = last.min(lines.len() - 1);
         let first = first.min(last);

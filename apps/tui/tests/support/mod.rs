@@ -13,6 +13,7 @@
 
 pub mod fake_lsp;
 pub mod hygiene;
+pub mod parity_ratchet;
 pub use hygiene::proc_probe;
 pub use hygiene::TestDir;
 #[allow(unused_imports, reason = "each test binary uses a subset")]
@@ -88,7 +89,7 @@ fn full_rows(bytes: &[u8]) -> Vec<String> {
 
 /// One parse of `bytes` through a VT grid of the PTY's 24x80: every row's whole 80 cells, and the cursor.
 fn parse_grid(bytes: &[u8]) -> (Vec<String>, (u16, u16)) {
-    let mut grid = ruse_tui::term_grid::Grid::new(24, 80);
+    let mut grid = ruse_tui::vterm::grid::Grid::new(24, 80);
     vte::Parser::new().advance(&mut grid, bytes);
     let rows = (0..24)
         .map(|r| {

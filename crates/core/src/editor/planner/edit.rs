@@ -210,7 +210,7 @@ fn plan_increment_number(
     delta: i64,
 ) -> Plan {
     // `CTRL-A`/`CTRL-X`: adjust the number under or after the cursor on the current line (`incr_number`).
-    let ls = crate::pos::raw::line_start(b, cur);
+    let ls = crate::text::pos::raw::line_start(b, cur);
     let le = line_end(b, cur);
     match incr_number(b, ls, le, cur, delta, None) {
         Some((start, old_len, bytes, cursor)) => edit(

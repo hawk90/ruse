@@ -12,9 +12,8 @@ the delta, biased (like spec-validate) toward ZERO false positives:
     (a split moved the code). Scanned in docs/ and spec/ Markdown AND in spec/**/*.yaml, where
     `evidence:`/`source:` lists cite code. Dated records quote the tree as it was and are
     skipped: docs/reviews/, accepted/rejected RFCs, and the spec/DECISIONS.md log.
-  * docs/contributing/module-layout.md re-measured (rusekit.docs.module_layout, #1689): a structural
-    mismatch (the L2 `x/mod.rs` set, the T3 directory list, the hub set) -> ERROR; a stale volatile
-    tally -> WARN. `--write` rewrites the stale numbers.
+  * the layout rules P1-P3 of docs/contributing/module-layout.md (rusekit.docs.module_layout, RFC-0054
+    R5): a file that breaks one, or a stale exception row -> ERROR.
   * a `path.rs::name` evidence reference whose file exists but defines no `name` -> WARN.
     Rule: only the FIRST `::` segment is checked, and it must appear in the file as
     `fn|struct|enum|trait|type|const|static|mod|union|macro_rules! <name>` (a plain grep, no

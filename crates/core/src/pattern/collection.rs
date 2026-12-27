@@ -162,7 +162,7 @@ impl CollSet {
         let inside = |x: u32| self.ranges.iter().any(|&(lo, hi)| lo <= x && x <= hi);
         let mut extra = String::new();
         let mut folded = Vec::new();
-        for class in crate::casemap::vim_fold_classes() {
+        for class in crate::chars::casemap::vim_fold_classes() {
             if class.iter().any(|&m| inside(m)) {
                 for &m in class.iter().filter(|&&m| !inside(m)) {
                     extra.push_str(&format!(r"\x{{{m:X}}}"));

@@ -15,7 +15,7 @@ version in spec/parity/upstreams.yaml). Three steps:
    and keep the screen text.
 3. Write the pieces, the screens (trailing blanks trimmed) and their names as the fixture.
 
-After regenerating, run `RUSE_VTTEST_DUMP=1 cargo test -p ruse-tui --test term_grid_vttest -- --nocapture`
+After regenerating, run `RUSE_VTTEST_DUMP=1 cargo test -p ruse-tui --test vterm vttest -- --nocapture`
 and review every changed screen, and the KNOWN_DIVERGENT list in that test, before committing.
 """
 

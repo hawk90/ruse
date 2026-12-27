@@ -9,7 +9,7 @@ The crate graph (`cargo metadata`) cannot see edges inside a crate, so these rul
     carries the view's marks and records the change (#691: Ex mutators that bypassed it corrupted files).
 
 Comments and string/char literals are blanked first (prose that names a pattern is not a use), and test
-code is skipped: files named `tests.rs` or `*_tests.rs`, and every item under a `cfg` that implies `test`
+code is skipped: files named `tests.rs` or `*_tests.rs`, files under a `src/**/tests/` hub (RFC-0054 U4), and every item under a `cfg` that implies `test`
 (`#[cfg(test)]`, `#[cfg(all(test, unix))]`, a test-only field or statement; RFC-0049 slice 0b). The scan is a
 direct-use check, line-based after blanking; it does not follow a use through another module.
 """
@@ -24,7 +24,7 @@ from rusekit import repo
 from rusekit.arch import rust_attrs
 from rusekit.gov.rust_discipline import strip_comments_strings
 
-_TEST_FILE = re.compile(r"(^|/)(tests|[a-z_]+_tests)\.rs$")
+_TEST_FILE = re.compile(r"(^|/)(tests|[a-z_]+_tests)\.rs$|(^|/)src/(?:[^/]+/)*tests/")
 
 
 def blank_test_items(code: str) -> str:

@@ -3,8 +3,8 @@
 
 tools/parity/oracle.py captures what KEYS do; this harness captures what a PATTERN matches. For each
 (pattern, subject, case options) it asks the pinned Neovim where the first match is, and writes the
-answers into a generated Rust table (crates/core/tests/pattern_oracle/cases.rs) that
-crates/core/tests/pattern_oracle.rs replays against `ruse_core::Regex::compile` + `find_at`.
+answers into a generated Rust table (crates/core/tests/pattern/cases.rs) that
+crates/core/tests/pattern/oracle.rs replays against `ruse_core::Regex::compile` + `find_at`.
 
 HOW A MATCH IS OBSERVED (read-only, one fresh `nvim -u NONE -i NONE` process for the whole table):
     - A one-line subject, no 'smartcase': `matchstrpos(subject, pattern)` — the byte span [start, end)
@@ -623,7 +623,7 @@ CASES: list[str | tuple[str, str | list[str], str, str]] = [
     (r"ß", "SS", "ic", ""),
     (r"ss", "ß", "ic", ""),
     # nvim does not fold ẞ (U+1E9E) to ß; the regex crate does. ruse folds by nvim's `utf_fold` classes
-    # (crates/core/src/case_tables.rs) instead of the engine's (#1112).
+    # (crates/core/src/chars/case_tables.rs) instead of the engine's (#1112).
     (r"ß", "ẞ", "ic", ""),
     (r"ẞ", "ß", "ic", ""),
     (r"\%u1e9e", "ß", "ic", ""),

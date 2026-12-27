@@ -6,7 +6,7 @@ use super::lex::{
     skip_string, skipwhite, starts, strend, MARK_COMMENT, MARK_RAW,
 };
 use super::{Ci, Pos};
-use crate::findmatch::scan::{backslashes_before, MatchScan, MatchStep};
+use crate::motion::findmatch::scan::{backslashes_before, MatchScan, MatchStep};
 
 /// The scan position as the C indent's [`Pos`] (1-based line).
 fn to_pos((lnum, col): (usize, usize)) -> Pos {

@@ -47,12 +47,12 @@ pub(crate) struct Msg {
 
 impl Msg {
     /// A message of `kind`. An error or a warning takes the code its text starts with (`E486: …`), looked
-    /// up in the code tables (`crate::codes`); nothing else has one, whatever its text (nvim numbers no
+    /// up in the code tables (`crate::ui::codes`); nothing else has one, whatever its text (nvim numbers no
     /// report).
     pub(crate) fn new(kind: Kind, text: impl Into<String>) -> Msg {
         let text = text.into();
         let code = match kind {
-            Kind::Error | Kind::Warning => crate::codes::of_message(&text),
+            Kind::Error | Kind::Warning => crate::ui::codes::of_message(&text),
             Kind::Info | Kind::Echo => None,
         };
         Msg {
@@ -315,7 +315,7 @@ impl Status {
         // An error or warning is logged once, here where it is given (#966), unless its owner logged it
         // with a richer event; `:silent!` hid it on purpose. A report is one event with every link's code.
         if self.silence != Silence::All && !logged {
-            crate::log::message(kind, &codes.join(","), len);
+            crate::observe::log::message(kind, &codes.join(","), len);
         }
         if cause_only {
             links.truncate(1);
@@ -670,7 +670,7 @@ pub(crate) fn parse_messages(line: &str) -> Option<Result<MessagesCmd, MessagesE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::set_cmd::messagesopt_history;
+    use crate::input::options::set::messagesopt_history;
 
     fn kept(s: &Status) -> Vec<&str> {
         s.history().last(None).collect()
@@ -680,7 +680,7 @@ mod tests {
     /// echo, and an error under `:silent!` are not.
     #[test]
     fn errors_and_warnings_are_logged_once_without_their_text() {
-        let lines = crate::log::tests::Capture::run(|| {
+        let lines = crate::observe::log::tests::Capture::run(|| {
             let mut s = Status::default();
             s.error("E486: Pattern not found: secret-text");
             s.warn("W10: Warning: Changing a readonly file");
@@ -704,7 +704,7 @@ mod tests {
     /// drops both.
     #[test]
     fn errors_and_warnings_carry_their_code() {
-        use crate::codes::{E486, E492, W10};
+        use crate::ui::codes::{E486, E492, W10};
         let mut s = Status::default();
         s.error("E486: Pattern not found: x");
         assert_eq!(s.code(), Some(E486));
@@ -741,7 +741,7 @@ mod tests {
     /// logged gives no `message` event. An empty list is no report.
     #[test]
     fn a_report_on_its_own_shows_its_cause_and_keeps_each_link() {
-        use crate::codes::{LSP_FRAME_ERROR, LSP_REQUEST_FAILED};
+        use crate::ui::codes::{LSP_FRAME_ERROR, LSP_REQUEST_FAILED};
         assert_eq!(ErrorReport::of(vec![Msg::echo("")]), None);
         let report = ErrorReport::of(vec![
             Msg::coded(
@@ -757,7 +757,7 @@ mod tests {
         ])
         .expect("two links");
         let mut s = Status::default();
-        let lines = crate::log::tests::Capture::run(|| s.report_cause_logged(report));
+        let lines = crate::observe::log::tests::Capture::run(|| s.report_cause_logged(report));
         assert!(
             !lines.iter().any(|l| l.contains("event=\"message\"")),
             "{lines:#?}"
@@ -783,7 +783,7 @@ mod tests {
         ])
         .expect("two links");
         let mut s = Status::default();
-        let lines = crate::log::tests::Capture::run(|| s.report(report));
+        let lines = crate::observe::log::tests::Capture::run(|| s.report(report));
         let msgs: Vec<_> = lines
             .iter()
             .filter(|l| l.contains("event=\"message\""))
@@ -1003,7 +1003,7 @@ mod tests {
         );
         assert_eq!(messagesopt_history("wait:5,history:1"), Some(1));
         // `wait:` counts only without `hit-enter` (RFC-0027 §5).
-        use crate::input::set_cmd::messagesopt_wait;
+        use crate::input::options::set::messagesopt_wait;
         assert_eq!(messagesopt_wait("wait:2000,history:500"), Some(2000));
         assert_eq!(messagesopt_wait("wait:0,history:1"), Some(0));
         assert_eq!(messagesopt_wait("hit-enter,wait:5,history:1"), None);

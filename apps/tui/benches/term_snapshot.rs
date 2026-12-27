@@ -9,8 +9,8 @@
 mod unix {
     use criterion::{criterion_group, BenchmarkId, Criterion};
     use ruse_core::Workspace;
-    use ruse_tui::term_grid::{ChunkParser, Grid};
     use ruse_tui::term_snapshot_text;
+    use ruse_tui::vterm::grid::{ChunkParser, Grid};
 
     const ROWS: u16 = 24;
     const COLS: u16 = 80;

@@ -1,0 +1,4 @@
+# RFC-0054 R0 renames: N4 (base) and N3 (format_ stutter).
+apps/tui/src/input/feed/normal/base.rs	apps/tui/src/input/feed/normal/grammar.rs
+crates/core/src/editor/format/format_lines.rs	crates/core/src/editor/format/lines.rs
+crates/core/src/editor/format/internal_format.rs	crates/core/src/editor/format/internal.rs

@@ -44,7 +44,7 @@ pub fn load_mode(paths: &ConfigPaths, safe: Option<SafeMode>) -> Config {
             Err(state) => {
                 if state != LayerState::Absent {
                     cfg.diagnostics.push(Diagnostic {
-                        code: crate::codes::CONFIG_WORKSPACE_INERT.as_str(),
+                        code: crate::ui::codes::CONFIG_WORKSPACE_INERT.as_str(),
                         message: format!(
                             "workspace config {} is {}: not loaded (:trust to load it)",
                             short_path(&path),
@@ -109,10 +109,12 @@ fn workspace_gate(
     let Some(trust_dir) = trust_dir else {
         return Err(LayerState::Untrusted);
     };
-    let Some(recorded) = crate::trust::TrustStore::new(trust_dir.to_path_buf()).lookup(root) else {
+    let Some(recorded) =
+        crate::config::trust::TrustStore::new(trust_dir.to_path_buf()).lookup(root)
+    else {
         return Err(LayerState::Untrusted);
     };
-    match crate::trust::ruse_dir_snapshot(root) {
+    match crate::config::trust::ruse_dir_snapshot(root) {
         Ok(snap) if snap.hash == recorded => snap.config.ok_or_else(|| {
             LayerState::Quarantined("not a regular file (a symbolic link is not followed)".into())
         }),
@@ -183,7 +185,7 @@ fn quarantine(cfg: &mut Config, kind: LayerKind, path: &Path, why: String) -> Ve
 
 fn quarantined(path: &Path, why: &str) -> Diagnostic {
     Diagnostic {
-        code: crate::codes::CONFIG_LAYER_QUARANTINED.as_str(),
+        code: crate::ui::codes::CONFIG_LAYER_QUARANTINED.as_str(),
         message: format!("{}: {why}; the file is ignored", short_path(path)),
     }
 }

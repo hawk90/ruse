@@ -36,7 +36,7 @@ pub const DEFAULT_CINSCOPEDECLS: &str = "public,protected,private";
 #[derive(Clone, Copy, Debug)]
 pub struct CEnv<'a> {
     /// `'tabstop'`, `'vartabstop'` and `'display'` `uhex` (#1640).
-    pub ts: crate::cells::CellRules,
+    pub ts: crate::chars::cells::CellRules,
     /// `'cinoptions'`, parsed.
     pub cino: CinOptions,
     /// `'cinwords'`.

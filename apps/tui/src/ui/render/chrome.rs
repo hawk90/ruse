@@ -53,11 +53,11 @@ pub(crate) struct CmdMenu<'a> {
     pub listing: Option<&'a [crate::input::complete::Item]>,
 }
 
-/// The cells `s` paints across: the buffer's width model ([`ruse_core::cells::str_cells`]), as the
+/// The cells `s` paints across: the buffer's width model ([`ruse_core::chars::cells::str_cells`]), as the
 /// [`screen::Screen`] paints it (control chars as `^X`), so a menu's columns line up with what is drawn
 /// and with nvim's `strdisplaywidth()` (#2067).
 fn cells(s: &str) -> usize {
-    ruse_core::cells::str_cells(s, false)
+    ruse_core::chars::cells::str_cells(s, false)
 }
 
 /// `s` cut to at most `w` cells, never through a wide glyph (one that would cross the edge is left out),
