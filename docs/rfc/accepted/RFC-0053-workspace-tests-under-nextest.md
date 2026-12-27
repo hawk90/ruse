@@ -464,7 +464,7 @@ Every site that changes in the implementation PR. Paths are from the repo root.
 
 | Site | Change |
 | --- | --- |
-| `~/.claude/projects/-Users-hawk-Workspaces-ruse/scripts/chain-pr.sh:22` | pushes with `CARGO_BUILD_JOBS=6 RUST_TEST_THREADS=6` and no `NEXTEST_TEST_THREADS`. Under R7's refusal every chained push would fail; it gains `NEXTEST_TEST_THREADS=6` before the switch merges |
+| the local push helper script (`chain-pr.sh`, out of repo) | pushes with `CARGO_BUILD_JOBS=6 RUST_TEST_THREADS=6` and no `NEXTEST_TEST_THREADS`. Under R7's refusal every chained push would fail; it gains `NEXTEST_TEST_THREADS=6` before the switch merges |
 | the agent briefs and memory notes that state the cap as `RUST_TEST_THREADS` | name `NEXTEST_TEST_THREADS` as well |
 
 **Merge gate.** The diff touches `.github/workflows/**`, so under AGENTS.md the implementation PR goes to
