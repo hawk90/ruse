@@ -11,8 +11,9 @@ the feed a user's typing gives, #2558) and through ruse's real key path (the ign
 committed parity ratchet). A case diverges when that comparator reports a difference that the normalisation
 below does not drop. Each divergence class (the fields that differ x the kind of the last command) is then
 minimised by delta debugging (ddmin) over the session's commands, its buffer lines, its keys and the words of its
-lines, repeated until a pass removes nothing, and printed as a fixture line for `tools/parity/fixtures/nvim/i<issue>.jsonl`. Only a candidate that differs
-on the same fields is kept; triage checks the cause.
+lines, repeated until a pass removes nothing, and printed as a fixture line for
+`tools/parity/fixtures/nvim/i<issue>.jsonl`. Only a candidate that differs on the same fields is kept; triage
+checks the cause.
 
 The run is bounded: generation and comparison stop at `--cases` or half of `--budget-s`, minimisation at the
 budget; what is left unminimised is reported as found. The budget is checked between rounds, so the last round
