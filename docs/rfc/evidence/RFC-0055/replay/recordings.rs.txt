@@ -1,0 +1,42 @@
+//! RFC-0055 § 5 replay probe (evidence, not built by the workspace): every `*.rec` under $RUSE_REC_DIR (one read(2) per line,
+//! `<ms> <hex>`) fed read by read through crossterm 0.29's own loop (`pristine::Parser`, `more = false` as a
+//! short read gives) and through ruse's `Decoder`, which expires a held escape when the next read is more
+//! than 50 ms away (Vim's 'ttimeoutlen', the session timer of RFC-0030 R3) and at the end.
+use super::pristine::{InternalEvent, Parser};
+use super::*;
+
+fn reads(path: &std::path::Path) -> Vec<(u64, Vec<u8>)> {
+    std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.trim().is_empty()).map(|l| {
+        let mut it = l.split_whitespace();
+        let ms: u64 = it.next().unwrap().parse().unwrap();
+        (ms, it.map(|h| u8::from_str_radix(h, 16).unwrap()).collect())
+    }).collect()
+}
+
+#[test]
+fn replay_recordings() {
+    let Ok(dir) = std::env::var("RUSE_REC_DIR") else { return };
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "rec")).collect();
+    files.sort();
+    for f in files {
+        let rs = reads(&f);
+        let mut p = Parser::default();
+        let mut old = Vec::new();
+        for (_, b) in &rs {
+            p.advance(b, false);
+            old.extend(p.by_ref().filter_map(|ie| match ie { InternalEvent::Event(e) => Some(e), _ => None }));
+        }
+        let mut d = Decoder::new();
+        let mut new = Vec::new();
+        for (i, (ms, b)) in rs.iter().enumerate() {
+            d.feed(b);
+            let gap = rs.get(i + 1).map_or(u64::MAX, |(n, _)| n - ms);
+            if gap > 50 && d.pending() == Pending::Escape { d.expire(); }
+            new.extend(std::iter::from_fn(|| d.pop()));
+        }
+        d.expire();
+        new.extend(std::iter::from_fn(|| d.pop()));
+        println!("== {}\n  crossterm 0.29 ({} errors): {:?}\n  ruse decoder: {:?}", f.display(), p.errors, old, new);
+    }
+}
