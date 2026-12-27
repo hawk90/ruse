@@ -118,13 +118,14 @@ class InventoryTest(unittest.TestCase):
         needles = mp.machine_needles()
         self.assertTrue(os.environ.get("HOME"), "HOME must be set for this check to mean anything")
         hits = []
-        for dirpath, _dirs, files in os.walk(INVENTORY):
-            for f in files:
-                p = os.path.join(dirpath, f)
-                with open(p, encoding="utf-8") as fh:
-                    for lineno, line in enumerate(fh, 1):
-                        if any(mp.contains_path(line, needle) for needle in needles):
-                            hits.append(f"{os.path.relpath(p, REPO)}:{lineno}")
+        # Committed files only: an untracked one (a Finder .DS_Store) is not an inventory.
+        tracked = subprocess.run(["git", "-C", REPO, "ls-files", "-z", "--", INVENTORY],
+                                 capture_output=True, text=True, timeout=30, check=True).stdout.split("\0")
+        for rel in filter(None, tracked):
+            with open(os.path.join(REPO, rel), encoding="utf-8") as fh:
+                for lineno, line in enumerate(fh, 1):
+                    if any(mp.contains_path(line, needle) for needle in needles):
+                        hits.append(f"{rel}:{lineno}")
         self.assertEqual(hits, [], "a machine path reached a committed inventory; regenerate with the extractor")
 
     def test_the_scan_sees_a_planted_home(self):
@@ -156,7 +157,9 @@ def _shape_hits(paths, shape) -> list[str]:
 
 class StaticShapeTest(unittest.TestCase):
     def test_no_inventory_holds_a_machine_path_shape(self):
-        files = [os.path.relpath(os.path.join(d, f), REPO) for d, _s, fs in os.walk(INVENTORY) for f in fs]
+        out = subprocess.run(["git", "-C", REPO, "ls-files", "-z", "--", INVENTORY],
+                             capture_output=True, text=True, timeout=30, check=True).stdout
+        files = [f for f in out.split("\0") if f]
         self.assertTrue(files)
         self.assertEqual(_shape_hits(files, INVENTORY_SHAPES), [])
 
