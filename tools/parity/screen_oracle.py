@@ -14,7 +14,7 @@ a wide glyph's right half as `""`, as ruse's golden leaves it out. The caret is 
 read yet (text first); `--embed` is the upgrade path if they need more than `nvim__inspect_cell`.
 
 THE NORMALISATION, the same for every fixture (stated once; the Rust test states the ruse half):
-    nvim runs `-u NONE -i NONE -n` with `laststatus=3` (one global bar and `─` dividers, as ruse), `scrolloff=3`
+    nvim runs `-u NONE -i NONE -n` with `laststatus=3` (one global bar and `─` dividers, as ruse), `scrolloff=5`
     (ruse's default), `splitright splitbelow` (where ruse opens a split, #634), and a `'foldtext'` that paints
     ruse's summary `▸ N lines: text` (#637), so a closed fold is compared by its row, its width and its fill,
     not by its summary's words. Only the window rows are compared: the last two rows (ruse's bar, nvim's global
@@ -65,7 +65,7 @@ _ISSUE_FILE = re.compile(r"i([1-9][0-9]*)\.jsonl")
 FEEDS = ("typed",)
 FIXTURE_KEYS = {"name", "lines", "size", "keys", "set", "feed", "resize"}
 # The options every run starts from (see THE NORMALISATION).
-BASE_SET = "laststatus=3 scrolloff=3 splitright splitbelow"
+BASE_SET = "laststatus=3 scrolloff=5 splitright splitbelow"
 # ruse's fold summary (`folds::summary`): `▸ N lines: text`, the first line trimmed, `▸ N lines` when it is
 # blank. #637 tracks nvim's own default `+--  N lines: text`.
 FOLDTEXT = (
@@ -110,7 +110,8 @@ local function frame()
     rows[#rows + 1] = row
   end
   local wp = vim.fn.win_screenpos(0)
-  return { text = rows, caret = { wp[1] - 1 + vim.fn.winline() - 1, wp[2] - 1 + vim.fn.wincol() - 1 } }
+  return { text = rows, caret = { wp[1] - 1 + vim.fn.winline() - 1, wp[2] - 1 + vim.fn.wincol() - 1 },
+           skipcol = vim.fn.winsaveview().skipcol }
 end
 local function observe()
   local st = {
@@ -295,7 +296,7 @@ def _nvim(payload: dict) -> dict:
 
 
 def run_screen(spec: dict, typed: bool | None = None) -> dict:
-    """The pinned nvim's frames for `spec`: `{"mode", "emsg", "frames": [{"text": [rows], "caret": [r, c]}]}`,
+    """The pinned nvim's frames for `spec`: `{"mode", "emsg", "frames": [{"text", "caret", "skipcol"}]}`,
     the first frame after the keys, then one per `resize` step. `typed` overrides the fixture's feed."""
     if typed is None:
         typed = feeds_typed(spec)
@@ -445,19 +446,34 @@ def feed_problems(specs: list[dict], frames: dict[str, list], run=None) -> list[
     return problems
 
 
+# Opt-in: only a fixture whose name carries this tag is checked, not every fixture that sets 'smoothscroll'.
+# Such a fixture is evidence for a smooth scroll, so nvim must show its first line from a skipped column
+# (`winsaveview().skipcol` > 0) after the keys, or its keys scrolled nothing. A change to the normalisation
+# ('scrolloff' 3 -> 5, #2576) cancelled three such scrolls without a word.
+SCROLL_TAG = "smoothscroll"
+
+
+def scroll_problem(spec: dict, got: dict) -> str | None:
+    """Why `got` is no evidence for a fixture tagged SCROLL_TAG, or None."""
+    if SCROLL_TAG in spec["name"] and not got["frames"][0].get("skipcol"):
+        return (f"`{spec['name']}`: named for a smooth scroll, but nvim's skipcol after the keys is 0: they "
+                f"scrolled nothing; give it more rows or a longer line")
+    return None
+
+
 def capture(spec: dict) -> dict:
     """One fixture's corpus entry: its input, then `expect`, nvim's frames."""
     got = run_screen(spec)
-    if problem := settled_problem(spec, got):
+    if problem := settled_problem(spec, got) or scroll_problem(spec, got):
         raise OracleError(problem)
     entry: dict = {"name": spec["name"], "lines": spec["lines"], "size": spec["size"], "keys": spec["keys"]}
     for key in ("set", "feed", "resize"):
         if spec.get(key):
             entry[key] = spec[key]
     first, *after = got["frames"]
-    expect: dict = {"text": first["text"], "caret": first["caret"]}
+    expect: dict = {"text": first["text"], "caret": first["caret"], "skipcol": first["skipcol"]}
     if after:
-        expect["resized"] = [{"size": sz, "text": f["text"], "caret": f["caret"]}
+        expect["resized"] = [{"size": sz, "text": f["text"], "caret": f["caret"], "skipcol": f["skipcol"]}
                              for sz, f in zip(spec["resize"], after)]
     entry["expect"] = expect
     return entry
@@ -466,8 +482,8 @@ def capture(spec: dict) -> dict:
 def entry_frames(entry: dict) -> list[dict]:
     """A corpus entry's frames in `run_screen`'s shape, for the feed check."""
     exp = entry["expect"]
-    return [{"text": exp["text"], "caret": exp["caret"]}] + [
-        {"text": r["text"], "caret": r["caret"]} for r in exp.get("resized", [])]
+    return [{"text": exp["text"], "caret": exp["caret"], "skipcol": exp.get("skipcol")}] + [
+        {"text": r["text"], "caret": r["caret"], "skipcol": r.get("skipcol")} for r in exp.get("resized", [])]
 
 
 def generate(path: Path) -> int:
@@ -498,7 +514,8 @@ def generate(path: Path) -> int:
             "observables": (
                 "text: the window rows (every screen row but the last two), screenstring() per cell after "
                 ":redraw!, a wide glyph's right half left out, trailing blanks trimmed. caret: [row, col], "
-                "0-based, from win_screenpos(0) + winline()/wincol(). resized: the same after each resize step."
+                "0-based, from win_screenpos(0) + winline()/wincol(). skipcol: winsaveview().skipcol, evidence that a "
+                "smooth scroll happened (not compared with ruse). resized: the same after each resize step."
             ),
             "feed": (
                 "nvim_feedkeys(keys, 'xt') in one batch; a fixture with feed: typed has its keys typed one per "
@@ -533,7 +550,7 @@ def selftest() -> int:
         return run_screen({"name": "selftest", "keys": "", **spec}, typed)
 
     def frame0(spec: dict, typed: bool | None = None) -> dict:
-        return one(spec, typed)["frames"][0]
+        return {k: v for k, v in one(spec, typed)["frames"][0].items() if k != "skipcol"}
 
     # 1. IDENTITY: the text as it is, `~` after it, the caret home; no key typed.
     got = frame0({"lines": ["hello", "world"], "size": [20, 6]})
@@ -564,6 +581,10 @@ def selftest() -> int:
     got = frame0({"lines": ["  a", "b", "c"], "size": [16, 5], "keys": "zfj"})
     if got["text"][0] != "▸ 2 lines: a····":
         failures.append(f"foldtext: {got}")
+    # skipcol reads the smooth scroll: `<C-e>` under 'smoothscroll' skips the first 12-column row of a long line.
+    got = one({"lines": ["a" * 60], "size": [12, 6], "set": "sms", "keys": "<C-e>"})["frames"][0]
+    if got["skipcol"] != 12:
+        failures.append(f"skipcol: {got}")
     # 3. A fixture whose keys err is refused (a typo is not evidence).
     bad = one({"lines": ["a"], "size": [20, 4], "keys": ":nosuchcommand<CR>"})
     if settled_problem({"name": "x"}, bad) is None:

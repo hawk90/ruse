@@ -59,6 +59,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from rusekit import render, repo  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from machine_paths import neutralize  # noqa: E402
+
 EDITOR = "helix"
 OUT_DIR = "spec/parity/inventory/helix"
 UPSTREAMS = "spec/parity/upstreams.yaml"
@@ -419,7 +422,7 @@ def merge(fresh: list[dict], prior: dict[str, dict]) -> tuple[list[dict], int, i
 def write_surface(fname: str, title: str, source: str, items: list[dict],
                   meta: dict, dry: bool) -> dict:
     prior = load_existing(fname)
-    merged, added, gone = merge(items, prior)
+    merged, added, gone = merge(neutralize(items), prior)
     stats = {"total": len(merged), "added": added, "upstream_gone": gone,
              "unclassified": sum(1 for i in merged if i.get("status") == "unclassified")}
     if dry:

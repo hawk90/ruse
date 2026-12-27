@@ -8,7 +8,7 @@ use crate::support;
 
 use std::path::Path;
 
-use support::{wait_for_file, Editor, Scratch};
+use support::{expect_file, Editor, Scratch};
 
 #[test]
 fn a_large_file_opens_in_the_degraded_profile() {
@@ -38,7 +38,7 @@ fn dash_b_writes_the_bytes_unconverted() {
     ed.keys(":set bin?\r");
     ed.wait_for_row("  binary");
     ed.keys("x:w\r");
-    wait_for_file(&file, b"\r\nb");
+    expect_file(&file, b"\r\nb");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }

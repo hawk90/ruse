@@ -525,6 +525,16 @@ related:
   *denominator*, listed here as blocking when this decision was taken, was resolved by **D-044**; the Emacs
   *oracle* remains blocked and still needs a pty-hosted `emacs -nw` — the two were separate problems and
   only the second was ever about batch mode.)
+- **Amended 2026-12-27 (#2576) — rule (2) has one exception.** The `neovim/option` surface is opened item by
+  item, and only by the default ratchet of `ruse gov parity_discovery`, until #2840 classifies it whole. The
+  ratchet compares ruse's default of every option it can see (a config key's, else the `:set` table's) with
+  the pin's, and an option whose defaults differ must be `intentionally-different`, with its row in
+  `docs/parity/neovim.md`. On that surface an item may be classified only where the ratchet compares it, or
+  when the checker's `RATCHET_LISTED` names it with its record (`splitbelow`/`splitright`, which have no
+  option yet, #2836). Every other surface keeps rule (2) unchanged. Why: the ratchet has to classify the
+  deviations it finds, and under rule (2) that meant classifying all 379 options at once. The lock's
+  concern, an omission hiding in the part nobody looked at, does not apply here, because the ratchet looks
+  at every option with a ruse default.
 - Refs: [parity/upstreams.yaml](parity/upstreams.yaml), [parity/coverage.yaml](parity/coverage.yaml), [../docs/parity/README.md](../docs/parity/README.md), D-007, D-033, D-044, F-003, C-INPUT, VIM-MODE-6.
 
 ## D-044 — The Emacs census baseline is the scope list itself; its commands are derived, not enumerated · decided
@@ -2706,6 +2716,9 @@ related:
   (`Headless::screen()`) against pinned nvim's grid, under the known-divergence ratchet the parity corpora use.
 - **Decided by the maintainer (2026-12-21):** confirmed as proposed after independent review round 1 (READY).
 - **Note (2026-12-21):** headless nvim writes its messages to stdout, not to its grid, so the oracle cannot see a message line; a ruse message that grows over the windows shows as a divergence in the window rows (#2579, 'shortmess' T); the decision itself is unchanged.
+- **Amended 2026-12-27 (#2576):** the normalisation's `'scrolloff'` follows ruse's default, now 5, not 3
+  (a tools test ties `BASE_SET` to `spec/config-schema.yaml`). The corpus records nvim's `skipcol` too, and a
+  fixture named for a smooth scroll is refused when it shows 0.
 - **Decision:**
   - **Drive nvim headless and read `screenstring()`, not `nvim --embed` with `nvim_ui_attach`.** `--embed`
     needs a msgpack-RPC client, which Python's stdlib lacks (a hand-rolled decoder or a new dev dependency, D-034),

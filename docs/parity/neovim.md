@@ -183,6 +183,25 @@ v0.13.0 repin, D-088, #2332):
 | A read message after a command line that wraps (#2579) | `t`'s room counts from the command line's first row, `T`'s from the message's: at 30x6 under `shm-=F`, `:e a_quite_long_directory_name_here/file.txt` (44 cells, two rows) leaves `t` two rows, so the 50-cell message is not cut at its start, and `T` then cuts it in the middle to `"a_quite_long...e.txt" 2L, 4B`. Under `shm-=T` at 30x6 nvim waits for `<CR>` (hit-enter). When the command line fits one row (46x6) nvim shows `<te_long_directory_name_here/file.txt" 2L, 4B` | always cuts at its start under `t`: `<…/file.txt" 2L, 4B`, whatever the width of the command line that gave it, under `shm-=T` too | a cut that depends on how many rows the typed command took is a scrollback artefact of nvim's message grid; the start cut keeps the name's end and the size in view. Without `t`, ruse cuts in the middle as nvim does | `apps/tui/src/ui/message.rs` (`Shorten`) |
 | A backslash in a `%`/`#` name in a file argument (#2539) | `expand_filename` escapes the name, but not its backslashes, so `backslash_halve` halves them: with buffer `d\e.txt`, `:w %.bak` writes `de.txt.bak` and `:w %:r.c` writes `de.c` | the name is taken whole: `d\e.txt.bak`; every other backslash of the argument is halved as nvim does | `%` names the buffer's file; a name that drops its own backslashes writes a different file | `input::expand_file_arg`; test `bar_and_expansion_tests::a_file_argument_halves_its_backslashes` ("a `%` name is not halved") |
 
+**Deliberate divergences from nvim v0.13.0, the shipped defaults** (Intentionally-different; judged in #2576 by the
+maintainer's rule "follow the current trend, whatever is most comfortable for the user"). Each option is
+`status: intentionally-different` in [`spec/parity/inventory/neovim/option.yaml`](../../spec/parity/inventory/neovim/option.yaml),
+and `ruse gov parity_discovery` fails on a ruse default that differs from nvim's while its option is unclassified.
+The evidence is the shipped option files of LazyVim (`lua/lazyvim/config/options.lua`), kickstart.nvim
+(`init.lua`) and AstroNvim (`_astrocore_options.lua`), the Helix book (`editor.md`), and for the encodings Zed
+(`assets/settings/default.json`) and VS Code (`files.contribution.ts`):
+
+| Behaviour | nvim v0.13.0 | ruse | Reason | Where |
+| --- | --- | --- | --- | --- |
+| `'tabstop'`, `'shiftwidth'`, `'expandtab'` (`nvim.opt.tabstop`, `.shiftwidth`, `.expandtab`) | 8, 8, off | 4, 4, spaces (`editor.tab_width`, `editor.shift_width`, `editor.indent_style`) | LazyVim 2, kickstart detected per file, AstroNvim 2, Helix 4 per language: no editor in the set ships 8. The trend is a width per file and per language: EditorConfig and indent detection (#2837), per-language settings (#2839) | [spec/config-schema.yaml](../../spec/config-schema.yaml) |
+| `'scrolloff'` (`nvim.opt.scrolloff`) | 0 | 5 (`editor.scrolloff`) | LazyVim 4, kickstart 10, Helix 5, Vim's `defaults.vim` 5: context around the cursor is the norm; 5 is Helix's and Vim's | [spec/config-schema.yaml](../../spec/config-schema.yaml) |
+| `'ignorecase'` + `'smartcase'` (`nvim.opt.ignorecase`, `.smartcase`) | off, off | on, on (`editor.ignorecase`, `editor.smartcase`) | LazyVim and kickstart ship both on: a lowercase search matches any case, an uppercase letter makes it exact | [spec/config-schema.yaml](../../spec/config-schema.yaml) |
+| The side a new window opens on (`nvim.opt.splitbelow`, `.splitright`) | above and left (both off) | below and right | LazyVim, kickstart and AstroNvim all turn both on. The options themselves, default on so a user can choose, are #2836 | `:split` / `:vsplit` |
+| `'fileencodings'` (`nvim.opt.fileencodings`) | `ucs-bom,utf-8,default,latin1` | `ucs-bom,utf-8` (`files.fileencodings`) | Helix and Zed read UTF-8 and show another encoding in the status line; VS Code reads `utf8` with `autoGuessEncoding` off. A file that is not UTF-8 keeps its bytes exactly (shown `<xx>`, written back as read) instead of reading as Latin-1 without saying so; add `latin1` or `cp949` for trees of legacy files | [RFC-0025](../rfc/accepted/RFC-0025-file-encodings.md) §3 |
+
+`'fixendofline'` follows nvim (on, `editor.fixeol`, #2576): 3 of 4 (Helix `insert-final-newline`, Zed
+`ensure_final_newline_on_save`, nvim; VS Code's `files.insertFinalNewline` is off) and POSIX text files.
+
 ## NVIM-AU — Autocommands (Lua API + new events)
 Source: `autocmd.txt`. `nvim_create_autocmd` with structured event objects; Neovim-notable events:
 `TextYankPost`, `RecordingEnter/Leave`, `DirChanged`, `ModeChanged`, `Term*`, `UIEnter/Leave`, `Chan*`,

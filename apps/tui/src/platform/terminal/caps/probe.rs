@@ -17,6 +17,8 @@
 use super::ledger::{
     CapValue, Capability, Confidence, Entry, GraphicsProtocol, KeyEncoding, Ledger, Source,
 };
+#[cfg(unix)]
+use crate::platform::terminal::decode::Queries;
 
 /// DEC private mode numbers we query via DECRQM (`CSI ? <n> $ p`), paired with the capability each
 /// proves. Mouse is three cooperating modes; SGR-1006 is the one whose support gates the feature.
@@ -28,19 +30,61 @@ const DECRQM_MODES: &[(u16, Capability)] = &[
     (1004, Capability::FocusEvents),
 ];
 
-/// The outbound probe: a DECRQM query per mode, the kitty keyboard query (`CSI ? u`), then the DA1
-/// fence (`CSI c`). Exactly the `\x1b[?u\x1b[c` pairing neovim's `tui_query_kitty_keyboard` emits,
-/// generalised over every mode. The trailing DA1 is what makes the read bounded without a timeout.
-/// A query added here whose reply starts with a byte other than a digit (or `G` after `ESC _`) widens
-/// `terminal::input::decode::opens_reply` in the same change, or the reply decodes as keys (#2680).
-pub fn query_batch() -> Vec<u8> {
-    let mut out = Vec::new();
-    for (mode, _) in DECRQM_MODES {
-        out.extend_from_slice(format!("\x1b[?{mode}$p").as_bytes());
-    }
-    out.extend_from_slice(b"\x1b[?u"); // kitty progressive-enhancement query
-    out.extend_from_slice(b"\x1b[c"); // DA1 fence — MUST be last
+/// A query ruse sends the terminal: its bytes, the decoder window it needs while it is out, and a reply it
+/// draws.
+// `window` and `reply` are read by slice 2b's sink and, until then, by the decoder's P6 test.
+#[cfg_attr(any(not(test), not(unix)), allow(dead_code))]
+pub(crate) struct Query {
+    pub(crate) ask: Vec<u8>,
+    #[cfg(unix)]
+    pub(crate) window: Queries,
+    pub(crate) reply: Vec<u8>,
+}
+
+/// Every query ruse sends the terminal, in order (#2680). The decoder reads a reply only under its query's
+/// window, and a control-string reply only when `decode::opens_reply` accepts its first byte (a digit, or
+/// `G` after `ESC _`): a query added here whose reply starts otherwise (XTVERSION's `DCS > |`, DA3's
+/// `DCS ! |`) fails the decoder's `p6_every_query_ruse_sends_draws_a_reply` until that arm widens.
+/// Kitty graphics commands (`ui/image/graphics.rs`) are not queries: each carries `q=2`, which silences its
+/// reply; a transmit's continuation chunks carry `m` alone, and whether kitty applies the first chunk's `q` to
+/// the final reply is unverified.
+pub(crate) fn queries() -> Vec<Query> {
+    #[cfg(unix)]
+    let csi = Queries {
+        any: true,
+        ..Queries::default()
+    };
+    let mut out: Vec<Query> = DECRQM_MODES
+        .iter()
+        .map(|(mode, _)| Query {
+            ask: format!("\x1b[?{mode}$p").into_bytes(),
+            #[cfg(unix)]
+            window: csi,
+            reply: format!("\x1b[?{mode};1$y").into_bytes(),
+        })
+        .collect();
+    // The kitty progressive-enhancement query.
+    out.push(Query {
+        ask: b"\x1b[?u".to_vec(),
+        #[cfg(unix)]
+        window: csi,
+        reply: b"\x1b[?1u".to_vec(),
+    });
+    // The DA1 fence: MUST be last.
+    out.push(Query {
+        ask: b"\x1b[c".to_vec(),
+        #[cfg(unix)]
+        window: csi,
+        reply: b"\x1b[?62;22c".to_vec(),
+    });
     out
+}
+
+/// The outbound probe, [`queries`] in order: a DECRQM query per mode, the kitty keyboard query (`CSI ? u`),
+/// then the DA1 fence (`CSI c`). Exactly the `\x1b[?u\x1b[c` pairing neovim's `tui_query_kitty_keyboard`
+/// emits, generalised over every mode. The trailing DA1 is what makes the read bounded without a timeout.
+pub fn query_batch() -> Vec<u8> {
+    queries().into_iter().flat_map(|q| q.ask).collect()
 }
 
 /// Where the probe stands after the bytes fed so far.

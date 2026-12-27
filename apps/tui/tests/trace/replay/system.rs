@@ -54,17 +54,19 @@ fn replay_applies_trace_and_prints_the_resulting_document() {
         "expected success; stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // `:w` adds the final newline under the default `'fixeol'` (#2576), and the replay prints what it writes.
     assert_eq!(
-        out.stdout, b"hello world",
+        out.stdout, b"hello world\n",
         "replayed document must be byte-identical to the recorded run"
     );
 }
 
 /// RFC-0024: a trace recorded now starts from the line-terminated buffer (`hello\n` for a file `hello`
-/// without a final newline), and replays to what `:w` writes: still no final newline. The fixture above
-/// starts from `hello`, as a trace recorded before RFC-0024 does, and replays too.
+/// without a final newline), and replays to what `:w` writes: one final newline, which the default
+/// `'fixeol'` adds (#2576), not two. The fixture above starts from `hello`, as a trace recorded before
+/// RFC-0024 does, and replays too.
 #[test]
-fn a_trace_from_a_line_terminated_buffer_replays_and_writes_without_the_newline() {
+fn a_trace_from_a_line_terminated_buffer_replays_to_what_a_write_gives() {
     let mut cmds = vec![Command::MoveLineEnd, Command::EnterInsert];
     cmds.extend("!".chars().map(Command::InsertChar));
     cmds.push(Command::EnterNormal);
@@ -84,7 +86,7 @@ fn a_trace_from_a_line_terminated_buffer_replays_and_writes_without_the_newline(
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(out.stdout, b"hello!");
+    assert_eq!(out.stdout, b"hello!\n");
 }
 
 #[test]
@@ -110,7 +112,7 @@ fn replay_is_deterministic_across_runs() {
     let a = run();
     let b = run();
     assert_eq!(a, b, "replay must be deterministic");
-    assert_eq!(a, b"Zab");
+    assert_eq!(a, b"Zab\n");
 }
 
 #[test]

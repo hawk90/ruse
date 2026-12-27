@@ -13,14 +13,14 @@ fn status_after(keys: &str) -> String {
 
 #[test]
 fn show_forms_print_like_nvim() {
-    // ruse's defaults: ts=4, ic on (the shipped smartcase pair), so=3.
+    // ruse's defaults: ts=4, ic on (the shipped smartcase pair), so=5, fixeol on as nvim (#2576).
     assert_eq!(status_after(":set ts?<CR>"), "  tabstop=4");
     assert_eq!(status_after(":set ts<CR>"), "  tabstop=4");
     assert_eq!(status_after(":set ic?<CR>"), "  ignorecase");
     assert_eq!(status_after(":set noic<CR>:set ic?<CR>"), "noignorecase");
     assert_eq!(status_after(":set noic?<CR>"), "  ignorecase");
-    assert_eq!(status_after(":set so?<CR>"), "  scrolloff=3");
-    assert_eq!(status_after(":set fixeol?<CR>"), "nofixendofline");
+    assert_eq!(status_after(":set so?<CR>"), "  scrolloff=5");
+    assert_eq!(status_after(":set fixeol?<CR>"), "  fixendofline");
     assert_eq!(status_after(":set fdm?<CR>"), "  foldmethod=manual");
     // Several shows: one row each, from the command line's row (RFC-0027 §3).
     assert_eq!(
@@ -58,7 +58,7 @@ fn operators_and_defaults() {
     );
     assert_eq!(status_after(":set ic&vim<CR>:set ic?<CR>"), "noignorecase");
     assert_eq!(
-        status_after(":set fixeol&vim<CR>:set fixeol?<CR>"),
+        status_after(":set nofixeol<CR>:set fixeol&vim<CR>:set fixeol?<CR>"),
         "  fixendofline"
     );
     assert_eq!(status_after(":set ic!<CR>:set ic?<CR>"), "noignorecase");
@@ -202,10 +202,10 @@ fn bare_set_lists_what_differs_from_the_default() {
 fn scrolloff_is_settable() {
     let text: String = (1..=50).map(|i| format!("{i}\n")).collect();
     // 10 text rows (the bar and the message row are extra): `L` keeps 'scrolloff' rows of context
-    // above the window's bottom.
+    // above the window's bottom; at the default 5, line 5 (nvim v0.13.0, a 10-row window, `so=5`).
     let mut h = Headless::with_size(Profile::Vim, &text, 80, 12);
     h.keys("L");
-    assert_eq!(h.cursor_row_col().0, 7);
+    assert_eq!(h.cursor_row_col().0, 5);
     let mut h = Headless::with_size(Profile::Vim, &text, 80, 12);
     h.keys(":set so=0<CR>L");
     assert_eq!(h.cursor_row_col().0, 10);

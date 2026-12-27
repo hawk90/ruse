@@ -8,12 +8,175 @@
     "nvim_version": "NVIM v0.13.0",
     "pin_version_label": "v0.13.0",
     "pin_revision": "16d7f0183c8213197910de9c444f7e918d30cf30",
-    "base_set": "laststatus=3 scrolloff=3 splitright splitbelow",
+    "base_set": "laststatus=3 scrolloff=5 splitright splitbelow",
     "foldtext": "printf('▸ %d lines', v:foldend - v:foldstart + 1) .. (trim(getline(v:foldstart)) ==# '' ? '' : ': ' .. trim(getline(v:foldstart)))",
-    "observables": "text: the window rows (every screen row but the last two), screenstring() per cell after :redraw!, a wide glyph's right half left out, trailing blanks trimmed. caret: [row, col], 0-based, from win_screenpos(0) + winline()/wincol(). resized: the same after each resize step.",
+    "observables": "text: the window rows (every screen row but the last two), screenstring() per cell after :redraw!, a wide glyph's right half left out, trailing blanks trimmed. caret: [row, col], 0-based, from win_screenpos(0) + winline()/wincol(). skipcol: winsaveview().skipcol, evidence that a smooth scroll happened (not compared with ruse). resized: the same after each resize step.",
     "feed": "nvim_feedkeys(keys, 'xt') in one batch; a fixture with feed: typed has its keys typed one per event-loop turn (nvim_input), as oracle.py (#1622)."
   },
   "fixtures": [
+    {
+      "name": "scr_resize_rows_tall",
+      "lines": [
+        "line 1",
+        "line 2",
+        "line 3",
+        "line 4",
+        "line 5",
+        "line 6",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+        "line 11",
+        "line 12",
+        "line 13",
+        "line 14",
+        "line 15",
+        "line 16",
+        "line 17",
+        "line 18",
+        "line 19",
+        "line 20",
+        "line 21",
+        "line 22",
+        "line 23",
+        "line 24",
+        "line 25",
+        "line 26",
+        "line 27",
+        "line 28",
+        "line 29",
+        "line 30",
+        "line 31",
+        "line 32",
+        "line 33",
+        "line 34",
+        "line 35",
+        "line 36",
+        "line 37",
+        "line 38",
+        "line 39",
+        "line 40",
+        "line 41",
+        "line 42",
+        "line 43",
+        "line 44",
+        "line 45",
+        "line 46",
+        "line 47",
+        "line 48",
+        "line 49",
+        "line 50",
+        "line 51",
+        "line 52",
+        "line 53",
+        "line 54",
+        "line 55",
+        "line 56",
+        "line 57",
+        "line 58",
+        "line 59",
+        "line 60"
+      ],
+      "size": [
+        24,
+        16
+      ],
+      "keys": "40G",
+      "resize": [
+        [
+          24,
+          26
+        ],
+        [
+          24,
+          10
+        ]
+      ],
+      "expect": {
+        "text": [
+          "line 34",
+          "line 35",
+          "line 36",
+          "line 37",
+          "line 38",
+          "line 39",
+          "line 40",
+          "line 41",
+          "line 42",
+          "line 43",
+          "line 44",
+          "line 45",
+          "line 46",
+          "line 47"
+        ],
+        "caret": [
+          6,
+          0
+        ],
+        "skipcol": 0,
+        "resized": [
+          {
+            "size": [
+              24,
+              26
+            ],
+            "text": [
+              "line 29",
+              "line 30",
+              "line 31",
+              "line 32",
+              "line 33",
+              "line 34",
+              "line 35",
+              "line 36",
+              "line 37",
+              "line 38",
+              "line 39",
+              "line 40",
+              "line 41",
+              "line 42",
+              "line 43",
+              "line 44",
+              "line 45",
+              "line 46",
+              "line 47",
+              "line 48",
+              "line 49",
+              "line 50",
+              "line 51",
+              "line 52"
+            ],
+            "caret": [
+              11,
+              0
+            ],
+            "skipcol": 0
+          },
+          {
+            "size": [
+              24,
+              10
+            ],
+            "text": [
+              "line 37",
+              "line 38",
+              "line 39",
+              "line 40",
+              "line 41",
+              "line 42",
+              "line 43",
+              "line 44"
+            ],
+            "caret": [
+              3,
+              0
+            ],
+            "skipcol": 0
+          }
+        ]
+      }
+    },
     {
       "name": "scr_wrap",
       "lines": [
@@ -38,7 +201,8 @@
         "caret": [
           3,
           5
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -65,7 +229,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -103,7 +268,8 @@
         "caret": [
           2,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -131,7 +297,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -159,7 +326,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -187,7 +355,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -215,7 +384,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -243,7 +413,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -271,7 +442,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -299,7 +471,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -327,7 +500,8 @@
         "caret": [
           3,
           13
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -355,7 +529,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -383,7 +558,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -414,7 +590,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -445,7 +622,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -476,7 +654,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -507,7 +686,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -538,7 +718,8 @@
         "caret": [
           3,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -574,7 +755,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -630,7 +812,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -667,7 +850,8 @@
         "caret": [
           1,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -692,7 +876,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -736,19 +921,20 @@
       "keys": ":10,25fold<CR>9G",
       "expect": {
         "text": [
-          "line 5",
           "line 6",
           "line 7",
           "line 8",
           "line 9",
           "▸ 16 lines: line 10·····",
           "line 26",
-          "line 27"
+          "line 27",
+          "line 28"
         ],
         "caret": [
-          4,
+          3,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -772,7 +958,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -805,7 +992,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -864,7 +1052,8 @@
         "caret": [
           6,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -923,7 +1112,8 @@
         "caret": [
           8,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -981,7 +1171,8 @@
         "caret": [
           5,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1008,7 +1199,8 @@
         "caret": [
           4,
           36
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1043,7 +1235,8 @@
         "caret": [
           0,
           27
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1103,7 +1296,8 @@
         "caret": [
           6,
           21
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1130,17 +1324,18 @@
       "set": "nu",
       "expect": {
         "text": [
-          "  2 line 2",
           "  3 line 3",
           "  4 line 4",
           "  5 line 5",
           "  6 line 6",
-          "  7 line 7"
+          "  7 line 7",
+          "  8 line 8"
         ],
         "caret": [
-          3,
+          2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1167,17 +1362,18 @@
       "set": "nu",
       "expect": {
         "text": [
-          "line 2",
           "line 3",
           "line 4",
           "line 5",
           "line 6",
-          "line 7"
+          "line 7",
+          "line 8"
         ],
         "caret": [
-          3,
+          2,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1204,17 +1400,18 @@
       "set": "rnu",
       "expect": {
         "text": [
-          "  3 line 2",
           "  2 line 3",
           "  1 line 4",
           "  0 line 5",
           "  1 line 6",
-          "  2 line 7"
+          "  2 line 7",
+          "  3 line 8"
         ],
         "caret": [
-          3,
+          2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1241,17 +1438,18 @@
       "set": "nu rnu",
       "expect": {
         "text": [
-          "  3 line 2",
           "  2 line 3",
           "  1 line 4",
           "5   line 5",
           "  1 line 6",
-          "  2 line 7"
+          "  2 line 7",
+          "  3 line 8"
         ],
         "caret": [
-          3,
+          2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1396,7 +1594,8 @@
         "caret": [
           5,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1423,17 +1622,18 @@
       "set": "nu nuw=6",
       "expect": {
         "text": [
-          "    2 line 2",
           "    3 line 3",
           "    4 line 4",
           "    5 line 5",
           "    6 line 6",
-          "    7 line 7"
+          "    7 line 7",
+          "    8 line 8"
         ],
         "caret": [
-          3,
+          2,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1461,7 +1661,8 @@
         "caret": [
           3,
           21
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1494,7 +1695,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1527,7 +1729,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1555,7 +1758,8 @@
         "caret": [
           0,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1583,7 +1787,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1607,7 +1812,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1635,7 +1841,8 @@
         "caret": [
           0,
           7
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1663,7 +1870,8 @@
         "caret": [
           1,
           10
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1691,7 +1899,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1721,7 +1930,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1751,7 +1961,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1781,7 +1992,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1808,7 +2020,8 @@
         "caret": [
           5,
           5
-        ]
+        ],
+        "skipcol": 15
       }
     },
     {
@@ -1836,7 +2049,8 @@
         "caret": [
           5,
           11
-        ]
+        ],
+        "skipcol": 33
       }
     },
     {
@@ -1864,7 +2078,8 @@
         "caret": [
           5,
           5
-        ]
+        ],
+        "skipcol": 15
       }
     },
     {
@@ -1892,7 +2107,8 @@
         "caret": [
           5,
           4
-        ]
+        ],
+        "skipcol": 30
       }
     },
     {
@@ -1918,7 +2134,8 @@
         "caret": [
           5,
           8
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -1960,6 +2177,7 @@
           3,
           5
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -1977,7 +2195,8 @@
             "caret": [
               5,
               5
-            ]
+            ],
+            "skipcol": 15
           },
           {
             "size": [
@@ -1992,7 +2211,8 @@
             "caret": [
               2,
               11
-            ]
+            ],
+            "skipcol": 60
           },
           {
             "size": [
@@ -2008,7 +2228,8 @@
             "caret": [
               2,
               5
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2075,6 +2296,7 @@
           2,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2082,6 +2304,7 @@
               14
             ],
             "text": [
+              "line 15",
               "line 16",
               "line 17",
               "line 18",
@@ -2092,13 +2315,13 @@
               "line 23",
               "line 24",
               "line 25",
-              "line 26",
-              "line 27"
+              "line 26"
             ],
             "caret": [
-              4,
+              5,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2113,7 +2336,8 @@
             "caret": [
               1,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2154,6 +2378,7 @@
           0,
           15
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2171,7 +2396,8 @@
             "caret": [
               0,
               15
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2189,7 +2415,8 @@
             "caret": [
               0,
               15
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2218,7 +2445,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2245,7 +2473,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2283,6 +2512,7 @@
           0,
           31
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2300,7 +2530,8 @@
             "caret": [
               0,
               31
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2318,7 +2549,8 @@
             "caret": [
               0,
               31
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2358,6 +2590,7 @@
           0,
           21
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2375,7 +2608,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2393,7 +2627,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2465,6 +2700,7 @@
           8,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2483,7 +2719,8 @@
             "caret": [
               6,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2506,7 +2743,8 @@
             "caret": [
               6,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2550,6 +2788,7 @@
           0,
           42
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2567,7 +2806,8 @@
             "caret": [
               0,
               13
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2585,7 +2825,8 @@
             "caret": [
               0,
               11
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2603,7 +2844,8 @@
             "caret": [
               0,
               11
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2679,6 +2921,7 @@
           12,
           0
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2698,7 +2941,8 @@
             "caret": [
               7,
               0
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2725,7 +2969,8 @@
             "caret": [
               7,
               0
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2794,6 +3039,7 @@
           0,
           21
         ],
+        "skipcol": 0,
         "resized": [
           {
             "size": [
@@ -2809,7 +3055,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           },
           {
             "size": [
@@ -2831,7 +3078,8 @@
             "caret": [
               0,
               21
-            ]
+            ],
+            "skipcol": 0
           }
         ]
       }
@@ -2861,7 +3109,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2889,7 +3138,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2917,7 +3167,8 @@
         "caret": [
           0,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2945,7 +3196,8 @@
         "caret": [
           0,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2972,7 +3224,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -2999,7 +3252,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3026,7 +3280,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3053,7 +3308,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3081,7 +3337,8 @@
         "caret": [
           0,
           6
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3109,7 +3366,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3137,7 +3395,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3165,7 +3424,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3193,7 +3453,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3221,7 +3482,8 @@
         "caret": [
           1,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3251,7 +3513,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3279,7 +3542,8 @@
         "caret": [
           3,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3307,7 +3571,8 @@
         "caret": [
           2,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3335,7 +3600,8 @@
         "caret": [
           1,
           29
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3363,7 +3629,8 @@
         "caret": [
           2,
           2
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3391,7 +3658,8 @@
         "caret": [
           1,
           29
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3419,7 +3687,8 @@
         "caret": [
           1,
           15
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3446,7 +3715,8 @@
         "caret": [
           0,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3473,7 +3743,8 @@
         "caret": [
           2,
           16
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3498,7 +3769,8 @@
         "caret": [
           2,
           28
-        ]
+        ],
+        "skipcol": 116
       }
     },
     {
@@ -3523,11 +3795,12 @@
         "caret": [
           2,
           16
-        ]
+        ],
+        "skipcol": 116
       }
     },
     {
-      "name": "scr_cpo_n_smoothscroll",
+      "name": "scr_cpo_n_ctrl_e_held",
       "lines": [
         "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
         "z",
@@ -3542,6 +3815,37 @@
       "feed": "typed",
       "expect": {
         "text": [
+          "  1 the quick brown fox jumps",
+          ">>over the lazy dog again and",
+          ">>again, and then it rests by",
+          ">>the river bank the quick bro",
+          ">>wn fox jumps over the lazy d",
+          ">>og again and again, and then",
+          ">> it rests by the river bank",
+          ">>the quick brown fox jumps ov"
+        ],
+        "caret": [
+          4,
+          2
+        ],
+        "skipcol": 0
+      }
+    },
+    {
+      "name": "scr_cpo_n_smoothscroll",
+      "lines": [
+        "the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank the quick brown fox jumps over the lazy dog again and again, and then it rests by the river bank",
+        "z",
+        "y"
+      ],
+      "size": [
+        30,
+        16
+      ],
+      "keys": "<C-e><C-e>",
+      "set": "sbr=>> nu sms cpo+=n",
+      "expect": {
+        "text": [
           ">>again, and then it rests by",
           ">>the river bank the quick bro",
           ">>wn fox jumps over the lazy d",
@@ -3549,12 +3853,19 @@
           ">> it rests by the river bank",
           ">>the quick brown fox jumps ov",
           ">>er the lazy dog again and ag",
-          ">>ain, and then it rests by th"
+          ">>ain, and then it rests by th",
+          ">>e river bank",
+          "  2 z",
+          "  3 y",
+          "~",
+          "~",
+          "~"
         ],
         "caret": [
-          3,
+          5,
           2
-        ]
+        ],
+        "skipcol": 56
       }
     },
     {
@@ -3582,7 +3893,8 @@
         "caret": [
           0,
           17
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3610,7 +3922,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3641,7 +3954,8 @@
         "caret": [
           1,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3653,7 +3967,7 @@
       ],
       "size": [
         30,
-        10
+        16
       ],
       "keys": "<C-e><C-e><C-e><C-y>",
       "set": "sbr=>> nu sms cpo+=n",
@@ -3666,12 +3980,19 @@
           ">> it rests by the river bank",
           ">>the quick brown fox jumps ov",
           ">>er the lazy dog again and ag",
-          ">>ain, and then it rests by th"
+          ">>ain, and then it rests by th",
+          ">>e river bank",
+          "  2 z",
+          "  3 y",
+          "~",
+          "~",
+          "~"
         ],
         "caret": [
-          4,
+          6,
           2
-        ]
+        ],
+        "skipcol": 56
       }
     },
     {
@@ -3683,11 +4004,10 @@
       ],
       "size": [
         30,
-        10
+        16
       ],
       "keys": "<C-e><C-e>",
       "set": "nu sms cpo+=n",
-      "feed": "typed",
       "expect": {
         "text": [
           "<<<, and then it rests by the",
@@ -3697,12 +4017,19 @@
           "by the river bank the quick br",
           "own fox jumps over the lazy do",
           "g again and again, and then it",
-          " rests by the river bank"
+          " rests by the river bank",
+          "  2 z",
+          "  3 y",
+          "~",
+          "~",
+          "~",
+          "~"
         ],
         "caret": [
-          3,
+          5,
           0
-        ]
+        ],
+        "skipcol": 56
       }
     },
     {
@@ -3730,7 +4057,8 @@
         "caret": [
           3,
           4
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3757,7 +4085,8 @@
         "caret": [
           2,
           29
-        ]
+        ],
+        "skipcol": 176
       }
     },
     {
@@ -3786,7 +4115,8 @@
         "caret": [
           4,
           13
-        ]
+        ],
+        "skipcol": 206
       }
     },
     {
@@ -3816,7 +4146,8 @@
         "caret": [
           2,
           13
-        ]
+        ],
+        "skipcol": 176
       }
     },
     {
@@ -3849,7 +4180,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3882,7 +4214,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     },
     {
@@ -3915,7 +4248,8 @@
         "caret": [
           0,
           0
-        ]
+        ],
+        "skipcol": 0
       }
     }
   ]

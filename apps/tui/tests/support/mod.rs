@@ -248,6 +248,8 @@ fn timeval(t: libc::timeval) -> Duration {
 
 /// Read `path` until it holds `want` or a bounded deadline passes, then return what it holds. On a loaded CI
 /// runner a write can land after the editor's output went quiet, so a single read right after `:w` races.
+/// The bytes are the check: a caller that drops them checks nothing, so use [`expect_file`] then.
+#[must_use]
 pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
     let deadline = Instant::now() + HANG_GUARD;
     loop {
@@ -257,6 +259,19 @@ pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// [`wait_for_file`], failing the test unless `path` comes to hold `want`.
+#[track_caller]
+pub fn expect_file(path: &Path, want: &[u8]) {
+    let got = wait_for_file(path, want);
+    assert!(
+        got == want,
+        "{}: holds {:?}, want {:?}",
+        path.display(),
+        String::from_utf8_lossy(&got),
+        String::from_utf8_lossy(want)
+    );
 }
 
 /// Whether [`Editor::raw_chunks`] and [`Editor::keys`] prove each split (the editor read one part before

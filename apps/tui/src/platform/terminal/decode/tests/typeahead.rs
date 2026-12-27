@@ -77,7 +77,7 @@ fn a_paste_among_probe_replies_split_across_reads_is_one_paste() {
     let mut d = Decoder::new();
     d.set_queries(Queries {
         any: true,
-        cursor_position: false,
+        ..Queries::default()
     });
     let reads: &[&[u8]] = &[
         b"\x1b[?2004;2$y\x1b[2",

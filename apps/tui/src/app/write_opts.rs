@@ -321,7 +321,7 @@ pub(crate) struct Encoded {
 /// The write options of a session.
 #[derive(Clone, Debug)]
 pub(crate) struct WriteOptions {
-    /// `'fixeol'`: OFF in ruse (a file opened without a final newline keeps it missing).
+    /// `'fixeol'`: ON as nvim (a write adds the final newline a file opened without one lacks, #2576).
     pub fixeol: bool,
     pub backup: bool,
     pub writebackup: bool,
@@ -367,7 +367,7 @@ impl WriteOptions {
     /// nvim's defaults; with `emacs`, the Emacs profile's.
     pub(crate) fn new(emacs: bool) -> WriteOptions {
         WriteOptions {
-            fixeol: false,
+            fixeol: true,
             backup: false,
             writebackup: true,
             backupdir: None,
@@ -623,9 +623,9 @@ mod tests {
             ..FileFormat::default()
         };
         let mut vim = WriteOptions::new(false);
+        assert_eq!(vim.encode(b"a", noeol).unwrap().disk, b"a\n", "fixeol on");
+        vim.fixeol = false;
         assert_eq!(vim.encode(b"a", noeol).unwrap().disk, b"a");
-        vim.fixeol = true;
-        assert_eq!(vim.encode(b"a", noeol).unwrap().disk, b"a\n");
         let mut emacs = WriteOptions::new(true);
         assert_eq!(
             emacs.encode(b"a", noeol).unwrap().disk,
@@ -647,6 +647,7 @@ mod tests {
             ..FileFormat::default()
         };
         let mut vim = WriteOptions::new(false);
+        vim.fixeol = false;
         let e = vim.encode(b"a\nb\n", noeol).unwrap();
         assert_eq!((&e.disk[..], e.noeol), (&b"a\nb"[..], true));
         assert_eq!(
@@ -684,9 +685,9 @@ mod tests {
             ..FileFormat::default()
         };
         let mut w = WriteOptions::new(false);
+        assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n", "fixeol on");
+        w.fixeol = false;
         assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n\x1a");
-        w.fixeol = true;
-        assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n");
     }
 
     #[test]

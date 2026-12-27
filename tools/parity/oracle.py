@@ -622,7 +622,8 @@ def run_neovim(
 # Recurring values the fixtures spell out literally:
 #   setup "set laststatus=0 scrolloff=3" — gives nvim a 23-row window (an 80x24 terminal with no status line
 #     under the text), which the ruse side replays at 'cmdheight' 0 (tests/parity_compare.rs, RFC-0027), and
-#     ruse's scrolloff; used with a 100-line buffer "line 1" .. "line 100" for the page-scroll fixtures.
+#     'scrolloff' 3 (ruse's default until #2576), which ruse replays from the setup too; used with a 100-line
+#     buffer "line 1" .. "line 100" for the page-scroll fixtures.
 #   setup "call append('$', '') | $d _ | call cursor(1, 1)" — `nvim_buf_set_lines` saves the buffer's first
 #     line for `U`; appending a line and deleting it again as a whole line drops that, as `dd` does, so a
 #     `U` fixture starts with nothing to restore.

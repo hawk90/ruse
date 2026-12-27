@@ -109,7 +109,7 @@ items:
   type: (repeat (list (regexp :tag "Regexp") (string :tag "Replacement") (choice (const :tag "Uniquify" t) (const md5) (const
     sha1) (const sha224) (const sha256) (const sha384) (const sha512) (const sha3-224) (const sha3-256) (const sha3-384) (const
     sha3-512))))
-  default: (("\\`/[^/]*:\\([^/]*/\\)*\\([^/]*\\)\\'" "/var/folders/62/1n0w6tvd2j53zx21hzdrz1xw0000gn/T/\\2" t))
+  default: (("\\`/[^/]*:\\([^/]*/\\)*\\([^/]*\\)\\'" "$TMPDIR/\\2" t))
   desc: Transforms to apply to buffer file name before making auto-save file name.
   attestation:
   - R
@@ -1741,9 +1741,7 @@ items:
   name: exec-path
   defined_in: files.elc
   type: sexp
-  default: ("/Users/hawk/.cargo/bin" "/Users/hawk/.local/state/fnm_multishells/81441_1790908584600/bin" "/opt/homebrew/bin"
-    "/opt/homebrew/sbin" "/usr/local/bin" "/System/Cryptexes/App/usr/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin" "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin"
-    "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin" ...)
+  default: ("$PATH" "$EMACS_EXEC_DIRECTORY")
   desc: List of directories to search programs to run in subprocesses.
   attestation:
   - R
@@ -2074,7 +2072,7 @@ items:
   name: insert-directory-program
   defined_in: files.elc
   type: string
-  default: '"gls"'
+  default: '"ls"'
   desc: Absolute or relative name of the ‘ls’-like program.
   attestation:
   - R
@@ -4491,7 +4489,7 @@ items:
   name: temporary-file-directory
   defined_in: files.elc
   type: sexp
-  default: '"/var/folders/62/1n0w6tvd2j53zx21hzdrz1xw0000gn/T/"'
+  default: '"$TMPDIR/"'
   desc: The directory for writing temporary files.
   attestation:
   - R

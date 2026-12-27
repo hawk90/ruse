@@ -295,7 +295,7 @@ fn write_enc_writes_one_file() {
     let mut h = vim(&f);
     let out = f.with_file_name("out.txt");
     h.keys(&format!(
-        ":set ff=dos<CR>:w ++enc=utf-16le {}<CR>",
+        ":set ff=dos nofixeol<CR>:w ++enc=utf-16le {}<CR>",
         out.display()
     ));
     assert_eq!(

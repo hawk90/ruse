@@ -18,7 +18,8 @@ with a warning, except on a CI pull request (`GITHUB_BASE_REF` set), where a mis
 
 `unclassified` census items are deliberately NOT ratcheted: they grow when a new upstream is censused
 (discovery), which the census WANTS; partial classification is already blocked per-surface by
-parity_discovery. Auto-discovered into `ruse gov check`.
+parity_discovery, and on its rule-opened `neovim/option` surface (D-043 as amended 2026-12-27) only the items
+its default ratchet compares or lists may be classified. Auto-discovered into `ruse gov check`.
 """
 from __future__ import annotations
 

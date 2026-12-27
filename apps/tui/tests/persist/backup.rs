@@ -11,7 +11,7 @@ use crate::support;
 
 use std::path::Path;
 
-use support::{wait_for_file, Editor, Scratch};
+use support::{expect_file, Editor, Scratch};
 
 fn read(p: &Path) -> Vec<u8> {
     std::fs::read(p).unwrap_or_default()
@@ -25,11 +25,11 @@ fn backup_keeps_the_text_before_each_write() {
     ed.keys(":set bsk= bk\r");
     ed.keys("ccTWO\x1b");
     ed.keys_then_wait_for(":w\r", "written");
-    wait_for_file(&file, b"TWO\n");
+    expect_file(&file, b"TWO\n");
     assert_eq!(read(&dir.path("f.txt~")), b"one\n");
     ed.keys("ccTHREE\x1b");
     ed.keys(":w\r");
-    wait_for_file(&file, b"THREE\n");
+    expect_file(&file, b"THREE\n");
     assert_eq!(read(&dir.path("f.txt~")), b"TWO\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
@@ -42,9 +42,9 @@ fn patchmode_keeps_the_oldest_version_once() {
     let mut ed = Editor::start(&dir, &[Path::new("g.txt")]);
     ed.keys(":set bsk= pm=.orig\r");
     ed.keys("ccTWO\x1b:w\r");
-    wait_for_file(&file, b"TWO\n");
+    expect_file(&file, b"TWO\n");
     ed.keys("ccTHREE\x1b:w\r");
-    wait_for_file(&file, b"THREE\n");
+    expect_file(&file, b"THREE\n");
     assert_eq!(read(&dir.path("g.txt.orig")), b"one\n");
     assert!(!dir.path("g.txt~").exists(), "a write backup is removed");
     ed.keys(":q\r");
@@ -65,7 +65,7 @@ fn nowrite_refuses_and_writeany_writes_over_another_file() {
     assert_eq!(read(&file), b"one\n");
     ed.keys_then_wait_for(":set write\r:w b.txt\r", "E13: File exists");
     ed.keys_then_wait_for(":set wa\r:w b.txt\r", "written");
-    wait_for_file(&other, b"TWO\n");
+    expect_file(&other, b"TWO\n");
     ed.keys(":q!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -81,7 +81,7 @@ fn a_backup_that_cannot_be_made_is_e510_until_forced() {
     ed.keys_then_wait_for(":w\r", "E510: Can't make backup file (add ! to override)");
     assert_eq!(read(&file), b"one\n");
     ed.keys(":w!\r");
-    wait_for_file(&file, b"TWO\n");
+    expect_file(&file, b"TWO\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -92,23 +92,26 @@ fn endofline_endoffile_and_bomb_shape_the_file() {
     let file = dir.file("e.txt", b"one\n");
     let mut ed = Editor::start(&dir, &[Path::new("e.txt")]);
     ed.keys_then_wait_for(":set eol?\r", "  endofline");
+    // Under the default 'fixeol' the newline is written whatever 'endofline' says (nvim v0.13.0, #2576).
     ed.keys(":set noeol\r:w\r");
-    wait_for_file(&file, b"one");
+    expect_file(&file, b"one\n");
+    ed.keys(":set nofixeol\r:w\r");
+    expect_file(&file, b"one");
     // nvim: `:set bomb` modifies the buffer, `:set noeol` does not.
     ed.keys_then_wait_for(":set bomb\r", "e.txt [+]");
     ed.keys(":set eol\r:w\r");
-    wait_for_file(&file, b"\xEF\xBB\xBFone\n");
+    expect_file(&file, b"\xEF\xBB\xBFone\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
-    // A DOS file's final CTRL-Z is 'endoffile', written back as read.
+    // A DOS file's final CTRL-Z is 'endoffile', written back as read under 'nofixeol'.
     let dos = dir.file("z.txt", b"one\r\ntwo\r\n\x1a");
     let mut ed = Editor::start(&dir, &[Path::new("z.txt")]);
     ed.keys_then_wait_for(":set eof?\r", "  endoffile");
-    ed.keys("x:w\r");
-    wait_for_file(&dos, b"ne\r\ntwo\r\n\x1a");
-    // With 'fixeol' it is dropped, as nvim does.
+    ed.keys(":set nofixeol\rx:w\r");
+    expect_file(&dos, b"ne\r\ntwo\r\n\x1a");
+    // With 'fixeol', the default, it is dropped, as nvim does.
     ed.keys(":set fixeol\r:w\r");
-    wait_for_file(&dos, b"ne\r\ntwo\r\n");
+    expect_file(&dos, b"ne\r\ntwo\r\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -127,9 +130,9 @@ fn emacs_profile_backs_up_the_first_save_of_a_visit() {
     .unwrap();
     let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &["RUSE_PROFILE=emacs"]);
     ed.keys("X\x18\x13");
-    wait_for_file(&file, b"Xone\n");
+    expect_file(&file, b"Xone\n");
     ed.keys("Y\x18\x13");
-    wait_for_file(&file, b"XYone\n");
+    expect_file(&file, b"XYone\n");
     assert_eq!(read(&dir.path("f.txt~")), b"one\n");
     ed.keys("\x18\x03");
     assert_eq!(ed.exit_status(), 0);

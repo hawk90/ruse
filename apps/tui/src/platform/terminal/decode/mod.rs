@@ -97,23 +97,43 @@ pub(crate) enum StringKind {
 /// replies are in. A reply's shape can also be a key's (`CSI 1 ; 5 R` is a cursor report at row 1 and Ctrl-F3,
 /// `ESC ] 1` is Alt-`]` and `1`), so it is read as a reply only while its query is out.
 ///
-/// Contract for the sender (slice 2b): it clears a query when the query's reply is in **or its deadline passes**,
-/// whichever comes first, so a terminal that never answers leaves no window in which keys read as a reply. While
-/// `any` is set, `ESC P`, `ESC ]` or `ESC _` followed by a reply's first byte ([`opens_reply`]) opens a control
-/// string; that is the one shape a user's Alt key can share with a reply, and only within that window.
+/// Contract for the sender (slice 2b): it sets what each query it sends needs (`caps::probe::Query::window`)
+/// and clears a query when the query's reply is in **or its deadline passes**, whichever comes first, so a
+/// terminal that never answers leaves no window in which keys read as a reply.
 ///
-/// Residues of that window (#2680, declared; RFC-0030 R2 gates strings on `any` alone):
-/// - A string reply must start with a byte [`opens_reply`] accepts, or it comes out as keys: XTVERSION
-///   (`DCS > |`) and DA3 (`DCS ! |`) do. ruse sends neither; a query whose reply starts otherwise widens
-///   [`opens_reply`] in the change that adds it (pinned: `p6_a_string_reply_opens_only_on_its_first_byte`).
-/// - A user's `Alt-]` then a digit, text and `C-g` typed while `any` is set is an OSC reply (BEL ends an OSC):
-///   those keys are lost. The sender's deadline above bounds the window.
+/// P6, a control string is a reply only while a query whose reply is that kind of string is out (#2680): with
+/// `dcs`, `osc` or `apc` set, `ESC P`, `ESC ]` or `ESC _` followed by a reply's first byte ([`opens_reply`])
+/// opens that string; otherwise it is Alt-P, Alt-] or Alt-_ at once. That is the one shape a user's Alt key can
+/// share with a reply, and only within that kind's window: a user's `Alt-]`, a digit, text and `C-g` typed
+/// while an OSC query is out is an OSC reply (BEL ends an OSC) and those keys are lost (nvim's termkey takes it
+/// as an OSC at any time, `driver-csi.c:848-904`); while only CSI queries are out (the probe's batch) it is keys.
+///
+/// Every query ruse sends is in `caps::probe::queries`, with its window and a reply it draws; the test
+/// `p6_every_query_ruse_sends_draws_a_reply` feeds each reply, cut anywhere, under that window, so a query
+/// whose reply [`opens_reply`] refuses (XTVERSION's `DCS > |`, DA3's `DCS ! |`) fails until the arm widens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Queries {
-    /// Some query is out (the probe's batch, a later XTGETTCAP or OSC query).
+    /// Some query is out (the probe's batch, a later XTGETTCAP or OSC query): `CSI ?` reports are replies.
     pub(crate) any: bool,
     /// A cursor-position report (`CSI 6 n`) is out.
     pub(crate) cursor_position: bool,
+    /// A query whose reply is a DCS string is out (XTGETTCAP `DCS + q`, DECRQSS `DCS $ q`).
+    pub(crate) dcs: bool,
+    /// A query whose reply is an OSC string is out (OSC 11 `?`).
+    pub(crate) osc: bool,
+    /// A query whose reply is an APC string is out (a kitty graphics command without `q=2`).
+    pub(crate) apc: bool,
+}
+
+impl Queries {
+    /// P6: a query whose reply is a `kind` control string is out.
+    pub(crate) fn string(self, kind: StringKind) -> bool {
+        match kind {
+            StringKind::Dcs => self.dcs,
+            StringKind::Osc => self.osc,
+            StringKind::Apc => self.apc,
+        }
+    }
 }
 
 /// The decoder: bytes in by [`Decoder::feed`], events out by [`Decoder::pop`].
@@ -283,7 +303,7 @@ impl Decoder {
     /// kind has its arm and none is resolved only once before the loop.
     ///
     /// `after_esc` is left as it is until the loop ends: a held opener is refused with the flag it was held
-    /// with, so its bytes decode as with no query out (Emacs `ESC ESC ]` is Esc, Esc, `]`).
+    /// with, so its bytes decode as with no string query out (Emacs `ESC ESC ]` is Esc, Esc, `]`).
     pub(crate) fn expire(&mut self) {
         loop {
             if std::mem::take(&mut self.skip_csi) {
@@ -369,8 +389,8 @@ impl Decoder {
         self.step(b, true);
     }
 
-    /// P6: a held string opener that is not followed by a reply's digit: its bytes are what they would have been
-    /// with no query out.
+    /// P6: a held string opener that is not followed by a reply's first byte: its bytes are what they would have
+    /// been with no string query out.
     fn resolve_opener(&mut self) {
         if self.opener.take().is_some() {
             // An opener holds its introducer; the decoder never panics, so none is simply nothing to resolve.
@@ -422,17 +442,17 @@ impl Decoder {
             }
             return;
         }
-        // P6: while a query is out, `ESC P`, `ESC ]` and `ESC _`, alone or after a held `ESC` (either reader),
-        // wait one byte for a reply's first byte; with no query out they are Alt-P, Alt-] and Alt-_ at once, as
-        // crossterm reads them (the author's decision in R2).
-        if may_open && self.queries.any && matches!(self.held.as_slice(), [ESC] | [ESC, ESC]) {
+        // P6: while a query of its kind is out, `ESC P`, `ESC ]` and `ESC _`, alone or after a held `ESC` (either
+        // reader), wait one byte for a reply's first byte; otherwise they are Alt-P, Alt-] and Alt-_ at once, as
+        // crossterm reads them (the author's decision in R2, narrowed to the kind by #2680).
+        if may_open && matches!(self.held.as_slice(), [ESC] | [ESC, ESC]) {
             let kind = match b {
                 b'P' => Some(StringKind::Dcs),
                 b']' => Some(StringKind::Osc),
                 b'_' => Some(StringKind::Apc),
                 _ => None,
             };
-            if let Some(kind) = kind {
+            if let Some(kind) = kind.filter(|&k| self.queries.string(k)) {
                 self.hold(b);
                 self.opener = Some(kind);
                 return;
@@ -613,10 +633,10 @@ impl Decoder {
         self.string = Some(st);
     }
 
-    /// P6: a whole control string: a reply while a query is out, else dropped.
+    /// P6: a whole control string: a reply while a query of its kind is out, else dropped.
     fn end_string(&mut self, st: Str) {
         let held = std::mem::take(&mut self.held);
-        if st.kept && self.queries.any {
+        if st.kept && self.queries.string(st.kind) {
             self.replies.push_back(Reply::String {
                 kind: st.kind,
                 body: held[2..].to_vec(),
@@ -668,8 +688,8 @@ impl Decoder {
 /// P6: `b`, after `ESC` and the introducer of `kind`, starts a reply's body: a digit, as the DCS and OSC replies
 /// a query would bring do (`ESC P 1 + r` to XTGETTCAP, `ESC ] 11 ;` to OSC 11; termkey's
 /// `termkey_response_pending`, `termkey.c:627-633`), or `G` after `ESC _` (a kitty graphics reply,
-/// `ESC _ G i = …`). Any other first byte
-/// is keys even while a query is out, so it is the rule a new string query must meet ([`Queries`]).
+/// `ESC _ G i = …`). Any other first byte is keys even while a query of its kind is out, so it is the rule a
+/// new string query must meet, enforced by `p6_every_query_ruse_sends_draws_a_reply` ([`Queries`]).
 fn opens_reply(kind: StringKind, b: u8) -> bool {
     b.is_ascii_digit() || (kind == StringKind::Apc && b == b'G')
 }

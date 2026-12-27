@@ -5,7 +5,7 @@
 //! No other test reaches this routing: the parity corpora call `InputEngine::feed` directly.
 //!
 //! Each case runs the real binary on an 80x24 PTY, writes the buffer, and checks the file. Expected results
-//! match Neovim 0.12.6 (`nvim --headless -u NONE --cmd 'set so=3'`; ruse hardcodes `scrolloff=3`) unless a
+//! match Neovim 0.12.6 (`nvim --headless -u NONE --cmd 'set so=3'`; [`edit_as`] sets `so=3` in ruse) unless a
 //! comment says the case pins a known divergence, named by its issue. Those pins are meant to flip when the
 //! issue is fixed. One layout difference is not a divergence of the intercepts: ruse's text area is 23 rows
 //! (the status line doubles as the command line), Neovim's is 22, so viewport-relative lines differ by one.
@@ -43,6 +43,7 @@ fn edit_as(name: &str, text: &str, keys: &str) -> String {
     let dir = Scratch::new();
     let file = dir.file(name, text.as_bytes());
     let mut ed = Editor::start(&dir, &[Path::new(name)]);
+    ed.keys(":set so=3\r");
     ed.keys(keys);
     // `:qa!`, not `:q!`: with a split left open, `:q!` closes only the focused window (#611, as in nvim).
     ed.keys(&format!("{ESC}:w\r:qa!\r"));

@@ -60,7 +60,7 @@ fn arb_input() -> impl Strategy<Value = Vec<u8>> {
 }
 
 fn arb_setting() -> impl Strategy<Value = (Reader, Queries)> {
-    (any::<bool>(), 0u8..3).prop_map(|(emacs, q)| {
+    (any::<bool>(), 0u8..3, 0u8..8).prop_map(|(emacs, q, strings)| {
         let reader = if emacs {
             Reader::EmacsEditing
         } else {
@@ -69,6 +69,9 @@ fn arb_setting() -> impl Strategy<Value = (Reader, Queries)> {
         let queries = Queries {
             any: q > 0,
             cursor_position: q > 1,
+            dcs: strings & 1 != 0,
+            osc: strings & 2 != 0,
+            apc: strings & 4 != 0,
         };
         (reader, queries)
     })

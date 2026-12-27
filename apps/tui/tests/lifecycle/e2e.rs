@@ -417,14 +417,19 @@ fn an_emptied_buffer_saves_like_nvim() {
     assert_eq!(edit_and_save(b"a\nb\n", "ggdGo"), b"\n\n");
 }
 
-/// #1107: a file opened without a final newline keeps it missing (F-008 byte-preserve), as nvim does with
-/// `'nofixeol'`: `ob` gives `a\nb`, and emptied and retyped it still has none. `:set fixeol` adds it.
+/// #1107: with `'nofixeol'` a file opened without a final newline keeps it missing (byte-preserve), as nvim:
+/// `ob` gives `a\nb`, and emptied and retyped it still has none. #2576: under the default `'fixeol'` each
+/// write adds it, and the emptied buffer still writes nothing (nvim v0.13.0, `nvim --clean`).
 #[test]
 fn a_file_without_a_final_newline_keeps_it_missing() {
-    assert_eq!(edit_and_save(b"a", "ob"), b"a\nb");
-    assert_eq!(edit_and_save(b"a", "ddix"), b"x");
-    assert_eq!(edit_and_save(b"a\nb", "ggdGia"), b"a");
-    assert_eq!(edit_and_save(b"a", ":set fixeol\r"), b"a\n");
+    assert_eq!(edit_and_save(b"a", ":set nofixeol\rob"), b"a\nb");
+    assert_eq!(edit_and_save(b"a", ":set nofixeol\rddix"), b"x");
+    assert_eq!(edit_and_save(b"a\nb", ":set nofixeol\rggdGia"), b"a");
+    assert_eq!(edit_and_save(b"a", ""), b"a\n");
+    assert_eq!(edit_and_save(b"a", "ob"), b"a\nb\n");
+    assert_eq!(edit_and_save(b"a", "ddix"), b"x\n");
+    assert_eq!(edit_and_save(b"a\nb", "ggdGia"), b"a\n");
+    assert_eq!(edit_and_save(b"a", "dd"), b"");
 }
 
 /// The command line shows a `c_CTRL-V` literal `<CR>` as `^M` and puts the terminal caret on its own caret

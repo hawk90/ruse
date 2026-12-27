@@ -401,8 +401,8 @@ separate commit with its tests:
 | P3 | `CSI 1 ; m R` with no cursor-position query outstanding | F3 with modifiers | crossterm reads every `CSI … R` as a report (`parse.rs:205`) |
 | P4 | an error | drops the bytes of the bad sequence only, never a following byte that starts a new one (TUX-2, `pty_input.rs:168`) | D2 |
 | P5 | `expire()` while `pending()` is `Escape` | a lone `ESC` → Esc; `ESC` + bytes → Alt + the first byte, the rest fed again as fresh input; a `CSI`/`SS3` prefix → Alt-`[` / Alt-`O` plus the rest | nvim's `termkey_getkey_force` (`tui/input.c:436-439`, timer `tinput_timer_cb` `:474-486`) |
-| P7 | `ESC` followed by a key that is itself an escape (`ESC ESC`, `ESC ESC [ A`) | Depends on the reader (R3), told to the decoder with the deadline. **Any reader but the Emacs editing keymap** (Vim, Native, and every non-editing reader under Emacs): Alt plus that key, `ESC ESC` → Alt-Esc, `ESC ESC [ A` → Alt-Up, as nvim's termkey (`termkey.c:897-945`, at the pin); the Vim session splits an Alt key into Esc + key anyway (`app/session/keys.rs:36-42`). **The Emacs editing keymap** (with or without `emacs.escape_sequence_timeout`): the first `ESC` is released as a plain Esc, and an `ESC` that follows a released `ESC` is released plain as well, unless `[` or `O` follows it (erratum, #2673: this sentence first said the second `ESC` is fed again as fresh input, but fed again it merges with a following `:` into Alt-`:`, crossterm's own `ESC` + key rule, and `feed_emacs` would read Esc, Alt-`:` as the `M-:` this row rules out). So `feed_emacs`'s meta prefix (`feed_emacs.rs:24-30`) builds the keys: `ESC ESC :` → Esc, Esc, `:` (Emacs: `M-ESC :` through esc-map), `ESC ESC [ A` → Esc, Up (M-Up), and `ESC ESC ESC x` → Esc, Esc, Esc, `x` (Emacs 31.1 reads `[27 27 27]`, `keyboard-escape-quit`, then a plain `x`). While a query is out, an `ESC` then `P`, `]` or `_` waits one byte for a reply's first byte (P6), after a released `ESC` too. Alt does not stack, so termkey's merge would turn `ESC ESC :` into one `M-:` there | 0.29 emits one Esc and drops the second byte (`parse.rs:77`) |
-| P6 | replies (`CSI ? … u`, `CSI ? … c`, `CSI ? … $ y`, `CSI row ; col R` while a query is out; DCS/OSC/APC strings only while a query is out) | routed to the probe sink (R5), dropped otherwise | `caps/probe.rs` |
+| P7 | `ESC` followed by a key that is itself an escape (`ESC ESC`, `ESC ESC [ A`) | Depends on the reader (R3), told to the decoder with the deadline. **Any reader but the Emacs editing keymap** (Vim, Native, and every non-editing reader under Emacs): Alt plus that key, `ESC ESC` → Alt-Esc, `ESC ESC [ A` → Alt-Up, as nvim's termkey (`termkey.c:897-945`, at the pin); the Vim session splits an Alt key into Esc + key anyway (`app/session/keys.rs:36-42`). **The Emacs editing keymap** (with or without `emacs.escape_sequence_timeout`): the first `ESC` is released as a plain Esc, and an `ESC` that follows a released `ESC` is released plain as well, unless `[` or `O` follows it (erratum, #2673: this sentence first said the second `ESC` is fed again as fresh input, but fed again it merges with a following `:` into Alt-`:`, crossterm's own `ESC` + key rule, and `feed_emacs` would read Esc, Alt-`:` as the `M-:` this row rules out). So `feed_emacs`'s meta prefix (`feed_emacs.rs:24-30`) builds the keys: `ESC ESC :` → Esc, Esc, `:` (Emacs: `M-ESC :` through esc-map), `ESC ESC [ A` → Esc, Up (M-Up), and `ESC ESC ESC x` → Esc, Esc, Esc, `x` (Emacs 31.1 reads `[27 27 27]`, `keyboard-escape-quit`, then a plain `x`). While a query of its kind is out (P6, erratum #2680), an `ESC` then `P`, `]` or `_` waits one byte for a reply's first byte, after a released `ESC` too. Alt does not stack, so termkey's merge would turn `ESC ESC :` into one `M-:` there | 0.29 emits one Esc and drops the second byte (`parse.rs:77`) |
+| P6 | replies (`CSI ? … u`, `CSI ? … c`, `CSI ? … $ y`, `CSI row ; col R` while a query is out; DCS/OSC/APC strings only while a query whose reply is that kind of string is out, erratum #2680) | routed to the probe sink (R5), dropped otherwise | `caps/probe.rs` |
 
 N1 has one unverified shape, unchanged from the draft: whether a real xterm sends `C-S-a` as codepoint 97 or 65
 (tmux sends 97, **[draft-probe]**). If 65, slice 1 folds a shifted letter to lowercase, which is the kitty path's shape.
@@ -411,7 +411,10 @@ Strings outside a query: `ESC P` is Alt-P at once, as crossterm reads it today. 
 string on `ESC P`, `ESC ]`, `ESC _` and forces Alt plus the rest when it is not terminated in time
 (`driver-csi.c:931-947` at 0.12.6, **[draft-probe]**). Gating strings on an outstanding query gives the same
 keys without the wait and cannot swallow input when no query is out. **Author's decision** (technical, not a
-question for the maintainer): gate on an outstanding query.
+question for the maintainer): gate on an outstanding query. Erratum (#2680): gate each kind on an outstanding
+query whose reply is that kind (`Queries::{dcs, osc, apc}`), so the probe's `CSI`-only batch opens no string
+window at all; every query ruse sends is listed with its window and a sample reply (`caps::probe::queries`),
+and `p6_every_query_ruse_sends_draws_a_reply` fails for a query whose reply `opens_reply` refuses.
 
 ### R3. The escape deadline is a session timer
 
@@ -726,7 +729,8 @@ Slice 4 (#2765) lands no earlier than one milestone after the reader ships defau
 
 A paste stays one `Paste` event and never runs as keys (TERM-PASTE-2, SEC-5). Replies are taken only while a
 query is outstanding, so typed text is never mistaken for a reply outside a query window (erratum, #2680: inside
-one, a user's `Alt-]`, a digit, text and `C-g` (BEL) is read as an OSC reply, declared in `Queries`). The decoder is total and its buffer bounded;
+an OSC query's window, a user's `Alt-]`, a digit, text and `C-g` (BEL) is read as an OSC reply, declared in
+`Queries`; ruse sends no OSC query yet, and nvim's termkey reads it as an OSC at any time). The decoder is total and its buffer bounded;
 fuzzed. The reopen uses `O_NOCTTY`, so it can never acquire a controlling terminal, and `O_CLOEXEC`.
 
 ## Performance impact

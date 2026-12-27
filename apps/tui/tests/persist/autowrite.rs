@@ -8,7 +8,7 @@ use crate::support;
 
 use std::path::Path;
 
-use support::{wait_for_file, Editor, Scratch};
+use support::{expect_file, Editor, Scratch};
 
 #[test]
 fn autowrite_writes_before_a_shell_command() {
@@ -17,7 +17,7 @@ fn autowrite_writes_before_a_shell_command() {
     let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
     ed.keys(":set aw\rx");
     ed.keys(":!true\r");
-    wait_for_file(&file, b"ne\n");
+    expect_file(&file, b"ne\n");
     ed.keys("\r:q\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -30,7 +30,7 @@ fn autowriteall_writes_on_quit_and_edit() {
     let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
     ed.keys(":set awa nohid\rx");
     ed.keys_then_wait_for(":e g.txt\r", "g.txt");
-    wait_for_file(&file, b"ne\n");
+    expect_file(&file, b"ne\n");
     ed.keys("x:q\r");
     assert_eq!(ed.exit_status(), 0);
     assert_eq!(std::fs::read(&other).unwrap(), b"wo\n");
@@ -70,7 +70,7 @@ fn window_keys_run_the_quit_policy() {
     ed.keys_then_wait_for("\x17q", "Save changes to \"g.txt\"?");
     ed.keys("\x1b:set nocf awa\r");
     ed.keys("\x17q");
-    support::wait_for_file(&dir.path("g.txt"), b"wo\n");
+    support::expect_file(&dir.path("g.txt"), b"wo\n");
     // f.txt is left, unchanged; the last window quits.
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);

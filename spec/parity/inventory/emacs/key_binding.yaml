@@ -12450,61 +12450,6 @@ items:
   attestation:
   - R
   status: unclassified
-- id: emacs.key.global-map.hangul-hanja
-  surface: key_binding
-  keymap: global-map
-  key: <Hangul_Hanja>
-  kind: binding
-  event_class: key
-  namespace_group: core
-  binds: hangul-to-hanja-conversion
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.key.global-map.f9
-  surface: key_binding
-  keymap: global-map
-  key: <f9>
-  kind: binding
-  event_class: key
-  namespace_group: core
-  binds: hangul-to-hanja-conversion
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.key.global-map.c-f9
-  surface: key_binding
-  keymap: global-map
-  key: C-<f9>
-  kind: command
-  event_class: key
-  namespace_group: core
-  binds: quail-hangul-switch-symbol-ksc
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.key.global-map.hangul
-  surface: key_binding
-  keymap: global-map
-  key: <Hangul>
-  kind: command
-  event_class: key
-  namespace_group: core
-  binds: toggle-korean-input-method
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.key.global-map.s-spc
-  surface: key_binding
-  keymap: global-map
-  key: S-SPC
-  kind: command
-  event_class: key
-  namespace_group: core
-  binds: toggle-korean-input-method
-  attestation:
-  - R
-  status: unclassified
 - id: emacs.key.global-map.c-f10
   surface: key_binding
   keymap: global-map
@@ -16003,39 +15948,6 @@ items:
   attestation:
   - R
   status: unclassified
-- id: emacs.key.isearch-mode-map.f9
-  surface: key_binding
-  keymap: isearch-mode-map
-  key: <f9>
-  kind: command
-  event_class: key
-  namespace_group: core
-  binds: isearch-hangul-switch-hanja
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.key.isearch-mode-map.c-f9
-  surface: key_binding
-  keymap: isearch-mode-map
-  key: C-<f9>
-  kind: command
-  event_class: key
-  namespace_group: core
-  binds: isearch-hangul-switch-symbol-ksc
-  attestation:
-  - R
-  status: unclassified
-- id: emacs.key.isearch-mode-map.hangul
-  surface: key_binding
-  keymap: isearch-mode-map
-  key: <Hangul>
-  kind: command
-  event_class: key
-  namespace_group: core
-  binds: isearch-toggle-korean-input-method
-  attestation:
-  - R
-  status: unclassified
 - id: emacs.key.isearch-mode-map.xterm-paste
   surface: key_binding
   keymap: isearch-mode-map
@@ -16087,7 +15999,7 @@ items:
   kind: command
   event_class: key
   namespace_group: core
-  binds: isearch-toggle-korean-input-method
+  binds: isearch-printing-char
   attestation:
   - R
   status: unclassified
