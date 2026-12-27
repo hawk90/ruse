@@ -14,13 +14,22 @@ TABLE = '''
     def(Opt::WildChar, "wildchar", "wc"),
     def(Opt::Shell, "shell", "sh"),
 '''
-KEYS = '''
+ARMS = '''
         Opt::ScrollOff => "editor.scrolloff",
         Opt::IgnoreCase => "editor.ignorecase",
         Opt::ExpandTab => "editor.indent_style",
         Opt::WildChar => "editor.wildchar",
         Opt::Shell => "editor.shell",
 '''
+
+
+def keys_src(extra=""):
+    """A `config_key()` with ARMS and `extra` arms."""
+    return "fn config_key(opt: Opt) -> Option<&str> {\n    Some(match opt {" + ARMS + extra \
+        + "        _ => return None,\n    })\n}\n"
+
+
+KEYS = keys_src()
 SCHEMA = {
     "editor.scrolloff": {"default": 5},
     "editor.ignorecase": {"default": False},
@@ -42,29 +51,54 @@ class TestOptionKeys(unittest.TestCase):
         self.assertEqual(mapping["expandtab"], "editor.indent_style")
 
     def test_an_unresolved_arm_is_a_problem(self):
-        _, problems = pd.option_keys(TABLE, KEYS + '        Opt::Nope => "editor.nope",\n', SCHEMA)
+        _, problems = pd.option_keys(TABLE, keys_src('        Opt::Nope => "editor.nope",\n'), SCHEMA)
         self.assertEqual(len(problems), 1)
-        _, problems = pd.option_keys(TABLE + 'def(Opt::Nope, "nope", "np"),', KEYS
-                                     + '        Opt::Nope => "editor.nope",\n', SCHEMA)
+        _, problems = pd.option_keys(TABLE + 'def(Opt::Nope, "nope", "np"),',
+                                     keys_src('        Opt::Nope => "editor.nope",\n'), SCHEMA)
         self.assertIn("has no such key", problems[0])
+
+    def test_an_or_arm_and_a_wrapped_arm_are_read(self):
+        src = keys_src('        Opt::IgnoreCase | Opt::Shell => "editor.ignorecase",\n'
+                       '        Opt::WildChar\n            => "editor.wildchar",\n')
+        mapping, problems = pd.option_keys(TABLE, src, SCHEMA)
+        self.assertEqual(problems, [])
+        self.assertEqual(mapping["shell"], "editor.ignorecase")
+
+    def test_an_arm_the_parse_cannot_read_is_a_problem(self):
+        src = keys_src('        Opt::Shell if x => "editor.shell",\n')
+        _, problems = pd.option_keys(TABLE, src, SCHEMA)
+        self.assertTrue(any("cannot parse" in p for p in problems), problems)
 
     def test_an_empty_parse_is_a_problem(self):
         _, problems = pd.option_keys("", "", SCHEMA)
         self.assertEqual(len(problems), 1)
 
 
-class TestUnjudgedDefaults(unittest.TestCase):
+class TestDefaultFindings(unittest.TestCase):
     def setUp(self):
-        self.mapping, _ = pd.option_keys(TABLE, KEYS, SCHEMA)
+        mapping, _ = pd.option_keys(TABLE, KEYS, SCHEMA)
+        self.defaults, _ = pd.ruse_defaults(mapping, SCHEMA, {})
 
-    def run_on(self, items):
-        return [row[1] for row in pd.unjudged_defaults(items, self.mapping, SCHEMA)]
+    def run_on(self, items, defaults=None):
+        return [iid.rsplit(".", 1)[-1] for iid, _ in pd.default_findings(items, defaults or self.defaults)]
 
     def test_an_unclassified_differing_default_fails(self):
         self.assertEqual(self.run_on([item("scrolloff", 0)]), ["scrolloff"])
 
     def test_a_recorded_deviation_passes(self):
         self.assertEqual(self.run_on([item("scrolloff", 0, "intentionally-different")]), [])
+
+    def test_a_targeted_option_with_another_default_fails(self):
+        # The reviewer's probe: editor.fixeol false against nvim's fixendofline on, marked targeted.
+        defaults = {"fixendofline": ("editor.fixeol", False)}
+        self.assertEqual(self.run_on([item("fixendofline", True, "targeted")], defaults), ["fixendofline"])
+        self.assertEqual(self.run_on([item("fixendofline", True, "targeted")],
+                                     {"fixendofline": ("editor.fixeol", True)}), [])
+        for st in ("deferred", "unsupported"):
+            self.assertEqual(self.run_on([item("scrolloff", 0, st)]), ["scrolloff"], st)
+
+    def test_a_deviation_with_nvims_default_is_stale(self):
+        self.assertEqual(self.run_on([item("scrolloff", 5, "intentionally-different")]), ["scrolloff"])
 
     def test_an_equal_default_passes(self):
         self.assertEqual(self.run_on([item("scrolloff", 5), item("ignorecase", False)]), [])
@@ -77,11 +111,31 @@ class TestUnjudgedDefaults(unittest.TestCase):
         self.assertEqual(self.run_on([item("expandtab", True), item("wildchar", 26)]),
                          ["expandtab", "wildchar"])
 
-    def test_machine_defaults_are_not_compared(self):
+    def test_a_machine_default_is_pinned_not_compared(self):
         self.assertEqual(self.run_on([item("shell", "/bin/zsh")]), [])
+        self.assertEqual(self.run_on([item("shell", "/bin/zsh")], {"shell": ("editor.shell", "/bin/sh")}),
+                         ["shell"])
 
-    def test_an_option_without_a_key_is_not_compared(self):
+    def test_an_option_without_a_ruse_default_is_not_compared(self):
         self.assertEqual(self.run_on([item("aleph", 224)]), [])
+
+    def test_only_listed_options_without_a_ruse_default_may_be_classified(self):
+        self.assertEqual(self.run_on([item("aleph", 224, "targeted")]), ["aleph"])
+        self.assertEqual(self.run_on([item("splitbelow", False, "intentionally-different")]), [])
+
+    def test_a_keyless_option_compares_its_table_default(self):
+        table = pd.table_defaults(
+            'const BRK: &str = " \\t!";\n'
+            'def(Opt::BreakAt, "breakat", "brk", OptKind::Text, OptVal::text(BRK), OptVal::text(BRK)),\n'
+            'def(Opt::Report, "report", "", OptKind::Num, OptVal::Num(2), OptVal::Num(3)),\n')
+        self.assertEqual(table, {"breakat": " \t!", "report": 3})
+        defaults, problems = pd.ruse_defaults({}, {}, table)
+        self.assertEqual(problems, [])
+        self.assertEqual(self.run_on([item("breakat", " \t!"), item("report", 2)], defaults), ["report"])
+
+    def test_a_keyless_default_that_does_not_parse_is_a_problem(self):
+        table = pd.table_defaults('def(Opt::Report, "report", "", OptVal::Num(f()), OptVal::Num(g()))')
+        self.assertIn("does not parse", pd.ruse_defaults({}, {}, table)[1][0])
 
 
 class TestSameDefault(unittest.TestCase):
@@ -94,8 +148,8 @@ class TestRepository(unittest.TestCase):
     """The shipped tree: every differing default is judged and the join resolves."""
 
     def test_the_tree_has_no_unjudged_default(self):
-        unjudged, problems = pd.default_ratchet(pd.inventories())
-        self.assertEqual((unjudged, problems), ([], []))
+        findings, problems = pd.default_ratchet(pd.inventories())
+        self.assertEqual((findings, problems), ([], []))
 
     def test_the_join_covers_the_shipped_keys(self):
         schema = pd._load(pd.CONFIG_SCHEMA).get("settings") or {}

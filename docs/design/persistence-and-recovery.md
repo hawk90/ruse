@@ -405,8 +405,10 @@ nor a reason to write in place.
 (`endofline`, `fixeol`, Emacs `require-final-newline`) are captured at open and re-applied on write — kept
 separate from document data ([TEXT-19 / VIM-STATE](../parity/vim.md)). `:set eol` / `eof` / `bomb` change them
 per buffer (a BOM change modifies the buffer, as nvim). The buffer text itself is line-terminated (RFC-0024,
-D-065): a file without a final newline reads with one and `'endofline'` off, and every write, pipe, filter
-input and byte count leaves it out again; the emptied buffer is the empty text and writes nothing.
+D-065): a file without a final newline reads with one and `'endofline'` off. Under `'fixeol'`, on by default
+as in nvim (#2576), every write, pipe, filter input and byte count then puts the final newline back, while
+`'endofline'` stays off; under `'nofixeol'` they leave it out, byte for byte. `'binary'` ignores `'fixeol'`, and
+`'fixeol'` drops a DOS file's final CTRL-Z. The emptied buffer is the empty text and writes nothing.
 
 **Per-platform notes:**
 
