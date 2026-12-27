@@ -52,8 +52,8 @@ impl Drop for Tmux {
     }
 }
 
-/// `tmux -V`'s version as (major, minor), or `None` when tmux is not installed or the version does not parse
-/// (`tmux 3.8a`, `tmux next-3.9`).
+/// `tmux -V`'s version as (major, minor): `tmux 3.8a` is (3, 8) and `tmux next-3.9` (3, 9). `None` when tmux is not
+/// installed or prints no `major.minor` (`tmux master`, a build from git).
 fn tmux_version() -> Option<(u32, u32)> {
     let out = Command::new("tmux")
         .arg("-V")
@@ -140,8 +140,14 @@ fn modify_other_keys_keys_arrive_through_tmux_in_both_formats() {
     // `extended-keys-format` came in tmux 3.5.
     match tmux_version() {
         Some(v) if v >= (3, 5) => {}
-        v => {
+        Some(v) => {
             eprintln!("skipped: needs tmux 3.5 or later for extended-keys-format, found {v:?}");
+            return;
+        }
+        None => {
+            eprintln!(
+                "skipped: tmux is not installed, or `tmux -V` names no version (`tmux master`)"
+            );
             return;
         }
     }

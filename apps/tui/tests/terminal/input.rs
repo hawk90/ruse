@@ -204,11 +204,11 @@ fn modify_other_keys_is_requested_where_nvim_requests_it() {
 /// RFC-0030 R6: a reader that fails to open (a debug build's `RUSE_DEBUG_READER_FAIL`) leaves crossterm's, so
 /// modifyOtherKeys is not requested and the legacy keys still work (`C-u` clears the command line).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "RUSE_DEBUG_READER_FAIL exists only in debug builds"
+)]
 fn a_reader_that_fails_to_open_asks_for_no_modify_other_keys() {
-    if !cfg!(debug_assertions) {
-        eprintln!("skipped: RUSE_DEBUG_READER_FAIL is a debug build's hook");
-        return;
-    }
     let dir = Scratch::new();
     let file = dir.file("f.txt", b"x\n");
     let env = &["TERM=xterm-256color", "RUSE_DEBUG_READER_FAIL=1"];
