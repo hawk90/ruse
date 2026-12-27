@@ -52,9 +52,11 @@ fence replies with no kitty reply ruse asks for modifyOtherKeys (`CSI > 4 ; 2 m`
 (ruse's own exclusion: nvim asks there too), `RUSE_NO_KITTY`, or under `RUSE_INPUT=crossterm`, whose parser drops
 the keys. The decoder reads `CSI 27 ; mods ; code ~` (xterm, tmux `extended-keys-format xterm`) and
 `CSI code ; mods u` (tmux `csi-u`) as nvim's termkey and TUI read them (`driver-csi.c:143-150`,
-`tui/input.c:317-345`): `C-i`, `C-m` and `C-[` apart from Tab, Enter and Esc; with Ctrl a letter is lowercase
-and Shift gives the case (`C-S-a` from 65 or 97, and Ctrl on an uppercase letter, is `<C-S-A>`); without Ctrl,
-Shift is in the char (`S-a` is `A`, `M-S-a` is `<M-A>`, `S-!` runs as `!`). Not followed: nvim reads a fourth
+`tui/input.c:317-345`, `keycodes.c:607-620`): `C-i`, `C-m` and `C-[` apart from Tab, Enter and Esc. Only an
+ASCII letter is folded: with Ctrl it is lowercase and Shift gives the case (`C-S-a` from 65 or 97, and Ctrl on an
+uppercase letter, is `<C-S-A>`); without Ctrl a shifted letter is uppercase (`S-a` is `A`, `M-S-a` is `<M-A>`).
+Any other key keeps its Shift, from either source: kitty's unshifted base key (`CSI 49 ; 4 u` is `<M-S-1>`,
+`CSI 228 ; 4 u` is `<M-S-ä>`) and tmux's shifted one (`S-!` is `<S-!>`, which runs as `!`). Not followed: nvim reads a fourth
 parameter as nothing and `CSI 27 ; 5 ; 0 ~` as `<C-Space>`; ruse drops both alone (no terminal sends them).
 
 **⚠️ TERMIN-2/3/4**: disambiguate `Ctrl+I`/Tab, `Ctrl+M`/Enter, `Ctrl+[`/Esc; report release/repeat. This

@@ -756,42 +756,31 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
 const MODIFY_OTHER_KEYS: u8 = 27;
 
 // RUSE P1 (N1): the modifier mask and codepoint of a `CSI 27 ; mask ; codepoint ~` or `CSI codepoint ; mask u` key
-// as nvim reads it (termkey `driver-csi.c:143-150`, then `tui/input.c:317-345`; probed on nvim 0.13.0). With Ctrl, a letter
-// is lowercase and Shift says the case: xterm sends `C-S-a` as 65 (XTerm(407)), tmux as 97, and Ctrl on an
-// uppercase ASCII letter is `<C-S-A>` in nvim, all the kitty path's `CSI 97 ; 6 u`. Without Ctrl, Shift is
-// already in the codepoint: a lowercase ASCII letter is raised (`S-a` and `M-S-a` are nvim's `A` and `<M-A>`),
-// and Shift is on an uppercase letter only, the shape crossterm gives a typed one (`S-!` is `!`).
+// as nvim reads it (termkey `driver-csi.c:143-150`, `:186-220`, then `tui/input.c:317-345` and `extract_modifiers`,
+// `keycodes.c:607-620`; probed on nvim 0.13.0 for both forms). Only an ASCII letter is folded: with Ctrl it is
+// lowercase and Shift is held when it was held or the letter was uppercase (`C-S-a` from xterm's 65, tmux's 97 or
+// kitty's 97, and Ctrl on 65, are all `<C-S-A>`, the kitty path's `CSI 97 ; 6 u`); without Ctrl it is uppercase
+// whenever Shift is held or it was uppercase, with Shift, the shape crossterm gives a typed one (`S-a` is `A`,
+// `M-S-a` is `<M-A>`). Any other key keeps its codepoint and its Shift, as nvim does: kitty's unshifted base key
+// (`CSI 49 ; 4 u` is `<M-S-1>`, `CSI 228 ; 4 u` `<M-S-ä>`) and tmux's shifted one (`CSI 27 ; 2 ; 33 ~` is `<S-!>`).
 fn normalise_n1(mask: u8, codepoint: u32) -> (u8, u32) {
     const SHIFT: u8 = 1;
-    let mods = parse_modifiers(mask);
-    let Some(c) = char::from_u32(codepoint) else {
+    let Some(c) = char::from_u32(codepoint).filter(char::is_ascii_alphabetic) else {
         return (mask, codepoint);
     };
-    if c.is_control() || mask == 0 {
+    if mask == 0 {
         return (mask, codepoint);
     }
+    let mods = parse_modifiers(mask);
     let bits = mask - 1;
-    if mods.contains(KeyModifiers::CONTROL) {
-        if c.is_ascii_uppercase() {
-            return ((bits | SHIFT) + 1, u32::from(c.to_ascii_lowercase()));
-        }
-        if mods.contains(KeyModifiers::SHIFT) && c.is_uppercase() {
-            let mut lower = c.to_lowercase();
-            if let (Some(l), None) = (lower.next(), lower.next()) {
-                return (mask, u32::from(l));
-            }
-        }
-        return (mask, codepoint);
-    }
-    let c = if mods.contains(KeyModifiers::SHIFT) {
+    let shifted = mods.contains(KeyModifiers::SHIFT) || c.is_ascii_uppercase();
+    let bits = if shifted { bits | SHIFT } else { bits };
+    let c = if mods.contains(KeyModifiers::CONTROL) {
+        c.to_ascii_lowercase()
+    } else if shifted {
         c.to_ascii_uppercase()
     } else {
         c
-    };
-    let bits = if c.is_uppercase() {
-        bits | SHIFT
-    } else {
-        bits & !SHIFT
     };
     (bits + 1, u32::from(c))
 }

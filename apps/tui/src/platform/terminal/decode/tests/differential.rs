@@ -148,18 +148,23 @@ fn csis(bytes: &[u8]) -> Vec<Csi<'_>> {
     out
 }
 
-/// Whether `CSI params u` is a key (`code ; mask…`, no `?`, no `:` alternate) whose mask holds Shift or Ctrl.
-fn csi_u_shift_or_ctrl(params: &[u8]) -> bool {
+/// Whether `CSI params u` is an ASCII letter's key (`code ; mask…`, no `?`, no `:` alternate) with a modifier held:
+/// the only keys N1 folds.
+fn csi_u_letter_with_modifiers(params: &[u8]) -> bool {
     let mut fields = params.split(|&b| b == b';');
     let (Some(code), Some(mask)) = (fields.next(), fields.next()) else {
         return false;
     };
-    let mask = mask.split(|&b| b == b':').next().unwrap_or_default();
-    let mask: u8 = std::str::from_utf8(mask)
-        .ok()
-        .and_then(|m| m.parse().ok())
-        .unwrap_or(0);
-    code.iter().all(u8::is_ascii_digit) && mask > 0 && (mask - 1) & 0b101 != 0
+    let number = |b: &[u8]| {
+        std::str::from_utf8(b)
+            .ok()
+            .and_then(|t| t.parse::<u32>().ok())
+    };
+    let mask = number(mask.split(|&b| b == b':').next().unwrap_or_default()).unwrap_or(0);
+    let letter = number(code)
+        .and_then(char::from_u32)
+        .is_some_and(|c| c.is_ascii_alphabetic());
+    letter && mask > 1
 }
 
 /// A UTF-8 lead byte followed, before its character is complete, by a byte that is no continuation; or an SS3
@@ -188,8 +193,8 @@ fn classes(input: &[u8], at: usize, queries: Queries, pristine: &PristineRun) ->
         if params.starts_with(b"27;") && s.fin == Some(b'~') {
             c.insert(Class::P1);
         }
-        // N1 on a `CSI c ; m u` key with Shift or Ctrl held and no alternate codepoint.
-        if s.fin == Some(b'u') && csi_u_shift_or_ctrl(params) {
+        // N1 on a `CSI c ; m u` key: an ASCII letter with a modifier held and no alternate codepoint.
+        if s.fin == Some(b'u') && csi_u_letter_with_modifiers(params) {
             c.insert(Class::P1);
         }
         if params.starts_with(b"48;") && s.fin == Some(b't') {

@@ -68,9 +68,9 @@ fn p1_modify_other_keys_is_the_key_nvim_reads() {
         (
             b"\x1b[27;6;196~",
             "<C-S-Ä>",
-            key(KeyCode::Char('ä'), ctrl | shift),
+            key(KeyCode::Char('Ä'), ctrl | shift),
         ),
-        // Without Ctrl, Shift is in the codepoint: the key a legacy terminal types.
+        // Without Ctrl, a shifted ASCII letter is uppercase (`extract_modifiers`); any other key keeps Shift.
         (b"\x1b[27;2;97~", "A", ch('A')),
         (b"\x1b[27;2;65~", "A", ch('A')),
         (
@@ -83,8 +83,28 @@ fn p1_modify_other_keys_is_the_key_nvim_reads() {
             "<M-A>",
             key(KeyCode::Char('A'), alt_m | shift),
         ),
-        (b"\x1b[27;2;33~", "<S-!> (runs as !)", ch('!')),
-        (b"\x1b[27;2;58~", "<S-:> (runs as :)", ch(':')),
+        (b"\x1b[27;2;33~", "<S-!>", key(KeyCode::Char('!'), shift)),
+        (b"\x1b[27;2;58~", "<S-:>", key(KeyCode::Char(':'), shift)),
+        (
+            b"\x1b[27;4;33~",
+            "<M-S-!>",
+            key(KeyCode::Char('!'), alt_m | shift),
+        ),
+        (
+            b"\x1b[27;4;49~",
+            "<M-S-1>",
+            key(KeyCode::Char('1'), alt_m | shift),
+        ),
+        (
+            b"\x1b[27;4;228~",
+            "<M-S-ä>",
+            key(KeyCode::Char('ä'), alt_m | shift),
+        ),
+        (
+            b"\x1b[27;6;228~",
+            "<C-S-ä>",
+            key(KeyCode::Char('ä'), ctrl | shift),
+        ),
         (b"\x1b[27;2;196~", "<S-Ä>", ch('Ä')),
         (b"\x1b[27;1;97~", "a", ch('a')),
     ];
@@ -112,13 +132,21 @@ fn p1_modify_other_keys_is_the_key_nvim_reads() {
         (b"\x1b[97;2u", ch('A')),
         (b"\x1b[97;4u", key(KeyCode::Char('A'), alt_m | shift)),
         (b"\x1b[65;5u", key(KeyCode::Char('a'), ctrl | shift)),
-        (b"\x1b[33;2u", ch('!')),
+        (b"\x1b[33;2u", key(KeyCode::Char('!'), shift)),
+        // kitty sends the unshifted base key: Shift is kept on any key but an ASCII letter (nvim 0.13.0).
+        (b"\x1b[49;4u", key(KeyCode::Char('1'), alt_m | shift)),
+        (b"\x1b[49;2u", key(KeyCode::Char('1'), shift)),
+        (b"\x1b[228;4u", key(KeyCode::Char('ä'), alt_m | shift)),
+        (b"\x1b[228;6u", key(KeyCode::Char('ä'), ctrl | shift)),
     ] {
         assert_eq!(exact(decode(csi_u)), exact(vec![want]), "{csi_u:?}");
     }
     // A kitty alternate codepoint or a functional key (a keypad key, a modifier) keeps crossterm's reading.
     for kept in [
         &b"\x1b[97:65;2u"[..],
+        b"\x1b[49;4u",
+        b"\x1b[228;4u",
+        b"\x1b[33;2u",
         b"\x1b[57399;2u",
         b"\x1b[57399;6u",
         b"\x1b[57441;2u",
