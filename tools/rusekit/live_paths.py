@@ -17,8 +17,19 @@ from pathlib import Path
 GLOB_CHARS = frozenset("*?[")
 
 
-class StaleOutput(SystemExit):
-    """A generator's output path no longer names its committed file. Exits non-zero with the message."""
+class StalePath(SystemExit):
+    """A path a tool keys on matches nothing. Exits non-zero with the message."""
+
+
+class StaleOutput(StalePath):
+    """A generator's output path no longer names its committed file."""
+
+
+def require(path: str, owner: str) -> str:
+    """`path`, after checking it exists: a loader reads it rather than treating it as empty."""
+    if not os.path.exists(path):
+        raise StalePath(f"{owner}: {path} does not exist; the path constant is stale (RFC-0054 R7)")
+    return path
 
 
 def is_glob(pattern: str) -> bool:
@@ -68,5 +79,30 @@ def output(path, default, generator: str) -> Path:
     p = Path(path)
     if p.resolve() == Path(default).resolve():
         return committed_output(p, generator)
-    committed_dir(p.parent, generator)
+    if not p.parent.is_dir():
+        raise StaleOutput(f"{generator}: output directory {p.parent} does not exist; create the directory or "
+                          f"pick another path")
     return p
+
+
+def context_profile_paths(prof: dict, root: str, known) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for spec/context-profiles.yaml: an `always_include`, or an `include` that names a
+    path, that does not exist is an error; an `include` that is neither a known ID (`known`) nor a file warns."""
+    def exists(inc: str) -> bool:
+        base = inc.split("#")[0]
+        return (os.path.exists(os.path.normpath(os.path.join(root, "spec", base)))
+                or os.path.exists(os.path.join(root, base)))
+    errors, warns = [], []
+    for inc in prof.get("always_include") or []:
+        if not exists(inc):
+            errors.append(f"context-profiles always_include '{inc}' names a path that does not exist (RFC-0054 R7)")
+    for name, p in (prof.get("profiles") or {}).items():
+        for inc in (p or {}).get("include") or []:
+            if known(inc) or exists(inc):
+                continue
+            if "/" in inc or inc.split("#")[0].endswith(".md"):
+                errors.append(f"context-profiles {name}: include '{inc}' names a path that does not exist "
+                              f"(RFC-0054 R7)")
+            else:
+                warns.append(f"context-profiles {name}: include '{inc}' does not resolve to a known ID or file")
+    return errors, warns

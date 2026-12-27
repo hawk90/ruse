@@ -202,20 +202,10 @@ for sid,s in (cfg.get("settings") or {}).items():
 
 # ---------- 6. context-profiles include ----------
 KNOWN = FEAT|COMP|ENG|ARCH|D|INV
-for inc in prof.get("always_include") or []:
-    if not os.path.exists(os.path.normpath(os.path.join("spec", inc.split("#")[0]))):
-        err(f"context-profiles always_include '{inc}' names a path that does not exist (RFC-0054 R7)")
-for name,p in (prof.get("profiles") or {}).items():
-    for inc in p.get("include",[]) or []:
-        if inc in KNOWN: continue
-        # allow doc paths / anchors
-        cand = os.path.normpath(os.path.join("spec", inc.split("#")[0]))
-        if os.path.exists(cand) or os.path.exists(inc.split("#")[0]): continue
-        if ap_ok(inc): continue
-        if "/" in inc or inc.split("#")[0].endswith(".md"):
-            err(f"context-profiles {name}: include '{inc}' names a path that does not exist (RFC-0054 R7)")
-        else:
-            warn(f"context-profiles {name}: include '{inc}' does not resolve to a known ID or file")
+from rusekit import live_paths as _lp  # noqa: E402
+_perr, _pwarn = _lp.context_profile_paths(prof, ROOT, lambda inc: inc in KNOWN or ap_ok(inc))
+for m in _perr: err(m)
+for m in _pwarn: warn(m)
 
 # ---------- 7. Markdown relative links ----------
 mdfiles = glob.glob("spec/**/*.md", recursive=True) + glob.glob("docs/**/*.md", recursive=True)

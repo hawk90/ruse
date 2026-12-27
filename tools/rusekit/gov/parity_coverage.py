@@ -45,7 +45,7 @@ import sys
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 PARITY_GLOB = "docs/parity/*.md"
 CENSUS_GLOB = "spec/parity/inventory/*/*.yaml"
@@ -97,12 +97,9 @@ def targeted_ids(rows: list[dict]) -> set[str]:
 
 
 def upstream_roles() -> dict:
-    """editor -> role, from the pins. Absent file / absent role reads as no role, which excludes."""
-    try:
-        with open(repo.path(UPSTREAMS), encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh) or {}
-    except FileNotFoundError:
-        return {}
+    """editor -> role, from the pins. An absent role reads as no role, which excludes."""
+    with open(live_paths.require(repo.path(UPSTREAMS), "gov parity_coverage"), encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh) or {}
     return {k: (v or {}).get("role") for k, v in (doc.get("upstreams") or {}).items()}
 
 
@@ -155,12 +152,8 @@ def prd_referenced() -> set[str]:
 
 
 def backlog_ids() -> set[str]:
-    p = repo.path(BACKLOG)
-    try:
-        with open(p, encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh) or {}
-    except FileNotFoundError:
-        return set()
+    with open(live_paths.require(repo.path(BACKLOG), "gov parity_coverage"), encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh) or {}
     return {str(e["id"]) for e in (doc.get("backlog") or []) if isinstance(e, dict) and e.get("id")}
 
 

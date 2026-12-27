@@ -65,7 +65,7 @@ from collections import Counter, defaultdict
 
 import yaml
 
-from rusekit import render, repo  # noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 UPSTREAMS = "spec/parity/upstreams.yaml"
 FAMILIES = "spec/parity/families.yaml"
@@ -116,11 +116,8 @@ def _norm_version(s: str) -> str:
 
 
 def _load(path: str) -> dict:
-    try:
-        with open(repo.path(path), encoding="utf-8") as fh:
-            return yaml.safe_load(fh) or {}
-    except FileNotFoundError:
-        return {}
+    with open(live_paths.require(repo.path(path), "gov parity_discovery"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
 
 
 def inventories() -> list[tuple[str, str, dict]]:
@@ -303,11 +300,8 @@ def default_findings(items: list[dict], defaults: dict[str, tuple]) -> list[tupl
 
 
 def _read(path: str) -> str:
-    try:
-        with open(repo.path(path), encoding="utf-8") as fh:
-            return fh.read()
-    except FileNotFoundError:
-        return ""
+    with open(live_paths.require(repo.path(path), "gov parity_discovery"), encoding="utf-8") as fh:
+        return fh.read()
 
 
 def default_ratchet(invs: list[tuple[str, str, dict]]) -> tuple[list[tuple], list[str]]:

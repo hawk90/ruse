@@ -28,18 +28,18 @@ import sys
 
 import yaml
 
-from rusekit import base, render, repo  # noqa: E402
+from rusekit import base, live_paths, render, repo  # noqa: E402
 from rusekit.gov import parity_discovery, review_coverage  # noqa: E402
 
 BASELINE = "spec/parity/ratchet.yaml"
+CONFIG_SCHEMA = "spec/config-schema.yaml"
+CAPABILITIES = "spec/capabilities.yaml"
+BACKLOG = "spec/parity-backlog.yaml"
 
 
 def _load(path: str) -> dict:
-    try:
-        with open(repo.path(path), encoding="utf-8") as fh:
-            return yaml.safe_load(fh) or {}
-    except FileNotFoundError:
-        return {}
+    with open(live_paths.require(repo.path(path), "gov ratchet"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
 
 
 def _review_unwired() -> int:
@@ -48,12 +48,12 @@ def _review_unwired() -> int:
 
 
 def current_buckets() -> dict:
-    settings = (_load("spec/config-schema.yaml").get("settings")) or {}
+    settings = (_load(CONFIG_SCHEMA).get("settings")) or {}
     config_untraced = sum(1 for v in settings.values()
                           if isinstance(v, dict) and v.get("derives_from") == [])
-    caps = (_load("spec/capabilities.yaml").get("capabilities")) or {}
+    caps = (_load(CAPABILITIES).get("capabilities")) or {}
     cap_untraced = sum(1 for v in caps.values() if isinstance(v, dict) and not v.get("prd"))
-    bl = _load("spec/parity-backlog.yaml")
+    bl = _load(BACKLOG)
     backlog = len(bl.get("items") or bl.get("backlog") or []) if isinstance(bl, dict) else 0
     legacy = len(parity_discovery.check().get("legacy_in_prd") or [])
     return {"config_untraced": config_untraced, "cap_untraced": cap_untraced,

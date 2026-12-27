@@ -529,7 +529,8 @@ def generate(path: Path) -> int:
         },
         "fixtures": entries,
     }
-    live_paths.output(path, DEFAULT_CORPUS, "screen_oracle").write_text(json.dumps(corpus, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    live_paths.output(path, DEFAULT_CORPUS, "screen_oracle").write_text(
+        json.dumps(corpus, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {len(entries)} screen fixtures to {path}")
     print(f"oracle: {version_line} (pin {pin['version_label']} / {pin['revision']})")
     return 0
