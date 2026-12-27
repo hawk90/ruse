@@ -10,6 +10,7 @@ Two rules, shared by every site that keys on a repo path:
 """
 from __future__ import annotations
 
+import functools
 import glob
 import os
 from pathlib import Path
@@ -17,12 +18,12 @@ from pathlib import Path
 GLOB_CHARS = frozenset("*?[")
 
 
-class StalePath(SystemExit):
-    """A path a tool keys on matches nothing. Exits non-zero with the message."""
+class StalePath(Exception):
+    """A path a tool keys on matches nothing. A checker's `main` under `reports_stale` fails with it."""
 
 
-class StaleOutput(StalePath):
-    """A generator's output path no longer names its committed file."""
+class StaleOutput(SystemExit):
+    """A generator's output path no longer names its committed file. Exits non-zero with the message."""
 
 
 def require(path: str, owner: str) -> str:
@@ -30,6 +31,19 @@ def require(path: str, owner: str) -> str:
     if not os.path.exists(path):
         raise StalePath(f"{owner}: {path} does not exist; the path constant is stale (RFC-0054 R7)")
     return path
+
+
+def reports_stale(main):
+    """Wrap a checker's `main` so a `StalePath` fails that checker (exit 1) rather than aborting `gov check`."""
+    @functools.wraps(main)
+    def run(*args, **kwargs):
+        try:
+            return main(*args, **kwargs)
+        except StalePath as e:
+            from rusekit import render
+            render.fail(str(e))
+            return 1
+    return run
 
 
 def is_glob(pattern: str) -> bool:

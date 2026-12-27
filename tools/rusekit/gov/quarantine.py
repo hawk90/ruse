@@ -119,6 +119,7 @@ def validate(entries: list[dict], ignored: list[dict], today: datetime.date | No
     return errors, warns
 
 
+@live_paths.reports_stale
 def main(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="ruse gov quarantine").parse_args(argv)
     entries = load()

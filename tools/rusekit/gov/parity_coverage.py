@@ -157,6 +157,7 @@ def backlog_ids() -> set[str]:
     return {str(e["id"]) for e in (doc.get("backlog") or []) if isinstance(e, dict) and e.get("id")}
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="gov parity_coverage")
     ap.add_argument("--list-uncovered", action="store_true",

@@ -97,6 +97,7 @@ def unexplained_raises(base: dict, head: dict, current: dict) -> list[str]:
     return out
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="gov ratchet")
     ap.add_argument("--base", help="git ref whose ratchet.yaml the ceilings are compared with "

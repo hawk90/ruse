@@ -156,6 +156,7 @@ def detail(fid: str, a: dict) -> None:
         render.fail("chain not closed — screen the census / repoint legacy before implementing")
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="gov implementable")
     ap.add_argument("feature", nargs="?", help="feature id, e.g. F-003; omit for an all-mvp summary")

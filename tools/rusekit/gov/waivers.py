@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import os
 import sys
 
-from rusekit import repo, render  # noqa: E402
+from rusekit import live_paths, render  , repo# noqa: E402
 
 try:
     import yaml
@@ -26,9 +25,9 @@ REQUIRED = ["id", "rule", "reason", "owner", "approved_by", "expires", "removal_
 
 
 def load() -> list[dict]:
-    p = repo.path(WAIVERS)
-    if yaml is None or not os.path.isfile(p):
+    if yaml is None:
         return []
+    p = live_paths.require(repo.path(WAIVERS), "gov waivers")
     data = yaml.safe_load(open(p, encoding="utf-8")) or {}
     return data.get("waivers") or []
 
@@ -72,6 +71,7 @@ def active_waivers(rule: str | None = None) -> list[dict]:
     return [w for w in active if rule is None or w.get("rule") == rule]
 
 
+@live_paths.reports_stale
 def main(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="ruse gov waivers").parse_args(argv)
     waivers = load()

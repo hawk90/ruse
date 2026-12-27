@@ -420,6 +420,7 @@ def check() -> dict:
     }
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="gov parity_discovery")
     ap.add_argument("--list-unclassified", action="store_true",

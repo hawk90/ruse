@@ -61,6 +61,7 @@ def baseline_benches() -> set[str]:
     return set((data.get("benches") or {}).keys())
 
 
+@live_paths.reports_stale
 def main(argv=None) -> int:
     argparse.ArgumentParser(prog="gov perf").parse_args(argv or [])
     render.heading("gov perf (every [[bench]] has a committed baseline)")
