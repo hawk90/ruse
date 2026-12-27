@@ -39,6 +39,14 @@ pub(crate) fn is_chord(key: KeyEvent) -> bool {
     )
 }
 
+/// Whether `key` is unmodified for every reader but a mapping: no modifier, or Shift alone on a char (Space
+/// included). nvim keeps the Shift a terminal reports on a key that is no ASCII letter (`<S-!>`, `<S-Space>`,
+/// RFC-0030 N1) only for mappings; Normal, Visual and Insert read it as the bare key (#1118).
+pub(crate) fn is_unmodified(key: KeyEvent) -> bool {
+    key.modifiers.is_empty()
+        || (key.modifiers == KeyModifiers::SHIFT && matches!(key.code, KeyCode::Char(_)))
+}
+
 /// An unmodified key, for the CTRL aliases Vim resolves to another key (`<C-[>` = `<Esc>`, `<C-h>` =
 /// `<BS>` in Insert). A legacy terminal sends some of them as that key already; the kitty protocol does not.
 fn plain(code: KeyCode) -> KeyEvent {

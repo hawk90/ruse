@@ -44,22 +44,49 @@ fn ruse() -> bool {
 /// empty answer clears its mark). An idle loop blocks and runs none.
 pub(crate) const NOW: Duration = Duration::from_micros(50);
 
-/// #857: open before any doorbell can ring.
-pub(crate) fn open() {
-    let chosen = choose(std::env::var(SWITCH).ok().as_deref());
-    let chosen = match chosen {
-        #[cfg(unix)]
-        (InputSource::Ruse, why) => match crate::platform::terminal::reader::open() {
-            Ok(()) => (InputSource::Ruse, why),
-            Err(e) => {
-                crate::observe::log::degrade("terminal", "input_reader", &e.to_string());
-                (InputSource::Crossterm, "ruse's reader could not open")
+/// Decide the loop's reader and open ruse's (RFC-0030 R1), once. [`TermGuard::enter`] calls it before the probe,
+/// so the modifyOtherKeys request follows the reader that is actually open (R6): a reader that fails to open
+/// leaves crossterm's, whose parser drops the bytes of each `CSI 27 ; m ; c ~` key, and no request is sent.
+///
+/// [`TermGuard::enter`]: crate::platform::terminal::guard::TermGuard::enter
+pub(crate) fn open_reader() -> InputSource {
+    SOURCE
+        .get_or_init(|| {
+            let chosen = choose(std::env::var(SWITCH).ok().as_deref());
+            match chosen {
+                #[cfg(unix)]
+                (InputSource::Ruse, why) => match open_ruse() {
+                    Ok(()) => (InputSource::Ruse, why),
+                    Err(e) => {
+                        crate::observe::log::degrade("terminal", "input_reader", &e.to_string());
+                        (InputSource::Crossterm, "ruse's reader could not open")
+                    }
+                },
+                other => other,
             }
-        },
-        other => other,
-    };
-    let (source, _) = *SOURCE.get_or_init(|| chosen);
-    if source == InputSource::Crossterm {
+        })
+        .0
+}
+
+/// Whether the loop reads with ruse's reader: [`open_reader`] has run and opened it.
+pub(crate) fn ruse_reads() -> bool {
+    ruse()
+}
+
+#[cfg(unix)]
+fn open_ruse() -> io::Result<()> {
+    // A debug build's hook for the fallback test (`RUSE_DEBUG_READER_FAIL`): the reader fails to open.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("RUSE_DEBUG_READER_FAIL").is_some() {
+        return Err(io::Error::other("RUSE_DEBUG_READER_FAIL"));
+    }
+    crate::platform::terminal::reader::open()
+}
+
+/// #857: open before any doorbell can ring: ruse's reader, if [`open_reader`] has not run yet, else
+/// crossterm's event source.
+pub(crate) fn open() {
+    if open_reader() == InputSource::Crossterm {
         ct_open();
     }
 }

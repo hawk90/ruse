@@ -25,6 +25,9 @@ fn arb_input() -> impl Strategy<Value = Vec<u8>> {
         b"\x1b[201~",
         b"\x1b[27;5;105~",
         b"\x1b[27;6;65~",
+        b"\x1b[27;2;97~",
+        b"\x1b[27;4;65~",
+        b"\x1b[27;5;65~",
         b"\x1b[105;5u",
         b"\x1b[48;24;80;480;800t",
         b"\x1b[1;5R",
@@ -191,6 +194,25 @@ proptest! {
 
 proptest! {
     #![proptest_config(crate::test_cases(1024))]
+
+    /// P1 (N1): with Shift held, xterm sends a letter's codepoint shifted (65) and tmux unshifted (97); under
+    /// any other modifiers both are one key, the same key, and with Ctrl the kitty path's `CSI 97 ; m u`.
+    #[test]
+    fn a_shifted_letter_is_one_key_whichever_case_the_terminal_sends(
+        bits in 0u8..16,
+        letter in b'a'..=b'z',
+    ) {
+        let mask = (bits | 1) + 1;
+        let exact = |events: Vec<Event>| format!("{events:?}");
+        let lower = decode(format!("\x1b[27;{mask};{letter}~").as_bytes());
+        let upper = decode(format!("\x1b[27;{mask};{}~", letter.to_ascii_uppercase()).as_bytes());
+        prop_assert_eq!(lower.len(), 1);
+        prop_assert_eq!(exact(lower.clone()), exact(upper));
+        if bits & 4 != 0 {
+            let kitty = decode(format!("\x1b[{letter};{mask}u").as_bytes());
+            prop_assert_eq!(exact(lower), exact(kitty));
+        }
+    }
 
     /// The reader and the queries change between reads (the session sets them before each wait): a split inside
     /// a segment still never changes what is decoded.

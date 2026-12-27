@@ -124,7 +124,8 @@ impl InputEngine {
         for &k in &keys {
             let feed = feed_seq(&[k]);
             // A count digit is pending too, but a count is not part of a binding.
-            let count = k.modifiers.is_empty() && matches!(k.code, KeyCode::Char('1'..='9'));
+            let count =
+                crate::input::is_unmodified(k) && matches!(k.code, KeyCode::Char('1'..='9'));
             if matches!(feed, Feed::Pending) && !count {
                 prefixes.push(k);
             }

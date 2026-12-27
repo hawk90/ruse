@@ -490,6 +490,64 @@ generalize to any oracle:
   listed fixture that now verifies (delete the line), so the list only shrinks. The list is the work-list;
   adding to it is a reviewed change with a reason, never a way to silence a regression.
 
+**Differential session fuzzing (#904).** Every fixture above is a hand-chosen case. `tools/parity/diff_fuzz.py` generates sessions instead, runs each
+in the pinned nvim and in ruse, and minimises each divergence to a fixture line. It is a finder, not a gate:
+nothing it does changes the corpus or fails a build.
+`diff_fuzz.py` is the bounded entry point (find and minimise in one run); `gen_sessions.py` is the
+step-by-step corpus and bucket report of the #2505 spike, for runs of thousands of sessions. The two run under
+different setups (`gen_sessions.py` sets nvim's factory `tabstop=8 shiftwidth=8 noexpandtab` on both sides,
+`diff_fuzz.py` ruse's defaults), so their divergence counts are not comparable; for minimising, `diff_fuzz.py`'s
+ddmin supersedes `gen_sessions.py shrink`.
+
+```sh
+python3 tools/parity/diff_fuzz.py --seed 904 --cases 200 --budget-s 60   # about a minute; --seed omitted = from the clock
+python3 tools/parity/diff_fuzz.py --seed 904 --observe regs,marks,visual   # also compare marks and the Visual area
+python3 tools/parity/diff_fuzz.py --ruse-bin <the built vim test binary>    # skip cargo; --json FILE keeps the record
+```
+
+- **Cases.** Case *i* of a seed is the *i*-th session of `random.Random(seed)` over the `gen_sessions.py`
+  grammar (#2505): 2-8 commands over a 1-6 line buffer (ASCII, blanks, tabs, wide and combining characters):
+  motions with counts and `f`/`t`, operators over motions, text objects and marks, doubled operators, simple
+  changes, registers, Insert runs, `.`, `u`/`<C-r>`/`U`, marks, Visual char/line/block with their operators,
+  search, `<C-a>`/`<C-x>` and short Ex lines. The same seed gives the same cases in any run length. The run
+  refuses to start if the grammar types a key the census (`spec/parity/inventory/neovim/mode_key.yaml`) marks
+  `unsupported` in that mode. Macros, `:g`, windows, shell and file commands are not generated.
+- **Same options on both sides.** Each case edits its lines as a file (`disk`), so the undo history starts
+  empty on both sides, under `setup` `set tabstop=4 shiftwidth=4 expandtab scrolloff=5`: nvim is set to the
+  shipped defaults ruse deliberately keeps apart from nvim ([parity/neovim.md](../parity/neovim.md), #2576),
+  and the comparator gives ruse Vim's factory search case, as for every fixture.
+- **Comparison.** nvim runs through `oracle.run_neovim` (the self-tested oracle) under the feed a user's
+  typing gives (#2558: the batch answer unless it is a typeahead artifact). ruse runs through the ignored
+  `parity_generated_corpus_report` test, which replays a scratch corpus with the ratchet's own
+  `fixture_diffs`, so a finding is exactly what the committed corpus would report. Compared by default:
+  text, cursor, mode, the error, `""`, `"0`, `"1`-`"9` and `"-`. Marks are opt-in (`--observe marks`):
+  their divergences today are open issues and batch-feed artifacts.
+- **Minimising.** Each divergence class (the fields that differ × the kind of the last command) gives its
+  smallest session, which ddmin reduces over its commands, then its buffer lines, then its keys one by one
+  (the final `<Esc>` kept, and a candidate whose keys join into another key, such as `<lt>` or `<F1>`,
+  dropped), then the words of its lines. Only a candidate that differs on the same fields is kept; triage
+  checks the cause. Each round's candidates of all classes are one batch: one oracle pool and one ruse run.
+- **Bounds.** Comparison stops at `--cases` or half of `--budget-s`, minimising at the budget (a class cut
+  off is printed as `partial`). The budget is checked between rounds, so the last round can overshoot it by
+  one round's time. `--max-minimise` (8) classes are minimised; the rest are listed. Building the test binary
+  is not counted: `cargo test --no-run` is a no-op on a fresh build. `--jobs` (half the CPUs, at most 6)
+  bounds the nvim processes and the replay threads; cargo builds with at most half the CPUs.
+- **Hangs and crashes.** A replay gets 10 s per session per thread plus a margin. One that hangs or exits
+  non-zero is bisected down to the session that does it, which is reported as a `timeout` or `crash`
+  divergence (a finding of its own); the run goes on.
+
+**From a finding to a fixture and an issue.** Each minimised class prints its diffs and a fixture line:
+
+1. Check it is ruse's, not the harness's: run the fixture's keys in `nvim -u NONE` by hand (or the oracle
+   with `"feed": "typed"`), and read the Vim help for the command. A difference that only the batch feed
+   shows is an oracle artifact (#1622), never a finding.
+2. Search the open issues and `tests/parity/vim/known-divergences.txt` for the rule. A known rule gets the
+   fixture as a new site on its issue; a new one gets an issue in the next milestone, titled by the rule,
+   not the keys.
+3. Put the line in `tools/parity/fixtures/nvim/i<issue>.jsonl`, renamed `i<issue>_<what>`, run
+   `python3 tools/parity/oracle.py --generate`, and list the fixture in `known-divergences.txt` with
+   `# #<issue>: reason` until the fix lands (the ratchet then fails until the line goes).
+
 **Fixture taxonomy — ATOMIC then COMPOSITE (do both):**
 
 - **Atomic** — one operation (`dw`, `di(`, `3x`). Pins per-op correctness; found e.g. the `di(` forward-scan

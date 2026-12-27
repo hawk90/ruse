@@ -25,9 +25,10 @@ pub(crate) fn run(
     let (fmt, disk, offer) = open_offer(path.as_deref(), &raw, binary, safe_mode);
     let guard = TermGuard::enter()?;
     let mut out = io::stdout();
-    // Open the loop's input source now (ruse's tty reader, or crossterm's under `RUSE_INPUT=crossterm`), so
-    // its doorbell exists before a fatal signal can ring it: the signal handler ends a blocked read through it
-    // (#857). Installed before the recovery prompt, so a signal there also unwinds through the guard (#897).
+    // `TermGuard::enter` opened ruse's tty reader before its probe (RFC-0030 R6); this opens crossterm's event
+    // source when crossterm reads (`RUSE_INPUT=crossterm`, or the reader failed to open). Either way the doorbell
+    // exists before a fatal signal can ring it: the signal handler ends a blocked read through it (#857).
+    // Installed before the recovery prompt, so a signal there also unwinds through the guard (#897).
     crate::platform::terminal::events::open();
     #[cfg(unix)]
     crate::platform::terminal::events::set_modes(guard.input_modes());

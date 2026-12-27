@@ -46,10 +46,21 @@ timeout regime). Push/pop-on-exit (was TERM-KBD-2) is the set/reset LIFECYCLE of
 separate fact. F-010 derives all four from `nvim.keyenc.*`; the negotiation is fenced by DA1 exactly
 as `CSI ? u` `CSI c` in `tui_query_kitty_keyboard`.
 
-`nvim.keyenc.xterm` gap (#772): nvim asks for modifyOtherKeys (`CSI > 4 ; 2 m`) under xterm and tmux and
-decodes the `CSI 27 ; mods ; code ~` keys it gets back; ruse's input parser (crossterm 0.29) cannot, so ruse
-never asks and stays on the legacy encoding there (tmux 3.8 with `extended-keys on` then sends `C-u` as
-`0x15`). The `CSI code ; mods u` form is decoded whenever it arrives.
+`nvim.keyenc.xterm` (#1118, RFC-0030 R6): as nvim 0.13.0 (`tui.c:2585-2595`, `:313-350`), once the probe's DA1
+fence replies with no kitty reply ruse asks for modifyOtherKeys (`CSI > 4 ; 2 m`) and resets it
+(`CSI > 4 ; 0 m`) on every exit path and before a suspend; not on an `xterm-kitty` family `$TERM` (nvim's
+`terminfo_is_term_family`), VTE below 5400, `TERM=dumb` (ruse's own exclusion: nvim asks there too),
+`RUSE_NO_KITTY`, under `RUSE_INPUT=crossterm`, or when ruse's reader fails to open (crossterm's parser, which reads
+then, drops the keys; the reader opens before the probe, `events::open_reader`). The decoder reads `CSI 27 ; mods ; code ~` (xterm, tmux `extended-keys-format xterm`) and
+`CSI code ; mods u` (tmux `csi-u`) as nvim's termkey and TUI read them (`driver-csi.c:143-150`,
+`tui/input.c:317-345`, `keycodes.c:607-620`): `C-i`, `C-m` and `C-[` apart from Tab, Enter and Esc. Only an
+ASCII letter is folded: with Ctrl it is lowercase and Shift gives the case (`C-S-a` from 65 or 97, and Ctrl on an
+uppercase letter, is `<C-S-A>`); without Ctrl a shifted letter is uppercase (`S-a` is `A`, `M-S-a` is `<M-A>`).
+Any other key keeps its Shift, from either source: kitty's unshifted base key (`CSI 49 ; 4 u` is `<M-S-1>`,
+`CSI 228 ; 4 u` is `<M-S-ä>`) and tmux's shifted one (`S-!` is `<S-!>`). Shift on a non-letter is ignored except by mappings, as nvim:
+Normal, Visual and Insert read `<S-!>`, `<S-&>` and `<S-Space>` as `!`, `&` and Space (`input::is_unmodified`),
+and so do the command line and the pending-char readers (`f`/`t`, `r`, marks, registers). Not followed: nvim reads a fourth
+parameter as nothing and `CSI 27 ; 5 ; 0 ~` as `<C-Space>`; ruse drops both alone (no terminal sends them).
 
 **⚠️ TERMIN-2/3/4**: disambiguate `Ctrl+I`/Tab, `Ctrl+M`/Enter, `Ctrl+[`/Esc; report release/repeat. This
 enables ruse's rich profile bindings (architecture §1) without the legacy timeout footgun. Always

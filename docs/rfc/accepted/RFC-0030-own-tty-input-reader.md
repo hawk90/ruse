@@ -406,6 +406,24 @@ separate commit with its tests:
 
 N1 has one unverified shape, unchanged from the draft: whether a real xterm sends `C-S-a` as codepoint 97 or 65
 (tmux sends 97, **[draft-probe]**). If 65, slice 1 folds a shifted letter to lowercase, which is the kitty path's shape.
+Erratum (slice 3, #1118): N1 is nvim 0.13.0's reading, probed through its TUI for xterm's, tmux's and kitty's
+bytes, and holds in both forms: termkey takes the codepoint as sent (`driver-csi.c:143-150`, `:186-220`) and
+`extract_modifiers` (`keycodes.c:607-620`) folds Shift into an ASCII letter only. So only an ASCII letter is folded:
+with Ctrl it is lowercase with Shift held when Shift was held or the letter was uppercase (`CSI 27 ; 5 ; 65 ~` is
+`<C-S-A>` too); without Ctrl it is uppercase, with Shift, whenever Shift was held or it was uppercase (`S-a` is
+`A`, `M-S-a` `<M-A>`). Any other key keeps its codepoint and its Shift, whichever source: kitty's unshifted base key
+(`CSI 49 ; 4 u` is `<M-S-1>`, `CSI 228 ; 4 u` `<M-S-ä>`, crossterm's reading unchanged) and tmux's shifted one
+(`CSI 27 ; 2 ; 33 ~` is `<S-!>`, which runs as `!`). tmux 3.8a sends `S-a` as `CSI 27 ; 2 ; 97 ~` and, in format
+`csi-u`, `CSI 97 ; 2 u`, so the `CSI c ; m u` form is normalised alike (no alternate codepoint, no functional key),
+and the differential's P1 class covers a `CSI … u` key of an ASCII letter with a modifier held. Shift on a
+non-letter is ignored except by mappings, as nvim (`nnoremap !` does not fire on `<S-!>`, Normal runs it as `!`):
+every reader that means "the bare key" asks `input::is_unmodified` (no modifier, or Shift alone on a char).
+Erratum (slice 3, #1118, R6): the reader opens before the probe, not in `events::open` after it: `TermGuard::enter`
+calls `events::open_reader` once `tty::open_private` has run, and the modifyOtherKeys request follows the reader
+that is actually open (`events::ruse_reads`), so a reader that fails to open falls back to crossterm with no
+request. `events::open` (`event_loop.rs`) then only opens crossterm's source when crossterm reads. The §2 row D9
+(line 131), R4's prose (line 539) and R7's table (line 576), which name `events::open` as where the reader opens,
+read as this.
 
 Strings outside a query: `ESC P` is Alt-P at once, as crossterm reads it today. nvim's termkey always opens a
 string on `ESC P`, `ESC ]`, `ESC _` and forces Alt plus the rest when it is not terminated in time

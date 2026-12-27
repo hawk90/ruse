@@ -23,7 +23,9 @@ impl InputEngine {
             }
             // `<Space>` / `<BS>` move like `l` / `h` but wrap across lines (nvim's default 'whichwrap' is
             // `b,s`); under an operator see [`Motion::WrapRight`] / [`Motion::WrapLeft`].
-            KeyCode::Char(' ') if key.modifiers.is_empty() => self.motion(Motion::WrapRight),
+            KeyCode::Char(' ') if crate::input::is_unmodified(key) => {
+                self.motion(Motion::WrapRight)
+            }
             KeyCode::Backspace if key.modifiers.is_empty() => self.motion(Motion::WrapLeft),
             // With an operator armed, `v`/`V` (and `CTRL-V`, in `feed_chord`) FORCE the next motion's wise
             // (Vim `o_v`/`o_V`/`o_CTRL-V`): `dvj`, `dVe`, `d<C-v>j`. They stay operator-pending (the motion

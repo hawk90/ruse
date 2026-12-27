@@ -680,6 +680,18 @@ impl Editor {
                 "{what}: mode {mode} is reset after it was last set"
             );
         }
+        // The key encoding: modifyOtherKeys and the kitty flags are reset after they were last pushed.
+        for (push, pop) in [
+            ("\u{1b}[>4;2m", "\u{1b}[>4;0m"),
+            ("\u{1b}[>3u", "\u{1b}[<u"),
+        ] {
+            if let Some(set) = screen.rfind(push) {
+                assert!(
+                    screen[set..].contains(pop),
+                    "{what}: {push:?} is reset by {pop:?} after it was last pushed"
+                );
+            }
+        }
         let cooked = libc::ICANON | libc::ECHO | libc::ISIG;
         assert_eq!(
             self.left_termios().c_lflag & cooked,
@@ -1293,6 +1305,12 @@ pub fn ruse() -> std::process::Command {
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ruse"));
     hygiene::detached(&mut cmd);
     cmd
+}
+
+/// The path of `ruse`, for a terminal emulator that runs it on a pty of its own (the real-tmux test,
+/// `terminal/tmux.rs`), so it never reaches the runner's terminal either (#2794).
+pub fn ruse_on_a_pty_of_its_own() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_ruse"))
 }
 
 /// The outcome of a run of the binary with no terminal: exit status and stderr.
