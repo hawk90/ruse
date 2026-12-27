@@ -69,3 +69,51 @@ fn visual_viewport_motion_keeps_scrolloff_and_an_operator_drops_it() {
     assert_eq!(100 - lines_left(5, "VLd"), bottom - 5);
     assert_eq!(line_after(5, "L"), bottom - 5);
 }
+
+/// Terminal-Normal takes the same `H` / `M` / `L` (#2512): over a terminal's lines they land where they
+/// land over the same lines in a file buffer, as in nvim; before, the keys did nothing there.
+#[cfg(unix)]
+#[test]
+fn terminal_normal_viewport_motions_land_where_normal_ones_do() {
+    use std::time::{Duration, Instant};
+    let Some(seq) = ["/usr/bin/seq", "/bin/seq"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+    else {
+        return;
+    };
+    let mut h = Headless::with_size(Profile::Vim, "a\n", 80, 24);
+    h.keys(&format!(":set scrolloff=5<CR>:terminal {seq} 100<CR>"));
+    let term = h.workspace().focused_buffer();
+    h.keys("<C-\\><C-n>");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !h.text().lines().any(|l| l == "100") {
+        assert!(
+            Instant::now() < deadline,
+            "the terminal never printed its lines"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        if let Some(t) = h.session_mut().terminals.get_mut(&term) {
+            t.drain();
+        }
+        h.keys("<Esc>");
+    }
+    assert_eq!(h.mode(), Mode::TerminalNormal);
+    let lines = h.text();
+    let mut file = Headless::with_size(Profile::Vim, &lines, 80, 24);
+    file.set_options("scrolloff=5")
+        .expect("scrolloff is settable");
+    for keys in ["ggL", "gg3L", "ggM", "G", "GH", "G2H", "GM"] {
+        h.keys(keys);
+        file.keys(keys);
+        assert_eq!(h.mode(), Mode::TerminalNormal, "{keys}");
+        assert_eq!(h.cursor_row_col().0, file.cursor_row_col().0, "{keys}");
+    }
+    h.keys("gg");
+    let top = h.cursor_row_col().0;
+    h.keys("L");
+    assert!(
+        h.cursor_row_col().0 > top + 10,
+        "L moved in Terminal-Normal"
+    );
+}

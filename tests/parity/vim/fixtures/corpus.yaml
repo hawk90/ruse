@@ -251630,7 +251630,7 @@
         "line 99",
         "line 100"
       ],
-      "keys": "ix<C-o>My<Esc>",
+      "keys": "ix<C-o>3My<Esc>",
       "setup": "set laststatus=0 scrolloff=5",
       "expect": {
         "text": [

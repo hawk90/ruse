@@ -197,7 +197,7 @@ The `P1 behaviour` rows go with RFC-0054 slice 4 (#2829), the `P7` rows with #28
 | `apps/tui/src/app/session/ex_line/exec/mod.rs` | P1 behaviour | 17 | #2829 |
 | `apps/tui/src/app/session/frame/mod.rs` | P1 behaviour | 22 | #2829 |
 | `apps/tui/src/app/session/intercepts/mod.rs` | P1 behaviour | 8 | #2829 |
-| `apps/tui/src/app/session/intercepts/normal_keys/mod.rs` | P1 behaviour | 14 | #2829 |
+| `apps/tui/src/app/session/intercepts/normal_keys/mod.rs` | P1 behaviour | 13 | #2829 |
 | `apps/tui/src/app/session/keys/mod.rs` | P1 behaviour | 10 | #2829 |
 | `apps/tui/src/app/session/mod.rs` | P1 behaviour | 21 | #2829 |
 | `apps/tui/src/app/set_exec/mod.rs` | P1 behaviour | 26 | #2829 |

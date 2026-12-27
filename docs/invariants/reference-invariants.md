@@ -333,7 +333,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   argument (`InputEngine::waits_for_argument`: a find, mark or register char, the command line, an Insert
   `CTRL-V`/`CTRL-K`/`CTRL-R`/`CTRL-G` prefix, an Emacs prefix key, `ESC` meta or `C-u` argument) is read once
   per key, and the boundary owners (Emacs View mode, the completion popup, the snippet `<Tab>`, the Normal
-  and Insert chords, `H`/`M`/`L`) are not offered a key it waits for. Exempt: an intercept may still
+  and Insert chords) are not offered a key it waits for. Exempt: an intercept may still
   change the buffer through Ex (`&` as `:&&`, `ex_repeat_substitute`; `CTRL-Z` as `:stop`, `run_ex_line`; a placement
   through `place_cursor`; a completion's accepted edits through `run_ex`), since an Ex edit is not a `Command` (RFC-0020); and it may take an
   `Editing::step`, which admits no command that changes the text.
