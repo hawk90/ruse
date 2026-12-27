@@ -2892,3 +2892,52 @@ related:
   keyword). RFC-0054 R0 (N4 row), R3.2 (`vterm`) and R4.2 updated.
 - Refs: [RFC-0054](../docs/rfc/accepted/RFC-0054-findable-source-and-test-layout.md), D-076, D-096,
   [RFC-0053](../docs/rfc/accepted/RFC-0053-workspace-tests-under-nextest.md), #1689, #2807, #2813, #2815, #2817, #2819.
+
+## D-098 — The terminal and the OS: a sans-IO protocol core, ports at the byte grain and where a peer can misbehave, contained functions elsewhere · decided
+- **Context:** [RFC-0055](../docs/rfc/accepted/RFC-0055-terminal-and-os-boundary.md), #2844. Measured at `97947fae`
+  (`7779f06a` + RFC-0054's layout moves; the cited lines re-pinned at `dd283720`): of 72 closed fix issues at the
+  host terminal and the OS, 35 are IO plumbing (12 of them a hostile peer), 10 semantic, 7 races, 3 macOS-vs-Linux,
+  3 terminal-family; the `:terminal` grid's 25 semantic bugs (9 found by replay) are evidence for pure state
+  machines. 46 non-test files outside `apps/tui/src/platform/` hold 315 platform conditionals or OS calls; 127
+  upper-behaviour and 63 persist tests run on a PTY, with ≥ 14 flake issues; Headless is a hand-built key fake
+  (`headless.rs:778-905`); the remote agent forks the save semantics (#2845). The maintainer asked whether an
+  adapter is the best choice and framed the answer as patterns combined per seam.
+- **Accepted by the maintainer 2026-12-27** ("RFC-0055 권장안대로 승인", accepted as recommended): every recommendation of
+  RFC-0055, Q1-Q10, is adopted as written, after three independent review rounds (READY in round 3).
+- **Decision:**
+  - **Protocol core (INV-PROTOCOL-PURE):** decode, caps negotiation and encode are sans-IO state machines in
+    `platform/terminal/{decode,negotiate,encode}`; family facts that probes cannot learn are table rows, each
+    citing a tty recording; one startup Factory picks the reader, the profile and the clipboard.
+  - **Port rule:** an effect is an Adapter/Port when a second implementation exists or is planned, or when upper
+    code must survive a hostile or faulty peer: `TtyBytes` (real, recorded, faulty), `Fs`, `ChildStreams`, `Pty`,
+    `Clipboard`, and a session `Clock` (Q5). Signals and the waker are contained functions (Observer, Composition).
+    No new port for the output sink; it stays a `Write` (already a port), with a stalled-tty lifecycle case
+    (#2851).
+  - **INV-PORT-CONFORM:** every port has one conformance suite run against its real adapter on macOS and Linux;
+    every fake passes it with its faults off; its fault cases run on the real adapter where the OS can produce
+    them.
+  - **Headless** is fed bytes through the real decoder: `parse_keys` goes notation → bytes → `Decoder`, with
+    `expire()` after each notation key's bytes and never a split inside one key; `feed_bytes` takes its boundaries
+    from a recording's reads and timestamps.
+  - **INV-PLATFORM-CONTAIN:** `arch deps` rule `platform_containment` with per-file ceilings from the census, only
+    lowered.
+  - **Matrix:** tty recordings (`apps/tui/tests/fixtures/tty/`, format version 1) from pinned terminals
+    (`spec/tty-matrix.yaml`), recorded on demand and per minor release, replayed in every test run; no matrix gate.
+    `DEP-CROSSTERM`'s exit strategy becomes "the `TtyBytes` port and the pure encoder".
+  - XPLAT-003's "signal semantics abstracted" is met by one contained signals module with a conformance suite on
+    both OSes, not by a trait.
+- **Rollout:** tracking #2844; slices S0 #2870, S1 #2871, S2 #2872, S3 #2873, S4 #2874. S0 ratchet +
+  DEP-CROSSTERM amendment (v0.2.23); S1 recordings, `TtyBytes`, byte-fed Headless (v0.2.23); S2 negotiation +
+  profiles + Factory, after RFC-0030 slice 2b #2680 (merged in #2847) (v0.2.23); S3 encode and the stalled-tty case, after RFC-0031 (#1011), encode-only if RFC-0031 is rejected
+  (v0.2.24); S4 OS containment, `Fs`/`ChildStreams`/`Pty`/`Clock` ports, fault fakes, conformance suites, upper
+  tests off the PTY (v0.2.24-v0.2.25). Bundle PRs per wave; moves and merge-gated changes apart.
+- **Rejected:** ports on every effect (A′: signals and waker buy no bug class; no new port for the output sink; it
+  stays a `Write` (already a port), with a stalled-tty lifecycle case, #2851); hand-built fakes as terminal test
+  input (#603, #681); cfg modules alone (no upper-layer test speed, no remote seam); a matrix gate per change; a
+  `ruse-platform` crate now (RFC-0012); termwiz (RFC-0030); deterministic dispatch for races now (re-evaluated at >
+  10 % races).
+- **Re-evaluate if:** (a)/(c) bugs land where a signals or waker port would have isolated them; a GUI or Windows is
+  scheduled; ceilings stop falling for two milestones; races pass 10 % of new H + O fixes.
+- Refs: [RFC-0055](../docs/rfc/accepted/RFC-0055-terminal-and-os-boundary.md), D-097,
+  [RFC-0030](../docs/rfc/accepted/RFC-0030-own-tty-input-reader.md), RFC-0031 (#1011), RFC-0049, #2844, #2845,
+  #2851.

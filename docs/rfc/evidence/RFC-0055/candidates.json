@@ -1,0 +1,898 @@
+[
+ {
+  "number": 2533,
+  "title": "fix(terminal): an unexplained extra scrollback drop under load",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2633,
+  "title": "fix(tui): the startup probe reads stdin, not the tty fd",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 2703,
+  "title": "fix(tui): the tty decoder's memory grows without bound under fuzzing (OOM)",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 2548,
+  "title": "fix(images): an image rewritten within its mtime tick shows the old picture",
+  "scope": [
+   "images"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2527,
+  "title": "fix(tui): an abort leaves the terminal raw and on the alternate screen",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 2421,
+  "title": "fix(quit): the LSP shutdown wait runs on a frozen alternate screen",
+  "scope": [
+   "quit"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1850,
+  "title": "fix(terminal): DECSTR soft reset does nothing",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2525,
+  "title": "fix(tui): a lone partial escape sequence blocks the loop inside crossterm's tty read",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 2220,
+  "title": "fix(sched): keys starve while a terminal floods under the SIGWINCH waker",
+  "scope": [
+   "sched"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1788,
+  "title": "fix(terminal): closing a terminal skips SIGTERM, unlike nvim",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2507,
+  "title": "fix(shell): an interrupted command loses output still in the pipe after the 100 ms drain",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2288,
+  "title": "fix(sched): a self-sent SIGWINCH wake can swallow tty readiness, leaving typed keys unread",
+  "scope": [
+   "sched"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1804,
+  "title": "fix(terminal): the terminal's child inherits the outer TERM",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1819,
+  "title": "fix(shell): :! and clipboard tools inherit signals ignored at startup",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1821,
+  "title": "fix(terminal): CNL and CPL do not move the cursor",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1816,
+  "title": "fix(terminal): a terminal whose child exited cannot be quit",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1799,
+  "title": "fix(terminal): IND and NEL do nothing in the grid",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1796,
+  "title": "fix(terminal): the terminal's shell starts with SIGPIPE ignored",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1787,
+  "title": "fix(shell): a grandchild that ignores SIGTERM survives a :! cancel",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1754,
+  "title": "fix(terminal): a failure after forkpty leaves the child unreaped",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2007,
+  "title": "fix(terminal): open the pty master close-on-exec from the start",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1919,
+  "title": "fix(remote): time out agent calls when the peer never replies",
+  "scope": [
+   "remote"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1905,
+  "title": "fix(tui): reset SIGCHLD at startup and signal only unreaped children",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 2468,
+  "title": "fix(tui): enforce INV-CHILD with a clippy gate on today's sites (RFC-0049 slice 1a)",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1851,
+  "title": "fix(terminal): a scroll region at the top feeds no scrollback",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1800,
+  "title": "fix(terminal): DECAWM reset is ignored and the grid always wraps",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1792,
+  "title": "fix(terminal): ESC sequences with intermediates run the plain ESC command",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1785,
+  "title": "fix(terminal): a resize can leave half of a wide glyph",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1779,
+  "title": "fix(terminal): an unterminated OSC from the child grows memory unbounded",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1748,
+  "title": "fix(shell): cancel sends SIGKILL at once, not SIGTERM then SIGKILL",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 838,
+  "title": "fix(render): Kitty image state is never invalidated",
+  "scope": [
+   "render"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1914,
+  "title": "fix(terminal): a stopped child is not reported as exited on macOS",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1837,
+  "title": "fix(shell): a :! command that reads /dev/tty hangs instead of failing",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1793,
+  "title": "fix(tui): an external SIGTSTP stops ruse with the terminal left raw",
+  "scope": [
+   "tui"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1805,
+  "title": "fix(terminal): writing to a terminal that never reads blocks the editor",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1801,
+  "title": "fix(terminal): CUU and CUD inside the scroll region pass its margins",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1781,
+  "title": "fix(terminal): counts and operators reset on every key in Terminal-Normal",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1745,
+  "title": "fix(terminal): a paste during the startup probe replays as typed keys",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1738,
+  "title": "fix(terminal): an exited child counts as running until its output drains",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1736,
+  "title": "fix(clipboard): non-UTF-8 register text reaches the OS clipboard altered",
+  "scope": [
+   "clipboard"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1750,
+  "title": "fix(terminal): a lone C1 byte vanishes instead of printing U+FFFD",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1742,
+  "title": "fix(terminal): SGR 58 in the semicolon form sets bold or italic",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1734,
+  "title": "fix(terminal): erase, insert and delete chars can split a wide glyph",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1765,
+  "title": "fix(terminal): the grid differs when PTY output is split mid-sequence",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1927,
+  "title": "fix(lsp): drop format, rename and code-action replies for a changed buffer",
+  "scope": [
+   "lsp"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1923,
+  "title": "fix(lsp): make client drop prompt when a server child keeps stdout open",
+  "scope": [
+   "lsp"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1931,
+  "title": "fix(remote): bound agent fs/readFile to regular files under the frame limit",
+  "scope": [
+   "remote"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 779,
+  "title": "fix(terminal): colon-form SGR subparameters are flattened",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 755,
+  "title": "fix(clipboard): \"+p writes to the OS clipboard",
+  "scope": [
+   "clipboard"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2474,
+  "title": "fix(remote): end the agent with SIGTERM then SIGKILL and a bounded reap; stderr by class (RFC-0049 slice 1e)",
+  "scope": [
+   "remote"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1832,
+  "title": "fix(terminal): the :terminal name and a paste after exit differ from nvim",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1830,
+  "title": "fix(terminal): a combining mark after a cursor move joins the wrong cell",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1803,
+  "title": "fix(terminal): DECSC and DECRC miss the origin mode and the home default",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1817,
+  "title": "fix(terminal): after a hit-enter prompt, keys in a terminal buffer misroute",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1926,
+  "title": "fix(terminal): mark the pty master close-on-exec so later children lack it",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 781,
+  "title": "fix(terminal): CSI 3 J clears the visible screen",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1818,
+  "title": "fix(terminal): the exit notice lacks the status and a clean exit never closes",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1735,
+  "title": "fix(clipboard): set has no timeout and a timed-out read leaks its thread",
+  "scope": [
+   "clipboard"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1910,
+  "title": "fix(terminal): bound the exit wait for children that ignore SIGHUP to about 2 s",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1006,
+  "title": "fix(render): Kitty diacritics table diverges from upstream past index 285",
+  "scope": [
+   "render"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1831,
+  "title": "fix(terminal): CTRL-C inside a CTRL-\\ CTRL-O one-shot may start a change",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1822,
+  "title": "fix(terminal): a combining mark after a last-column overwrite lands on the wrong cell",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 775,
+  "title": "fix(terminal): pending wrap survives cursor movement in the grid",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 2237,
+  "title": "fix(sched): key-to-paint p99 under a PTY flood is 18-20 ms, past D-079's 16 ms trigger",
+  "scope": [
+   "sched"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1307,
+  "title": "fix(input): :normal stays in Visual mode after a failed key",
+  "scope": [
+   "input"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1004,
+  "title": "fix(caps): a probed Sixel reply outranks a Kitty-capable terminal",
+  "scope": [
+   "caps"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 776,
+  "title": "fix(terminal): private and intermediate CSI run as their plain counterparts",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 935,
+  "title": "fix(persist): save drops xattrs, ACLs and ownership",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 863,
+  "title": "fix(persist): recovered buffers are not marked modified",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 855,
+  "title": "fix(shell): :! cannot be cancelled and its stderr draws over the TUI",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 786,
+  "title": "fix(terminal): TermGuard::enter leaves raw mode and alt screen on error",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 777,
+  "title": "fix(terminal): capability probe window is 50 ms total, despite the docs",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 770,
+  "title": "fix(terminal): PTY output starves the event loop with unbounded memory growth",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 771,
+  "title": "fix(terminal): closing a terminal blocks forever if the shell ignores SIGHUP",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 874,
+  "title": "fix(clipboard): wl-copy is chosen without Wayland; get has no timeout",
+  "scope": [
+   "clipboard"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 782,
+  "title": "fix(terminal): overwriting half of a wide glyph leaves the other half",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 936,
+  "title": "fix(persist): a failed directory fsync still reports written",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 868,
+  "title": "fix(persist): shared temp name makes concurrent saves fail",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 862,
+  "title": "fix(persist): stale journals prompt after a clean exit",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 858,
+  "title": "fix(persist): the journal grows without bound while idle",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 856,
+  "title": "fix(recover): a panic rescues only the focused buffer",
+  "scope": [
+   "recover"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1202,
+  "title": "fix(persist): sync the journal before an LSP edit batch",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1192,
+  "title": "fix(recover): the unnamed buffer's journal path follows :cd",
+  "scope": [
+   "recover"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 780,
+  "title": "fix(terminal): combining marks land on the wrong cell and grow without limit",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 784,
+  "title": "fix(terminal): encode_key sends wrong bytes for several chords and drops others",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 603,
+  "title": "fix(terminal): CTRL-\\ CTRL-N cannot leave Terminal mode under legacy key encoding",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1286,
+  "title": "fix(persist): the journal does not record 'endoffile', 'fileformat' mac or 'binary'",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 865,
+  "title": "fix(persist): no directory fsync for a bare relative path",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 866,
+  "title": "fix(recover): panic diagnostics are wiped by the alternate screen",
+  "scope": [
+   "recover"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1013,
+  "title": "fix(terminal): keys typed during the startup probe are lost",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 772,
+  "title": "fix(terminal): modifyOtherKeys is enabled but crossterm cannot decode it",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 600,
+  "title": "fix(terminal): bracketed paste enables ?2004h but discards pasted text",
+  "scope": [
+   "terminal"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 844,
+  "title": "fix(persist): a torn journal tail hides every later frame",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 864,
+  "title": "fix(persist): atomic save breaks hard links and replaces special files",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1107,
+  "title": "fix(files): a new file is written without a final newline",
+  "scope": [
+   "files"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1197,
+  "title": "fix(persist): temp files left by a crashed save are never removed",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1193,
+  "title": "fix(persist): two sessions on one file share and delete one journal",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1196,
+  "title": "fix(persist): a long file name can be saved but not journaled",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 854,
+  "title": "fix(shell): :{range}!cmd deadlocks above about 128 KiB of input",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 849,
+  "title": "fix(persist): :w on a mixed-EOL file rewrites untouched lines",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 873,
+  "title": "fix(persist): journal frames truncate above 4 GiB; replay copies each payload",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1221,
+  "title": "fix(persist): deleted file should give E211; :w >> % is not a disk change",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1194,
+  "title": "fix(recover): non-UTF-8 recovery cannot be undone to the disk text",
+  "scope": [
+   "recover"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 750,
+  "title": "fix(core): redo follows the newest child, not the branch just visited",
+  "scope": [
+   "core"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 1210,
+  "title": "fix(recover): a crashed second session's journal hides behind a live owner",
+  "scope": [
+   "recover"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1203,
+  "title": "fix(persist): first edit of a file over 32 MiB stalls on hashing",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 846,
+  "title": "fix(persist): recovery prompt treats any other key as \"delete my journal\"",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 1150,
+  "title": "fix(input): key decode is not a fixpoint for Ctrl+Super+Hyper space",
+  "scope": [
+   "input"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 857,
+  "title": "fix(session): SIGTERM and SIGHUP leave the terminal raw and lose short edits",
+  "scope": [
+   "session"
+  ],
+  "why": "title"
+ },
+ {
+  "number": 861,
+  "title": "fix(shell): a failing filter empties the range instead of showing the error",
+  "scope": [
+   "shell"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 845,
+  "title": "fix(persist): a zero-filled journal tail decodes as a valid empty record",
+  "scope": [
+   "persist"
+  ],
+  "why": "scope"
+ },
+ {
+  "number": 545,
+  "title": "fix(security): gate LSP on workspace trust, stop ssh option injection, bound frame sizes, keep file mode on save",
+  "scope": [
+   "security"
+  ],
+  "why": "title"
+ }
+]

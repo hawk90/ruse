@@ -1,0 +1,31 @@
+// Cost of one platform call through `dyn Trait`, a generic, and a plain fn, beside one poll(2) syscall.
+// Build and run only when `uptime`'s 1-minute load is below 8:
+//   cp dyn_vs_static.rs.txt dvs.rs && rustc -O --edition 2021 dvs.rs -o dvs && ./dvs </dev/null
+// fd 0 is whatever the caller's stdin is; run with </dev/null (always readable) or from a terminal (idle tty).
+use std::hint::black_box;
+use std::time::Instant;
+trait Tty { fn ready(&self) -> bool; }
+struct Real(i32);
+impl Tty for Real {
+    #[inline(never)]
+    fn ready(&self) -> bool { black_box(self.0) == 7 }
+}
+#[inline(never)]
+fn plain(x: &Real) -> bool { black_box(x.0) == 7 }
+fn generic<T: Tty>(t: &T, n: u64) -> u64 { (0..n).filter(|_| t.ready()).count() as u64 }
+#[inline(never)]
+fn dynamic(t: &dyn Tty, n: u64) -> u64 { (0..n).filter(|_| t.ready()).count() as u64 }
+extern "C" { fn poll(fds: *mut [i32; 2], n: u64, ms: i32) -> i32; }
+fn main() {
+    let n = 50_000_000u64; let r = Real(black_box(3));
+    let t = Instant::now(); black_box((0..n).filter(|_| plain(&r)).count()); let p = t.elapsed();
+    let t = Instant::now(); black_box(generic(&r, n)); let g = t.elapsed();
+    let b: Box<dyn Tty> = Box::new(Real(black_box(3)));
+    let tr: &dyn Tty = black_box(&*b); // black_box hides the concrete type, so the call stays virtual
+    let t = Instant::now(); black_box(dynamic(tr, n)); let d = t.elapsed();
+    let m = 200_000u64; let mut fd = [0i32 /* fd 0, POLLIN=1 in the low half of `events` */, 1];
+    let t = Instant::now(); for _ in 0..m { unsafe { black_box(poll(&mut fd, 1, 0)); } } let s = t.elapsed();
+    let ns = |d: std::time::Duration, k: u64| d.as_nanos() as f64 / k as f64;
+    println!("plain fn {:.2} ns, generic {:.2} ns, dyn {:.2} ns, poll(2) {:.0} ns per call",
+             ns(p, n), ns(g, n), ns(d, n), ns(s, m));
+}

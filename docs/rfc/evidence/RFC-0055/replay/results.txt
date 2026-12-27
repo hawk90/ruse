@@ -1,0 +1,9 @@
+== docs/rfc/evidence/RFC-0055/recordings/tmux-csi-u.rec
+  crossterm 0.29 (0 errors): [Key(Char('h')+CONTROL), Key(Char('i')+CONTROL), Key(Char('a')+SHIFT | CONTROL), Key(Char('x')+ALT), Key(BackTab+SHIFT), Key(Enter+CONTROL)]
+  ruse decoder: [Key(Char('h')+CONTROL), Key(Char('i')+CONTROL), Key(Char('a')+SHIFT | CONTROL), Key(Char('x')+ALT), Key(BackTab+SHIFT), Key(Enter+CONTROL)]
+== docs/rfc/evidence/RFC-0055/recordings/tmux-partial.rec
+  crossterm 0.29 (1 errors): [Key(Char('A')+SHIFT), Key(Char('y')+0x0), Key(Char('z')+0x0)]
+  ruse decoder: [Key(Char('A')+SHIFT), Key(Char('[')+ALT), Key(Char('x')+0x0), Key(Char('y')+0x0), Key(Char('z')+0x0)]
+== docs/rfc/evidence/RFC-0055/recordings/tmux-xterm.rec
+  crossterm 0.29 (6 errors): []
+  ruse decoder: [Key(Char('h')+CONTROL), Key(Char('i')+CONTROL), Key(Char('a')+SHIFT | CONTROL), Key(Char('x')+ALT), Key(BackTab+SHIFT), Key(Enter+CONTROL)]
