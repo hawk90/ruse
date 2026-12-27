@@ -124,18 +124,49 @@ class TestDefaultFindings(unittest.TestCase):
         self.assertEqual(self.run_on([item("splitbelow", False, "intentionally-different")]), [])
 
     def test_a_keyless_option_compares_its_table_default(self):
-        table = pd.table_defaults(
+        table, problems = pd.table_defaults(
             'const BRK: &str = " \\t!";\n'
             'def(Opt::BreakAt, "breakat", "brk", OptKind::Text, OptVal::text(BRK), OptVal::text(BRK)),\n'
             'def(Opt::Report, "report", "", OptKind::Num, OptVal::Num(2), OptVal::Num(3)),\n')
-        self.assertEqual(table, {"breakat": " \t!", "report": 3})
+        self.assertEqual((table, problems), ({"breakat": " \t!", "report": 3}, []))
         defaults, problems = pd.ruse_defaults({}, {}, table)
         self.assertEqual(problems, [])
         self.assertEqual(self.run_on([item("breakat", " \t!"), item("report", 2)], defaults), ["report"])
 
     def test_a_keyless_default_that_does_not_parse_is_a_problem(self):
-        table = pd.table_defaults('def(Opt::Report, "report", "", OptVal::Num(f()), OptVal::Num(g()))')
+        table, _ = pd.table_defaults('def(Opt::Report, "report", "", OptVal::Num(f()), OptVal::Num(g()))')
         self.assertIn("does not parse", pd.ruse_defaults({}, {}, table)[1][0])
+
+
+class TestTableParse(unittest.TestCase):
+    def test_an_entry_whose_name_is_not_a_literal_is_a_problem(self):
+        # The reviewer's mutant: `def(Opt::Report, REPORT_NAME, …` was dropped without a word.
+        src = ('const fn def(opt: Opt, name: &str) {}\n'
+               '    def(Opt::Scroll, "scroll", "scr", OptVal::Num(0), OptVal::Num(0)),\n'
+               '    def(Opt::Report, REPORT_NAME, "", OptVal::Num(2), OptVal::Num(2)),\n')
+        table, problems = pd.table_defaults(src)
+        self.assertEqual(list(table), ["scroll"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("cannot parse", problems[0])
+
+    def test_string_escapes(self):
+        self.assertEqual(pd._literal('"a\\tb\\\\c\\"d\\n"', {}), 'a\tb\\c"d\n')
+        self.assertEqual(pd._literal('"é→x"', {}), "é→x")
+        self.assertIsNone(pd._literal('"\\u{41}"', {}))
+
+
+class TestListedAndMachine(unittest.TestCase):
+    def test_a_classified_machine_default_fails(self):
+        defaults = {"shell": ("editor.shell", "$SHELL")}
+        found = pd.default_findings([item("shell", "/bin/zsh", "intentionally-different")], defaults)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(pd.default_findings([item("shell", "/bin/zsh")], defaults), [])
+
+    def test_a_listed_option_with_a_ruse_default_is_stale(self):
+        defaults = {"splitbelow": ("editor.splitbelow", True)}
+        found = pd.default_findings([item("splitbelow", False, "intentionally-different")], defaults)
+        self.assertEqual(len(found), 1)
+        self.assertIn("RATCHET_LISTED", found[0][1])
 
 
 class TestSameDefault(unittest.TestCase):

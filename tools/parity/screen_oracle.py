@@ -446,9 +446,10 @@ def feed_problems(specs: list[dict], frames: dict[str, list], run=None) -> list[
     return problems
 
 
-# A fixture whose name carries this tag is evidence for a smooth scroll: nvim must show its first line from a
-# skipped column (`winsaveview().skipcol` > 0) after the keys, or its keys scrolled nothing. A change to the
-# normalisation ('scrolloff' 3 -> 5, #2576) cancelled three such scrolls without a word.
+# Opt-in: only a fixture whose name carries this tag is checked, not every fixture that sets 'smoothscroll'.
+# Such a fixture is evidence for a smooth scroll, so nvim must show its first line from a skipped column
+# (`winsaveview().skipcol` > 0) after the keys, or its keys scrolled nothing. A change to the normalisation
+# ('scrolloff' 3 -> 5, #2576) cancelled three such scrolls without a word.
 SCROLL_TAG = "smoothscroll"
 
 

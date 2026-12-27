@@ -209,20 +209,45 @@ def _literal(raw: str, consts: dict[str, str]):
     if re.fullmatch(r"-?[0-9_]+", raw):
         return int(raw.replace("_", ""))
     if len(raw) >= 2 and raw[0] == raw[-1] == '"':
-        return raw[1:-1].encode("utf-8").decode("unicode_escape")
+        return _unescape(raw[1:-1])
     return None
 
 
-def table_defaults(table_src: str, consts_src: str = "") -> dict[str, object]:
-    """Each `:set` option's ruse default (the second OptVal of its `def(`), None where it does not parse."""
+_ESCAPES = {"\\\\": "\\", '\\"': '"', "\\t": "\t", "\\n": "\n"}
+
+
+def _unescape(body: str):
+    """A Rust string literal's text, for the escapes a `:set` default uses (\\\\ \\" \\t \\n); None on any
+    other escape, which this parse does not read rather than misread."""
+    out, k = [], 0
+    while k < len(body):
+        if body[k] != "\\":
+            out.append(body[k])
+            k += 1
+            continue
+        esc = body[k:k + 2]
+        if esc not in _ESCAPES:
+            return None
+        out.append(_ESCAPES[esc])
+        k += 2
+    return "".join(out)
+
+
+def table_defaults(table_src: str, consts_src: str = "") -> tuple[dict[str, object], list[str]]:
+    """Each `:set` option's ruse default (the second OptVal of its `def(`), None where it does not parse; and
+    a problem when an entry's `def(` is in a shape the parse cannot read (its name not a literal)."""
     consts = dict(_CONST.findall(table_src + "\n" + consts_src))
     starts = [m for m in _TABLE_DEF.finditer(table_src)]
+    problems = []
+    if (entries := len(re.findall(r"(?m)^\s*def\(", table_src))) != len(starts):
+        problems.append(f"{OPT_TABLE}: {entries} `def(` entries but {len(starts)} were read: an entry in a "
+                        f"shape the ratchet cannot parse")
     out = {}
     for k, m in enumerate(starts):
         end = starts[k + 1].start() if k + 1 < len(starts) else len(table_src)
         vals = _OPT_VAL.findall(table_src[m.start():end])
         out[m.group(2)] = _literal(vals[1][1], consts) if len(vals) >= 2 else None
-    return out
+    return out, problems
 
 
 def ruse_defaults(mapping: dict[str, str], schema: dict, table: dict[str, object]) -> tuple[dict, list[str]]:
@@ -245,6 +270,10 @@ def default_findings(items: list[dict], defaults: dict[str, tuple]) -> list[tupl
     out = []
     for i in items:
         name, st = i.get("option"), i.get("status", "unclassified")
+        if name in RATCHET_LISTED and name in defaults:
+            out.append((i.get("id"), f"is in RATCHET_LISTED, but ruse now has a default for it "
+                                     f"({defaults[name][0]}): drop it from the list, the ratchet compares it"))
+            continue
         if name not in defaults:
             if st != "unclassified" and name not in RATCHET_LISTED:
                 out.append((i.get("id"), f"is '{st}', but ruse has no default for it to compare and "
@@ -253,7 +282,10 @@ def default_findings(items: list[dict], defaults: dict[str, tuple]) -> list[tupl
         where, ruse = defaults[name]
         nvim = i.get("default")
         if name in MACHINE_DEFAULTS:
-            if ruse != MACHINE_DEFAULTS[name]:
+            if st != "unclassified":
+                out.append((i.get("id"), f"is '{st}', but a machine-form default is not compared until #2838, "
+                                         f"so nothing backs its classification (D-043 as amended)"))
+            elif ruse != MACHINE_DEFAULTS[name]:
                 out.append((i.get("id"), f"ruse's machine-form default {ruse!r} ({where}) is not the judged "
                                          f"{MACHINE_DEFAULTS[name]!r}: judge it against nvim's (#2838)"))
             continue
@@ -286,9 +318,9 @@ def default_ratchet(invs: list[tuple[str, str, dict]]) -> tuple[list[tuple], lis
     schema = _load(CONFIG_SCHEMA).get("settings") or {}
     table_src = _read(OPT_TABLE)
     mapping, problems = option_keys(table_src, _read(OPT_KEYS), schema)
-    table = table_defaults(table_src, "\n".join(_read(f) for f in OPT_CONSTS[1:]))
+    table, parse = table_defaults(table_src, "\n".join(_read(f) for f in OPT_CONSTS[1:]))
     defaults, more = ruse_defaults(mapping, schema, table)
-    return default_findings(doc.get("items") or [], defaults), problems + more
+    return default_findings(doc.get("items") or [], defaults), problems + parse + more
 
 
 def check() -> dict:
