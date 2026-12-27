@@ -249,15 +249,15 @@ i2555_fold_V_j_d_dot # #2713: text differs: nvim's Visual redo count takes a clo
 i2555_fold_v_j_d_dot # #2713: text differs: nvim's Visual redo count takes a closed fold as one line, ruse counts its lines
 i2555_fold_V_2j_d_dot # #2713: text differs: nvim's Visual redo count takes a closed fold as one line, ruse counts its lines
 
-# #2512: H/M/L in Visual verify; the two other sub-rules are other mechanisms, split out of it (repoint on filing).
-i2512_countv_3vy # #2512: {count}v with no previous Visual area selects one char, not count
-i2512_countv_3v # #2512: {count}v with no previous Visual area selects one char, not count
-i2512_countv_2Vy # #2512: {count}V with no previous Visual area selects one line, not count
-i2512_countv_2cvy # #2512: {count}<C-v> with no previous Visual area selects one column, not count
-i2512_countv_20vy # #2512: {count}v with no previous Visual area selects one char, not count (to the line end)
-i2512_countv_dollar_3vy # #2512: {count}v with no previous Visual area selects one char, not count (onto the end-of-line position)
-i2512_eol_j_v_bs_y # #2512: Visual <BS> wraps onto the previous line's last char, not its end-of-line position
-i2512_eol_j_v_bs # #2512: Visual <BS> wraps onto the previous line's last char, not its end-of-line position
-i2512_eol_j_v_bs_bs_y # #2512: Visual <BS> wraps onto the previous line's last char, not its end-of-line position
-i2512_eol_vw_esc_marks # #2512: '> differs: Visual w past the last word rests on the last char, not the end-of-line position
-i2512_eol_v_space_y # #2512: Visual <Space> on a line's last char wraps to the next line, not onto its end-of-line position
+# The i2512 fixtures: H/M/L in Visual verify; {count}v (#2888) and the end-of-line cursor (#2889) are other mechanisms.
+i2512_countv_3vy # #2888: {count}v with no previous Visual area selects one char, not count
+i2512_countv_3v # #2888: {count}v with no previous Visual area selects one char, not count
+i2512_countv_2Vy # #2888: {count}V with no previous Visual area selects one line, not count
+i2512_countv_2cvy # #2888: {count}<C-v> with no previous Visual area selects one column, not count
+i2512_countv_20vy # #2888: {count}v with no previous Visual area selects one char, not count (to the line end)
+i2512_countv_dollar_3vy # #2888: {count}v with no previous Visual area selects one char, not count (onto the end-of-line position)
+i2512_eol_j_v_bs_y # #2889: Visual <BS> wraps onto the previous line's last char, not its end-of-line position
+i2512_eol_j_v_bs # #2889: Visual <BS> wraps onto the previous line's last char, not its end-of-line position
+i2512_eol_j_v_bs_bs_y # #2889: Visual <BS> wraps onto the previous line's last char, not its end-of-line position
+i2512_eol_vw_esc_marks # #2889: '> differs: Visual w past the last word rests on the last char, not the end-of-line position
+i2512_eol_v_space_y # #2889: Visual <Space> on a line's last char wraps to the next line, not onto its end-of-line position
