@@ -73,16 +73,18 @@ class GeneratorTest(unittest.TestCase):
 
     def test_the_census_is_checked_in_the_mode_a_key_is_typed_in(self):
         entries = [("normal", "gJ"), ("normal.g", "gU{motion}"), ("normal.g", "'[\"x]gP'"),
-                   ("normal.g", "g CTRL-A"), ("operator_pending", "w"), ("cmdline", "<CR>")]
+                   ("normal.g", "g CTRL-A"), ("operator_pending", "w"), ("cmdline", "<CR>"),
+                   ("normal", "'{'"), ("text_object", "a{"), ("normal", "'`{'")]
         census = "".join(f"\n- id: k{i}\n  surface: mode_key.{s}\n  key: {k}\n  status: unsupported\n"
                          for i, (s, k) in enumerate(entries))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mode_key.yaml"
             path.write_text("entries:" + census, encoding="utf-8")
             got = df.census_conflicts(path)
-        # `gJ` is typed as a `g` key, not a Normal one; `g CTRL-A` is `g<C-a>`, not every `g` key.
-        self.assertEqual(got, ["cmdline: <CR>", "normal.g: gP", "normal.g: gU", "normal.g: gUU",
-                               "operator_pending: w"])
+        # `gJ` is typed as a `g` key, not a Normal one; `g CTRL-A` is `g<C-a>`, not every `g` key; a literal
+        # `{` is a key, not an argument (`a{` is not every `a` object, `` `{ `` not every mark jump).
+        self.assertEqual(got, ["cmdline: <CR>", "normal.g: gP", "normal.g: gU", "normal.g: gUU", "normal: {",
+                               "operator_pending: w", "text_object: a{"])
 
     def test_a_combining_mark_is_one_key_with_its_base(self):
         self.assertEqual(df.tokens("ie\u0301x<Esc>\u0301"), ["i", "e\u0301", "x", "<Esc>", "\u0301"])

@@ -529,7 +529,8 @@ python3 tools/parity/diff_fuzz.py --ruse-bin <the built vim test binary>    # sk
   (the final `<Esc>` kept, a combining mark kept with its base, and a candidate whose keys join into another
   key, such as `<lt>` or `<F1>`, dropped unless the session already typed that span, such as `<2i>`), then the
   words of its lines; the four stages repeat until a pass removes nothing. Only a candidate that differs on the
-  same fields is kept; triage checks the cause. Each round's candidates of all classes are one batch: one oracle pool and one ruse run.
+  same fields is kept; triage checks the cause. Each round's candidates of all classes are one batch: one
+  oracle pool and one ruse run.
 - **Bounds.** Comparison stops at `--cases` or half of `--budget-s`, minimising at the budget (a class cut
   off is printed as `partial`). The budget is checked between rounds, so the last round can overshoot it by
   one round's time. `--max-minimise` (8) classes are minimised; the rest are listed. Building the test binary

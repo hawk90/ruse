@@ -172,8 +172,9 @@ def _census_spellings(key: str) -> tuple[set[str], set[str]]:
     name = r"CTRL-.|<[^<>]+>"
     if len(parts) > 1 and len(parts[0]) == 1 and all(re.fullmatch(name, p) for p in parts[1:]):
         return {parts[0] + "".join(_key_spelling(p) for p in parts[1:])}, set()
-    if len(parts) == 1 and "{" in key:
-        head = key.split("{", 1)[0]
+    arg = re.search(r"\{[^{}]+\}", key)
+    if len(parts) == 1 and arg:
+        head = key[: arg.start()]
         return set(), {_key_spelling(head)} if head else set()
     if len(parts) == 1 or all(re.fullmatch(name, p) for p in parts):
         return {_key_spelling(p) for p in parts}, set()
