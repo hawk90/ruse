@@ -216,8 +216,8 @@ never adds one. A row that matches no violation fails. There are no glob rows.
 | `apps/tui/src/platform/pty/tests/mod.rs` | P1 behaviour | 20 |
 | `apps/tui/src/platform/shell/mod.rs` | P1 behaviour | 27 |
 | `apps/tui/src/platform/terminal/caps/mod.rs` | P1 behaviour | 3 |
-| `apps/tui/src/platform/terminal/decode/mod.rs` | P1 behaviour | 34 |
-| `apps/tui/src/platform/terminal/decode/tests/mod.rs` | P1 behaviour | 15 |
+| `apps/tui/src/platform/terminal/decode/mod.rs` | P1 behaviour | 36 |
+| `apps/tui/src/platform/terminal/decode/tests/mod.rs` | P1 behaviour | 16 |
 | `apps/tui/src/platform/terminal/reader/mod.rs` | P1 behaviour | 23 |
 | `apps/tui/src/sched/mod.rs` | P1 behaviour | 59 |
 | `apps/tui/src/screen/mod.rs` | P1 behaviour | 16 |
