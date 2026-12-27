@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-from rusekit import live_paths, render  , repo# noqa: E402
+from rusekit import live_paths, render, repo  # noqa: E402
 
 try:
     import yaml
