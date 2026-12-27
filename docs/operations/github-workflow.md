@@ -91,6 +91,8 @@ Intermediate milestones get renumbered, so a live doc names unshipped work by it
 by a milestone version; shipped history and dated records keep the version they were written with. Renumbered on
 2026-12-25 (old → new): v0.2.18 → v0.2.22, v0.2.19 → v0.2.23, v0.2.20 → v0.2.24, v0.2.21 → v0.2.25,
 v0.2.22 → v0.2.26, v0.2.23 → v0.2.20, v0.2.24 → v0.2.21; v0.2.18 and v0.2.19 are new.
+Renumbered on 2026-12-27: v0.2.18 … v0.2.26 each moved up by one (v0.2.19 … v0.2.27), and v0.2.18 is new
+(findable layout and test structure, #2819).
 
 ## 4. Issue dependencies
 
